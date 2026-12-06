@@ -61,3 +61,4 @@
 67-conversions.js
 68-sort-answers.js
 69-index-strings.js
+70-sort-order.js

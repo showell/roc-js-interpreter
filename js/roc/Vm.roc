@@ -1094,14 +1094,148 @@ array_sort! = |host, program, machine, call| {
 	# The items wait on the stack as an array of their own while the
 	# comparison runs, since it may change the array being sorted.
 	pinned = Machine.allocated(machine, Array(items))
-	{ machine: after, values } = merge_sorted!(host, program, pinned, { items: items, compare: compare, at: call.at })
+	# As V8 sorts: the `undefined` items go last, never compared, and the
+	# rest are sorted by V8's own steps under 64 items (`sort_as_v8!`).
+	is_undefined = |value| match value {
+		Undefined => True
+		_ => False
+	}
+	defined = items.drop_if(is_undefined)
+	{ machine: after, values } = if defined.len() < most_short_sorted {
+		v8_sort = {
+			program,
+			machine: pinned,
+			unsorted: defined,
+			compare,
+			at: call.at,
+		}
+		sort_as_v8!(host, v8_sort)
+	} else {
+		merge_sorted!(
+			host,
+			program,
+			pinned,
+			{ items: defined, compare, at: call.at },
+		)
+	}
+	var $all = values
+	for _ in items.keep_if(is_undefined) {
+		$all = $all.append(Undefined)
+	}
 	if Machine.is_running(after) {
-		Machine.with_result({ ..after, cells: Heap.with_items(after.cells, call.id, values) }, call.result_at, Reference(call.id))
+		Machine.with_result({ ..after, cells: Heap.with_items(after.cells, call.id, $all) }, call.result_at, Reference(call.id))
 	} else {
 		after
 	}
 }
 
+# V8 sorts fewer items than this as one run (its TimSort's least run is
+# the whole array below 64): `sort_as_v8!` takes its steps, comparison
+# for comparison; from it on, `merge_sorted!` sorts.
+
+# What `sort_as_v8!` sorts: the items, by the comparator `compare` (or
+# `undefined`), on the machine, for the call at `at`.
+V8Sort : {
+	program : Bytecode.Program,
+	machine : Machine.Machine,
+	unsorted : List(Heap.Value),
+	compare : Heap.Value,
+	at : Ast.Where,
+}
+
+most_short_sorted : U64
+most_short_sorted = 64
+
+# V8's TimSort of fewer than 64 items, its every comparison in its order
+# and with its arguments (`CountAndMakeRun`, then `BinaryInsertionSort`,
+# third_party/v8/builtins/array-sort.tq): the longest run from the start,
+# ascending (each item not before the one before it) or strictly
+# descending (each before the one before it, then reversed), then each
+# item after it put in place by a binary search, comparing the item with
+# the one in the middle. A comparison that stops the machine (a throw)
+# ends the sort.
+sort_as_v8! : Canvas.Host, V8Sort => { machine : Machine.Machine, values : List(Heap.Value) }
+sort_as_v8! = |host, { program, machine, unsorted, compare, at }| {
+	count = unsorted.len()
+	compared! = |before, left, right|
+		ordering_of!(
+			host,
+			program,
+			before,
+			{ compare, left, right, at },
+		)
+	if count < 2 {
+		{ machine: machine, values: unsorted }
+	} else {
+		second = unsorted.get(1) ?? crash "Vm.sort_as_v8!: two items at least"
+		first = unsorted.get(0) ?? crash "Vm.sort_as_v8!: two items at least"
+		{ machine: started, order: opening } = compared!(machine, second, first)
+		descending = opening == Before
+		var $machine = started
+		var $run = 2
+		var $going = True
+		while $going and $run < count and Machine.is_running($machine) {
+			later = unsorted.get($run) ?? crash "Vm.sort_as_v8!: inside the run"
+			earlier = unsorted.get($run - 1) ?? crash "Vm.sort_as_v8!: inside the run"
+			{ machine: after, order } = compared!($machine, later, earlier)
+			$machine = after
+			ends = if descending {
+				order != Before
+			} else {
+				order == Before
+			}
+			if ends {
+				$going = False
+			} else {
+				$run = $run + 1
+			}
+		}
+		var $work = unsorted
+		if descending {
+			var $reversed = []
+			var $back = $run
+			while $back > 0 {
+				$back = $back - 1
+				back_item = unsorted.get($back) ?? crash "Vm.sort_as_v8!: inside the run"
+				$reversed = $reversed.append(back_item)
+			}
+			$work = List.concat($reversed, unsorted.drop_first($run))
+		}
+		var $start = $run
+		while $start < count and Machine.is_running($machine) {
+			pivot = $work.get($start) ?? crash "Vm.sort_as_v8!: an item after the run"
+			var $left = 0
+			var $right = $start
+			while $left < $right and Machine.is_running($machine) {
+				middle = $left + ($right - $left) // 2
+				met = $work.get(middle) ?? crash "Vm.sort_as_v8!: inside the sorted part"
+				{ machine: after, order } = compared!($machine, pivot, met)
+				$machine = after
+				if order == Before {
+					$right = middle
+				} else {
+					$left = middle + 1
+				}
+			}
+			placed = [
+				$work.sublist({ start: 0, len: $left }),
+				[pivot],
+				$work.sublist({ start: $left, len: $start - $left }),
+				$work.drop_first($start + 1),
+			]
+			$work = placed.join()
+			$start = $start + 1
+		}
+		{ machine: $machine, values: $work }
+	}
+}
+
+# 64 items or more: a merge sort, stable, each comparison made as V8 makes
+# its own, the later item first (`compare(later, earlier)`), the later one
+# taken first only when it comes before. So a comparator whose answer is
+# the same for every pair sorts as node's does at any size (`() => -1`
+# reverses, as V8's one descending run does); any other comparison order
+# is this sort's, not V8's (V8 merges runs of at least 32 items, galloping).
 merge_sorted! : Canvas.Host, Bytecode.Program, Machine.Machine, { items : List(Heap.Value), compare : Heap.Value, at : Ast.Where } => { machine : Machine.Machine, values : List(Heap.Value) }
 merge_sorted! = |host, program, machine, { items, compare, at }| {
 	count = items.len()
@@ -1123,9 +1257,9 @@ merge_sorted! = |host, program, machine, { items, compare, at }| {
 			} else {
 				left = lower.get($i) ?? crash "Vm.merge_sorted!: inside the lower half"
 				right = upper.get($j) ?? crash "Vm.merge_sorted!: inside the upper half"
-				{ machine: after, order } = ordering_of!(host, program, $machine, { compare: compare, left: left, right: right, at: at })
+				{ machine: after, order } = ordering_of!(host, program, $machine, { compare: compare, left: right, right: left, at: at })
 				$machine = after
-				order != After
+				order != Before
 			}
 			if take_left {
 				$out = $out.append(lower.get($i) ?? crash "Vm.merge_sorted!: inside the lower half")

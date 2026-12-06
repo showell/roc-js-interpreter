@@ -15,6 +15,7 @@ import Heap
 import HeapElementKinds
 import Runtime
 import RuntimeBuilders
+import X86
 
 ArrayMethods :: [].{
 
@@ -258,6 +259,19 @@ callback_items = {
 ## so the searches would take a time of the square of the depth.
 most_joins_nested : I64
 most_joins_nested = 4096
+
+## The count of items from which `runtime_sort` merges: V8 sorts fewer as
+## one run, its TimSort's least run being the whole array below 64.
+most_short_sorted : I64
+most_short_sorted = 64
+
+## The item before item `rcx` of the items whose address is in `r8`.
+earlier_item : X86.Mem
+earlier_item = Based({
+	base: R8,
+	index: Scaled({ reg: Rcx, scale: Times8 }),
+	displacement: -8,
+})
 
 ## The longest array node makes, 2^32 - 1: `Array.from` of a longer length
 ## throws its RangeError.
@@ -894,14 +908,27 @@ search_items = {
 	].join()
 }
 
-## `runtime_sort`: a merge sort, stable, of the items that aren't
-## `undefined`, from one list to another in runs of 1, 2, 4 and on, a
-## run's item taken from the right only when the comparison says the left
-## one is greater; then the `undefined` items after them. Its frame holds
-## the array (`[rbp - 8]`), the function or `undefined` (16), the count
-## sorted (24), the list read (32), the list written (40), the run's width
-## (48), its start (56), its middle (64) and its end (72), the left place
-## (80), the right one (88) and the place written (96). A comparison's
+## `runtime_sort`: the items that aren't `undefined` copied to a list and
+## sorted, then the `undefined` items after them, as V8 sorts. Fewer than
+## `most_short_sorted` are sorted by V8's own steps, each comparison in its
+## order and with its arguments (`CountAndMakeRun`, then
+## `BinaryInsertionSort`, V8's array-sort.tq; js/roc/Vm.roc's
+## `short_sorted!` is the same): the longest run from the start, ascending
+## or strictly descending (reversed), then each item after it put in place
+## by a binary search, compared with the middle one. From it on, a merge
+## sort, stable, from one list to another in runs of 1, 2, 4 and on, each
+## comparison made as V8 makes its own, the later item first, and the
+## right run's item taken when it comes before the left's: a comparator
+## with one answer for every pair sorts as node's at any size, and any
+## other comparison order there is this sort's, not V8's (V8 merges runs
+## of 32 or more, galloping). Its frame holds the array (`[rbp - 8]`), the
+## function or `undefined` (16), the count sorted (24), the list read
+## (32), the list written (40), the run's width (48), its start (56), its
+## middle (64) and its end (72), the left place (80), the right one (88)
+## and the place written (96); the short sort keeps its run's length at
+## 48, the item placed's place at 56, the search's middle at 64, its right
+## end at 72 and its left at 80, the item at 88 and whether the run
+## descends at 96. A comparison's
 ## function may change every register but `rbp`, `rsp` and `r12` to `r15`,
 ## so every place is in the frame.
 sort_items : List(Assembly.Statement)
@@ -971,6 +998,119 @@ sort_items = {
 			Emit.imm(Rax, 1),
 			Emit.store(RuntimeBuilders.local(48), Rax),
 		])
+	# Fewer than `most_short_sorted` items: V8's own steps (`short`, below);
+	# from it on, the passes.
+	short = [
+		Emit.mark("runtime_sort_short"),
+		Emit.load(Rax, RuntimeBuilders.local(24)),
+		Emit.cmp_imm(Rax, 2),
+		Emit.jcc(B, "runtime_sort_sorted"),
+		Emit.cmp_imm(Rax, most_short_sorted),
+		Emit.jcc(Ae, "runtime_sort_pass"),
+		# The run from the start: its first two items' order says which.
+		Emit.load(R8, RuntimeBuilders.local(32)),
+		Emit.load(Rdi, Emit.mem(R8, 8)),
+		Emit.load(Rsi, Emit.mem(R8, 0)),
+		Emit.call("runtime_sort_before"),
+		Emit.store(RuntimeBuilders.local(96), Rax),
+		Emit.imm(Rax, 2),
+		Emit.store(RuntimeBuilders.local(48), Rax),
+		Emit.mark("runtime_sort_run_next"),
+		Emit.load(Rcx, RuntimeBuilders.local(48)),
+		Emit.load(Rdx, RuntimeBuilders.local(24)),
+		Emit.cmp(Rcx, Rdx),
+		Emit.jcc(Ae, "runtime_sort_run_done"),
+		Emit.load(R8, RuntimeBuilders.local(32)),
+		Emit.load(Rdi, RuntimeBuilders.listed_item(Rcx)),
+		Emit.load(Rsi, earlier_item),
+		Emit.call("runtime_sort_before"),
+		# A descending run goes on while each item comes before the one
+		# before it, an ascending one while none does.
+		Emit.load(Rdx, RuntimeBuilders.local(96)),
+		Emit.cmp(Rax, Rdx),
+		Emit.jcc(Ne, "runtime_sort_run_done"),
+		Emit.load(Rcx, RuntimeBuilders.local(48)),
+		Emit.plus_imm(Rcx, 1),
+		Emit.store(RuntimeBuilders.local(48), Rcx),
+		Emit.jmp("runtime_sort_run_next"),
+		# A descending run is reversed in place.
+		Emit.mark("runtime_sort_run_done"),
+		Emit.load(Rdx, RuntimeBuilders.local(96)),
+		Emit.test(Rdx, Rdx),
+		Emit.jcc(E, "runtime_sort_insert_from"),
+		Emit.zero(Rcx),
+		Emit.load(Rdx, RuntimeBuilders.local(48)),
+		Emit.minus_imm(Rdx, 1),
+		Emit.load(R8, RuntimeBuilders.local(32)),
+		Emit.mark("runtime_sort_reverse"),
+		Emit.cmp(Rcx, Rdx),
+		Emit.jcc(Ae, "runtime_sort_insert_from"),
+		Emit.load(Rax, RuntimeBuilders.listed_item(Rcx)),
+		Emit.load(R9, RuntimeBuilders.listed_item(Rdx)),
+		Emit.store(RuntimeBuilders.listed_item(Rcx), R9),
+		Emit.store(RuntimeBuilders.listed_item(Rdx), Rax),
+		Emit.plus_imm(Rcx, 1),
+		Emit.minus_imm(Rdx, 1),
+		Emit.jmp("runtime_sort_reverse"),
+		# Each item after the run put in place among those before it: a
+		# binary search, the item compared with the middle one.
+		Emit.mark("runtime_sort_insert_from"),
+		Emit.load(Rax, RuntimeBuilders.local(48)),
+		Emit.store(RuntimeBuilders.local(56), Rax),
+		Emit.mark("runtime_sort_insert_next"),
+		Emit.load(Rcx, RuntimeBuilders.local(56)),
+		Emit.load(Rdx, RuntimeBuilders.local(24)),
+		Emit.cmp(Rcx, Rdx),
+		Emit.jcc(Ae, "runtime_sort_sorted"),
+		Emit.load(R8, RuntimeBuilders.local(32)),
+		Emit.load(Rax, RuntimeBuilders.listed_item(Rcx)),
+		Emit.store(RuntimeBuilders.local(88), Rax),
+		Emit.store(RuntimeBuilders.local(72), Rcx),
+		Emit.zero(Rax),
+		Emit.store(RuntimeBuilders.local(80), Rax),
+		Emit.mark("runtime_sort_search"),
+		Emit.load(Rax, RuntimeBuilders.local(80)),
+		Emit.load(Rcx, RuntimeBuilders.local(72)),
+		Emit.cmp(Rax, Rcx),
+		Emit.jcc(Ae, "runtime_sort_place"),
+		Emit.mov(Rdx, Rcx),
+		Emit.minus(Rdx, Rax),
+		Emit.shr(Rdx, 1),
+		Emit.plus(Rdx, Rax),
+		Emit.store(RuntimeBuilders.local(64), Rdx),
+		Emit.load(R8, RuntimeBuilders.local(32)),
+		Emit.load(Rsi, RuntimeBuilders.listed_item(Rdx)),
+		Emit.load(Rdi, RuntimeBuilders.local(88)),
+		Emit.call("runtime_sort_before"),
+		Emit.load(Rdx, RuntimeBuilders.local(64)),
+		Emit.test(Rax, Rax),
+		Emit.jcc(E, "runtime_sort_search_right"),
+		Emit.store(RuntimeBuilders.local(72), Rdx),
+		Emit.jmp("runtime_sort_search"),
+		Emit.mark("runtime_sort_search_right"),
+		Emit.plus_imm(Rdx, 1),
+		Emit.store(RuntimeBuilders.local(80), Rdx),
+		Emit.jmp("runtime_sort_search"),
+		# The items from the place found up one, and the item there.
+		Emit.mark("runtime_sort_place"),
+		Emit.load(Rcx, RuntimeBuilders.local(56)),
+		Emit.load(Rdx, RuntimeBuilders.local(80)),
+		Emit.load(R8, RuntimeBuilders.local(32)),
+		Emit.mark("runtime_sort_shift"),
+		Emit.cmp(Rcx, Rdx),
+		Emit.jcc(Be, "runtime_sort_put"),
+		Emit.load(Rax, earlier_item),
+		Emit.store(RuntimeBuilders.listed_item(Rcx), Rax),
+		Emit.minus_imm(Rcx, 1),
+		Emit.jmp("runtime_sort_shift"),
+		Emit.mark("runtime_sort_put"),
+		Emit.load(Rax, RuntimeBuilders.local(88)),
+		Emit.store(RuntimeBuilders.listed_item(Rdx), Rax),
+		Emit.load(Rcx, RuntimeBuilders.local(56)),
+		Emit.plus_imm(Rcx, 1),
+		Emit.store(RuntimeBuilders.local(56), Rcx),
+		Emit.jmp("runtime_sort_insert_next"),
+	]
 	# One pass of runs of the width: each pair of runs merged into the list
 	# written, then the two lists change places.
 	passes = [
@@ -1019,12 +1159,12 @@ sort_items = {
 			Emit.cmp(Rax, Rcx),
 			Emit.jcc(Ae, "runtime_sort_left"),
 		]
-			.concat(listed({ list: 32, place: 80 }))
-			.append(Emit.load(Rdi, RuntimeBuilders.listed_item(Rcx)))
 			.concat(listed({ list: 32, place: 88 }))
+			.append(Emit.load(Rdi, RuntimeBuilders.listed_item(Rcx)))
+			.concat(listed({ list: 32, place: 80 }))
 			.concat([
 				Emit.load(Rsi, RuntimeBuilders.listed_item(Rcx)),
-				Emit.call("runtime_sort_greater"),
+				Emit.call("runtime_sort_before"),
 				Emit.test(Rax, Rax),
 				Emit.jcc(Ne, "runtime_sort_right"),
 				Emit.mark("runtime_sort_left"),
@@ -1104,11 +1244,12 @@ sort_items = {
 			Emit.restore(Rbp),
 			Emit.ret,
 		])
-	# 1 in `rax` when `rdi` goes after `rsi`: the function's answer above
-	# 0 as node's ToNumber makes it (a number, or `true`; `false`, `null`,
-	# `undefined` and NaN are 0), or the first's text after the second's.
-	greater = [
-		Emit.mark("runtime_sort_greater"),
+	# 1 in `rax` when `rdi` comes before `rsi`: the function's answer below
+	# 0 as node's ToNumber makes it (a number; `true` is 1, and `false`,
+	# `null`, `undefined` and NaN are 0), or the first's text before the
+	# second's.
+	before = [
+		Emit.mark("runtime_sort_before"),
 		Emit.load(Rax, RuntimeBuilders.local(16)),
 		Emit.imm(Rcx, Boxing.undefined_bits),
 		Emit.cmp(Rax, Rcx),
@@ -1127,7 +1268,7 @@ sort_items = {
 			Emit.plus_imm(Rsp, 16),
 			Emit.imm(Rcx, Boxing.true_bits),
 			Emit.cmp(Rax, Rcx),
-			Emit.jcc(E, "runtime_sort_yes"),
+			Emit.jcc(E, "runtime_sort_no"),
 		])
 		.concat(
 			RuntimeBuilders.unless_number_items({ reg: Rax, label: "runtime_sort_not_a_number" }),
@@ -1138,7 +1279,7 @@ sort_items = {
 			Emit.to_xmm(Xmm1, Rcx),
 			Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
 			Emit.jcc(P, "runtime_sort_no"),
-			Emit.jcc(A, "runtime_sort_yes"),
+			Emit.jcc(B, "runtime_sort_yes"),
 			Emit.mark("runtime_sort_no"),
 			Emit.zero(Rax),
 			Emit.ret,
@@ -1167,11 +1308,18 @@ sort_items = {
 			Emit.mov(Rsi, Rax),
 			Emit.restore(Rdi),
 			Emit.call(Runtime.compare),
-			Emit.cmp_imm(Rax, 2),
+			Emit.cmp_imm(Rax, 0),
 			Emit.jcc(E, "runtime_sort_yes"),
 			Emit.jmp("runtime_sort_no"),
 		])
-	[start, passes, merge, finish, greater].join()
+	[
+		start,
+		short,
+		passes,
+		merge,
+		finish,
+		before,
+	].join()
 }
 
 ## `runtime_splice`, `runtime_last_index_of` and `runtime_from_char_codes`.
