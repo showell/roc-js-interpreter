@@ -93,3 +93,14 @@ Measured in the same copies after fixes 1 to 4 and the in-line rounding (300 rou
 - **The op's arithmetic is the largest part,** about 12 ns a line (measured with the in-line rounding): a `divsd`, `Math.floor`'s call, then `% 4`'s truncation, its whole-number test and its multiply, and back to a double. The integer floor makes is turned into a double and straight back into an integer by `%`; a lowering that kept a known whole number as an integer in a register would take out both conversions. That is the integer-kind work fix 17 of the fib race left for a round of its own.
 - **The call of `step`,** six a point: two arguments pushed, the four spare registers stored before the call and two loaded after, `step`'s frame made and its saves, though `step` keeps them itself now. Inlining a small function known by its code, or a caller that knows its callee keeps the spare registers, would take most of it out.
 - **The frame between the instructions:** each value of the bytecode's stack is still stored to the frame and loaded back (the walk's place is stored as a double each step and loaded and made an integer the next, a chain round the loop).
+
+## The KavaScript contestant (2026-12-06)
+
+`nibble.kava` is nibble.js in typed KavaScript, and it is the race's compiled contestant, compiled by js-x86's kava mode (`js-x86 kava`). nibble.js stays as a gate program, held to node by x86/programs.shale. The port keeps nibble.js's machine, loops and output. Every number is an `i64`, as every number in nibble.roc is a U64, so neither side does less work by its types.
+
+What changed from nibble.js:
+
+- **Its rounds are its argument,** `nibble ROUNDS`, as nibble.roc's are, so no compiler knows the size before the run. The ladder gives the same argument to every contestant. With none, the run is the full size, `const ROUNDS`. `main` takes the rounds as a parameter, since js-x86 keeps a top-level variable a function reads in a cell of unknown kind.
+- **`Math.floor(a / b)` is `divTrunc(a, b)`,** Roc's `//`, the same numbers for these values, which are never negative. kava refuses `/` on i64s: ``kava: type: `bits / 4096` divides i64s, and its answer is a fraction: write `divTrunc(bits, 4096)`, or convert both (`toNumber`)``.
+
+Its output is nibble.js's under node, byte for byte, in strip, checked, counted and test modes, and the Roc twin's, at 2 and 300 rounds.
