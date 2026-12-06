@@ -1449,4 +1449,3 @@ shift_offset = |operation|
 
 memory_at_base : X86.Register, I32 -> X86.Mem
 memory_at_base = |base, displacement| Based({ base, index: NoIndex, displacement })
-
