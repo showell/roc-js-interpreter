@@ -779,15 +779,16 @@ TypedLowering :: [].{
 		}
 
 	## The cold way of a compare whose chain's range tests moved to it
-	## (`chain_moved`), `left` the sum, `right` the length, both `Integer`s,
-	## the length's within [0, 2^32]: each partial sum rebuilt from the sum by
-	## taking off the slots added after it (exact mod 2^64, as none is written
-	## in the chain), then tested in checked mode's order, the head's first,
-	## each throwing its own message. A test that ran in line passes again.
-	## First, a sum of at most 2^53 - 1 - A (unsigned), so at least 0, is past
-	## the length and in range with every partial sum (the same proof as the
-	## length's): it jumps at once to `target`, where the compare is false.
-	## `NotCompared` for any other compare.
+	## (`index_sums_of`'s `compared`, then `chain_moved`), `left` the sum,
+	## `right` the length, both `Integer`s, the length's within [0, 2^32]:
+	## each partial sum rebuilt from the sum by taking off the slots added
+	## after it (exact mod 2^64, as none is written in the chain), then tested
+	## in checked mode's order, the head's first, each throwing its own
+	## message. A test that ran in line passes again. First, a sum of at most
+	## 2^53 - 1 - A (unsigned), so at least 0, is past the length and in range
+	## with every partial sum (the same proof as the length's): it jumps at
+	## once to `target`, where the compare is false. `NotCompared` for any
+	## other compare, and for a chain `index_sums_of` refused.
 	compared_items : LoweringBasics.Site,
 	{
 		state : LoweringBasics.State,
@@ -809,6 +810,12 @@ TypedLowering :: [].{
 			_ => return Err(NotCompared)
 		}
 		operators = chain.links.map(|link| link.add).prepend(chain.head)
+		# `index_sums_of` decides which chains move (`compared`); a chain it
+		# refused keeps its tests in line.
+		compared = site.context.compared
+		if !operators.all(|place| compared.get(place) == Ok(site.at)) {
+			return Err(NotCompared)
+		}
 		var $items = [
 			Emit.load(Rax, left),
 			Emit.imm(Rcx, (most_in_range - sizes).to_i64_wrap()),
