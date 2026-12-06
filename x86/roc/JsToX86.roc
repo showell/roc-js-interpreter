@@ -569,6 +569,16 @@ expect {
 		and layout_miss(layout_program(stored)) == Ok(MadeElsewhere)
 }
 
+## A program's own `log` method given a `boolean[]` reads it as a boxed
+## array, so the call is off the list: only the global `console`'s `log`
+## prints bytes. (Plant: a `log` let through by its name alone fails it,
+## the miss then the method's value, `FunctionAsValue`, in a later code.)
+expect {
+	logger = "class Logger {\n  log(xs: boolean[]): boolean {\n    return xs[0];\n  }\n}\n"
+	used = "  const l: Logger = new Logger();\n  console.log(l.log(a));"
+	layout_miss(Str.concat(logger, layout_program(used))) == Ok(ReadOffList)
+}
+
 ## A top-level `boolean[]` only the top level reads is laid out; one a
 ## function captures is a cell's, which no maker made, and stays boxed.
 expect {

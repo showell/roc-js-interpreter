@@ -19,7 +19,8 @@
 ##   stored, which this slice doesn't allow;
 ## - **a value that may be a source is read only by an allowed instruction**
 ##   (`is_allowed`): moved (a slot, a drop, a return), read or written at an
-##   index, its `length`, its `push` and `join`, printed by `console.log`,
+##   index, its `length`, its `push` and `join`, printed by the global
+##   `console`'s `log` (LoopInvariants' `is_builtin_call`),
 ##   or passed to a code whose parameter there is a `boolean[]`. Anything
 ##   else, a store into an object, an array or a cell, a spread, a `for ...
 ##   of`, any other method, `===`, an untyped parameter, is off the list;
@@ -39,6 +40,7 @@
 import js.Bytecode
 import Escapes
 import KnownFunctions
+import LoopInvariants
 import LoweringBasics
 import Remarks
 
@@ -133,12 +135,14 @@ proved_given = |proved, instruction| {
 	}
 }
 
-## One code's walk, with the parameters its signature types `boolean[]`.
+## One code's walk, with the parameters its signature types `boolean[]`
+## and where its jumps land (LoopInvariants' `landings`).
 WalkedCode : {
 	index : U64,
 	code : Bytecode.Code,
 	walked : Dict(U64, List(Escapes.StackSource)),
 	typed : List(Bool),
+	landed : List(Bool),
 }
 
 ## The first place the rule misses at, or none (the module's header).
@@ -190,6 +194,7 @@ first_miss = |program, proved| {
 			code,
 			walked,
 			typed: typed.get(index) ?? [],
+			landed: LoopInvariants.landings(code.ops),
 		})
 	}
 	walks = $walks
@@ -273,7 +278,7 @@ place_miss = |context| {
 			if source.unknown and !is_move(instruction) {
 				return Ok(MayBeOtherValue)
 			}
-			if !is_allowed({ instruction, down, sources, typed }) {
+			if !is_allowed({ walk, at, down, sources, typed }) {
 				return Ok(ReadOffList)
 			}
 		}
@@ -419,15 +424,18 @@ is_held = |known, { index, instruction, callee }| {
 	KnownFunctions.held_function(known, { code: index, slot }) == Ok(callee)
 }
 
-## **THE ALLOW-LIST.** Whether `instruction` may read a `boolean[]` laid out
-## as bytes at the place `down` from the stack's top (0 the top).
+## **THE ALLOW-LIST.** Whether the instruction at `at` in `walk`'s code may
+## read a `boolean[]` laid out as bytes at the place `down` from the stack's
+## top (0 the top).
 is_allowed : {
-	instruction : Bytecode.Op,
+	walk : WalkedCode,
+	at : U64,
 	down : U64,
 	sources : List(Escapes.StackSource),
 	typed : List(List(Bool)),
 } -> Bool
-is_allowed = |{ instruction, down, sources, typed }|
+is_allowed = |{ walk, at, down, sources, typed }| {
+	instruction = walk.code.ops.get(at) ?? crash "LaidOut.is_allowed: a reached place"
 	match instruction {
 		Pop | SetLocal(_) | Return => True
 		GetIndex(_) => down == 1
@@ -436,8 +444,20 @@ is_allowed = |{ instruction, down, sources, typed }|
 		MethodLookup("push", _) | MethodLookup("join", _) => True
 		CallMethod({ name: "push", site }) => site.count == 1 and down == 2
 		CallMethod({ name: "join", site }) => down == site.count + 1
-		# `console.log`'s arguments, above its receiver and the method.
-		CallMethod({ name: "log", site }) => down < site.count
+		# `console.log`'s arguments, above its receiver and the method: a
+		# call of the global `console`'s `log` alone (Inspect's writer reads
+		# bytes), found as the lowering finds it; any other `log` is a
+		# method of the program's own.
+		CallMethod({ name: _, site }) if down < site.count =>
+			LoopInvariants.is_builtin_call(
+				walk.code.ops,
+				{
+					at,
+					landed: walk.landed,
+					owner: "console",
+					names: ["log"],
+				},
+			)
 		Call(call) if down < call.count => {
 			parameter = call.count - 1 - down
 			match sources.get(sources.len() - 1 - call.count) {
@@ -451,3 +471,4 @@ is_allowed = |{ instruction, down, sources, typed }|
 		}
 		_ => False
 	}
+}

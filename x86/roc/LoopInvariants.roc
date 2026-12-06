@@ -363,6 +363,39 @@ LoopInvariants :: [].{
 		$landed
 	}
 
+	## Whether the `CallMethod` at `at` calls one of `names` on the global
+	## `owner` (`Math`, `console`), as the lowering finds it: its look-up is
+	## found back through the straight run of instructions that make its
+	## arguments, where no jump lands (`landed`, from `landings`), and is of
+	## one of `names` on the builtin itself, `LoadBuiltin` of the place
+	## `Ast.global_names_of(Core)` names `owner` (BuiltinLowering's
+	## `builtin_items`). No program can shadow or assign the builtin: a local
+	## or a parameter of that name is a `LoadLocal`, and an assignment to the
+	## builtin throws.
+	is_builtin_call : List(Bytecode.Op),
+	{
+		at : U64,
+		landed : List(Bool),
+		owner : Str,
+		names : List(Str),
+	} -> Bool
+	is_builtin_call = |instructions, { at, landed, owner, names }|
+		match instructions.get(at) {
+			Ok(CallMethod({ name, site: { count, written: _, at: _ } })) =>
+				match lookup_of_call(instructions, { at, count }) {
+					Ok(lookup) =>
+						lookup > 0
+							and is_builtin_load(instructions, { at: lookup - 1, owner })
+							and names.contains(name)
+							and !landed.sublist({
+								start: lookup,
+								len: at - lookup + 1,
+							}).any(|lands| lands)
+					Err(_) => False
+				}
+			_ => False
+		}
+
 	## A field read in line through its kept address (`value`), into
 	## `receiver`, when it isn't 0; else `guarded`, FieldSlots' read as it
 	## was, which ends at the label `done`.
@@ -599,44 +632,37 @@ pure_math_names : List(Str)
 pure_math_names = Runtime.math_functions.append("pow")
 
 ## Whether the instruction at `at` is a look-up or a call of one of
-## `pure_math_names` on the global `Math`, which keeps every fact. The
-## receiver is the builtin itself (`LoadBuiltin` of its place), which no
-## program can shadow or assign: a local or a parameter named `Math` is a
-## `LoadLocal`, and an assignment to the builtin throws. A call's arguments
-## are found back through their straight run to its look-up. Such a call
-## runs no code of the program: the lowering takes each argument as a
-## number, an `Integer` as it is, and stops the program at any other value
-## before the call (BuiltinLowering's `static_call_items`), so no `valueOf`
-## runs; and the routine reads only the numbers it is given.
+## `pure_math_names` on the global `Math` (a call as `is_builtin_call` finds
+## it), which keeps every fact. Such a call runs no code of the program: the
+## lowering takes each argument as a number, an `Integer` as it is, and
+## stops the program at any other value before the call (BuiltinLowering's
+## `static_call_items`), so no `valueOf` runs; and the routine reads only
+## the numbers it is given.
 is_pure_math : List(Bytecode.Op), { at : U64, landed : List(Bool) } -> Bool
 is_pure_math = |instructions, { at, landed }|
 	match instructions.get(at) {
 		Ok(MethodLookup(name, _)) =>
-			at > 0 and is_math_load(instructions, at - 1) and pure_math_names.contains(name)
-		Ok(CallMethod({ name, site: { count, written: _, at: _ } })) =>
-			match lookup_of_call(instructions, { at, count }) {
-				Ok(lookup) =>
-					lookup > 0
-						and is_math_load(instructions, lookup - 1)
-						and pure_math_names.contains(name)
-						and !landed.sublist({
-							start: lookup,
-							len: at - lookup + 1,
-						}).any(|lands| lands)
-				Err(_) => False
-			}
+			at > 0
+				and is_builtin_load(instructions, { at: at - 1, owner: "Math" })
+				and pure_math_names.contains(name)
+		Ok(CallMethod(_)) =>
+			LoopInvariants.is_builtin_call(
+				instructions,
+				{
+					at,
+					landed,
+					owner: "Math",
+					names: pure_math_names,
+				},
+			)
 		_ => False
 	}
 
-## Whether the instruction at `at` reads the global `Math`.
-is_math_load : List(Bytecode.Op), U64 -> Bool
-is_math_load = |instructions, at|
+## Whether the instruction at `at` reads the global `owner`.
+is_builtin_load : List(Bytecode.Op), { at : U64, owner : Str } -> Bool
+is_builtin_load = |instructions, { at, owner }|
 	match instructions.get(at) {
-		Ok(LoadBuiltin(place)) =>
-			match Ast.global_names_of(Core).get(place) {
-				Ok("Math") => True
-				_ => False
-			}
+		Ok(LoadBuiltin(place)) => Ast.global_names_of(Core).get(place) == Ok(owner)
 		_ => False
 	}
 
