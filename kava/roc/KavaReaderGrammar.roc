@@ -55,7 +55,7 @@ KavaReaderGrammar :: [].{
 			Name("function") => KavaReaderGrammar.function_rest(KavaState.advance(reader))
 			Name("class") => KavaReaderGrammar.class_rest(KavaState.advance(reader))
 			Name("if") => {
-				tested = KavaReaderGrammar.skip_parentheses(KavaState.advance(reader))?
+				tested = KavaReaderGrammar.parenthesized_expression(KavaState.advance(reader))?
 				yes = KavaReaderGrammar.statement(tested)?
 				if KavaState.is_word(yes, "else") {
 					KavaReaderGrammar.statement(KavaState.advance(yes))
@@ -68,12 +68,12 @@ KavaReaderGrammar :: [].{
 			# (QUADRATIC.md, entry 12).
 			Name("while") => {
 				at = reader.at
-				tested = KavaReaderGrammar.skip_parentheses(KavaState.advance(reader))?
+				tested = KavaReaderGrammar.parenthesized_expression(KavaState.advance(reader))?
 				KavaReaderGrammar.loop_rest(tested, at)
 			}
 			Name("for") => {
 				at = reader.at
-				headed = KavaReaderGrammar.read_for_head(KavaState.advance(reader))?
+				headed = KavaReaderGrammar.head_of_for(KavaState.advance(reader))?
 				KavaReaderGrammar.loop_rest(headed, at)
 			}
 			Name("do") => KavaReaderGrammar.do_while(reader)
@@ -116,8 +116,10 @@ KavaReaderGrammar :: [].{
 		}
 	}
 
-	skip_parentheses : KavaState.State -> Try(KavaState.State, Lexer.Fault)
-	skip_parentheses = |reader| {
+	## A parenthesized_expression expression, `(e)`, from its `(`: an `if`'s or a
+	## loop's test, or a group.
+	parenthesized_expression : KavaState.State -> Try(KavaState.State, Lexer.Fault)
+	parenthesized_expression = |reader| {
 		opened = KavaState.expect_punct(reader, "(")?
 		inside = KavaReaderGrammar.expression(opened, AtClose)?
 		KavaState.expect_punct(inside, ")")
@@ -182,7 +184,7 @@ KavaReaderGrammar :: [].{
 
 	switch_statement : KavaState.State -> Try(KavaState.State, Lexer.Fault)
 	switch_statement = |reader| {
-		tested = KavaReaderGrammar.skip_parentheses(KavaState.advance(reader))?
+		tested = KavaReaderGrammar.parenthesized_expression(KavaState.advance(reader))?
 		var $reader = KavaState.expect_punct(tested, "{")?
 		while !KavaState.is_punct($reader, "}") and KavaState.token($reader).kind != End {
 			$reader = if KavaState.is_word($reader, "case") {
@@ -329,7 +331,7 @@ KavaReaderGrammar :: [].{
 				} else {
 					$reader
 				}
-				$reader = KavaReaderGrammar.skip_default(KavaReaderGrammar.binding(spread)?)?
+				$reader = KavaReaderGrammar.binding_default(KavaReaderGrammar.binding(spread)?)?
 				$reader = KavaReaderSyntax.skip_comma($reader, "]")?
 			}
 		}
@@ -345,20 +347,20 @@ KavaReaderGrammar :: [].{
 			} else if KavaState.next_token($reader).kind == Punct(":") {
 				KavaReaderGrammar.binding(KavaState.advance(KavaState.advance($reader)))?
 			} else if KavaState.is_punct($reader, "[") {
-				keyed = KavaReaderGrammar.skip_brackets($reader)?
+				keyed = KavaReaderGrammar.array_literal($reader)?
 				KavaReaderGrammar.binding(KavaState.expect_punct(keyed, ":")?)?
 			} else {
 				KavaReaderGrammar.binding($reader)?
 			}
-			$reader = KavaReaderGrammar.skip_default($reader)?
+			$reader = KavaReaderGrammar.binding_default($reader)?
 			$reader = KavaReaderSyntax.skip_comma($reader, "}")?
 		}
 		KavaState.expect_punct($reader, "}")
 	}
 
 	## Past a binding's default, `= e`, when it has one.
-	skip_default : KavaState.State -> Try(KavaState.State, Lexer.Fault)
-	skip_default = |reader|
+	binding_default : KavaState.State -> Try(KavaState.State, Lexer.Fault)
+	binding_default = |reader|
 		if KavaState.is_punct(reader, "=") {
 			KavaReaderGrammar.expression(KavaState.advance(reader), AtElementEnd)
 		} else {
@@ -389,7 +391,7 @@ KavaReaderGrammar :: [].{
 		is_held = KavaState.is_next_on_line(reader) and KavaReaderSyntax.is_clause_start(next.kind)
 		match current.kind {
 			Punct("(") => KavaReaderGrammar.parenthesis(reader, stop)
-			Punct("[") => KavaReaderGrammar.skip_brackets(reader)
+			Punct("[") => KavaReaderGrammar.array_literal(reader)
 			Punct("{") => KavaReaderGrammar.object_literal(reader)
 			TemplateHead(_) => KavaReaderGrammar.template(reader)
 			Name("function") => KavaReaderGrammar.function_rest(KavaState.advance(reader))
@@ -443,7 +445,7 @@ KavaReaderGrammar :: [].{
 	}
 
 	## A `(`: an arrow function's parameters, a call's arguments, or a
-	## parenthesized expression.
+	## parenthesized_expression expression.
 	parenthesis : KavaState.State, KavaReaderSyntax.Stop -> Try(KavaState.State, Lexer.Fault)
 	parenthesis = |reader, stop| {
 		before = KavaState.previous_token(reader).kind
@@ -462,7 +464,7 @@ KavaReaderGrammar :: [].{
 		} else if is_callee {
 			KavaReaderGrammar.arguments(reader)
 		} else {
-			KavaReaderGrammar.skip_parentheses(reader)
+			KavaReaderGrammar.parenthesized_expression(reader)
 		}
 	}
 
@@ -502,8 +504,10 @@ KavaReaderGrammar :: [].{
 		Ok(KavaReaderHolds.lent_marked(lent, { keyword, first, place, first_start, src }))
 	}
 
-	skip_brackets : KavaState.State -> Try(KavaState.State, Lexer.Fault)
-	skip_brackets = |reader| {
+	## An array literal, or a computed key (`[k]`), from its `[`: each item,
+	## its spreads recorded unless it was a pattern.
+	array_literal : KavaState.State -> Try(KavaState.State, Lexer.Fault)
+	array_literal = |reader| {
 		var $reader = KavaState.advance(reader)
 		while !KavaState.is_punct($reader, "]") and KavaState.token($reader).kind != End {
 			$reader = if KavaState.is_punct($reader, ",") {
@@ -574,7 +578,7 @@ KavaReaderGrammar :: [].{
 			} else if after == Punct("(") {
 				KavaReaderGrammar.method(KavaState.advance($reader), placing)?
 			} else if KavaState.is_punct($reader, "[") {
-				keyed = KavaReaderGrammar.skip_brackets($reader)?
+				keyed = KavaReaderGrammar.array_literal($reader)?
 				if KavaState.is_punct(keyed, "(") {
 					KavaReaderGrammar.method(keyed, placing)?
 				} else {
@@ -582,7 +586,7 @@ KavaReaderGrammar :: [].{
 				}
 			} else {
 				match current.kind {
-					Name(word) => KavaReaderGrammar.skip_default(
+					Name(word) => KavaReaderGrammar.binding_default(
 						KavaState.advance(
 							KavaState.with_use(
 								$reader,
@@ -836,7 +840,7 @@ KavaReaderGrammar :: [].{
 			} else {
 				Untyped
 			}
-			$reader = KavaReaderGrammar.skip_default($reader)?
+			$reader = KavaReaderGrammar.binding_default($reader)?
 			$reader = KavaReaderSyntax.skip_comma($reader, ")")?
 			$parameters = $parameters.append({
 				name: name,
@@ -1174,8 +1178,8 @@ KavaReaderGrammar :: [].{
 	# ---- loops -----------------------------------------------------------------
 
 	## A `for`'s head, from its `(`.
-	read_for_head : KavaState.State -> Try(KavaState.State, Lexer.Fault)
-	read_for_head = |reader| {
+	head_of_for : KavaState.State -> Try(KavaState.State, Lexer.Fault)
+	head_of_for = |reader| {
 		opened = KavaState.expect_punct(reader, "(")?
 		started = if KavaState.is_word(opened, "let") {
 			KavaReaderGrammar.declaration(opened, Let)?.reader
@@ -1286,7 +1290,7 @@ KavaReaderGrammar :: [].{
 			return Err(KavaState.fault_here(body, "expected `while` after a `do` loop's body"))
 		}
 		body_past = body.at
-		tested = KavaReaderGrammar.skip_parentheses(KavaState.advance(body))?
+		tested = KavaReaderGrammar.parenthesized_expression(KavaState.advance(body))?
 		ended = if KavaState.is_punct(tested, ";") {
 			KavaState.advance(tested)
 		} else {
@@ -1449,7 +1453,7 @@ KavaReaderGrammar :: [].{
 			keyed
 		}
 		named = if KavaState.is_punct(key, "[") {
-			KavaReaderGrammar.skip_brackets(key)?
+			KavaReaderGrammar.array_literal(key)?
 		} else {
 			KavaState.advance(key)
 		}
