@@ -49,10 +49,10 @@
 
 const WHO = "x86/tag_dispatch.shale"
 
--- The declared stop routines (RuntimeBuilders.stop_routines), and the two
+-- The declared stop routines (RuntimeBuilders.stop_routines), and the three
 -- stops that name what they met (Runtime's `not_compiled_items`), which
 -- make their message before they end in RuntimeBuilders.stop.
-const STOP_ROUTINES = {"RuntimeBuilders.stop", "RuntimeBuilders.kava_trap", "\"runtime_stop\"", "\"runtime_index_not_compiled\"", "Runtime.property_not_compiled"}
+const STOP_ROUTINES = {"RuntimeBuilders.stop", "RuntimeBuilders.kava_trap", "\"runtime_stop\"", "\"runtime_index_not_compiled\"", "Runtime.property_not_compiled", "Runtime.property_write_not_compiled"}
 
 -- The elses that are safe for any tag, each at one place, with its reason.
 const ALLOWED = {
@@ -87,6 +87,7 @@ const ALLOWED = {
   ["LanguageRoutines.roc Runtime.type_of [first_tag] -> \"runtime_type_of_object\""] = "typeof of every tag the chain doesn't name is `object`, an array of any layout among them",
   ["LanguageRoutines.roc Runtime.instance_of [object_tag] -> \"runtime_instance_of_false\""] = "a value that is no object is an instance of no class, whatever its tag",
   ["Timers.roc Runtime.clear_timer [collection_tag] -> \"runtime_clear_timer_done\""] = "clearing a value that is no timer does nothing, whatever its tag",
+  ["Runtime.roc \"runtime_conversion_found\" [function_tag] -> falls to Emit.address_of(Rcx, \"runtime_text_key_value_of\"),"] = "a conversion method that is no function is passed over by node, whatever its tag: a `valueOf` returns, and a `toString` goes on to the `valueOf` check, then a stop",
   ["Runtime.roc \"runtime_strict_equal_other\" [string_tag in Rdi] -> \"runtime_strict_equal_false\""] = "the bits were compared first: two values that differ and aren't both strings are not `===`, whatever their tags",
   ["Runtime.roc \"runtime_strict_equal_other\" [string_tag in Rsi] -> \"runtime_strict_equal_false\""] = "as the first operand's: differing bits and no two strings are not `===`",
   ["Runtime.roc Runtime.truthy [number in Rdi] -> \"runtime_truthy_other\""] = "a value that is no number goes to the next chain, which names the constants and the strings",

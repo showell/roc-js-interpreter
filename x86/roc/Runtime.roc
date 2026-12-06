@@ -296,6 +296,12 @@ Runtime :: [].{
 	property_not_compiled : Str
 	property_not_compiled = "runtime_property_not_compiled"
 
+	## The stop of a property write the runtime doesn't compile, a value
+	## that holds no properties (`a.length = 0`), the receiver in `rdi` and
+	## the key in `rsi`: its message names both (`not_compiled_items`).
+	property_write_not_compiled : Str
+	property_write_not_compiled = "runtime_property_write_not_compiled"
+
 	## The stop of a conversion that would call the program's code: an
 	## object (`rdi`) with a `toString` or `valueOf` (the string at `rsi`),
 	## its own or its class's, met where node calls it to make the object a
@@ -1773,7 +1779,7 @@ not_compiled_items = {
 	]
 	read = property(Runtime.property_not_compiled, "runtime_text_not_compiled_end")
 	# A write of a property to a value that holds none (`a.length = 0`).
-	written = property("runtime_property_write_not_compiled", "runtime_text_written_end")
+	written = property(Runtime.property_write_not_compiled, "runtime_text_written_end")
 	conversion = property(Runtime.conversion_not_compiled, "runtime_text_conversion_end")
 	index = [
 		[
@@ -2109,7 +2115,10 @@ container_items = {
 	set_property = [Emit.mark(Runtime.set_property)]
 		.concat(RuntimeBuilders.nullish_jump_items("runtime_set_property_nullish"))
 		.concat(RuntimeBuilders.tag_load_items(Rdi))
-		.concat([Emit.cmp_imm(Rcx, Boxing.object_tag), Emit.jcc(Ne, "runtime_not_an_object")])
+		.concat([
+			Emit.cmp_imm(Rcx, Boxing.object_tag),
+			Emit.jcc(Ne, Runtime.property_write_not_compiled),
+		])
 		.concat(RuntimeBuilders.unboxed_items(Rdi))
 		.concat([
 			Emit.save(Rdi),
@@ -2255,8 +2264,6 @@ container_items = {
 			Emit.plus_imm(Rcx, 1),
 			Emit.store(Emit.mem(Rdi, 0), Rcx),
 			Emit.ret,
-			Emit.mark("runtime_not_an_object"),
-			Emit.jmp("runtime_property_write_not_compiled"),
 		])
 		.append(Emit.mark("runtime_integer_key"))
 		.concat(RuntimeBuilders.stopping_items("runtime_text_integer_key"))
