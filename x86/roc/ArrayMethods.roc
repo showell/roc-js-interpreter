@@ -928,7 +928,8 @@ search_items = {
 ## and the place written (96); the short sort keeps its run's length at
 ## 48, the item placed's place at 56, the search's middle at 64, its right
 ## end at 72 and its left at 80, the item at 88 and whether the run
-## descends at 96. A comparison's
+## descends at 96; the array's length when the sort began is at 104, and
+## the write-back's place at 56. A comparison's
 ## function may change every register but `rbp`, `rsp` and `r12` to `r15`,
 ## so every place is in the frame.
 sort_items : List(Assembly.Statement)
@@ -941,7 +942,7 @@ sort_items = {
 		Emit.mark(Runtime.sort),
 		Emit.save(Rbp),
 		Emit.mov(Rbp, Rsp),
-		Emit.minus_imm(Rsp, 96),
+		Emit.minus_imm(Rsp, 112),
 	]
 		.concat(RuntimeBuilders.array_check_items)
 		.concat([
@@ -995,6 +996,7 @@ sort_items = {
 			Emit.jmp("runtime_sort_kept"),
 			Emit.mark("runtime_sort_counted"),
 			Emit.store(RuntimeBuilders.local(24), Rdx),
+			Emit.store(RuntimeBuilders.local(104), R9),
 			Emit.imm(Rax, 1),
 			Emit.store(RuntimeBuilders.local(48), Rax),
 		])
@@ -1204,39 +1206,45 @@ sort_items = {
 				Emit.store(RuntimeBuilders.local(48), Rax),
 				Emit.jmp("runtime_sort_pass"),
 			])
-	# The sorted items back in the array, then its `undefined` ones.
-	finish = [Emit.mark("runtime_sort_sorted"), Emit.load(Rdi, RuntimeBuilders.local(8))]
+	# The sorted items back in the array, then its `undefined` ones, as V8
+	# writes them back (`CopyWorkArrayToReceiver`, array-sort.tq): places 0
+	# up to the length the sort began with (`[rbp - 104]`), whatever length
+	# a comparison left. Items a comparison pushed past it stay, and an
+	# array a comparison shortened grows back, each item pushed. Each item
+	# keeps the element kind true, since a comparison may have changed it.
+	finish = [
+		Emit.mark("runtime_sort_sorted"),
+		Emit.zero(Rax),
+		Emit.store(RuntimeBuilders.local(56), Rax),
+		Emit.mark("runtime_sort_copied"),
+		Emit.load(Rcx, RuntimeBuilders.local(56)),
+		Emit.load(Rdx, RuntimeBuilders.local(104)),
+		Emit.cmp(Rcx, Rdx),
+		Emit.jcc(Ae, "runtime_sort_done"),
+		Emit.imm(Rsi, Boxing.undefined_bits),
+		Emit.load(Rdx, RuntimeBuilders.local(24)),
+		Emit.cmp(Rcx, Rdx),
+		Emit.jcc(Ae, "runtime_sort_item"),
+		Emit.load(R8, RuntimeBuilders.local(32)),
+		Emit.load(Rsi, RuntimeBuilders.listed_item(Rcx)),
+		Emit.mark("runtime_sort_item"),
+		Emit.load(Rdi, RuntimeBuilders.local(8)),
+	]
 		.concat(RuntimeBuilders.unboxed_items(Rdi))
 		.concat([
+			Emit.load(Rdx, Emit.mem(Rdi, 0)),
+			Emit.cmp(Rcx, Rdx),
+			Emit.jcc(Ae, "runtime_sort_push"),
+			Emit.call(HeapElementKinds.keep_item_kind),
 			Emit.load(R8, Emit.mem(Rdi, 16)),
-			Emit.load(R9, Emit.mem(Rdi, 0)),
-			Emit.load(R10, RuntimeBuilders.local(32)),
-			Emit.load(R11, RuntimeBuilders.local(24)),
-			# An `undefined` put after the items sorted makes the array's
-			# element kind Values.
-			Emit.cmp(R9, R11),
-			Emit.jcc(E, "runtime_sort_kinded"),
-			Emit.imm(Rax, HeapElementKinds.element_code(Values)),
-			Emit.byte_store(HeapElementKinds.element_kind_place, Al),
-			Emit.mark("runtime_sort_kinded"),
-			Emit.zero(Rcx),
-			Emit.mark("runtime_sort_copied"),
-			Emit.cmp(Rcx, R9),
-			Emit.jcc(E, "runtime_sort_done"),
-			Emit.imm(Rax, Boxing.undefined_bits),
-			Emit.cmp(Rcx, R11),
-			Emit.jcc(Ae, "runtime_sort_copy"),
-			Emit.load(
-				Rax,
-				Based({
-					base: R10,
-					index: Scaled({ reg: Rcx, scale: Times8 }),
-					displacement: 0,
-				}),
-			),
+			Emit.store(RuntimeBuilders.listed_item(Rcx), Rsi),
+			Emit.jmp("runtime_sort_copy"),
+			Emit.mark("runtime_sort_push"),
+			Emit.call("runtime_push_item"),
 			Emit.mark("runtime_sort_copy"),
-			Emit.store(RuntimeBuilders.listed_item(Rcx), Rax),
+			Emit.load(Rcx, RuntimeBuilders.local(56)),
 			Emit.plus_imm(Rcx, 1),
+			Emit.store(RuntimeBuilders.local(56), Rcx),
 			Emit.jmp("runtime_sort_copied"),
 			Emit.mark("runtime_sort_done"),
 			Emit.load(Rax, RuntimeBuilders.local(8)),

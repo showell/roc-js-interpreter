@@ -1129,7 +1129,16 @@ array_sort! = |host, program, machine, call| {
 		$all = $all.append(Undefined)
 	}
 	if Machine.is_running(after) {
-		Machine.with_result({ ..after, cells: Heap.with_items(after.cells, call.id, $all) }, call.result_at, Reference(call.id))
+		# Written back as V8 writes (`CopyWorkArrayToReceiver`, array-sort.tq):
+		# places 0 up to the length the sort began with, whatever length a
+		# comparison left, so items it pushed past that stay, and an array it
+		# shortened grows back.
+		now = match Heap.cell_at(after.cells, call.id) {
+			Array(left) => left
+			_ => crash "Vm.array_sort!: an array stays an array"
+		}
+		written = List.concat($all, now.drop_first($all.len()))
+		Machine.with_result({ ..after, cells: Heap.with_items(after.cells, call.id, written) }, call.result_at, Reference(call.id))
 	} else {
 		after
 	}

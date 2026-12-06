@@ -62,3 +62,4 @@
 68-sort-answers.js
 69-index-strings.js
 70-sort-order.js
+71-sort-write-back.js
