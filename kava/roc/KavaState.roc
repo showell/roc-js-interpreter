@@ -603,7 +603,7 @@ KavaState :: [].{
 
 	## The reader with the ghost from `keyword` to the reader's place deleted
 	## whole in strip mode, and its `ghost` alone in a checked build.
-	ghost_deleted : KavaState.State, KavaTokens.Spanned -> Try(KavaState.State, Lexer.Fault)
+	ghost_deleted : KavaState.State, KavaTokens.Spanned -> KavaState.State
 	ghost_deleted = |reader, keyword| {
 		whole = Edits.deletion(
 			reader.src,
@@ -621,7 +621,7 @@ KavaState :: [].{
 				side: SpacesAfter,
 			},
 		)
-		Ok(KavaState.with_edits(reader, { strip_edits: [whole], checked_edits: [word] }))
+		KavaState.with_edits(reader, { strip_edits: [whole], checked_edits: [word] })
 	}
 
 	## The reader having read a loop's body in `code`'s code: counted mode

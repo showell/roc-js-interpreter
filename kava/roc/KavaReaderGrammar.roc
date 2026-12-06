@@ -1561,7 +1561,7 @@ KavaReaderGrammar :: [].{
 		} else {
 			ended
 		}
-		KavaState.ghost_deleted(KavaState.with_code(named, code), keyword)
+		Ok(KavaState.ghost_deleted(KavaState.with_code(named, code), keyword))
 	}
 
 	## A class's `ghost f = e;`: a field only checks read.
@@ -1586,7 +1586,7 @@ KavaReaderGrammar :: [].{
 			typed
 		}
 		ended = KavaReaderSyntax.statement_end(valued)?
-		KavaState.ghost_deleted(KavaState.with_code(ended, code), keyword)
+		Ok(KavaState.ghost_deleted(KavaState.with_code(ended, code), keyword))
 	}
 
 	## `size name(n) { ... }`, the generator of `name`'s arguments at size
