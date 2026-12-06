@@ -91,7 +91,7 @@ ArrayRules :: [].{
 	}
 
 	# The arguments an array method takes as numbers, by place, which
-	# `ValueRules.is_numbered` holds to numbers.
+	# `ValueRules.numbered_places` makes numbers.
 	numbered_arguments : Str -> List(U64)
 	numbered_arguments = |name|
 		match name {
@@ -113,8 +113,18 @@ ArrayRules :: [].{
 		site,
 	|
 		match name {
-			_ if !ValueRules.is_numbered(arguments, ArrayRules.numbered_arguments(name)) =>
-				ValueRules.fault_got(machine, ValueRules.unnumbered_why(name, site))
+			# A null or a boolean where the method takes a number made one, or
+			# the stop for any other value there.
+			_ if !ValueRules.is_numbered(arguments, ArrayRules.numbered_arguments(name)) => {
+				places = ArrayRules.numbered_arguments(name)
+				match ValueRules.numbered_places(arguments, places) {
+					Ok(numbered) => ArrayRules.array_method(machine, id, name, numbered, site)
+					Err(Unnumbered) => {
+						why = ValueRules.unnumbered_why(name, site)
+						ValueRules.fault_got(machine, why)
+					}
+				}
+			}
 			"push" => {
 				pushed = { ..machine, cells: Heap.with_items_pushed(machine.cells, id, arguments) }
 				{ machine: pushed, value: Number(ArrayRules.item_count(pushed.cells, id).to_f64()) }

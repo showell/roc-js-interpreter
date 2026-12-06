@@ -487,10 +487,8 @@ ValueRules :: [].{
 		}
 
 	# Whether a method was given, at each place in `numbered` (the arguments
-	# it takes as numbers: a place, a count or a depth), a number or
-	# `undefined` or nothing. Node makes any other value a number (`"1"` 1,
-	# `null` 0, `true` 1), which the subset doesn't, so the method stops by
-	# name (`unnumbered_why`) rather than read the value as not given.
+	# it takes as numbers: a place, a count or a depth), a number,
+	# `undefined` or nothing (`numbered_places` makes it so).
 	is_numbered : List(Heap.Value), List(U64) -> Bool
 	is_numbered = |arguments, numbered|
 		numbered.all(
@@ -500,11 +498,44 @@ ValueRules :: [].{
 			},
 		)
 
-	# The stop of a method given a value that is not a number where it takes
-	# one (`is_numbered`).
+	# The arguments with each at a place in `numbered` made a number as node
+	# makes it: `null` 0, a boolean 0 or 1, a string that is an index's
+	# digits (`"1"`) that index. Any other string, or an object, there is
+	# `Unnumbered`: node makes it a number too (`" 1.5"` 1.5), by a parse the
+	# VM doesn't have (its numeric literals are the lexer's, which reads
+	# source, not JavaScript's ToNumber), so the method stops by name
+	# (`unnumbered_why`) rather than read it as not given.
+	numbered_places : List(Heap.Value), List(U64) -> Try(List(Heap.Value), [Unnumbered])
+	numbered_places = |arguments, numbered| {
+		var $out = []
+		var $place = 0
+		for given in arguments {
+			made = if numbered.contains($place) {
+				match given {
+					Null | Boolean(False) => Number(0.0)
+					Boolean(True) => Number(1.0)
+					Text(text) =>
+						match Inspect.index_of_key(text) {
+							Ok(index) => Number(index.to_f64())
+							Err(_) => return Err(Unnumbered)
+						}
+					Number(_) | Undefined => given
+					_ => return Err(Unnumbered)
+				}
+			} else {
+				given
+			}
+			$out = $out.append(made)
+			$place = $place + 1
+		}
+		Ok($out)
+	}
+
+	# The stop of a method given a string other than an index, or an object,
+	# where it takes a number (`numbered_places`).
 	unnumbered_why : Str, Ast.Where -> Str
 	unnumbered_why = |name, site| {
-		why = "a value that is not a number, which node makes one"
+		why = "a string other than an index, or an object, which node would make a number"
 		"unsupported: `${name}` given ${why}${ValueRules.line_note(site)}"
 	}
 

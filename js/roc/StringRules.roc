@@ -45,14 +45,19 @@ StringRules :: [].{
 				machine,
 				"unsupported: `split` into characters of a string with non-ASCII text${ValueRules.line_note(site)}",
 			)
-		} else if !ValueRules.is_numbered(arguments, StringRules.numbered_arguments(name)) {
-			ValueRules.fault_got(machine, ValueRules.unnumbered_why(name, site))
 		} else {
-			StringRules.text_method_of(machine, text, name, arguments, site)
+			places = StringRules.numbered_arguments(name)
+			match ValueRules.numbered_places(arguments, places) {
+				Ok(numbered) => StringRules.text_method_of(machine, text, name, numbered, site)
+				Err(Unnumbered) => {
+					why = ValueRules.unnumbered_why(name, site)
+					ValueRules.fault_got(machine, why)
+				}
+			}
 		}
 
 	# The arguments a string method takes as numbers, by place, which
-	# `ValueRules.is_numbered` holds to numbers.
+	# `ValueRules.numbered_places` makes numbers.
 	numbered_arguments : Str -> List(U64)
 	numbered_arguments = |name|
 		match name {
@@ -71,7 +76,7 @@ StringRules :: [].{
 		bytes = text.to_utf8()
 		count = bytes.len()
 		# The place `charAt` and `charCodeAt` read, a number or not given
-		# (`ValueRules.is_numbered`): made whole as JavaScript's ToIntegerOrInfinity
+		# (`ValueRules.numbered_places`): made whole as JavaScript's ToIntegerOrInfinity
 		# makes it (cut toward zero, NaN 0), and place 0 when not given.
 		place_of = |given| match given {
 			Number(x) =>
