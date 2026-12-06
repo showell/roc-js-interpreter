@@ -309,6 +309,7 @@ end
 
 function all()
   lints()
+  yield()
   local files = tracked_roc_files()
   local roots = found_roots(files)
   local same = join(roots, ",") == join(ROOTS, ",")
@@ -326,11 +327,16 @@ function all()
   for f in files do push(fmt, f) end
   local f = run(fmt, {timeout_ms = 600000, whole = 4000000, want = WANT})
   say(f.code == 0, "roc fmt --check: " .. #files .. " files" .. (f.code == 0 and "" or (": " .. trim(f.out))))
+  -- Each run's output is garbage once its line is said, as in script_check:
+  -- the lints, the file list and the builds here ran the default arena out
+  -- once the tree passed 250 .roc files, so each step yields.
+  yield()
   local built = {}
   for b in BUILT do
     built[b.root] = true
     local r = attempt(dev_built, b)
     say(r.ok, "built " .. b.root .. " on the dev backend, with no error and no warning" .. (r.ok and "" or (": " .. r.error)))
+    yield()
   end
   for root in ROOTS do
     if has_key(built, root) then continue end
@@ -338,12 +344,14 @@ function all()
     local r = run({roc, "check", m.groups[2]}, {cwd = m.groups[1], timeout_ms = 120000, whole = 4000000, want = WANT, nice = 19})
     local n = marks(r.out)
     say(r.code == 0 and n == 0 and contains(r.out, "No errors found"), "roc check " .. root .. ": " .. n .. " errors and warnings, exit " .. r.code)
+    yield()
   end
   for root in TESTED do
     local m = re_find(root, "^(.*)/([^/]+)$")
     local r = run({roc, "test", m.groups[2]}, {cwd = m.groups[1], timeout_ms = 300000, tail = 40, want = WANT, nice = 19})
     local passed = re_find(r.out, "All \\(([0-9]+)\\) tests passed")
     say(r.code == 0 and passed ~= nil and tonumber(passed.group) > 0, "roc test " .. root .. ": " .. (passed == nil and ("exit " .. r.code .. ": " .. trim(r.out)) or ("all " .. passed.group .. " expects passed")))
+    yield()
   end
   script_check("tools/consumed_read.shale", "no record read after a call took it, its plants caught")
   script_check("tools/unplaced_faults.shale", "no kava fault placed at line 0, its plants caught")
