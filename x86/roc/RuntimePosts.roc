@@ -1839,3 +1839,91 @@ expect {
 	}
 	done.way.starts_with("beside") and jumps_on
 }
+
+## The beside path makes what the whole path makes, byte for byte,
+## on a program whose own code each pass changes: Forwarding turns a load
+## of what was just stored into a move, Moves folds a load through rax into
+## r9 and drops a move written again before it is read, and Jumps threads a
+## test's slow way, a jump to the runtime, and drops the fast way's jump
+## over it. The program calls a runtime routine and ends by jumping into
+## the runtime, so units are kept and dropped beside it.
+expect {
+	main = "runtime_posts_same_main"
+	slot = |displacement| Based({ base: Rbp, index: NoIndex, displacement })
+	program_statements = Runtime.start_items(main).concat([
+		Mark(main),
+		CallTo("runtime_allocate_texts"),
+		Instruction(MovMemReg({ to: slot(-8), from: Rax })),
+		Instruction(MovRegMem({ to: Rdi, from: slot(-8) })),
+		Instruction(MovRegMem({ to: Rax, from: slot(-16) })),
+		Instruction(MovRegReg({ to: R9, from: Rax })),
+		Instruction(MovRegMem({ to: Rax, from: slot(-24) })),
+		Instruction(MovMemReg({ to: slot(-32), from: Rax })),
+		Instruction(MovMemReg({ to: slot(-40), from: R9 })),
+		Instruction(MovMemReg({ to: slot(-48), from: Rdi })),
+		Instruction(MovRegImm({ to: R10, value: 1 })),
+		Instruction(MovRegImm({ to: R10, value: 2 })),
+		Instruction(MovMemReg({ to: slot(-56), from: R10 })),
+		JccTo({ condition: Ae, label: "runtime_posts_same_slow" }),
+		Instruction(MovRegImm({ to: Rax, value: 1 })),
+		JmpTo("runtime_posts_same_done"),
+		Mark("runtime_posts_same_slow"),
+		JmpTo(Runtime.run_timers),
+		Mark("runtime_posts_same_done"),
+		JmpTo(Runtime.run_timers),
+	])
+	tail_statements = [Mark("runtime_posts_same_text"), Data([104, 105])]
+	done = RuntimePosts.posts({ program_statements, tail_statements })
+	with_runtime = program_statements.concat(RuntimeCode.items)
+	whole = RuntimePosts.posts_of_whole(with_runtime.concat(tail_statements))
+	same = Assembly.assemble(done.statements) == Assembly.assemble(whole)
+	# The program's own code: from its main label to its first `jmp`, the
+	# one into the runtime its end leaves.
+	start = done.statements.find_first_index(
+		|statement|
+			match statement {
+				Mark(label) => label == main
+				_ => False
+			},
+	)
+	from_main = done.statements.drop_first(start ?? done.statements.len())
+	ending = from_main.find_first_index(
+		|statement|
+			match statement {
+				JmpTo(_) => True
+				_ => False
+			},
+	)
+	own = from_main.take_first(ending ?? 0)
+	loads_forwarded = !own.any(
+		|statement|
+			match statement {
+				Instruction(MovRegMem({ to: Rdi, from: _ })) => True
+				_ => False
+			},
+	)
+	moves_folded = !own.any(
+		|statement|
+			match statement {
+				Instruction(MovRegReg({ to: R9, from: Rax })) => True
+				_ => False
+			},
+	)
+	move_dropped = !own.any(
+		|statement|
+			match statement {
+				Instruction(MovRegImm({ to: R10, value: 1 })) => True
+				_ => False
+			},
+	)
+	test_threaded = own.any(
+		|statement|
+			match statement {
+				JccTo({ condition: Ae, label }) => label == Runtime.run_timers
+				_ => False
+			},
+	)
+	found = start.is_ok() and ending.is_ok()
+	passes_ran = loads_forwarded and moves_folded and move_dropped and test_threaded
+	done.way.starts_with("beside") and same and found and passes_ran
+}
