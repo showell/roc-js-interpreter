@@ -32,7 +32,21 @@ Lexer :: [].{
 		line : U64,
 		column : U64,
 		before : Lexer.Break,
+		# Where a template's head or middle ends in the `${` that opens its
+		# next substitution, for the stops that substitution may make; the
+		# token's own place for any other token.
+		opens : Lexer.TokenPlace,
 	}
+
+	# A token about to be made: its kind, its place and its `opens`.
+	Opening : {
+		kind : Lexer.TokenKind,
+		place : Lexer.TokenPlace,
+		opens : Lexer.TokenPlace,
+	}
+
+	# A line and a column, each counted from 1.
+	TokenPlace : { line : U64, column : U64 }
 
 	Fault : {
 		why : Str,
@@ -74,11 +88,13 @@ Lexer :: [].{
 		while $s.at < src.len() {
 			$s = Lexer.scan_one(src, $s)?
 		}
+		end_place = { line: $s.line, column: $s.at - $s.line_start + 1 }
 		end = {
 			kind: End,
-			line: $s.line,
-			column: $s.at - $s.line_start + 1,
+			line: end_place.line,
+			column: end_place.column,
 			before: NewLine,
+			opens: end_place,
 		}
 		Ok($s.tokens.append(end))
 	}
@@ -187,11 +203,19 @@ Lexer :: [].{
 	# The scan with one more token, which started at `from`.
 	with_token : Lexer.Scan, Lexer.TokenKind, U64 -> Lexer.Scan
 	with_token = |scanner, kind, from| {
+		place = { line: scanner.line, column: from - scanner.line_start + 1 }
+		Lexer.with_opening_token(scanner, { kind, place, opens: place })
+	}
+
+	# The scan with one more token, at `place`, whose `opens` is `opens`.
+	with_opening_token : Lexer.Scan, Lexer.Opening -> Lexer.Scan
+	with_opening_token = |scanner, { kind, place, opens }| {
 		token = {
 			kind: kind,
-			line: scanner.line,
-			column: from - scanner.line_start + 1,
+			line: place.line,
+			column: place.column,
 			before: scanner.before,
+			opens: opens,
 		}
 		{
 			..scanner,
@@ -452,7 +476,14 @@ Lexer :: [].{
 				TemplateMiddle(text)
 			}
 		}
-		made = Lexer.with_token(start, kind, start.at)
+		made = Lexer.with_opening_token(
+			start,
+			{
+				kind,
+				place: { line: start.line, column: start.at - start.line_start + 1 },
+				opens: { line: $line, column: $i - $line_start + 1 },
+			},
+		)
 		opened = if closes {
 			made.open_templates
 		} else {

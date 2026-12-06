@@ -1752,8 +1752,8 @@ Parser :: [].{
 			Name("super") => Parser.super_expression(parser)
 			Number(number) => Ok({ parser: after, value: Number(number) })
 			Text(text) => Ok({ parser: after, value: Text(text) })
-			TemplateWhole(text) => Ok({ parser: after, value: Template([text], [], site) })
-			TemplateHead(text) => Parser.template_rest(after, { head: text, site })
+			TemplateWhole(text) => Ok({ parser: after, value: Template([text], [], []) })
+			TemplateHead(text) => Parser.template_rest(after, { head: text, opens: current.opens })
 			Name("true") => Ok({ parser: after, value: Boolean(True) })
 			Name("false") => Ok({ parser: after, value: Boolean(False) })
 			Name("null") => Ok({ parser: after, value: Null })
@@ -1846,18 +1846,21 @@ Parser :: [].{
 	}
 
 	template_rest :
-		ParserBasics.State, { head : Str, site : Ast.Where } -> ParserBasics.ParsedExpression
-	template_rest = |parser, { head, site }| {
+		ParserBasics.State, { head : Str, opens : Ast.Where } -> ParserBasics.ParsedExpression
+	template_rest = |parser, { head, opens }| {
 		var $onward = parser
 		var $texts = [head]
 		var $parts = []
+		var $places = [opens]
 		var $open = True
 		while $open {
 			parsed_expression = Parser.expression($onward)?
 			$parts = $parts.append(parsed_expression.value)
-			match ParserBasics.token(parsed_expression.parser).kind {
+			closing = ParserBasics.token(parsed_expression.parser)
+			match closing.kind {
 				TemplateMiddle(text) => {
 					$texts = $texts.append(text)
+					$places = $places.append(closing.opens)
 					$onward = ParserBasics.advance(parsed_expression.parser)
 				}
 				TemplateTail(text) => {
@@ -1873,7 +1876,7 @@ Parser :: [].{
 				)
 			}
 		}
-		Ok({ parser: $onward, value: Template($texts, $parts, site) })
+		Ok({ parser: $onward, value: Template($texts, $parts, $places) })
 	}
 
 	# An object literal after its `{`.

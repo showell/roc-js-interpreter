@@ -22,9 +22,13 @@ Ast :: [].{
 	Expression := [
 		Number(F64),
 		Text(Str),
-		# A template's text pieces, one more than its substitutions, at its
-		# opening backtick.
-		Template(List(Str), List(Ast.Expression), Ast.Where),
+		# A template's text pieces, one more than its substitutions, and the
+		# place of each substitution's `${`.
+		Template(
+			List(Str),
+			List(Ast.Expression),
+			List(Ast.Where),
+		),
 		Boolean(Bool),
 		Null,
 		Undefined,
