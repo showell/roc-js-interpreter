@@ -34,16 +34,23 @@
 ## leave much of its traffic in an inner loop (the squares race measured
 ## 59.6 instructions a step with slots alone, 55.9 with stack places too).
 ## `slot_bytes` tells the two apart for `text_of` alone.
-## **A LOOP-CARRIED PLACE GETS A BONUS** of half a move at its loop's
-## depth (`loop_carried`): between a label and a jump back to it, with no
-## other loop inside, a place whose first plain move is a load and which is
-## also stored there, such as a counter or a carry. Its store and the next
-## time round's load are a chain through memory that the loop waits on and
-## Forwarding can't take out, since it forgets at the loop's label. A bonus,
-## not a rank: a counter bumped once in a rare branch (the squares race's
-## `count`, a load and a store) loses to a place loaded three times a
-## time round, as the race's `width` is. In the fib race's
-## addInto this keeps `i` and `carry` in registers.
+## **THE RULE: places an innermost loop carries come first, and the rest
+## rank by their moves weighed by loop depth.** A carried place
+## (`loop_carried`): between a label and a jump back to it, with no other
+## loop inside, a place whose first plain move is a load and which is also
+## stored there, such as a counter or a carry. Its store and the next time
+## round's load are a chain through memory that the loop waits on and
+## Forwarding can't take out, since it forgets at the loop's label; a bonus
+## of half a move lost nibble's step its two counters (6.6% more
+## instructions), so it is a rank. Among carried places, and among the
+## rest, the heavier comes first (the bonus, half a move at the loop's
+## depth, counted in). In the fib race's addInto this keeps `i` and `carry`
+## in registers. **THE KNOWN LIMIT:** depth is static and can't see how
+## often a function is called: nibble's code_2 runs its depth-0 code on
+## every call, so a stack place with 31 moves there beats one with moves in
+## its loops at run time, but the weights pick the loop's (0.62% more
+## instructions than raw counts). Call frequency from counted runs is the
+## next step.
 ##
 ## **EVERY COPY OF A VERSIONED LOOP COUNTS.** A versioned loop's fast copy
 ## names slots of its own (Versioning.roc), so its places and its generic
@@ -1003,11 +1010,11 @@ expect {
 		and made(promote(addressed)) != made(addressed)
 }
 
-## The innermost loop's places win: a bytecode stack place it loads 20
-## times and three of five slots it loads (four times each, the nearest
-## `rbp` first among equals) get the registers, ahead of a slot it loads
-## once and of a place it carries in a load and a store, which its bonus
-## and two loads outside every loop don't lift past four loads a time round.
+## The innermost loop's carried place comes first, then by weight: a
+## place it carries in a load and a store gets a register, then a bytecode
+## stack place it loads 20 times and two of five slots it loads four times
+## each (the nearest `rbp` first among equals), ahead of the other three
+## and a slot it loads once.
 expect {
 	load = |displacement| Assembly.Statement.Instruction(
 		MovRegMem({ to: Rcx, from: place(displacement) }),
@@ -1067,16 +1074,22 @@ expect {
 			_ => {}
 		}
 	}
-	$in_frame == Set.from_list([-32, -40, -48])
+	$in_frame == Set.from_list([-24, -32, -40])
 }
 
-## Heaviest first, weight and bonus together; between equals, the place
-## nearer `rbp` first.
+## Carried places first, then heaviest first, weight and bonus together;
+## between equals, the place nearer `rbp` first.
 weight_order : Registers.Considered, Registers.Considered -> [Before, Same, After]
 weight_order = |one, other| {
 	one_weight = one.weight + one.bonus
 	other_weight = other.weight + other.bonus
-	if one_weight > other_weight {
+	one_carried = one.bonus > 0
+	other_carried = other.bonus > 0
+	if one_carried and !other_carried {
+		Before
+	} else if other_carried and !one_carried {
+		After
+	} else if one_weight > other_weight {
 		Before
 	} else if one_weight < other_weight {
 		After
