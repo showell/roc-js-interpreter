@@ -115,6 +115,7 @@ const HELD = {
   ["js/find_functions_and_parameters_that_dont_earn_their_keep/dead"] = 4,
   -- x86/roc/Hello.roc's, x86/race/fibonacci_race.roc's,
   -- x86/bank/bank_race.roc's, x86/nibble/nibble.roc's,
+  -- x86/bigdaddy/bigdaddy.roc's (one more with bigdaddy-roc),
   -- x86/rocco/rocco.roc's, x86/textrace/textrace.roc's,
   -- x86/squares/examples.roc's and x86/squares/race.roc's `main!` (one more
   -- since squares-reshape split squares.roc into the Squares module and
@@ -123,7 +124,7 @@ const HELD = {
   -- kernels' Roc twins went with them: their stand-ins have none), which Roc's default platform calls and the recipe doesn't know of: the finding
   -- js's three are too. They go when the recipe learns a headerless app's
   -- entry.
-  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/dead"] = 23,
+  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/dead"] = 24,
   -- Shale's recipes' rules of 2026-11-29, held as found, each a debt for a
   -- sweep: `single` counts helpers of up to four statements and a `##` doc
   -- no longer keeps one; `concat_chain` is a `concat` of a `concat`, which

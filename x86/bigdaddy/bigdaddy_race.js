@@ -7,9 +7,14 @@
 // own across the rounds; the evening's timers run once, after the last round,
 // and end by printing every ledger and the ledgers combined.
 // SIZE scales one city: the residents, the street map, the sieve and the
-// newsletter all grow with it. ROUNDS is the number of days.
+// newsletter all grow with it. ROUNDS is the number of days. Both are the
+// full size's; a run gives its own as arguments, `node bigdaddy_race.js
+// ROUNDS SIZE`, as x86/bigdaddy.shale gives them to every contestant, so no
+// compiler knows them before the run. With none, the run is the full size.
 const SIZE = 10;
 const ROUNDS = 15000;
+const rounds = process.argv.length > 2 ? Number(process.argv[2]) | 0 : ROUNDS;
+const size = process.argv.length > 3 ? Number(process.argv[3]) | 0 : SIZE;
 
 // ── Two tools every stage uses: a seeded random source and a checksum ──
 
@@ -89,12 +94,12 @@ function day(seed, talk) {
   // ── Stage 1: the census, written as text and read back ──
 
   let censusText = "";
-  for (let i = 0; i < SIZE * 20; i++) {
+  for (let i = 0; i < size * 20; i++) {
     const name = `${FIRST[random(FIRST.length)]} ${LAST[random(LAST.length)]}`;
     const district = DISTRICTS[random(DISTRICTS.length)];
     const job = JOBS[random(JOBS.length)];
     // A resident with no job leaves the last field out.
-    const fields = [name, district, 18 + random(70), 1 + random(SIZE * 300)];
+    const fields = [name, district, 18 + random(70), 1 + random(size * 300)];
     if (job !== "none") fields.push(job);
     censusText += `  ${fields.join(" ; ")}\n`;
   }
@@ -225,7 +230,7 @@ function day(seed, talk) {
 
   // ── Stage 4: the shortest walk from city hall to each district ──
 
-  const WIDTH = 4 + Math.floor(SIZE / 2);
+  const WIDTH = 4 + Math.floor(size / 2);
   const corner = (x, y) => `${x},${y}`;
   const streets = new Map();
   const closed = new Set();
@@ -309,7 +314,7 @@ function day(seed, talk) {
 
   // ── Stage 5: which house numbers are prime, by the sieve of Eratosthenes ──
 
-  const LIMIT = SIZE * 300;
+  const LIMIT = size * 300;
   const isPrime = Array.from({ length: LIMIT + 1 }, (_, n) => n >= 2);
   for (let p = 2; p * p <= LIMIT; p++) {
     if (!isPrime[p]) continue;
@@ -326,7 +331,7 @@ function day(seed, talk) {
   // ── Stage 6: the newsletter, and its words counted ──
 
   let newsletter = "";
-  for (let issue = 1; issue <= SIZE * 4; issue++) {
+  for (let issue = 1; issue <= size * 4; issue++) {
     const { name, district } = residents[random(residents.length)];
     newsletter += `${NEWS[issue % NEWS.length]} ${name.toUpperCase()} of ${district} writes in. `;
   }
@@ -361,7 +366,7 @@ function day(seed, talk) {
 
 const ledgers = STAGES.map(() => makeChecksum());
 let lastCity = [];
-for (let round = 0; round < ROUNDS; round++) {
+for (let round = 0; round < rounds; round++) {
   const { sums, residents } = day(2026 + round, round === 0);
   for (const [k, sum] of sums.entries()) ledgers[k].add(sum);
   lastCity = residents;
@@ -381,10 +386,10 @@ const clock = setInterval(() => {
     setTimeout(() => {
       const combined = makeChecksum();
       for (const ledger of ledgers) combined.add(ledger.value());
-      const report = { rounds: ROUNDS, size: SIZE, done: typeof combined.value === "function", combined: combined.value() };
+      const report = { rounds, size, done: typeof combined.value === "function", combined: combined.value() };
       console.log("ledgers:", STAGES.map((stage, k) => `${stage} ${ledgers[k].value()}`).join(", "));
       console.log("midnight:", report);
     }, 0);
   }
 }, 0);
-console.log(`${ROUNDS} days in the city; the last waits for evening`);
+console.log(`${rounds} days in the city; the last waits for evening`);

@@ -1,32 +1,37 @@
 -- budget: steps=200000000
 -- x86/bigdaddy.shale: the big-daddy race, x86/bigdaddy/bigdaddy_race.js,
--- compiled by js-x86, timed alone: it has no Roc twin yet, and node is no
--- contestant (x86/RACES.md, 2026-12-06). The compiled program runs ROUNDS
--- days of the little city (x86/bigdaddy/README.md); the timing is the wall
--- time of its whole run. check.shale does not run it: its numbers are
--- timings.
+-- compiled by js-x86 against x86/bigdaddy/bigdaddy.roc, its Roc port,
+-- built by Roc's release build (LLVM, --opt=speed, from the shared cache),
+-- as x86/nibble.shale runs the Nibble race. node is no contestant
+-- (x86/RACES.md, 2026-12-06). Each contestant runs ROUNDS days of the
+-- little city (x86/bigdaddy/README.md); the race is the wall time of each
+-- one's whole run. check.shale does not run it: its numbers are timings.
 -- From the repository's root:
 --
 --   shale x86/bigdaddy.shale                  # the file's own ROUNDS, 15,000
 --   shale x86/bigdaddy.shale size=small       # 30 rounds, for tuning
 --   shale x86/bigdaddy.shale rounds=300       # any count of at least 1
---   shale x86/bigdaddy.shale size=small runs=5   # five runs, and the medians
+--   shale x86/bigdaddy.shale size=small runs=5   # five runs of each in turn, and the medians
 --
--- `rounds=` (or `size=small`) writes a copy of bigdaddy_race.js with its
--- `const ROUNDS` line changed, under the build mount, and js-x86 compiles
--- the copy. It builds js-x86 on the dev backend and asks it for the
--- executable; until js-x86 compiles the race, the script prints the line
--- `compiled: not compiled yet: <js-x86's refusal>` and times nothing. node
--- runs the copy once, untimed, as the oracle: its last two lines (the
--- ledgers and midnight's report) are held to LEDGERS for a count it holds,
--- and the compiled program's whole output is held to node's. The compiled
--- runs are at nice 0, pinned to core 1, with CPU time and peak memory beside
--- wall time (x86/executables.shale's `pinned_run`).
+-- Every program is given `ROUNDS SIZE` as its arguments (`rounds=` or
+-- `size=small`, else the JS file's `const ROUNDS`; SIZE its `const SIZE`),
+-- the JS reading them from process.argv, so nothing of the race is known
+-- when either compiler compiles it. It builds js-x86 on the dev backend and
+-- asks it for the executable of bigdaddy_race.js as written; until js-x86
+-- compiles the race, the script prints the line `compiled: not compiled
+-- yet: <js-x86's refusal>` and times nothing. node runs the race once,
+-- untimed, as the oracle: its last two lines (the ledgers and midnight's
+-- report) are held to LEDGERS for a count it holds, and each contestant's
+-- whole output is held to node's. The contestants run at nice 0, one after
+-- the other, each pinned to core 1, with its CPU time and peak memory
+-- beside its wall time (x86/executables.shale's `pinned_run`).
 
 use("./executables.shale")
 
 const WHO = "x86/bigdaddy.shale"
 const RACE = "x86/bigdaddy/bigdaddy_race.js"
+const ROC_RACE = "x86/bigdaddy/bigdaddy.roc"
+const WANT_ROC_RACE = "x86: bigdaddy.roc's release executable, a contestant"
 const SMALL_ROUNDS = 30
 const TIMEOUT_MS = 600000
 -- node's last two lines for a round count, computed once with node: the
@@ -55,6 +60,14 @@ function secs(ms)
   return (hundredths // 100) .. "." .. frac .. " s"
 end
 
+-- a / b to the hundredth.
+function ratio(a, b)
+  local hundredths = (a * 100 + b // 2) // b
+  local frac = "" .. hundredths % 100
+  if #frac < 2 then frac = "0" .. frac end
+  return (hundredths // 100) .. "." .. frac
+end
+
 function median(list)
   local sorted = {}
   for x in list do push(sorted, x) end
@@ -78,13 +91,20 @@ function medians(rs)
   return m
 end
 
--- The race's text with ROUNDS set to `n`, and the count it holds.
+-- The full size's value of the race's `const <name>`, its default.
+function full_value(text, name)
+  local m = re_find(text, "\nconst " .. name .. " = ([0-9]+);")
+  if m == nil then fail(WHO .. ": " .. RACE .. " has no line `const " .. name .. " = <digits>;`") end
+  return tonumber(m.group)
+end
+
+-- The race's text and its sizes: ROUNDS `n` (the file's own when under 0)
+-- and the file's SIZE, the arguments every program is given.
 function race_text(n)
   local text = read(RACE)
-  local m = re_find(text, "\nconst ROUNDS = ([0-9]+);")
-  if m == nil then fail(WHO .. ": " .. RACE .. " has no line `const ROUNDS = <digits>;` to set the count in") end
-  if n < 0 then return {text = text, n = tonumber(m.group)} end
-  return {text = re_replace(text, "\nconst ROUNDS = [0-9]+;", "\nconst ROUNDS = " .. n .. ";"), n = n}
+  local rounds = n
+  if n < 0 then rounds = full_value(text, "ROUNDS") end
+  return {text = text, n = rounds, size = full_value(text, "SIZE")}
 end
 
 -- Whether node's output ends with the ledgers held for `n` rounds: "matched",
@@ -96,11 +116,17 @@ function node_verdict(out, n)
   return "WRONG"
 end
 
--- node's run of the copy, the oracle: once, untimed and niced.
-function oracle(copy)
-  local r = run({"node", real(copy)}, {timeout_ms = TIMEOUT_MS, whole = 100000, want = WANT_NODE, nice = 19})
+-- node's run of the race, the oracle: once, untimed and niced.
+function oracle(argv)
+  local r = run(argv, {timeout_ms = TIMEOUT_MS, whole = 100000, want = WANT_NODE, nice = 19})
   if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": node, the oracle, ended " .. r.ended .. " " .. get(r, "code", -1) .. ": " .. sub(r.out, 1, 2000)) end
   return r
+end
+
+-- A contestant's output held to node's: "matched node", or a stop.
+function held(who, out, js)
+  if out ~= js.out then fail(WHO .. ": " .. who .. "'s output is not node's: " .. sub(out, 1, 400)) end
+  return "matched node"
 end
 
 function main()
@@ -110,11 +136,10 @@ function main()
   if runs < 1 then fail(WHO .. ": runs=" .. runs .. " is under 1") end
   local race = race_text(n)
   if race.n < 1 then fail(WHO .. ": rounds=" .. race.n .. " is under 1") end
+  local sizes = {"" .. race.n, "" .. race.size}
   local exe = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
   local dir = executables_dir()
   local path = dir .. "/bigdaddy-race"
-  local copy = dir .. "/bigdaddy-race.js"
-  replace(copy, race.text)
   local made = driver_run(exe, race.text)
   local compiled = made.code == 0
   local bytes = 0
@@ -124,8 +149,8 @@ function main()
   local uptime = trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out)
   local what = "not compiled"
   if compiled then what = bytes .. " bytes" end
-  print(race.n .. " rounds of the city; the executable: " .. what .. "; " .. uptime)
-  local js = oracle(copy)
+  print(race.n .. " rounds of the city at size " .. race.size .. "; the executable: " .. what .. "; " .. uptime)
+  local js = oracle({"node", real(RACE), sizes[1], sizes[2]})
   local verdict = node_verdict(js.out, race.n)
   print("node, the oracle, untimed: ledgers " .. verdict)
   if verdict == "WRONG" then fail(WHO .. ": node's ledgers are not the ones held for " .. race.n .. " rounds: " .. sub(js.out, #js.out - 400)) end
@@ -133,23 +158,28 @@ function main()
     print("compiled: not compiled yet: " .. trim(made.out))
     return nil
   end
-  local times = {}
+  local own_argv = {real(path), sizes[1], sizes[2]}
+  local roc_argv = {built_roc(WHO, ROC_RACE, "bigdaddy-roc", "speed"), sizes[1], sizes[2]}
+  local times = {compiled = {}, roc = {}}
   if runs > 1 then
-    -- A warm-up run first, discarded (x86/executables.shale's `warm_up_text`).
-    local wc = raced("compiled", {real(path)}, WANT_BINARY, true)
-    print(warm_up_text("compiled", wc.ms, wc.cpu_ms, wc.rss_kb))
+    -- A warm-up round first, discarded (x86/executables.shale's `warm_up_text`).
+    local wc = raced("compiled", own_argv, WANT_BINARY, true)
+    local wr = raced("roc", roc_argv, WANT_ROC_RACE, true)
+    print(warm_up_text("compiled", wc.ms, wc.cpu_ms, wc.rss_kb) .. "; " .. warm_up_text("roc", wr.ms, wr.cpu_ms, wr.rss_kb))
   end
   for i = 1, runs do
-    local own = raced("compiled", {real(path)}, WANT_BINARY)
-    push(times, own)
-    local c_ok = "WRONG"
-    if own.out == js.out then c_ok = "matched node" end
-    print("compiled: " .. secs(own.ms) .. " " .. usage_text(own.cpu_ms, own.rss_kb) .. ", " .. c_ok)
-    if c_ok ~= "matched node" then fail(WHO .. ": the compiled executable's output is not node's: " .. sub(own.out, 1, 400)) end
+    local own = raced("compiled", own_argv, WANT_BINARY)
+    local roc = raced("roc", roc_argv, WANT_ROC_RACE)
+    push(times.compiled, own)
+    push(times.roc, roc)
+    print("compiled: " .. secs(own.ms) .. " " .. usage_text(own.cpu_ms, own.rss_kb) .. ", " .. held("the compiled executable", own.out, js))
+    print("roc: " .. secs(roc.ms) .. " " .. usage_text(roc.cpu_ms, roc.rss_kb) .. ", " .. held("Roc", roc.out, js) .. "; compiled/roc " .. ratio(own.ms, roc.ms))
   end
   if runs > 1 then
     local after = trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out)
-    print("medians of " .. runs .. ": compiled " .. medians(times).text .. "; " .. after)
+    local c = medians(times.compiled)
+    local k = medians(times.roc)
+    print("medians of " .. runs .. ": compiled " .. c.text .. ", roc " .. k.text .. "; compiled/roc " .. ratio(c.ms, k.ms) .. "; " .. after)
   end
 end
 

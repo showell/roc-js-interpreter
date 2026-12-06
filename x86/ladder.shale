@@ -79,12 +79,15 @@ const LADDER_DIR = "build:roc-js-interpreter/ladder"
 
 -- Each race: its program, the const that sizes it, its rung-1 size (as
 -- x86/cost.shale's `races` sets it), the script that runs its verdict, and
--- how its work grows with the size (`square` for fib's limbs).
+-- how its work grows with the size (`square` for fib's limbs). A race
+-- with `args` reads its sizes from process.argv: its program is never
+-- rewritten, and every program, node's, master's, this tree's and Roc's,
+-- is given the same arguments, the size and then its ROC_RUN consts.
 const RACES = {
   fib = {path = "x86/race/fib_race.js", line = "N", rung1 = "100000", script = "x86/race.shale", grows = "square", label = "fib F(%s)", compile_budget_ms = 600},
   bank = {path = "x86/bank/bank_race.js", line = "TRANSFERS", rung1 = "2000000", script = "x86/bank.shale", grows = "line", label = "bank, %s transfers", compile_budget_ms = 1500},
   nibble = {path = "x86/nibble/nibble.js", line = "ROUNDS", rung1 = "300", script = "x86/nibble.shale", grows = "line", label = "nibble, %s rounds", compile_budget_ms = 650},
-  bigdaddy = {path = "x86/bigdaddy/bigdaddy_race.js", line = "ROUNDS", rung1 = "300", script = "x86/bigdaddy.shale", grows = "line", label = "big daddy, %s rounds", compile_budget_ms = 11500},
+  bigdaddy = {path = "x86/bigdaddy/bigdaddy_race.js", line = "ROUNDS", rung1 = "300", script = "x86/bigdaddy.shale", grows = "line", label = "big daddy, %s rounds", compile_budget_ms = 11500, args = true},
   rocco = {path = "x86/rocco/rocco.js", line = "ROUNDS", rung1 = "40", script = "x86/rocco.shale", grows = "line", label = "rocco, %s rounds", compile_budget_ms = 7700},
   textrace = {path = "x86/textrace/textrace.js", line = "ROUNDS", rung1 = "20", script = "x86/textrace.shale", grows = "line", label = "text, %s rounds", compile_budget_ms = 12000},
 }
@@ -123,7 +126,7 @@ const MANIFESTS = {
   fib = {roc = "0.1.0_RC1", roc_app = "x86/race/fibonacci_race.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
   bank = {roc = "0.1.0_RC1", roc_app = "x86/bank/bank_race.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
   nibble = {roc = "0.1.0_RC1", roc_app = "x86/nibble/nibble.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
-  bigdaddy = {roc = "0.1.0_RC1", roc_app = "", wasm = "", starts = {compiled = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
+  bigdaddy = {roc = "0.1.0_RC1", roc_app = "x86/bigdaddy/bigdaddy.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
   rocco = {roc = "0.1.0_RC1", roc_app = "x86/rocco/rocco.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
   textrace = {roc = "0.1.0_RC1", roc_app = "x86/textrace/textrace.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
 }
@@ -403,12 +406,17 @@ function manifests_checked(names)
   return tools
 end
 
--- The race's text at `size` written beside its executables: the copy's path.
+-- The race's text at `size` written beside its executables: the copy's
+-- path. A race with `args` is copied as it is: its size is an argument.
 function written_copy(name, spec, size)
   local dir = executables_dir() .. "/ladder"
   mkdir(dir)
   local copy = dir .. "/" .. name .. "-" .. size .. ".js"
-  replace(copy, sized(spec, size))
+  if get(spec, "args", false) then
+    replace(copy, read(spec.path))
+  else
+    replace(copy, sized(spec, size))
+  end
   return copy
 end
 
@@ -426,24 +434,44 @@ const ROC_RUN = {
   fib = {exe = "fib-race-roc", consts = {}},
   bank = {exe = "bank-race-roc", consts = {}},
   nibble = {exe = "nibble-roc", consts = {}},
+  bigdaddy = {exe = "bigdaddy-roc", consts = {"SIZE"}},
   rocco = {exe = "rocco-roc", consts = {"NODES", "POINTS"}},
   textrace = {exe = "textrace-roc", consts = {"WIDTHS"}},
 }
+
+-- The arguments that size the race: `size`, then its ROC_RUN consts' full
+-- values, as the race script hands them.
+function size_args(name, size)
+  local args = {size}
+  for k in ROC_RUN[name].consts do push(args, full_size({path = RACES[name].path, line = k})) end
+  return args
+end
 
 -- The race's Roc contestant's argv at `size`, built, or nil for a race
 -- with none.
 function roc_argv(name, size)
   if MANIFESTS[name].roc_app == "" then return nil end
   local how = ROC_RUN[name]
-  local argv = {built_roc(WHO, MANIFESTS[name].roc_app, how.exe, "speed"), size}
-  for k in how.consts do push(argv, full_size({path = RACES[name].path, line = k})) end
+  local argv = {built_roc(WHO, MANIFESTS[name].roc_app, how.exe, "speed")}
+  for a in size_args(name, size) do push(argv, a) end
   return argv
+end
+
+-- `argv` with the race's size arguments after it when the race takes them
+-- (`args` in RACES), else `argv` as it is: the JS programs' argv, node's
+-- and the compiled executables'.
+function js_argv(name, size, argv)
+  if not get(RACES[name], "args", false) then return argv end
+  local out = {}
+  for a in argv do push(out, a) end
+  for a in size_args(name, size) do push(out, a) end
+  return out
 end
 
 -- node's output for the race's copy, the oracle every contestant's output
 -- is held to: one run, untimed and niced. node is no contestant.
-function oracle_out(copy)
-  local r = run({"node", real(copy)}, {timeout_ms = 3600000, whole = 200000000, want = WANT_NODE, nice = 19})
+function oracle_out(name, size, copy)
+  local r = run(js_argv(name, size, {"node", real(copy)}), {timeout_ms = 3600000, whole = 200000000, want = WANT_NODE, nice = 19})
   if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": node, the oracle, ended " .. r.ended .. " " .. get(r, "code", -1) .. " on " .. copy .. ": " .. sub(r.out, 1, 400)) end
   return r.out
 end
@@ -463,7 +491,9 @@ function rung2(name, plan)
   local order = rung2_order(name)
   if plan then
     manifests_checked({name})
-    print(name .. " " .. size .. ": the manifest checked (" .. manifest_text(MANIFESTS[name]) .. "); master's js-x86 and this tree's compile " .. spec.path .. " at " .. spec.line .. " = " .. size .. "; node runs it once, untimed, the oracle; then " .. join(order, ", ") .. " in turn, " .. runs .. " rounds, at nice 0, each pinned to core 1 and its box's health held; min, median and spread of CPU time, ratios on medians")
+    local how = spec.path .. " at " .. spec.line .. " = " .. size
+    if get(spec, "args", false) then how = spec.path .. " as written, every program given `" .. join(size_args(name, size), " ") .. "`" end
+    print(name .. " " .. size .. ": the manifest checked (" .. manifest_text(MANIFESTS[name]) .. "); master's js-x86 and this tree's compile " .. how .. "; node runs it once, untimed, the oracle; then " .. join(order, ", ") .. " in turn, " .. runs .. " rounds, at nice 0, each pinned to core 1 and its box's health held; min, median and spread of CPU time, ratios on medians")
     return nil
   end
   manifests_checked({name})
@@ -471,12 +501,12 @@ function rung2(name, plan)
   local copy = written_copy(name, spec, size)
   local text = read(copy)
   local dir = executables_dir() .. "/ladder"
-  local argvs = {master = {real(dir .. "/" .. name .. "-" .. size .. "-master")}, lane = {real(dir .. "/" .. name .. "-" .. size .. "-lane")}}
+  local argvs = {master = js_argv(name, size, {real(dir .. "/" .. name .. "-" .. size .. "-master")}), lane = js_argv(name, size, {real(dir .. "/" .. name .. "-" .. size .. "-lane")})}
   written_executable(WHO, d.master, text, dir .. "/" .. name .. "-" .. size .. "-master")
   written_executable(WHO, d.lane, text, dir .. "/" .. name .. "-" .. size .. "-lane")
   local wants = {master = WANT_BINARY, lane = WANT_BINARY, roc = WANT_BINARY}
   if has_item(order, "roc") then argvs.roc = roc_argv(name, size) end
-  local want = oracle_out(copy)
+  local want = oracle_out(name, size, copy)
   local times = {}
   local cpus = {}
   for who in order do
@@ -530,10 +560,10 @@ function compiled_ms(name, spec, size, lane, runs)
   local copy = written_copy(name, spec, size)
   local exe = executables_dir() .. "/ladder/" .. name .. "-" .. size .. "-calibrate"
   written_executable(WHO, lane, read(copy), exe)
-  local want = oracle_out(copy)
+  local want = oracle_out(name, size, copy)
   local times = {}
   for i = 1, runs do
-    local r = timed({real(exe)}, WANT_BINARY)
+    local r = timed(js_argv(name, size, {real(exe)}), WANT_BINARY)
     if r.out ~= want then fail(WHO .. ": the compiled " .. name .. " at " .. size .. " printed not node's output, the oracle's") end
     push(times, r.ms)
   end
@@ -700,8 +730,8 @@ function counts(names, plan)
     local exe = dir .. "/" .. name .. "-" .. c.size
     written_executable(WHO, lane, text, exe)
     print(name .. " " .. c.size .. " (" .. c.said .. "), each contestant's whole run counted")
-    local want = oracle_out(copy)
-    local own = valgrind_counted({real(exe)}, WANT_BINARY, cache, dir .. "/" .. name .. "-compiled.log")
+    local want = oracle_out(name, c.size, copy)
+    local own = valgrind_counted(js_argv(name, c.size, {real(exe)}), WANT_BINARY, cache, dir .. "/" .. name .. "-compiled.log")
     if own.out ~= want then fail(WHO .. ": " .. name .. "'s compiled output under valgrind is not node's, the oracle's:\n" .. sub(own.out, 1, 400) .. "\nnode's:\n" .. sub(want, 1, 400)) end
     if not noted then
       local note = cache_note(own.log)
