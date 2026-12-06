@@ -40,7 +40,8 @@
 ## backward again until no label's set grows. A declared stop
 ## (`RuntimeBuilders.stop_declarations`) reads only what it declares, its
 ## argument and the runtime's registers, though its code calls: it never
-## comes back, so nothing after it reads a register. A `lea` of a label is
+## comes back, so nothing after it reads a register. A label no stop
+## declares reads what the walk finds read at it, no more. A `lea` of a label is
 ## the `lea` it assembles to (`Assembly.lea_of_label`): it writes its
 ## register and reads none. Any other instruction (a call,
 ## a `ret`, a `syscall`, a 64-bit divide, `rep movsb`) and any other statement (a
@@ -115,13 +116,16 @@ Moves :: [].{
 	## written it must be one the stop declares, one of the runtime's
 	## registers, `rsp` or `rbp`; `Undeclared` names the first stop and
 	## register that isn't. What `syscall` reads (`rax`, `rdi`, `rsi`, `rdx`)
-	## counts as read, but a `syscall` within two statements of `mov rax,
-	## 231` (the exit) reads only `rax` and `rdi` and ends its way; `xor r,
-	## r` reads nothing. A routine called starts with what every call of it
-	## has written, and after a call every register but `rbx`, `rbp`, `rsp`
-	## and `r12` to `r15` counts as written (the callee's to change); `rbx`
-	## counts as unwritten, so a stop that reads it through a call is held
-	## to it. An instruction the access table can't describe is `Unread`.
+	## counts as read, but the exit (`mov rax, 231` just before the
+	## `syscall`, or with one instruction between that doesn't write `rax`,
+	## and no label between: `is_exit`) reads only `rax` and `rdi` and ends
+	## its way; `xor r, r` reads nothing. A routine called starts with what
+	## every call of it has written, and after a call only what the callee
+	## writes on every way to its `ret` counts as written
+	## (`callee_written`), so the check fails closed: a stop that reads `r9`
+	## after a callee that leaves it alone is held to `r9`. One read is
+	## allowed by name (`merge_read_allowed`). An instruction the access
+	## table can't describe is `Unread`.
 	declared_reads_checked : List(Assembly.Statement) -> Try(
 		{},
 		[Undeclared({ stop : Str, register : U8 }), Unread({ stop : Str, at : U64 })],
@@ -1058,14 +1062,206 @@ expect {
 units_of : List(X86.Register) -> U32
 units_of = |registers| registers.fold(0, |bits, register| both(bits, general_unit(register)))
 
-## The registers a call leaves written: all but `rbx`, `rbp`, `rsp` and
-## `r12` to `r15`, which a callee keeps.
-call_written : U32
-call_written = U32.bitwise_xor(every_unit, units_of([Rbx, Rbp, Rsp, R12, R13, R14, R15]))
+## What a call is taken to leave written when the walk can't follow its
+## callee (one already on the way to this call, as a routine that calls
+## itself is, or one that never returns): `rax`, which it returns, and the
+## xmm registers, which no routine keeps. No other register counts.
+call_unknown_written : U32
+call_unknown_written = both(general_unit(Rax), U32.shl_wrap(0xFFFF, 16))
+
+## One statement's step in a forward walk (`reads_walked`,
+## `callee_written`), given the registers every way to it has written:
+## `Goes` with what it reads and its ways, the places it goes on to, each with what is
+## written there; `Returns` for a `ret`; `Unknown` for what the access table
+## can't describe (an opaque instruction, data, a distance).
+WalkStep : [
+	Goes({ reads : U32, ways : List((U64, U32)) }),
+	Returns,
+	Unknown,
+]
+
+## A forward walk's step (`WalkStep`). A call goes on after it with what the
+## callee writes on every way to its `ret` (`callee_written`), or
+## `call_unknown_written` for a callee in `visiting`; with `enters`, it goes
+## into the callee too, so the callee's reads are held as well.
+step_of : List(Assembly.Statement),
+{
+	at : U64,
+	known : U32,
+	places : Dict(Str, U64),
+	visiting : Set(Str),
+	enters : Bool,
+} -> WalkStep
+step_of = |statements, { at, known, places, visiting, enters }| {
+	statement = statements.get(at) ?? crash "Moves.step_of: a way past the code's end"
+	to = |label| places.get(label) ?? crash "Moves.step_of: a label no statement marks"
+	on = |reads, written| Goes({ reads, ways: [(at + 1, both(known, written))] })
+	match statement {
+		Mark(_) | SlowMark(_) => on(0, 0)
+		Instruction(Ret) => Returns
+		Instruction(Syscall) =>
+			if is_exit(statements, at) {
+				Goes({ reads: units_of([Rax, Rdi]), ways: [] })
+			} else {
+				on(units_of([Rax, Rdi, Rsi, Rdx]), units_of([Rax, Rcx, R11]))
+			}
+		# `xor r, r` zeroes `r`, reading nothing.
+		Instruction(
+			Alu({ operation: Xor, to: zeroed, from }),
+		) if X86.register_index(zeroed) == X86.register_index(from) => on(0, general_unit(zeroed))
+		Instruction(instruction) =>
+			match register_accesses(instruction) {
+				Ok({ reads, writes }) => on(reads, writes)
+				Err(Opaque) => Unknown
+			}
+		JmpTo(label) => Goes({ reads: 0, ways: [(to(label), known)] })
+		JccTo({ condition: _, label }) => {
+			Goes({ reads: 0, ways: [(to(label), known), (at + 1, known)] })
+		}
+		CallTo(label) => {
+			entry = to(label)
+			written =
+				if visiting.contains(label) {
+					call_unknown_written
+				} else {
+					callee_written(statements, { entry, places, visiting: visiting.insert(label) })
+				}
+			returned = (at + 1, both(known, written))
+			Goes({
+				reads: 0,
+				ways: if enters {
+					[(entry, known), returned]
+				} else {
+					[returned]
+				},
+			})
+		}
+		LeaTo({ to: register, label: _ }) => on(0, general_unit(register))
+		Data(_) | Distance(_) => Unknown
+	}
+}
+
+## The registers a routine from `entry` writes on every way to its `ret`: a
+## forward walk from nothing written, met at each `ret`. A way the walk
+## can't describe (`Unknown`) counts only what it wrote before, and a
+## routine no way of which returns writes `call_unknown_written`. A call
+## within it goes on with its own callee's (`step_of`), not into it.
+callee_written : List(Assembly.Statement),
+{
+	entry : U64,
+	places : Dict(Str, U64),
+	visiting : Set(Str),
+} -> U32
+callee_written = |statements, { entry, places, visiting }| {
+	var $written = Dict.empty()
+	var $work = [(entry, 0)]
+	var $returned = every_unit
+	var $returns = False
+	while !$work.is_empty() {
+		(at, arriving) = $work.last() ?? crash "Moves.callee_written: a place"
+		$work = $work.drop_last(1)
+		known = match $written.get(at) {
+			Ok(before) => U32.bitwise_and(before, arriving)
+			Err(_) => arriving
+		}
+		if $written.get(at) != Ok(known) {
+			$written = $written.insert(at, known)
+			step = step_of(
+				statements,
+				{
+					at,
+					known,
+					places,
+					visiting,
+					enters: False,
+				},
+			)
+			match step {
+				Goes({ reads: _, ways }) => {
+					$work = $work.concat(ways)
+				}
+				Returns | Unknown => {
+					$returned = U32.bitwise_and($returned, known)
+					$returns = True
+				}
+			}
+		}
+	}
+	if $returns {
+		$returned
+	} else {
+		call_unknown_written
+	}
+}
+
+## Whether the `syscall` at `at` is the exit: `mov rax, 231` just before it,
+## or before the one instruction just before it, which doesn't write `rax`.
+## A label between (a place another jump can reach) makes it no exit.
+is_exit : List(Assembly.Statement), U64 -> Bool
+is_exit = |statements, at| {
+	sets_exit = |back|
+		if at < back {
+			False
+		} else {
+			match statements.get(at - back) {
+				Ok(Instruction(MovRegImm({ to: Rax, value: 231 }))) => True
+				_ => False
+			}
+		}
+	keeps_rax =
+		if at < 1 {
+			False
+		} else {
+			match statements.get(at - 1) {
+				Ok(Instruction(instruction)) =>
+					match register_accesses(instruction) {
+						Ok({ reads: _, writes }) => U32.bitwise_and(writes, general_unit(Rax)) == 0
+						Err(Opaque) => False
+					}
+				_ => False
+			}
+		}
+	sets_exit(1) or (keeps_rax and sets_exit(2))
+}
+
+## **ONE READ ALLOWED BY NAME.** `cvtsi2sd` writes only an xmm register's
+## lower half and keeps its upper half, so the access table counts it as
+## reading the register it writes. In `runtime_heap_block_item` (Heap's
+## `block_check_items`), an Int32 array's item's round trip converts into
+## `xmm1`, which no way to the heap check's stop has written, and reads back
+## only the lower half (`movq rsi, xmm1`), so the upper half it keeps is never
+## read. That one read, by a `cvtsi2sd` into `xmm1` in the straight run that
+## label starts, is allowed; every other read is held to the rule.
+merge_read_allowed : List(Assembly.Statement), U64 -> U32
+merge_read_allowed = |statements, at| {
+	merging = match statements.get(at) {
+		Ok(Instruction(Cvtsi2sd32({ to, from: _ }))) => X86.xmm_index(to) == X86.xmm_index(Xmm1)
+		_ => False
+	}
+	if !merging {
+		return 0
+	}
+	var $back = at
+	while $back > 0 {
+		$back = $back - 1
+		match statements.get($back) {
+			Ok(Mark(label)) | Ok(SlowMark({ label, done: _ })) =>
+				return if label == "runtime_heap_block_item" {
+					xmm_unit(Xmm1)
+				} else {
+					0
+				}
+			_ => {}
+		}
+	}
+	0
+}
 
 ## One stop's ways from `entry` walked forward (`declared_reads_checked`):
 ## at each statement, the registers every way to it has written; a read of
-## one unwritten and not `allowed` is `Undeclared`.
+## one unwritten and not `allowed` is `Undeclared`. The walk goes into each
+## routine called and on after the call with what the callee writes on every
+## way to its `ret` (`step_of`).
 reads_walked : List(Assembly.Statement),
 {
 	stop : Str,
@@ -1074,9 +1270,6 @@ reads_walked : List(Assembly.Statement),
 	places : Dict(Str, U64),
 } -> Try({}, [Undeclared({ stop : Str, register : U8 }), Unread({ stop : Str, at : U64 })])
 reads_walked = |statements, { stop, entry, allowed, places }| {
-	syscall_reads = units_of([Rax, Rdi, Rsi, Rdx])
-	exit_reads = units_of([Rax, Rdi])
-	syscall_writes = units_of([Rax, Rcx, R11])
 	var $written = Dict.empty()
 	var $work = [(entry, 0)]
 	while !$work.is_empty() {
@@ -1088,71 +1281,31 @@ reads_walked = |statements, { stop, entry, allowed, places }| {
 		}
 		if $written.get(at) != Ok(known) {
 			$written = $written.insert(at, known)
-			statement = statements.get(at) ?? crash "Moves.reads_walked: a way past the code's end"
-			to = |label| places.get(label) ?? crash "Moves.reads_walked: a label no statement marks"
-			unread = |reads| {
-				missing = U32.bitwise_and(reads, U32.bitwise_xor(both(known, allowed), every_unit))
-				if missing == 0 {
-					Ok({})
-				} else {
-					var $register = 0
-					while U32.bitwise_and(missing, U32.shl_wrap(1, $register)) == 0 {
-						$register = $register + 1
-					}
-					Err(Undeclared({ stop, register: $register }))
-				}
-			}
-			match statement {
-				Mark(_) | SlowMark(_) => {
-					$work = $work.append((at + 1, known))
-				}
-				Instruction(Ret) => {}
-				Instruction(Syscall) => {
-					exiting = |back|
-						match statements.get(at - back) {
-							Ok(Instruction(MovRegImm({ to: Rax, value: 231 }))) => True
-							_ => False
+			step = step_of(
+				statements,
+				{
+					at,
+					known,
+					places,
+					visiting: Set.empty(),
+					enters: True,
+				},
+			)
+			match step {
+				Goes({ reads, ways }) => {
+					held = both(both(known, allowed), merge_read_allowed(statements, at))
+					missing = U32.bitwise_and(reads, U32.bitwise_xor(held, every_unit))
+					if missing != 0 {
+						var $register = 0
+						while U32.bitwise_and(missing, U32.shl_wrap(1, $register)) == 0 {
+							$register = $register + 1
 						}
-					exits = exiting(1) or exiting(2)
-					unread(
-						if exits {
-							exit_reads
-						} else {
-							syscall_reads
-						},
-					)?
-					if !exits {
-						$work = $work.append((at + 1, both(known, syscall_writes)))
+						return Err(Undeclared({ stop, register: $register }))
 					}
+					$work = $work.concat(ways)
 				}
-				# `xor r, r` zeroes `r`, reading nothing.
-				Instruction(
-					Alu({ operation: Xor, to: zeroed, from }),
-				) if X86.register_index(zeroed) == X86.register_index(from) => {
-					$work = $work.append((at + 1, both(known, general_unit(zeroed))))
-				}
-				Instruction(instruction) =>
-					match register_accesses(instruction) {
-						Ok({ reads, writes }) => {
-							unread(reads)?
-							$work = $work.append((at + 1, both(known, writes)))
-						}
-						Err(Opaque) => return Err(Unread({ stop, at }))
-					}
-				JmpTo(label) => {
-					$work = $work.append((to(label), known))
-				}
-				JccTo({ condition: _, label }) => {
-					$work = $work.append((to(label), known)).append((at + 1, known))
-				}
-				CallTo(label) => {
-					returned = both(known, call_written)
-					$work = $work.append((to(label), known)).append((at + 1, returned))
-				}
-				LeaTo({ to: register, label: _ }) => {
-					$work = $work.append((at + 1, both(known, general_unit(register))))
-				}
-				Data(_) | Distance(_) => return Err(Unread({ stop, at }))
+				Returns => {}
+				Unknown => return Err(Unread({ stop, at }))
 			}
 		}
 	}
@@ -1183,4 +1336,60 @@ expect {
 	planted == Err(Undeclared({ stop: trap, register: r9 }))
 		and Moves.declared_reads_checked(routine(reading(Rsi))) == Ok({})
 		and Moves.declared_reads_checked(routine(written_first)) == Ok({})
+}
+
+## A call leaves written only what its callee writes on every way to its
+## `ret`: the kava trap reading `r9` after a call of a routine that writes
+## `rcx` and `rax` but not `r9` is refused (the plant), and passes when the
+## routine writes `r9` on both its ways.
+expect {
+	trap = RuntimeBuilders.kava_trap
+	calling = |callee_body|
+		[
+			[Assembly.Statement.Mark(trap), CallTo("callee")],
+			[
+				Instruction(MovRegReg({ to: Rdx, from: R9 })),
+				Instruction(MovRegImm({ to: Rax, value: 231 })),
+				Instruction(MovRegImm({ to: Rdi, value: 1 })),
+				Instruction(Syscall),
+				Mark("callee"),
+			],
+			callee_body,
+			[Instruction(Ret)],
+		].join()
+	written = |register| Assembly.Statement.Instruction(MovRegImm({ to: register, value: 0 }))
+	both_ways = |last|
+		[
+			JccTo({ condition: E, label: "other" }),
+			written(Rcx),
+			last,
+			Instruction(Ret),
+			Mark("other"),
+			written(R9),
+		]
+	r9 = X86.register_index(R9)
+	refused = Err(Undeclared({ stop: trap, register: r9 }))
+	one_way = calling(both_ways(written(Rax)))
+	every_way = calling(both_ways(written(R9)))
+	planted = Moves.declared_reads_checked(calling([written(Rcx), written(Rax)]))
+	planted == refused
+		and Moves.declared_reads_checked(one_way) == refused
+		and Moves.declared_reads_checked(every_way) == Ok({})
+}
+
+## The exit is `mov rax, 231` just before its `syscall` or one instruction
+## before it, with no label between: with a label between (the plant), the
+## `syscall` is no exit and reads `rdx`, which the kava trap doesn't declare.
+expect {
+	trap = RuntimeBuilders.kava_trap
+	exiting = |between|
+		[
+			[Assembly.Statement.Mark(trap), Instruction(MovRegImm({ to: Rax, value: 231 }))],
+			between,
+			[Instruction(MovRegImm({ to: Rdi, value: 1 })), Instruction(Syscall)],
+		].join()
+	rdx = X86.register_index(Rdx)
+	planted = Moves.declared_reads_checked(exiting([Mark("reached")]))
+	planted == Err(Undeclared({ stop: trap, register: rdx }))
+		and Moves.declared_reads_checked(exiting([])) == Ok({})
 }

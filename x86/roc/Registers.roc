@@ -887,17 +887,17 @@ expect {
 	promotes_to(body, body) and kept == Assembly.assemble(unlooped)
 }
 
-## Both copies of a versioned loop count, each copy's loop-carried place with its bonus.
+## Both copies of a versioned loop count, each copy's loop-carried place first.
 expect {
 	# A versioned loop's fast copy (from `code_0_1`) and its generic copy
 	# (from `code_0_2`), each an innermost loop that carries one place of its
 	# own (-48 and -8: loaded, then stored, then jumped back to). The generic
-	# copy also loads three more places (-16, -24 and -32, 7, 6 and 4
+	# copy also loads three busier places (-16, -24 and -32, 7, 6 and 5
 	# times), and the fast copy one (-56, 4 times). The generic copy's
 	# carried place and its two busiest get registers, which counting the
 	# fast copy alone gave none of. The near miss: the fast copy keeps its
-	# carried place's register, though the generic copy's -32 is named as
-	# often (4 times): the carried bonus decides.
+	# carried place's register, though the generic copy's -32 is busier (5
+	# moves to its 4): the rank decides, a carried place before any other.
 	load = |displacement| Assembly.Statement.Instruction(
 		MovRegMem({ to: Rcx, from: place(displacement) }),
 	)
@@ -919,7 +919,7 @@ expect {
 		carrying("code_0_2", -8),
 		List.repeat(load(-16), 7),
 		List.repeat(load(-24), 6),
-		List.repeat(load(-32), 4),
+		List.repeat(load(-32), 5),
 		[JmpTo("code_0_2")],
 	].join()
 	entry = [
@@ -961,7 +961,7 @@ expect {
 			_ => {}
 		}
 	}
-	$in_frame == List.repeat(-56, 4).concat(List.repeat(-32, 4))
+	$in_frame == List.repeat(-56, 4).concat(List.repeat(-32, 5))
 }
 
 ## Registers renames only a function whose frame follows FrameValues' frame

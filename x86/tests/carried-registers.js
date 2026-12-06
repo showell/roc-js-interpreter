@@ -1,5 +1,5 @@
-// A loop's carried places come first in Registers (LOOP-CARRIED PLACES
-// FIRST): `mix` carries five variables round its loop, more than there are
+// A loop's carried places come first in Registers (WEIGHED BY LOOP DEPTH,
+// its rule): `mix` carries five variables round its loop, more than there are
 // spare registers, besides the bytecode's stack places, so the choice of
 // which to keep in registers is made, and every one must still come out
 // right. Moves takes out a second `cvttsd2si` of the same index (a WHOLE
