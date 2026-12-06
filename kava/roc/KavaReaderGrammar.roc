@@ -49,7 +49,8 @@ KavaReaderGrammar :: [].{
 			Name("let") => KavaReaderGrammar.declaration_statement(reader, Let)
 			Name("const") => KavaReaderGrammar.declaration_statement(reader, Const)
 			Name("own") if on_line and (next_kind == Name("let") or next_kind == Name("const")) => {
-				KavaReaderGrammar.owned_declaration(reader)
+				marked = KavaReaderHolds.owned_marked(reader)?
+				KavaReaderGrammar.declaration_statement(KavaState.advance(marked), Let)
 			}
 			Name("function") => KavaReaderGrammar.function_rest(KavaState.advance(reader))
 			Name("class") => KavaReaderGrammar.class_rest(KavaState.advance(reader))
@@ -225,16 +226,6 @@ KavaReaderGrammar :: [].{
 			}
 			Ok(KavaState.with_edits(ended, { strip_edits: [], checked_edits: [inserted] }))
 		}
-	}
-
-	## `own let` or `own const` and its declaration, of one name: both modes
-	## delete `own`, and a checked build declares a `const` as a `let`, so a
-	## hand-over can leave its poison there (KavaOwnership refuses every other
-	## new value for it).
-	owned_declaration : KavaState.State -> Try(KavaState.State, Lexer.Fault)
-	owned_declaration = |reader| {
-		marked = KavaReaderHolds.owned_marked(reader)?
-		KavaReaderGrammar.declaration_statement(KavaState.advance(marked), Let)
 	}
 
 	declaration : KavaState.State,
@@ -742,12 +733,14 @@ KavaReaderGrammar :: [].{
 				},
 			),
 		)?
-		signature = {
+		contract = {
 			parameters: head.parameters,
 			result: result.parsed,
+			required: clauses.parsed.required,
+			ensured: clauses.parsed.ensured,
 			invariants: head.invariants,
+			olds: clauses.parsed.olds,
 		}
-		contract = KavaReaderFunctions.contract_of(clauses.parsed, signature)
 		contracted = KavaReaderFunctions.with_contracted(
 			clauses.reader,
 			{
@@ -806,10 +799,10 @@ KavaReaderGrammar :: [].{
 			stretch = { first: first, past: body.at }
 			start = KavaState.token_at(body, first).start
 			end = KavaState.previous_token(body).end
-			unframed = KavaReaderFunctions.costed(costing, Unframed)
+			unframed = KavaReaderFunctions.cost_claims_of(costing, Unframed)
 			closed = KavaReaderFunctions.with_body_closed(
 				body,
-				{ stretch, contract, costed: unframed },
+				{ stretch, contract, cost_claims: unframed },
 			)
 			entry = KavaChecks.entry_checks(closed.file, contract)
 			exits = KavaChecks.exit_checks(closed.file, contract)
@@ -1117,7 +1110,7 @@ KavaReaderGrammar :: [].{
 		past_claim = KavaState.past_closing(reader, reader.at + 2)
 		claim = KavaState.one_line(reader, { first: reader.at + 3, past: past_claim - 1 })
 		size = KavaReaderGrammar.old_size(reader, past_claim)
-		port(KavaReaderClaims.ported(claim, size))
+		port(KavaReaderClaims.ported_spelling(claim, size))
 	}
 
 	## The code of an old claim's `where n = e`, read from `at`, or `size`

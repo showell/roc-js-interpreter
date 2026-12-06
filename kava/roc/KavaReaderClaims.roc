@@ -108,8 +108,8 @@ KavaReaderClaims :: [].{
 
 	## The new spelling of a claim written the old way, `cost O(claim) where
 	## n = size`: its class by `claim`, over `size`.
-	ported : Str, Str -> Str
-	ported = |claim, size| {
+	ported_spelling : Str, Str -> Str
+	ported_spelling = |claim, size| {
 		sized = |word| "`cost ${word}(${size})`"
 		if claim == "1" {
 			"`cost constant`"

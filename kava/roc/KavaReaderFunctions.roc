@@ -6,7 +6,6 @@
 import js.Lexer
 import Edits
 import KavaChecks
-import KavaReaderAnnotations
 import KavaState
 
 KavaReaderFunctions :: [].{
@@ -82,23 +81,6 @@ KavaReaderFunctions :: [].{
 		# proves; `required`, `ensured` and `olds` are then empty, so no guard
 		# is written.
 		proved : List(KavaState.ProvedClause),
-	}
-
-	## A function's parts that make its contract, read apart.
-	ContractParts : {
-		parameters : List(KavaChecks.Parameter),
-		result : KavaReaderAnnotations.ResultType,
-		invariants : List(KavaChecks.Clause),
-	}
-
-	contract_of : Clauses, ContractParts -> KavaChecks.Contract
-	contract_of = |clauses, signature| {
-		parameters: signature.parameters,
-		result: signature.result,
-		required: clauses.required,
-		ensured: clauses.ensured,
-		invariants: signature.invariants,
-		olds: clauses.olds,
 	}
 
 	## The tokens `first` up to `past` as a check runs them: each `old(x)`
@@ -223,12 +205,12 @@ KavaReaderFunctions :: [].{
 	)
 
 	## A function's cost claims, for counted mode, its body `body`.
-	costed : KavaReaderFunctions.Costing,
+	cost_claims_of : KavaReaderFunctions.Costing,
 	[
 		Framed({ open : U64, close : U64 }),
 		Unframed,
 	] -> List(KavaState.Costed)
-	costed = |costing, body| {
+	cost_claims_of = |costing, body| {
 		contract = costing.contract
 		costing.claims.map(
 			|claim| {
@@ -250,16 +232,23 @@ KavaReaderFunctions :: [].{
 	{
 		stretch : KavaState.Stretch,
 		contract : KavaChecks.Contract,
-		costed : List(KavaState.Costed),
+		cost_claims : List(KavaState.Costed),
 	} -> KavaState.State
 	with_body_closed = |reader, closing| {
 		..reader,
 		frames: reader.frames.drop_last(1),
 		bodies: reader.bodies.append(closing.stretch),
-		bodies_typed: reader.bodies_typed.append(
-			KavaReaderAnnotations.typed_body(closing.stretch, closing.contract),
-		),
-		cost_claims: List.concat(reader.cost_claims, closing.costed),
+		bodies_typed: reader.bodies_typed.append({
+			first: closing.stretch.first,
+			past: closing.stretch.past,
+			# Typed: it writes a result type, as every function with a typed
+			# parameter does.
+			typed: match closing.contract.result {
+				Untyped => False
+				_ => True
+			},
+		}),
+		cost_claims: List.concat(reader.cost_claims, closing.cost_claims),
 	}
 
 	## The reader past a block body's `}`, its frame still open: the body
@@ -277,7 +266,10 @@ KavaReaderFunctions :: [].{
 	closed_body = |closed, { costing, open, closing, stretch }| {
 		contract = costing.contract
 		returns = closed.frames.last() ?? []
-		claimed = KavaReaderFunctions.costed(costing, Framed({ open: open, close: closing }))
+		claimed = KavaReaderFunctions.cost_claims_of(
+			costing,
+			Framed({ open: open, close: closing }),
+		)
 		declared = if costing.name == "" {
 			closed.functions
 		} else {
@@ -306,7 +298,10 @@ KavaReaderFunctions :: [].{
 			{ ..contract, parameters: contract.parameters.map(untyped) }
 		}
 		framed = {
-			..KavaReaderFunctions.with_body_closed(closed, { stretch, contract, costed: claimed }),
+			..KavaReaderFunctions.with_body_closed(
+				closed,
+				{ stretch, contract, cost_claims: claimed },
+			),
 			functions: declared,
 			edge_guards,
 		}

@@ -164,15 +164,4 @@ KavaReaderAnnotations :: [].{
 		Void,
 		Untyped,
 	]
-
-	## A function's body by its tokens, and whether the function is typed: it
-	## writes a result type, as every function with a typed parameter does.
-	typed_body : { first : U64, past : U64 }, KavaChecks.Contract -> KavaState.TypedBody
-	typed_body = |stretch, contract| {
-		typed = match contract.result {
-			Untyped => False
-			_ => True
-		}
-		{ first: stretch.first, past: stretch.past, typed }
-	}
 }
