@@ -601,6 +601,16 @@ IndexLowering :: [].{
 	## slice B2), the byte tested where it lies and the jump taken when it is
 	## 0, with no boolean made. `slow_items` when the index is no whole number
 	## below the length.
+	##
+	## **THE TEST IS ONE `cmp byte [r8+rcx], 0`**, not a `movzx` into `rax`
+	## and a `test`: the `je` reads ZF alone, which both set exactly when
+	## the byte is 0; the compare reads the same byte, so it faults where the
+	## load would; and `rax`, which the load wrote, is a scratch register no
+	## instruction after the jump reads before writing it (the stack place
+	## the read made is popped by the `JumpIfFalse`). The other flags agree
+	## too while the byte is 0 or 1, as every store here makes it (the
+	## `and rax, 1` before `item_write_items`' byte store): SF, CF and OF
+	## clear, PF the byte's.
 	byte_read_items : LoweringBasics.Site,
 	{
 		kinds : (LoweringBasics.Kind, LoweringBasics.Kind),
@@ -630,8 +640,7 @@ IndexLowering :: [].{
 					Emit.store(read.receiver, Rax),
 				]
 				JumpIfZero(target) => [
-					Emit.byte_load(Rax, byte_place),
-					Emit.test(Rax, Rax),
+					Instruction(CmpByteMemImm({ left: byte_place, value: 0 })),
 					Emit.jcc(E, target),
 				]
 			}

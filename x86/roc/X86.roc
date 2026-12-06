@@ -122,6 +122,11 @@ X86 :: [].{
 		# The memory operand and the register, and-ed for the flags alone
 		# (`test m64, r64`).
 		TestMem({ left : X86.Mem, right : X86.Register }),
+		# The memory operand's byte compared with an immediate byte (`cmp
+		# m8, imm8`): the flags of `left - value` on 8 bits. A byte
+		# boolean's jump tests its byte where it lies (IndexLowering's
+		# `byte_read_items`).
+		CmpByteMemImm({ left : X86.Mem, value : U8 }),
 		# The place of `from`'s highest set bit, 0 to 63, in `to` (`bsr`):
 		# the allocator's size class. `to` is left undefined when `from` is 0.
 		Bsr({ to : X86.Register, from : X86.Register }),
@@ -367,6 +372,14 @@ X86 :: [].{
 					reg: register_number(right),
 					operand: Memory(left),
 				}),
+			)
+			CmpByteMemImm({ left, value }) => append_encoded(
+				out,
+				{ ..byte_layout({
+					opcode: [0x80],
+					reg: 7,
+					operand: Memory(left),
+				}), immediate: Imm8(value.to_i64()) },
 			)
 			Bsr({ to, from }) => append_encoded(
 				out,
@@ -927,6 +940,46 @@ encoding_samples = [
 	(ImulMem({ to: R11, from: at_base(Rbp, -0x400) }), "4c 0f af 9d 00 fc ff ff"),
 	(TestMem({ left: at_base(Rbp, -16), right: R9 }), "4c 85 4d f0"),
 	(TestMem({ left: at_base(Rbp, -8), right: Rax }), "48 85 45 f8"),
+	# objdump: `cmp BYTE PTR [r8+rcx*1],0x0`, `cmp BYTE PTR [rsi+r8*1+0x8],0x0`
+	# (disp8), `cmp BYTE PTR [rsi+r8*1+0x200],0x0` (disp32) and `cmp BYTE
+	# PTR [rbp-0x10],0x1`.
+	(
+		CmpByteMemImm({
+			left: at_index({
+				base: R8,
+				index: Rcx,
+				scale: Times1,
+				displacement: 0,
+			}),
+			value: 0,
+		}),
+		"41 80 3c 08 00",
+	),
+	(
+		CmpByteMemImm({
+			left: at_index({
+				base: Rsi,
+				index: R8,
+				scale: Times1,
+				displacement: 8,
+			}),
+			value: 0,
+		}),
+		"42 80 7c 06 08 00",
+	),
+	(
+		CmpByteMemImm({
+			left: at_index({
+				base: Rsi,
+				index: R8,
+				scale: Times1,
+				displacement: 512,
+			}),
+			value: 0,
+		}),
+		"42 80 bc 06 00 02 00 00 00",
+	),
+	(CmpByteMemImm({ left: at_base(Rbp, -16), value: 1 }), "80 7d f0 01"),
 	(Bsr({ to: Rcx, from: Rcx }), "48 0f bd c9"),
 	(Bsr({ to: R9, from: Rax }), "4c 0f bd c8"),
 	(ImulWide(Rcx), "48 f7 e9"),

@@ -172,6 +172,7 @@ Moves :: [].{
 			MovRegReg(_) | MovRegImm(_) | MovRegMem(_) | Lea(_) | MovzxByteLoad(_) => True
 			Alu(_) | AluImm(_) | Imul(_) | Bsr(_) | Neg(_) | Div32(_) | Shift(_) | Test(_) => True
 			AluMem(_) | ImulMem(_) | CmpMemReg(_) | CmpMemImm(_) | TestMem(_) => True
+		CmpByteMemImm(_) => True
 			ShiftCl(_) | Movsxd(_) | Mov32(_) | Not(_) => True
 			Setcc(_) | MovzxByte(_) | Pop(_) | Cmov(_) => True
 			MovsdRegReg(_) | MovsdLoad(_) | Sse(_) | Ucomisd(_) => True
@@ -291,7 +292,8 @@ register_accesses = |instruction|
 			reads: both(mem_units(left), general_unit(right)),
 			writes: 0,
 		})
-		CmpMemImm({ left, value: _ }) => Ok({ reads: mem_units(left), writes: 0 })
+		CmpMemImm({ left, value: _ }) | CmpByteMemImm({ left, value: _ }) =>
+			Ok({ reads: mem_units(left), writes: 0 })
 		# `bsr` leaves its destination as it was when the source is 0.
 		Bsr({ to, from }) => Ok({
 			reads: both(general_unit(to), general_unit(from)),
@@ -553,7 +555,7 @@ never_faults = |instruction|
 		| MovzxByteLoad({ to: _, from }) => in_frame(from)
 		AluMem({ operation: _, to: _, from }) | ImulMem({ to: _, from }) => in_frame(from)
 		CmpMemReg({ left, right: _ }) | TestMem({ left, right: _ }) => in_frame(left)
-		CmpMemImm({ left, value: _ }) => in_frame(left)
+		CmpMemImm({ left, value: _ }) | CmpByteMemImm({ left, value: _ }) => in_frame(left)
 		MovRegReg(_) | MovRegImm(_) | Lea(_) | Alu(_) | AluImm(_) | Imul(_) | Bsr(_) => True
 		Neg(_) | Not(_) | Shift(_) | ShiftCl(_) | Test(_) | Movsxd(_) | Mov32(_) => True
 		Setcc(_) | MovzxByte(_) | Cmov(_) | MovsdRegReg(_) | Sse(_) | Ucomisd(_) => True

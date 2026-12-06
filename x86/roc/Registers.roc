@@ -640,6 +640,7 @@ mems_named = |instruction|
 		AluMem({ operation: _, to: _, from }) | ImulMem({ to: _, from }) => [from]
 		CmpMemReg({ left, right: _ })
 		| CmpMemImm({ left, value: _ })
+		| CmpByteMemImm({ left, value: _ })
 		| TestMem({ left, right: _ }) => [left]
 		MovMemReg({ to, from: _ })
 		| MovByteStore({ to, from: _ })

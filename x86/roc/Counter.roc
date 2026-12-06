@@ -358,6 +358,7 @@ flags_use = |instruction|
 		Jcc(_) | Setcc(_) | Cmov(_) | Jmp(_) => Reads
 		Alu(_) | AluImm(_) | Imul(_) | Bsr(_) | ImulWide(_) => Sets
 		Div(_) | Idiv(_) | Div32(_) | Neg(_) | Test(_) | Ucomisd(_) => Sets
+		CmpByteMemImm(_) => Sets
 		Call(_) | CallReg(_) => Sets
 		Shift({ operation: _, reg: _, count }) =>
 			if count.bitwise_and(63) == 0 {

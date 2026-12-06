@@ -506,10 +506,10 @@ InstructionTable :: [].{
 		}
 	}
 
-	## The table holds 84 forms, no two of one name.
+	## The table holds 85 forms, no two of one name.
 	expect {
 		names = InstructionTable.forms.map(InstructionTable.name)
-		names.len() == 84 and names.all(|one| names.count_if(|other| other == one) == 1)
+		names.len() == 85 and names.all(|one| names.count_if(|other| other == one) == 1)
 	}
 
 	## Each form's sample is of that form (`form_of`) and its bytes have the
@@ -544,6 +544,7 @@ InstructionTable :: [].{
 			("cmp m64, imm32", "cmp r64, imm32"),
 			("imul r64, m64", "imul r64, r64"),
 			("test m64, r64", "test r64, r64"),
+			("cmp m8, imm8", "cmp r64, imm8"),
 		]
 		no_implicit = |form| form.implicit.reads.is_empty() and form.implicit.writes.is_empty()
 		pairs.all(
@@ -936,6 +937,17 @@ form_samples = [
 	("cmp m64, imm32", CmpMemImm({ left: memory_at_base(Rbp, -16), value: 1000 })),
 	("imul r64, m64", ImulMem({ to: R11, from: memory_at_base(Rbp, -1024) })),
 	("test m64, r64", TestMem({ left: memory_at_base(Rbp, -16), right: R9 })),
+	(
+		"cmp m8, imm8",
+		CmpByteMemImm({
+			left: Based({
+				base: R8,
+				index: Scaled({ reg: Rcx, scale: Times1 }),
+				displacement: 0,
+			}),
+			value: 0,
+		}),
+	),
 ]
 
 ## Whether a form's flag effects name only status flags, each in one list
@@ -1185,6 +1197,18 @@ memory_source_forms = {
 			flags: logical,
 			encoding: by_register([0x85]),
 		}),
+		# A byte of memory compared with an immediate byte (`80 /7 ib`, no
+		# REX.W): a byte boolean's test where it lies.
+		flagging({
+			mnemonic: "cmp",
+			operands: [Memory8, Immediate8],
+			flags: arithmetic,
+			encoding: {
+				..by_digit([0x80], 7),
+				rex_w: W0,
+				immediate: Imm8,
+			},
+		}),
 	])
 }
 
@@ -1424,6 +1448,7 @@ form_index = |instruction|
 		}
 		ImulMem(_) => 82
 		TestMem(_) => 83
+		CmpByteMemImm(_) => 84
 	}
 
 ## An ALU operation's place among `alu_forms`' six of a kind.
