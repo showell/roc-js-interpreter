@@ -17,6 +17,7 @@
 ## class, one that names itself (directly or through others), and one with
 ## no `;` after its type. The reader refuses one that isn't at the top level.
 import js.Lexer
+import KavaReaderSyntax
 import KavaState
 import KavaTokens
 import KavaTypes
@@ -57,7 +58,7 @@ KavaTypingAliases :: [].{
 		is_typed = KavaTypingAliases.kind_at(tokens, index) == Name("type")
 		match KavaTypingAliases.kind_at(tokens, index + 1) {
 			Name(word) if is_typed and is_assigned and on_line(index + 1) =>
-				if ["in", "of", "instanceof"].contains(word) {
+				if KavaReaderSyntax.is_infix_word(word) {
 					Unnamed
 				} else {
 					Named(word)

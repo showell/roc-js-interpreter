@@ -4,6 +4,7 @@
 ## read by KavaReaderGrammar's `cost_clause`, since a size is an expression.
 import js.Lexer
 import Edits
+import KavaReaderSyntax
 import KavaState
 
 KavaReaderClaims :: [].{
@@ -38,7 +39,7 @@ KavaReaderClaims :: [].{
 	is_cost_start : KavaState.State -> Bool
 	is_cost_start = |reader| {
 		is_named = match KavaState.next_token(reader).kind {
-			Name(word) => !["in", "of", "instanceof"].contains(word)
+			Name(word) => !KavaReaderSyntax.is_infix_word(word)
 			_ => False
 		}
 		KavaState.is_word(reader, "cost") and KavaState.is_next_on_line(reader) and is_named

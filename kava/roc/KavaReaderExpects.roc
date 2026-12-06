@@ -3,6 +3,7 @@
 ## or used as a name, and the line an `expect` with no `;` would swallow.
 ## KavaReader.expect_statement reads the statement itself.
 import js.Lexer
+import KavaReaderSyntax
 import KavaState
 
 KavaReaderExpects :: [].{
@@ -15,20 +16,12 @@ KavaReaderExpects :: [].{
 	)
 
 	## Whether the token after `expect` starts the expression it states, as
-	## opposed to `expect` used as a name (`expect = 1`, `expect.x`).
+	## opposed to `expect` used as a name (`expect = 1`, `expect.x`): what
+	## starts a clause's expression, or a `(`, `[` or `-`.
 	is_expect_start : Lexer.TokenKind -> Bool
-	is_expect_start = |kind| match kind {
-		Name(word) => !["in", "of", "instanceof"].contains(word)
-		Number(_) => True
-		Text(_) => True
-		TemplateWhole(_) => True
-		TemplateHead(_) => True
-		Punct("!") => True
-		Punct("~") => True
-		Punct("(") => True
-		Punct("[") => True
-		Punct("-") => True
-		_ => False
+	is_expect_start = |kind| {
+		is_joining = kind == Punct("(") or kind == Punct("[") or kind == Punct("-")
+		KavaReaderSyntax.is_clause_start(kind) or is_joining
 	}
 
 	## The refusal of an `expect` that isn't a statement of the top level:

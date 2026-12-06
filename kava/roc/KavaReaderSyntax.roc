@@ -82,7 +82,7 @@ KavaReaderSyntax :: [].{
 	## error.
 	is_clause_start : Lexer.TokenKind -> Bool
 	is_clause_start = |kind| match kind {
-		Name(word) => !["in", "of", "instanceof"].contains(word)
+		Name(word) => !KavaReaderSyntax.is_infix_word(word)
 		Number(_) => True
 		Text(_) => True
 		TemplateWhole(_) => True
@@ -242,7 +242,7 @@ KavaReaderSyntax :: [].{
 	## Whether a `ghost` followed on its line by this token starts a ghost.
 	is_ghost_start : Lexer.TokenKind -> Bool
 	is_ghost_start = |kind| match kind {
-		Name(word) => !["in", "of", "instanceof"].contains(word)
+		Name(word) => !KavaReaderSyntax.is_infix_word(word)
 		Punct("{") => True
 		_ => False
 	}
@@ -278,4 +278,9 @@ KavaReaderSyntax :: [].{
 		"cost" => "`cost` goes after a function's parameters or a loop's head"
 		_ => "`${word}` goes between a function's parameters and its body"
 	}
+
+	## Whether a word after a name is JavaScript's infix operator, `in`, `of`
+	## or `instanceof`, so the name before it is no addition's keyword.
+	is_infix_word : Str -> Bool
+	is_infix_word = |word| ["in", "of", "instanceof"].contains(word)
 }
