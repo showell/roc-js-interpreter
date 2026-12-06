@@ -26,10 +26,14 @@
 ##   place from a slot here, since none needs to: the numbering says which
 ##   places hold one value, at labels and side exits as everywhere, and only
 ##   the plain moves write a place. A number a register made (a sum stored)
-##   takes the first place it is stored to as its home, so `mov [rbp-64],
-##   rax`, then `rax` written, then a copy of `[rbp-64]` to a stack place
-##   (`mov rax, [rbp-64]`, `mov [rbp-184], rax`) loaded back is loaded from
-##   `[rbp-64]`, and the copy's store goes too. A label all of whose jumps come before it (an item
+##   takes the first place it is stored to as its home, which a load
+##   trusts only once a load has read the number there, so the home's store
+##   is live anyway: `mov [rbp-64], rax`, then `rax` written, then a copy
+##   of `[rbp-64]` to a stack place (`mov rax, [rbp-64]`, `mov [rbp-184],
+##   rax`) loaded back is loaded from `[rbp-64]`, and the copy's store goes
+##   too. A home no load has read is passed by, so a store that would go
+##   (a sum stored to a slot read only past a label) is never kept alive
+##   for a load another place could serve. A label all of whose jumps come before it (an item
 ##   read's `done`, a side exit's way back) starts with what every way to it
 ##   knows; any other label a statement names starts with nothing known.
 ## - **A STORE NO WAY LOADS BACK IS DROPPED** (`drop_dead_stores`, backward).
@@ -377,13 +381,16 @@ frame_offset = |mem|
 
 ## What is known at a point: each register's value number (a general
 ## register's index, an xmm register's 16 more; 0 for none), each place's,
-## the immediates some numbers are, and the homes of the numbers a load
-## made: the place each was first loaded from.
+## the immediates some numbers are, the homes of the numbers a load
+## made (the place each was first loaded from) or a register made (the place
+## each was first stored to), and `unread`, the numbers of the second kind
+## whose home no load has read yet on some way here.
 Numbering : {
 	units : List(U64),
 	places : Dict(I32, U64),
 	immediates : Dict(U64, I64),
 	homes : Dict(U64, I32),
+	unread : Set(U64),
 }
 
 ## Nothing known: every register's number 0, no place's.
@@ -393,6 +400,7 @@ fresh_numbering = {
 	places: Dict.empty(),
 	immediates: Dict.empty(),
 	homes: Dict.empty(),
+	unread: Set.empty(),
 }
 
 ## A general register's place among a numbering's units.
@@ -489,6 +497,7 @@ meet = |one, other| {
 		places: $places,
 		immediates: $immediates,
 		homes: $homes,
+		unread: one.unread.union(other.unread),
 	}
 }
 
@@ -572,9 +581,11 @@ forward_only = |statements, outside| {
 ## another (a slot pushed onto the bytecode's stack) is loaded from where it
 ## came from, and the copy's store is left for `drop_dead_stores`.
 from_home : Numbering, { number : U64, load : X86.Instruction } -> X86.Instruction
-from_home = |numbering, { number, load }|
+from_home = |numbering, { number, load }| {
+	# A stored home no load has read yet is passed by (`Numbering`'s `unread`).
+	home_read = !numbering.unread.contains(number)
 	match numbering.homes.get(number) {
-		Ok(home) if numbering.places.get(home) == Ok(number) =>
+		Ok(home) if numbering.places.get(home) == Ok(number) and home_read =>
 			match load {
 				MovRegMem({ to, from: _ }) => MovRegMem({ to, from: slot(home) })
 				MovsdLoad({ to, from: _ }) => MovsdLoad({ to, from: slot(home) })
@@ -582,6 +593,7 @@ from_home = |numbering, { number, load }|
 			}
 		_ => load
 	}
+}
 
 ## A load of a general register from a place whose number is known: a move
 ## from a register holding it, or its immediate, or a load of its home, or
@@ -653,9 +665,31 @@ load_step : Numbering,
 load_step = |numbering, { unit, offset, next, load, made_of }|
 	match numbering.places.get(offset) {
 		Ok(number) => {
-			made: made_of(number),
-			numbering: with_number(numbering, { unit, number }),
-			next,
+			made = made_of(number)
+			# A load that still reads a stored home makes that home's store
+			# live, so later loads of the number may read it too.
+			reads_home = match numbering.homes.get(number) {
+				Ok(home) =>
+					made.any(
+						|instruction|
+							match instruction {
+								MovRegMem({ to: _, from }) | MovsdLoad({ to: _, from }) =>
+									frame_offset(from) == Ok(home)
+								_ => False
+							},
+					)
+				Err(_) => False
+			}
+			numbered = with_number(numbering, { unit, number })
+			{
+				made,
+				numbering: if reads_home {
+					{ ..numbered, unread: numbered.unread.remove(number) }
+				} else {
+					numbered
+				},
+				next,
+			}
 		}
 		Err(_) => {
 			numbered = with_place(
@@ -682,12 +716,16 @@ store_step = |numbering, { unit, offset, next, store }| {
 	given = copied_number(numbering, { from: unit, next })
 	placed = with_place(given.numbering, { offset, number: given.number })
 	# A number no load gave a home (one a register made) takes the first
-	# place it is stored to as its home.
+	# place it is stored to as its home, unread until a load reads it there.
 	homed =
 		if placed.homes.contains(given.number) {
 			placed
 		} else {
-			{ ..placed, homes: placed.homes.insert(given.number, offset) }
+			{
+				..placed,
+				homes: placed.homes.insert(given.number, offset),
+				unread: placed.unread.insert(given.number),
+			}
 		}
 	{
 		made: [store],
@@ -1334,6 +1372,29 @@ expect {
 		Instruction(MovRegImm({ to: Rax, value: 9 })),
 		Instruction(MovRegMem({ to: Rdx, from: slot(-184) })),
 		Instruction(MovRegReg({ to: Rdi, from: Rsi })),
+		Instruction(Ret),
+	]
+	trims_to(body, expected)
+}
+
+## The near miss of fib's loop: a number stored to a slot no load reads,
+## then copied by a register to a stack place that is loaded back. The
+## slot's home is unread, so the stack place's load stays, and the slot's
+## store goes as before, rather than the redirect keeping it alive.
+expect {
+	body = [
+		Assembly.Statement.Instruction(sum),
+		Instruction(MovMemReg({ to: slot(-56), from: Rcx })),
+		Instruction(MovMemReg({ to: slot(-144), from: Rcx })),
+		Instruction(MovRegImm({ to: Rcx, value: 7 })),
+		Instruction(MovRegMem({ to: Rdx, from: slot(-144) })),
+		Instruction(Ret),
+	]
+	expected = [
+		Assembly.Statement.Instruction(sum),
+		Instruction(MovMemReg({ to: slot(-144), from: Rcx })),
+		Instruction(MovRegImm({ to: Rcx, value: 7 })),
+		Instruction(MovRegMem({ to: Rdx, from: slot(-144) })),
 		Instruction(Ret),
 	]
 	trims_to(body, expected)
