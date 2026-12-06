@@ -439,6 +439,31 @@ RuntimeBuilders :: [].{
 		]
 	}
 
+	## The statements that make the number in `reg` a whole one, in `reg`, as
+	## JavaScript's ToIntegerOrInfinity makes a place: cut toward zero, NaN
+	## 0, and held to 2^53 in size, so that an infinity, or any number past
+	## every length, stays past it (`cvttsd2si` alone makes them all -2^63).
+	## `label` names their way past. They change `rcx`, `xmm0` and `xmm1`.
+	integer_place_items : { reg : X86.Register, label : Str } -> List(Assembly.Statement)
+	integer_place_items = |{ reg, label }| [
+		Emit.to_xmm(Xmm0, reg),
+		Emit.zero(reg),
+		Instruction(Ucomisd({ left: Xmm0, right: Xmm0 })),
+		Emit.jcc(P, label),
+		Emit.imm(Rcx, RuntimeBuilders.double_bits(9007199254740992.0)),
+		Emit.to_xmm(Xmm1, Rcx),
+		Emit.imm(reg, 9007199254740992),
+		Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
+		Emit.jcc(Ae, label),
+		Emit.imm(Rcx, RuntimeBuilders.double_bits(-9007199254740992.0)),
+		Emit.to_xmm(Xmm1, Rcx),
+		Emit.imm(reg, -9007199254740992),
+		Instruction(Ucomisd({ left: Xmm1, right: Xmm0 })),
+		Emit.jcc(Ae, label),
+		Instruction(Cvttsd2si({ to: reg, from: Xmm0 })),
+		Emit.mark(label),
+	]
+
 	## The statements that jump to `label` when the value in `rdi`, a
 	## property's or an index's receiver, is `undefined` or `null`. They
 	## change `rcx`.

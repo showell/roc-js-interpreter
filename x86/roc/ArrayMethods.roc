@@ -429,10 +429,10 @@ slice_items = {
 	# A place given as a number, made a whole one counted from the start:
 	# from the end when negative, then held between 0 and the length (r9).
 	place = |{ reg, label }|
-		RuntimeBuilders.unless_number_items({ reg, label: "runtime_slice_not_a_number" })
-			.concat([
-				Emit.to_xmm(Xmm0, reg),
-				Instruction(Cvttsd2si({ to: reg, from: Xmm0 })),
+		[
+			RuntimeBuilders.unless_number_items({ reg, label: "runtime_slice_not_a_number" }),
+			RuntimeBuilders.integer_place_items({ reg, label: "${label}_whole" }),
+			[
 				Emit.cmp_imm(reg, 0),
 				Emit.jcc(Ge, "${label}_counted"),
 				Emit.plus(reg, R9),
@@ -444,7 +444,8 @@ slice_items = {
 				Emit.jcc(Le, "${label}_held"),
 				Emit.mov(reg, R9),
 				Emit.mark("${label}_held"),
-			])
+			],
+		].join()
 	# r11: how many places were given; r10: the array; r9: its length;
 	# rsi: the start; rdx: the end.
 	# r8: 1 for a string, whose bytes are sliced, 0 for an array.
@@ -547,20 +548,27 @@ slice_items = {
 		.concat(RuntimeBuilders.boxed_string_items)
 		.concat([Emit.ret, Emit.mark("runtime_slice_not_a_number")])
 		.concat(RuntimeBuilders.stopping_items("runtime_text_slice_place"))
-	char_at = [Emit.mark(Runtime.char_at)]
-		.concat(RuntimeBuilders.unset_place_items("runtime_char_at_placed"))
-		.concat(
-			RuntimeBuilders.unless_string_items({ reg: Rdi, label: "runtime_index_not_compiled" }),
-		)
-		.concat([
+	# A place given as a number is made whole (`charAt(2.7)` reads place 2,
+	# `charAt(NaN)` place 0) before the index read.
+	char_at = [
+		[Emit.mark(Runtime.char_at)],
+		RuntimeBuilders.unset_place_items("runtime_char_at_placed"),
+		RuntimeBuilders.unless_string_items({ reg: Rdi, label: "runtime_index_not_compiled" }),
+		RuntimeBuilders.unless_number_items({ reg: Rsi, label: "runtime_char_at_unnumbered" }),
+		RuntimeBuilders.integer_place_items({ reg: Rsi, label: "runtime_char_at_whole" }),
+		[
+			Instruction(Cvtsi2sd({ to: Xmm0, from: Rsi })),
+			Instruction(MovqFromXmm({ to: Rsi, from: Xmm0 })),
 			Emit.call(Runtime.get_index),
 			Emit.imm(Rcx, Boxing.undefined_bits),
 			Emit.cmp(Rax, Rcx),
 			Emit.jcc(Ne, "runtime_char_at_found"),
 			Emit.address_of(Rax, "runtime_text_empty"),
-		])
-		.concat(RuntimeBuilders.boxed_string_items)
-		.concat([Emit.mark("runtime_char_at_found"), Emit.ret])
+		],
+		RuntimeBuilders.boxed_string_items,
+		[Emit.mark("runtime_char_at_found"), Emit.ret, Emit.mark("runtime_char_at_unnumbered")],
+		RuntimeBuilders.stopping_items("runtime_text_char_at_place"),
+	].join()
 	[join, slice, char_at].join()
 }
 
@@ -1383,9 +1391,13 @@ edit_items = {
 					label: "runtime_slice_not_a_number",
 				}),
 			)
+			.concat(
+				RuntimeBuilders.integer_place_items({
+					reg: Rsi,
+					label: "runtime_splice_start_whole",
+				}),
+			)
 			.concat([
-				Emit.to_xmm(Xmm0, Rsi),
-				Instruction(Cvttsd2si({ to: Rsi, from: Xmm0 })),
 				Emit.cmp_imm(Rsi, 0),
 				Emit.jcc(Ge, "runtime_splice_start_counted"),
 				Emit.plus(Rsi, R9),
@@ -1412,9 +1424,13 @@ edit_items = {
 					label: "runtime_slice_not_a_number",
 				}),
 			)
+			.concat(
+				RuntimeBuilders.integer_place_items({
+					reg: Rdx,
+					label: "runtime_splice_count_whole",
+				}),
+			)
 			.concat([
-				Emit.to_xmm(Xmm0, Rdx),
-				Instruction(Cvttsd2si({ to: Rdx, from: Xmm0 })),
 				Emit.cmp_imm(Rdx, 0),
 				Emit.jcc(Ge, "runtime_splice_count_low"),
 				Emit.zero(Rdx),

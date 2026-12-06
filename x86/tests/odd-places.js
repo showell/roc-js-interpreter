@@ -1,0 +1,20 @@
+// Places that are not whole numbers, given to `slice`, `splice`, `charAt`
+// and `charCodeAt`: each is made whole as node makes it, cut toward zero,
+// NaN 0, and an infinity or a number past 2^63 stays past every length
+// (x86 once read +Infinity as the start, and the VM's `charAt` gave "" for
+// NaN and 2.9), and a negative number's square root is NaN (the VM's crashed).
+const places = [Infinity, -Infinity, NaN, 1e300, -1e300, 2.9, -1.5, 1, -0, 9007199254740993];
+for (const p of places) {
+  const a = [1, 2, 3, 4];
+  console.log(p, a.slice(p), a.slice(0, p), a.slice(p, 3), "abcd".slice(p), "abcd".slice(1, p));
+  console.log("[" + "abcd".charAt(p) + "]", "abcd".charCodeAt(p));
+  const b = [1, 2, 3, 4];
+  const gone = b.splice(p);
+  console.log(gone, b);
+  const c = [1, 2, 3, 4];
+  const cut = c.splice(1, p);
+  console.log(cut, c);
+}
+console.log("abc".charAt(), "abc".charAt(undefined), "abc".charAt(-0.5), "abc".charCodeAt());
+const roots = [-1, -0, 2, -Infinity, NaN, 0.25];
+for (const x of roots) console.log(x, Math.sqrt(x));

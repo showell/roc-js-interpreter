@@ -198,6 +198,10 @@ texts = [
 		),
 	),
 	(
+		"runtime_text_char_at_place",
+		"x86: `charAt` of a place that is not a number is not compiled yet\n",
+	),
+	(
 		"runtime_text_slice_place",
 		"x86: `slice` from a place that is not a number is not compiled yet\n",
 	),
