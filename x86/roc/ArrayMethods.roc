@@ -260,8 +260,9 @@ callback_items = {
 most_joins_nested : I64
 most_joins_nested = 4096
 
-## The count of items from which `runtime_sort` merges: V8 sorts fewer as
-## one run, its TimSort's least run being the whole array below 64.
+## The count of items from which `runtime_sort` merges when its first run
+## ends short of the end: V8 sorts fewer as one run, its TimSort's least
+## run being the whole array below 64.
 most_short_sorted : I64
 most_short_sorted = 64
 
@@ -913,15 +914,16 @@ search_items = {
 ## `most_short_sorted` are sorted by V8's own steps, each comparison in its
 ## order and with its arguments (`CountAndMakeRun`, then
 ## `BinaryInsertionSort`, V8's array-sort.tq; js/roc/Vm.roc's
-## `short_sorted!` is the same): the longest run from the start, ascending
+## `sort_as_v8!` is the same): the longest run from the start, ascending
 ## or strictly descending (reversed), then each item after it put in place
-## by a binary search, compared with the middle one. From it on, a merge
-## sort, stable, from one list to another in runs of 1, 2, 4 and on, each
-## comparison made as V8 makes its own, the later item first, and the
-## right run's item taken when it comes before the left's: a comparator
-## with one answer for every pair sorts as node's at any size, and any
-## other comparison order there is this sort's, not V8's (V8 merges runs
-## of 32 or more, galloping). Its frame holds the array (`[rbp - 8]`), the
+## by a binary search, compared with the middle one. From it on, V8's
+## first step is the same run over the whole array, so a sorted or
+## reversed array takes V8's comparisons; when the run ends short of the
+## end, a merge sort, stable, from one list to another in runs of 1, 2, 4
+## and on, each comparison made as V8 makes its own, the later item first,
+## and the right run's item taken when it comes before the left's. That
+## comparison order is this sort's, not V8's (V8 makes runs of its least
+## length by insertion and merges them, galloping). Its frame holds the array (`[rbp - 8]`), the
 ## function or `undefined` (16), the count sorted (24), the list read
 ## (32), the list written (40), the run's width (48), its start (56), its
 ## middle (64) and its end (72), the left place (80), the right one (88)
@@ -997,18 +999,15 @@ sort_items = {
 			Emit.mark("runtime_sort_counted"),
 			Emit.store(RuntimeBuilders.local(24), Rdx),
 			Emit.store(RuntimeBuilders.local(104), R9),
-			Emit.imm(Rax, 1),
-			Emit.store(RuntimeBuilders.local(48), Rax),
 		])
 	# Fewer than `most_short_sorted` items: V8's own steps (`short`, below);
-	# from it on, the passes.
+	# from it on, V8's first step, the run, then the passes when the run
+	# ends short of the end.
 	short = [
 		Emit.mark("runtime_sort_short"),
 		Emit.load(Rax, RuntimeBuilders.local(24)),
 		Emit.cmp_imm(Rax, 2),
 		Emit.jcc(B, "runtime_sort_sorted"),
-		Emit.cmp_imm(Rax, most_short_sorted),
-		Emit.jcc(Ae, "runtime_sort_pass"),
 		# The run from the start: its first two items' order says which.
 		Emit.load(R8, RuntimeBuilders.local(32)),
 		Emit.load(Rdi, Emit.mem(R8, 8)),
@@ -1054,9 +1053,22 @@ sort_items = {
 		Emit.plus_imm(Rcx, 1),
 		Emit.minus_imm(Rdx, 1),
 		Emit.jmp("runtime_sort_reverse"),
+		# From `most_short_sorted` items on, V8's first step is that run
+		# too: the items are sorted when it reaches the end, and else the
+		# passes sort them all, from runs of 1.
+		Emit.mark("runtime_sort_insert_from"),
+		Emit.load(Rax, RuntimeBuilders.local(24)),
+		Emit.cmp_imm(Rax, most_short_sorted),
+		Emit.jcc(B, "runtime_sort_insert_first"),
+		Emit.load(Rcx, RuntimeBuilders.local(48)),
+		Emit.cmp(Rcx, Rax),
+		Emit.jcc(Ae, "runtime_sort_sorted"),
+		Emit.imm(Rax, 1),
+		Emit.store(RuntimeBuilders.local(48), Rax),
+		Emit.jmp("runtime_sort_pass"),
 		# Each item after the run put in place among those before it: a
 		# binary search, the item compared with the middle one.
-		Emit.mark("runtime_sort_insert_from"),
+		Emit.mark("runtime_sort_insert_first"),
 		Emit.load(Rax, RuntimeBuilders.local(48)),
 		Emit.store(RuntimeBuilders.local(56), Rax),
 		Emit.mark("runtime_sort_insert_next"),

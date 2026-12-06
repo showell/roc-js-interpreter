@@ -1101,29 +1101,20 @@ array_sort! = |host, program, machine, call| {
 	# comparison runs, since it may change the array being sorted.
 	pinned = Machine.allocated(machine, Array(items))
 	# As V8 sorts: the `undefined` items go last, never compared, and the
-	# rest are sorted by V8's own steps under 64 items (`sort_as_v8!`).
+	# rest are sorted by `sort_as_v8!`.
 	is_undefined = |value| match value {
 		Undefined => True
 		_ => False
 	}
 	defined = items.drop_if(is_undefined)
-	{ machine: after, values } = if defined.len() < most_short_sorted {
-		v8_sort = {
-			program,
-			machine: pinned,
-			unsorted: defined,
-			compare,
-			at: call.at,
-		}
-		sort_as_v8!(host, v8_sort)
-	} else {
-		merge_sorted!(
-			host,
-			program,
-			pinned,
-			{ items: defined, compare, at: call.at },
-		)
+	v8_sort = {
+		program,
+		machine: pinned,
+		unsorted: defined,
+		compare,
+		at: call.at,
 	}
+	{ machine: after, values } = sort_as_v8!(host, v8_sort)
 	var $all = values
 	for _ in items.keep_if(is_undefined) {
 		$all = $all.append(Undefined)
@@ -1146,7 +1137,7 @@ array_sort! = |host, program, machine, call| {
 
 # V8 sorts fewer items than this as one run (its TimSort's least run is
 # the whole array below 64): `sort_as_v8!` takes its steps, comparison
-# for comparison; from it on, `merge_sorted!` sorts.
+# for comparison; from it on, only its first step, then `merge_sorted!`.
 
 # What `sort_as_v8!` sorts: the items, by the comparator `compare` (or
 # `undefined`), on the machine, for the call at `at`.
@@ -1167,8 +1158,13 @@ most_short_sorted = 64
 # ascending (each item not before the one before it) or strictly
 # descending (each before the one before it, then reversed), then each
 # item after it put in place by a binary search, comparing the item with
-# the one in the middle. A comparison that stops the machine (a throw)
-# ends the sort.
+# the one in the middle. From 64 items on, V8's first step is the same
+# run over the whole array, so a sorted or reversed array takes V8's
+# comparisons, one fewer than its count; when the run ends short of the
+# end, `merge_sorted!` sorts the items, the run's included, and the
+# comparisons from there on are its own, not V8's (V8 makes runs of its
+# least length by insertion and merges them, galloping). A comparison that
+# stops the machine (a throw) ends the sort.
 sort_as_v8! : Canvas.Host, V8Sort => { machine : Machine.Machine, values : List(Heap.Value) }
 sort_as_v8! = |host, { program, machine, unsorted, compare, at }| {
 	count = unsorted.len()
@@ -1216,41 +1212,54 @@ sort_as_v8! = |host, { program, machine, unsorted, compare, at }| {
 			}
 			$work = List.concat($reversed, unsorted.drop_first($run))
 		}
-		var $start = $run
-		while $start < count and Machine.is_running($machine) {
-			pivot = $work.get($start) ?? crash "Vm.sort_as_v8!: an item after the run"
-			var $left = 0
-			var $right = $start
-			while $left < $right and Machine.is_running($machine) {
-				middle = $left + ($right - $left) // 2
-				met = $work.get(middle) ?? crash "Vm.sort_as_v8!: inside the sorted part"
-				{ machine: after, order } = compared!($machine, pivot, met)
-				$machine = after
-				if order == Before {
-					$right = middle
-				} else {
-					$left = middle + 1
-				}
+		if count >= most_short_sorted {
+			if $run < count and Machine.is_running($machine) {
+				merge_sorted!(
+					host,
+					program,
+					$machine,
+					{ items: $work, compare, at },
+				)
+			} else {
+				{ machine: $machine, values: $work }
 			}
-			placed = [
-				$work.sublist({ start: 0, len: $left }),
-				[pivot],
-				$work.sublist({ start: $left, len: $start - $left }),
-				$work.drop_first($start + 1),
-			]
-			$work = placed.join()
-			$start = $start + 1
+		} else {
+			var $start = $run
+			while $start < count and Machine.is_running($machine) {
+				pivot = $work.get($start) ?? crash "Vm.sort_as_v8!: an item after the run"
+				var $left = 0
+				var $right = $start
+				while $left < $right and Machine.is_running($machine) {
+					middle = $left + ($right - $left) // 2
+					met = $work.get(middle) ?? crash "Vm.sort_as_v8!: inside the sorted part"
+					{ machine: after, order } = compared!($machine, pivot, met)
+					$machine = after
+					if order == Before {
+						$right = middle
+					} else {
+						$left = middle + 1
+					}
+				}
+				placed = [
+					$work.sublist({ start: 0, len: $left }),
+					[pivot],
+					$work.sublist({ start: $left, len: $start - $left }),
+					$work.drop_first($start + 1),
+				]
+				$work = placed.join()
+				$start = $start + 1
+			}
+			{ machine: $machine, values: $work }
 		}
-		{ machine: $machine, values: $work }
 	}
 }
 
-# 64 items or more: a merge sort, stable, each comparison made as V8 makes
-# its own, the later item first (`compare(later, earlier)`), the later one
-# taken first only when it comes before. So a comparator whose answer is
-# the same for every pair sorts as node's does at any size (`() => -1`
-# reverses, as V8's one descending run does); any other comparison order
-# is this sort's, not V8's (V8 merges runs of at least 32 items, galloping).
+# 64 items or more whose first run ends short of the end: a merge sort,
+# stable, each comparison made as V8 makes its own, the later item first
+# (`compare(later, earlier)`), the later one taken first only when it
+# comes before. Its comparison order is its own, not V8's (V8 merges runs
+# of at least 32 items, galloping); a comparator with one answer for every
+# pair never comes here, since the whole array is its first run.
 merge_sorted! : Canvas.Host, Bytecode.Program, Machine.Machine, { items : List(Heap.Value), compare : Heap.Value, at : Ast.Where } => { machine : Machine.Machine, values : List(Heap.Value) }
 merge_sorted! = |host, program, machine, { items, compare, at }| {
 	count = items.len()
