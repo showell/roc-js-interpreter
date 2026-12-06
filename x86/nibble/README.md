@@ -10,7 +10,7 @@ The race is between the program compiled by js-x86 and `nibble.roc`, its Roc por
     shale x86/nibble.shale rounds=300       # about a second compiled, for tuning
     shale x86/nibble.shale rounds=300 runs=5   # five runs of each in turn, and the medians
 
-`rounds=` writes a copy of `nibble.js` with its `const ROUNDS` line changed, under the build mount, and js-x86 compiles the copy. The script builds js-x86 on the dev backend, writes the executable, builds `nibble.roc`'s release executable, then runs the compiled executable and Roc, never at the same time, each timed from outside by its wall clock, start to exit. Each contestant's output must be the three lines the count fixes. `check.shale` doesn't run it, since its numbers are timings.
+The compiled contestant is `nibble.kava` since 2026-12-06 (below), and the count is each contestant's argument; before, `rounds=` wrote a copy of `nibble.js` with its `const ROUNDS` line changed and js-x86 compiled the copy. The script builds js-x86 on the dev backend, writes the executable, builds `nibble.roc`'s release executable, then runs the compiled executable and Roc, never at the same time, each timed from outside by its wall clock, start to exit. Each contestant's output must be the three lines the count fixes. `check.shale` doesn't run it, since its numbers are timings.
 
 **The source is as it was.** No reshape was made for the fixes below: every one is a change to the compiler, and the program reads as the Roc does. Its one shaping, from before, is that the line places are an array made in `main` and passed down, since js-x86 keeps a top-level variable that a function reads in a cell of unknown kind.
 

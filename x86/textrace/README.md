@@ -112,3 +112,11 @@ From the repository's root:
     shale x86/ladder.shale race=textrace rung=1  # counted against master's js-x86
 
 x86/textrace.shale builds js-x86 and textrace.roc, writes the executable, runs node once, untimed, as the oracle, then the compiled executable and Roc in turn through `pinned_run`, and holds both outputs to node's: the sizes' line and the three checksums. It takes the box's heavy lock, one slot for a single run and the whole box for `runs=` above 1.
+
+## The KavaScript port (2026-12-06): waiting on kava
+
+The races' compiled contestants are moving to typed KavaScript (x86/LADDER.md, "Each race's rungs"). textrace.js stays the contestant for now, because a faithful typed port needs three things kava doesn't have yet:
+
+- **Tag unions.** A pen's `prev` (`{ kind: "LineStart" }` or `{ kind: "After", char }`), a piece (`Word` or `Break`) and `fit`'s `kept` are Roc tag unions written as objects of different shapes. A kava record has exactly its fields, and tagged unions are decided but not built (kava/LANGUAGE.md, section 3). Typing them today would give every variant every field, a layout change.
+- **An index read of an array of arrays.** `font.kerns[first - FONT_FIRST]` reads a row of kern pairs, and kava refuses it as it refuses rocco's `Pose[]` read (section 2.6), waiting on the same decided rule.
+- **Typed patterns.** `fit` and `wrap` take `{ size, width }` and `lineText` takes `{ start, len }` as patterns, and kava refuses a type on a pattern until it is enforced (section 2.16). Taking each record by name and reading its fields would be a code change, not a layout one.

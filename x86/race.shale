@@ -1,6 +1,6 @@
 -- budget: steps=50000000
--- x86/race.shale: the fib race, x86/race/fib_race.js, compiled by js-x86
--- against x86/race/fibonacci_race.roc, its line-for-line Roc
+-- x86/race.shale: the fib race, x86/race/fib_race.kava (fib_race.js in
+-- typed KavaScript), compiled by js-x86's kava mode against x86/race/fibonacci_race.roc, its line-for-line Roc
 -- port, built by Roc's release build (LLVM, --opt=speed, from the shared
 -- cache). Each contestant computes the same F(N) and prints it; the
 -- race is the wall time of each one's whole run. check.shale does not run
@@ -12,17 +12,17 @@
 --   shale x86/race.shale n=200000      # any N of at least 1000
 --   shale x86/race.shale size=small runs=5   # five runs of each in turn, and the medians
 --
--- `n=` (or `size=small`) writes a copy of fib_race.js with its `const N`
--- line changed, under the build mount, and js-x86 compiles the copy;
--- unset, the copy is the file as written. (It sits beside x86/bench.shale,
+-- N is each contestant's argument (`fib_race N`, `fib-race-roc N`), so
+-- nothing of the race is known when either is compiled; the file's
+-- `const N` is the full size, N when none is given (2026-12-06: before,
+-- js-x86 compiled a copy of fib_race.js with N written in). (It sits beside x86/bench.shale,
 -- not in x86/race/, since a library is named only beside a script's own
 -- file or below it, and both name x86/executables.shale.)
 --
 -- It builds js-x86 on the dev backend (the executable's bytes are the same
 -- whatever the driver's build), writes the race's executable under the
 -- build mount, builds fibonacci_race.roc's release executable, then runs the
--- compiled executable and `fib-race-roc N` (Roc's N is
--- its argument, so nothing of the race is known when Roc compiles it),
+-- compiled executable and `fib-race-roc N`,
 -- at nice 0, one after the other, never at once (the box has 2 cores), each
 -- pinned to core 1 and timed from outside by its wall clock, start to exit,
 -- with its CPU time and peak memory beside (x86/executables.shale's
@@ -37,7 +37,7 @@
 use("./executables.shale")
 
 const WHO = "x86/race.shale"
-const RACE = "x86/race/fib_race.js"
+const RACE = "x86/race/fib_race.kava"
 const ROC_RACE = "x86/race/fibonacci_race.roc"
 const WANT_ROC_RACE = "x86: fibonacci_race.roc's release executable, a contestant"
 const VERIFY = "x86/race/verify.js"
@@ -129,13 +129,14 @@ function medians(rs)
   return m
 end
 
--- The race's text with N set to `n`, and the N it holds.
+-- The race's text, marked as KavaScript for js-x86, and N: `n`, or the
+-- file's own N when `n` is -1.
 function race_text(n)
   local text = read(RACE)
-  local m = re_find(text, "\nconst N = ([0-9]+);")
-  if m == nil then fail(WHO .. ": " .. RACE .. " has no line `const N = <digits>;` to set N in") end
-  if n < 0 then return {text = text, n = tonumber(m.group)} end
-  return {text = re_replace(text, "\nconst N = [0-9]+;", "\nconst N = " .. n .. ";"), n = n}
+  local m = re_find(text, "\nconst N: i32 = ([0-9]+);")
+  if m == nil then fail(WHO .. ": " .. RACE .. " has no line `const N: i32 = <digits>;`, the full size") end
+  if n < 0 then n = tonumber(m.group) end
+  return {text = kava_text(text, basename(RACE)), n = n}
 end
 
 function main()
@@ -162,12 +163,12 @@ function main()
   local times = {compiled = {}, roc = {}}
   if runs > 1 then
     -- A warm-up round first, discarded (x86/executables.shale's `warm_up_text`).
-    local wc = raced("compiled", {real(path)}, WANT_BINARY, true)
+    local wc = raced("compiled", {real(path), "" .. race.n}, WANT_BINARY, true)
     local wr = raced("roc", {roc_exe, "" .. race.n}, WANT_ROC_RACE, true)
     print(warm_up_text("compiled", wc.ms, wc.cpu_ms, wc.rss_kb) .. "; " .. warm_up_text("roc", wr.ms, wr.cpu_ms, wr.rss_kb))
   end
   for i = 1, runs do
-    local compiled = raced("compiled", {real(path)}, WANT_BINARY)
+    local compiled = raced("compiled", {real(path), "" .. race.n}, WANT_BINARY)
     local roc = raced("roc", {roc_exe, "" .. race.n}, WANT_ROC_RACE)
     push(times.compiled, compiled)
     push(times.roc, roc)

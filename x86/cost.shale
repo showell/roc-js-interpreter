@@ -109,18 +109,22 @@ const FUNCTION_LABEL = "^(code_[0-9]+(_value)?|runtime_[a-z_0-9]+)$"
 -- prologue and its parameters' moves are places of its own.
 const PLACE_LABEL = "^(code_[0-9]+(_[0-9]+|_value|_start)?|runtime_[a-z_0-9]+)$"
 
+-- `text` with its `const NAME = ...;` line set to `value`, a type after the
+-- name kept (a `.kava` race's `const N: i32 = 740000;`, its full size when
+-- no argument is given, so the counted run, which gives none, runs `value`).
 function set_const(text, name, value)
-  local pattern = "\nconst " .. name .. " = [^;\n]+;"
-  if re_find(text, pattern) == nil then fail(WHO .. ": no line `const " .. name .. " = ...;` to set") end
-  return re_replace(text, pattern, "\nconst " .. name .. " = " .. value .. ";")
+  local pattern = "\nconst " .. name .. "(: [a-z0-9]+)? = [^;\n]+;"
+  local m = re_find(text, pattern)
+  if m == nil then fail(WHO .. ": no line `const " .. name .. " = ...;` to set") end
+  return re_replace(text, pattern, "\nconst " .. name .. m.groups[1] .. " = " .. value .. ";")
 end
 
 -- Each race asked for: `{name, size, text}`, at collector.shale's sizes.
 function races(names)
   local fixed = {
-    fib = {path = "x86/race/fib_race.js", line = "N", value = "100000"},
+    fib = {path = "x86/race/fib_race.kava", line = "N", value = "100000"},
     bank = {path = "x86/bank/bank_race.js", line = "TRANSFERS", value = "2000000"},
-    nibble = {path = "x86/nibble/nibble.js", line = "ROUNDS", value = "300"},
+    nibble = {path = "x86/nibble/nibble.kava", line = "ROUNDS", value = "300"},
     bigdaddy = {path = "x86/bigdaddy/bigdaddy_race.js", line = "ROUNDS", value = "300"},
     rocco = {path = "x86/rocco/rocco.js", line = "ROUNDS", value = "40"},
     textrace = {path = "x86/textrace/textrace.js", line = "ROUNDS", value = "20"},
@@ -138,7 +142,11 @@ function races(names)
     else
       if not has_key(fixed, name) then fail(WHO .. ": no race named " .. name .. ": fib, bank, nibble, bigdaddy, rocco, textrace or a .js or .kava file's path") end
       local f = fixed[name]
-      push(out, {name = name, size = f.value, text = set_const(read(f.path), f.line, f.value)})
+      local text = set_const(read(f.path), f.line, f.value)
+      -- A race whose contestant is KavaScript (2026-12-06) is compiled as
+      -- `js-x86 kava` compiles it.
+      if ends_with(f.path, ".kava") then text = kava_text(text, basename(f.path)) end
+      push(out, {name = name, size = f.value, text = text})
     end
   end
   return out

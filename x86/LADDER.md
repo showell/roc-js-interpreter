@@ -129,7 +129,11 @@ x86/ladder.shale's MANIFESTS names each race's contestants: the Roc of roc-versi
 | rocco | 40 rounds | to be measured | 60,000 rounds | the per-function split (cost.shale's `.count.json`) |
 | text | 20 rounds | 300 rounds (calibrated 2026-11-29) | 3,000 rounds | the per-function split (cost.shale's `.count.json`) |
 
-The script reports fib's loop and big daddy's `heapstat` lines. TODO: the per-function split for nibble, since x86/study.shale reads only the first driver's executable, with this tree's labels.
+The script reports fib's loop and big daddy's `heapstat` lines.
+
+**The contestants are KavaScript** (2026-12-06): a race's compiled contestant is its program in typed KavaScript, a `.kava` beside its `.js`, compiled by js-x86's kava mode, since the language we are building is KavaScript and the plain JavaScript is only where we keep its semantics. So far fib (`x86/race/fib_race.kava`) and nibble (`x86/nibble/nibble.kava`) are wired: RACES names the `.kava`, each takes its size as an argument (`args`), as its Roc twin does, so no contestant is compiled knowing the size, and node, the oracle, runs the port's strip mode. Their plain `.js` stay gate programs, held to node by x86/programs.shale, and are no contestant. Rocco, text, bank and big daddy still race their `.js`: their ports wait on what kava refuses or js-x86 doesn't compile yet (each race's README says what). Rung 1 still compares master's js-x86 with the lane's, both compiling the `.kava`; RACES.md's rows before this date timed the `.js`, so a row after it starts a new series.
+
+TODO: the per-function split for nibble, since x86/study.shale reads only the first driver's executable, with this tree's labels.
 
 ## Compile-time budgets
 

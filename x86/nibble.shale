@@ -1,20 +1,22 @@
 -- budget: steps=50000000
 -- x86/nibble.shale: the Nibble machine's one function, x86/nibble/
--- nibble.js, compiled by js-x86 against
+-- nibble.kava (nibble.js in typed KavaScript), compiled by js-x86's kava
+-- mode against
 -- x86/nibble/nibble.roc, its Roc port, built by Roc's release build
 -- (LLVM, --opt=speed, from the shared cache), as x86/bank.shale runs the
 -- bank race. Each contestant runs f over all 16,384 points ROUNDS times;
 -- the race is the wall time of each one's whole run. check.shale does not
 -- run it: its numbers are timings. From the repository's root:
 --
---   shale x86/nibble.shale                  # the file's own ROUNDS
+--   shale x86/nibble.shale                  # the file's own ROUNDS, its full size
 --   shale x86/nibble.shale rounds=50        # any count of at least 1
 --   shale x86/nibble.shale runs=5           # five runs of each in turn, and the medians
 --
--- `rounds=` writes a copy of nibble.js with its `const ROUNDS` line
--- changed, under the build mount, and js-x86 compiles the copy; Roc's
--- count is its argument (`nibble-roc N`), so nothing of the race is known
--- when Roc compiles it. node is no contestant (x86/RACES.md, 2026-12-06).
+-- The count is each contestant's argument (`nibble N`, `nibble-roc N`),
+-- so nothing of the race is known when either is compiled; the file's
+-- `const ROUNDS` is the full size, the count when none is given
+-- (2026-12-06: before, js-x86 compiled a copy of nibble.js with the count
+-- written in). node is no contestant (x86/RACES.md, 2026-12-06).
 -- The two run at nice 0, one after the other,
 -- each pinned to core 1, with its CPU time and peak memory beside its wall
 -- time (x86/executables.shale's `pinned_run`). Each
@@ -25,7 +27,7 @@
 use("./executables.shale")
 
 const WHO = "x86/nibble.shale"
-const RACE = "x86/nibble/nibble.js"
+const RACE = "x86/nibble/nibble.kava"
 const ROC_RACE = "x86/nibble/nibble.roc"
 const WANT_ROC_RACE = "x86: nibble.roc's release executable, a contestant"
 const POINTS_WHERE_F_IS_1 = 5596
@@ -83,13 +85,14 @@ function medians(rs)
   return m
 end
 
--- The race's text with ROUNDS set to `n`, and the count it holds.
+-- The race's text, marked as KavaScript for js-x86, and the count: `n`, or
+-- the file's own ROUNDS when `n` is -1.
 function race_text(n)
   local text = read(RACE)
-  local m = re_find(text, "\nconst ROUNDS = ([0-9]+);")
-  if m == nil then fail(WHO .. ": " .. RACE .. " has no line `const ROUNDS = <digits>;` to set the count in") end
-  if n < 0 then return {text = text, n = tonumber(m.group)} end
-  return {text = re_replace(text, "\nconst ROUNDS = [0-9]+;", "\nconst ROUNDS = " .. n .. ";"), n = n}
+  local m = re_find(text, "\nconst ROUNDS: i32 = ([0-9]+);")
+  if m == nil then fail(WHO .. ": " .. RACE .. " has no line `const ROUNDS: i32 = <digits>;`, the full size") end
+  if n < 0 then n = tonumber(m.group) end
+  return {text = kava_text(text, basename(RACE)), n = n}
 end
 
 function main()
@@ -109,12 +112,12 @@ function main()
   local times = {compiled = {}, roc = {}}
   if runs > 1 then
     -- A warm-up round first, discarded (x86/executables.shale's `warm_up_text`).
-    local wc = raced("compiled", {real(path)}, WANT_BINARY, true)
+    local wc = raced("compiled", {real(path), "" .. race.n}, WANT_BINARY, true)
     local wr = raced("roc", {roc_exe, "" .. race.n}, WANT_ROC_RACE, true)
     print(warm_up_text("compiled", wc.ms, wc.cpu_ms, wc.rss_kb) .. "; " .. warm_up_text("roc", wr.ms, wr.cpu_ms, wr.rss_kb))
   end
   for i = 1, runs do
-    local compiled = raced("compiled", {real(path)}, WANT_BINARY)
+    local compiled = raced("compiled", {real(path), "" .. race.n}, WANT_BINARY)
     local roc = raced("roc", {roc_exe, "" .. race.n}, WANT_ROC_RACE)
     push(times.compiled, compiled)
     push(times.roc, roc)

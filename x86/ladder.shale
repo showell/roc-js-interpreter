@@ -85,12 +85,17 @@ const LADDER_DIR = "build:roc-js-interpreter/ladder"
 -- one home of that order. Its program is never rewritten, and every
 -- program, node's, master's, this tree's and Roc's, is given the same
 -- arguments: the size for the sizing const, each other const's full value.
+-- A race whose program is a `.kava` file is typed KavaScript, compiled by
+-- js-x86's kava mode (`kava_text`); node, the oracle, runs its strip mode's
+-- JavaScript (2026-12-06: the races' contestants are KavaScript, and the
+-- plain .js beside each stays a gate program). A `.kava` race takes `args`,
+-- and its sizing const may carry a type (`const N: i32 = 740000;`).
 -- Each race's keys are held to RACE_KEYS (x86/timing_rules.shale) here, so
 -- a misspelled key stops the ladder before it runs.
 const RACES = {
-  fib = {path = "x86/race/fib_race.js", line = "N", rung1 = "100000", script = "x86/race.shale", grows = "square", label = "fib F(%s)", compile_budget_ms = 600},
+  fib = {path = "x86/race/fib_race.kava", line = "N", rung1 = "100000", script = "x86/race.shale", grows = "square", label = "fib F(%s)", compile_budget_ms = 600, args = {"N"}},
   bank = {path = "x86/bank/bank_race.js", line = "TRANSFERS", rung1 = "2000000", script = "x86/bank.shale", grows = "line", label = "bank, %s transfers", compile_budget_ms = 1500},
-  nibble = {path = "x86/nibble/nibble.js", line = "ROUNDS", rung1 = "300", script = "x86/nibble.shale", grows = "line", label = "nibble, %s rounds", compile_budget_ms = 650},
+  nibble = {path = "x86/nibble/nibble.kava", line = "ROUNDS", rung1 = "300", script = "x86/nibble.shale", grows = "line", label = "nibble, %s rounds", compile_budget_ms = 650, args = {"ROUNDS"}},
   bigdaddy = {path = "x86/bigdaddy/bigdaddy_race.js", line = "ROUNDS", rung1 = "300", script = "x86/bigdaddy.shale", grows = "line", label = "big daddy, %s rounds", compile_budget_ms = 11500, args = {"ROUNDS", "SIZE"}},
   rocco = {path = "x86/rocco/rocco.js", line = "ROUNDS", rung1 = "40", script = "x86/rocco.shale", grows = "line", label = "rocco, %s rounds", compile_budget_ms = 7700},
   textrace = {path = "x86/textrace/textrace.js", line = "ROUNDS", rung1 = "20", script = "x86/textrace.shale", grows = "line", label = "text, %s rounds", compile_budget_ms = 12000},
@@ -211,7 +216,8 @@ function race_names(named)
   return out
 end
 
--- The race's program with its sizing const set to `value`.
+-- The race's program with its sizing const set to `value` (a race with no
+-- `args`, so never a `.kava` one).
 function sized(spec, value)
   local text = read(spec.path)
   local pattern = "\nconst " .. spec.line .. " = [^;\n]+;"
@@ -219,18 +225,25 @@ function sized(spec, value)
   return re_replace(text, pattern, "\nconst " .. spec.line .. " = " .. value .. ";")
 end
 
+function is_kava(spec)
+  return ends_with(spec.path, ".kava")
+end
+
 -- The race's program to compile at `size`: as written for a race with
--- `args`, whose size is an argument, else with its sizing const set.
+-- `args`, whose size is an argument (marked as KavaScript for a `.kava`
+-- race), else with its sizing const set.
 function race_source(spec, size)
+  if is_kava(spec) then return kava_text(read(spec.path), basename(spec.path)) end
   if has_key(spec, "args") then return read(spec.path) end
   return sized(spec, size)
 end
 
--- The size the race's file holds: its full size, the verdict's.
+-- The size the race's file holds: its full size, the verdict's. A `.kava`
+-- race's const may carry a type: `const ROUNDS: i32 = 21000;`.
 function full_size(spec)
-  local m = re_find(read(spec.path), "\nconst " .. spec.line .. " = ([^;\n]+);")
+  local m = re_find(read(spec.path), "\nconst " .. spec.line .. "(: [a-z0-9]+)? = ([^;\n]+);")
   if m == nil then fail(WHO .. ": " .. spec.path .. " has no line `const " .. spec.line .. " = ...;`") end
-  return m.group
+  return m.groups[2]
 end
 
 -- ── The drivers ───────────────────────────────────────────────────────────
@@ -418,13 +431,17 @@ function manifests_checked(names)
   return tools
 end
 
--- The race's text at `size` written beside its executables: the copy's
--- path.
+-- The race's JavaScript at `size`, for node, the oracle, written beside its
+-- executables: the copy's path. A `.kava` race's is its strip mode's.
 function written_copy(name, spec, size)
   local dir = executables_dir() .. "/ladder"
   mkdir(dir)
   local copy = dir .. "/" .. name .. "-" .. size .. ".js"
-  replace(copy, race_source(spec, size))
+  if is_kava(spec) then
+    must(run({"shale", "kava/kava.shale", "file=" .. spec.path, "mode=strip", "out=" .. copy}, {timeout_ms = 600000, tail = 20, nice = 19}))
+  else
+    replace(copy, race_source(spec, size))
+  end
   return copy
 end
 
@@ -516,7 +533,7 @@ function rung2(name, plan)
   manifests_checked({name})
   local d = both_drivers()
   local copy = written_copy(name, spec, size)
-  local text = read(copy)
+  local text = race_source(spec, size)
   local dir = executables_dir() .. "/ladder"
   local argvs = {master = js_argv(name, size, {real(dir .. "/" .. name .. "-" .. size .. "-master")}), lane = js_argv(name, size, {real(dir .. "/" .. name .. "-" .. size .. "-lane")})}
   written_executable(WHO, d.master, text, dir .. "/" .. name .. "-" .. size .. "-master")
@@ -576,7 +593,7 @@ end
 function compiled_ms(name, spec, size, lane, runs)
   local copy = written_copy(name, spec, size)
   local exe = executables_dir() .. "/ladder/" .. name .. "-" .. size .. "-calibrate"
-  written_executable(WHO, lane, read(copy), exe)
+  written_executable(WHO, lane, race_source(spec, size), exe)
   local want = oracle_out(name, size, copy)
   local times = {}
   for i = 1, runs do
@@ -743,7 +760,7 @@ function counts(names, plan)
     local spec = RACES[name]
     local c = counts_size(name)
     local copy = written_copy(name, spec, c.size)
-    local text = read(copy)
+    local text = race_source(spec, c.size)
     local exe = dir .. "/" .. name .. "-" .. c.size
     written_executable(WHO, lane, text, exe)
     print(name .. " " .. c.size .. " (" .. c.said .. "), each contestant's whole run counted")
