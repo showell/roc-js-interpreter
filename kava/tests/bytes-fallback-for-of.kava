@@ -1,0 +1,17 @@
+// A `boolean[]` walked by `for ... of`, which x86/roc/LaidOut.roc's
+// allow-list doesn't hold: js-x86 keeps the program's `boolean[]`s boxed
+// (its `layout` remark: ReadOffList) and prints what node prints.
+function grown(n: i64): boolean[] {
+  const flags: boolean[] = [true];
+  for (let i: i64 = 0; i < n; i++) flags.push(i % 3 === 0);
+  return flags;
+}
+function main(): void {
+  const a: boolean[] = grown(10);
+  let count: i64 = 0;
+  for (const f of a) {
+    if (f) count++;
+  }
+  console.log(a.length, count, a[0], a[1], a);
+}
+main();

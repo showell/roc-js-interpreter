@@ -145,8 +145,9 @@ named_files(WHO, "UNCOMPILED", keys(UNCOMPILED))
 -- integers, run again in `guardsflip` mode, where every side exit's test is
 -- also taken (x86/SPECIALIZATION.md): each fast copy's twins are copied back
 -- to their integer slots on every way out (x86/INTEGERS.md, §4). Each is
--- held to its CHECKED transcript, as in the plain run.
-const FLIPPED = {"kava/tests/integer-kinds.kava", "kava/tests/hoisted-products.kava"}
+-- held to its CHECKED transcript, as in the plain run. bytes-booleans.kava's
+-- loops read and push `boolean[]`s laid out as bytes (x86/roc/LaidOut.roc).
+const FLIPPED = {"kava/tests/integer-kinds.kava", "kava/tests/hoisted-products.kava", "kava/tests/bytes-booleans.kava"}
 named_files(WHO, "FLIPPED", FLIPPED)
 
 const board = {lines = {}, failed = 0}

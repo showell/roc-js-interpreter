@@ -1,0 +1,9 @@
+7 false false falsetruefalsefalsetruefalsefalse {
+  f: [
+    false, true,
+    false, false,
+    true,  false,
+    false
+  ]
+}
+[exit 0]

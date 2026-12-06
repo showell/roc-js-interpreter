@@ -1,0 +1,7 @@
+11 5 true true [
+  true,  true, false,
+  false, true, false,
+  false, true, false,
+  false, true
+]
+[exit 0]

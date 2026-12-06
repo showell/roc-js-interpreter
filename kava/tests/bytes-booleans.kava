@@ -1,0 +1,45 @@
+// A `boolean[]` laid out as bytes by js-x86 (x86/roc/LaidOut.roc, slice B1
+// of the typed-array design): made by literals and by pushes past its first
+// room (8) and its doublings, read and written at an index and at its
+// length, its `length` after each, joined, printed short, empty and long
+// (node's columns), passed to a function and returned, and tested in an
+// `if` and an `&&`, the read and its jump as one (slice B2). Every array
+// stays in functions' locals, so the program lays them out.
+function grown(n: i64): boolean[] {
+  const flags: boolean[] = [];
+  for (let i: i64 = 0; i < n; i++) flags.push(i % 3 === 0);
+  return flags;
+}
+function ones(flags: boolean[]): i64 {
+  let count: i64 = 0;
+  const n: i64 = flags.length;
+  for (let i: i64 = 0; i < n; i++) {
+    if (flags[i]) count++;
+  }
+  return count;
+}
+function pairs(flags: boolean[]): i64 {
+  let count: i64 = 0;
+  for (let i: i64 = 0; i + 1 < flags.length; i++) {
+    if (flags[i] && !flags[i + 1]) count++;
+  }
+  return count;
+}
+function main(): void {
+  const empty: boolean[] = [];
+  console.log(empty, empty.length, empty.join());
+  const few: boolean[] = [true, false, true];
+  console.log(few, few.length, few[0], few[1], few[2]);
+  few[1] = true;
+  few[3] = false;
+  few[few.length] = true;
+  console.log(few, few.length, few.join("-"));
+  const sizes: i64[] = [7, 8, 9, 16, 17, 64, 65];
+  for (const n of sizes) {
+    const g: boolean[] = grown(n);
+    console.log(n, g.length, ones(g), pairs(g), g.push(true), g.length, g[n]);
+  }
+  console.log(grown(40));
+  console.log(grown(12).join(""));
+}
+main();
