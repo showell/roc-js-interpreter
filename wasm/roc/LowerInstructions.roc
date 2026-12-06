@@ -432,7 +432,7 @@ bound_instructions = |bound_ops| {
 }
 
 ## Whether kava's types prove the answer of the operation at `place` an
-## `i32` or an `i64` (KavaTyping.Proved's `expressions`).
+## `i32` or an `i64` (KavaTypingProved.Proved's `expressions`).
 is_whole_answer : Context, Ast.Where -> Bool
 is_whole_answer = |context, place| match context.operations.get({ node: Binary, at: place }) {
 	Ok(Whole32) | Ok(Whole64) => True

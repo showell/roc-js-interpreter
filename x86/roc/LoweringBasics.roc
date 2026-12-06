@@ -14,7 +14,7 @@
 import js.Ast
 import js.Bytecode
 import kava.KavaProved
-import kava.KavaTyping
+import kava.KavaTypingProved
 import Assembly
 import Boxing
 import Emit
@@ -207,11 +207,11 @@ LoweringBasics :: [].{
 	## type rules hand on"), each a value's kind, never `Value`:
 	##
 	##   - `operations`: what an operation gives, by its node and the place
-	##     its instruction carries (kava's `KavaTyping.Site`): a `Binary`'s, a
-	##     `Unary`'s, a step's (`UpdateLocal` and its kin, at `step.at`), a
-	##     call's (`Call`, `CallMethod`, at the call's `(`), a property
-	##     read's (`GetProperty`, at its `.`) and an item read's (`GetIndex`,
-	##     at its `[`);
+	##     its instruction carries (kava's `KavaTypingProved.Site`): a
+	##     `Binary`'s, a `Unary`'s, a step's (`UpdateLocal` and its kin, at
+	##     `step.at`), a call's (`Call`, `CallMethod`, at the call's `(`), a
+	##     property read's (`GetProperty`, at its `.`) and an item read's
+	##     (`GetIndex`, at its `[`);
 	##   - `bindings`: what a `let`, a `const` or a `for ... of`'s item
 	##     holds, by its name's place, which is a walk's `IterStart`'s `at`
 	##     too when its item is a plain name (the parser places the loop at
@@ -236,9 +236,9 @@ LoweringBasics :: [].{
 		cells : Dict(Str, LoweringBasics.Kind),
 	}
 
-	## An operation's site: kava's `KavaTyping.Site`, the operation's node and
-	## the place its instruction carries.
-	Operation : KavaTyping.Site
+	## An operation's site: kava's `KavaTypingProved.Site`, the operation's
+	## node and the place its instruction carries.
+	Operation : KavaTypingProved.Site
 
 	## Nothing proved: JavaScript's.
 	nothing_proved : LoweringBasics.ProvedKinds

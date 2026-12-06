@@ -17,5 +17,6 @@ package
 		KavaProved,
 		KavaTypes,
 		KavaTyping,
+		KavaTypingProved,
 	]
 	{ js: "../../js/roc/main.roc" }

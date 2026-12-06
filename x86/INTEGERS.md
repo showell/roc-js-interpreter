@@ -224,10 +224,11 @@ gives 0. Slice 0 moves the three together:
   `refused/type-integer-negative-zero.kava`, with a let, an array item, an
   argument and a return, plus refused tests for `Math.min(x, -0)` and
   `c ? -0 : x` with `x` an integer, which checked mode wraps in no helper).
-  The rule lives in KavaTyping's literal typing, where a literal takes its
-  type from its context, so it covers every integer context. Refusing
-  beats rewriting: a program that wrote `-0` there meant something
-  JavaScript keeps, and a rewrite would touch strip mode's output too.
+  The rule lives in kava's literal typing (KavaTypingReads), where a
+  literal takes its type from its context, so it covers every integer
+  context. Refusing beats rewriting: a program that wrote `-0` there
+  meant something JavaScript keeps, and a rewrite would touch strip
+  mode's output too.
 - **wasm.** `integer_division_instructions` and
   `integer_remainder_instructions` stop keeping the sign; its i64 locals
   already drop -0 when one is stored.
@@ -277,7 +278,7 @@ backends' (JsToX86 and JsToWasm each had a copy), and TypedLowering's
 The ranges come in on the facts, as every other kava fact does. Since
 slice B0 of the typed-array design, x86's package names kava's: the
 lowering reads kava's types where kava defines them (LoweringBasics'
-`KavaKind` is `KavaProved.Kind` and its `Operation` is `KavaTyping.Site`;
+`KavaKind` is `KavaProved.Kind` and its `Operation` is `KavaTypingProved.Site`;
 ItemLayouts reads `KavaProved.Item`), so no copy of them drifts. The
 facts themselves still come in through JsToX86.
 

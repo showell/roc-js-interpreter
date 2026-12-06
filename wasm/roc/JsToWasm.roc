@@ -43,6 +43,7 @@ import js.Compile
 import kava.KavaProgram
 import kava.KavaProved
 import kava.KavaTyping
+import kava.KavaTypingProved
 import Arguments
 import Counter
 import Kinds
@@ -220,7 +221,7 @@ typed_tree : { file : Str, text : Str } -> Try(
 	{
 		tree : Ast.Program,
 		proved : LoweringBasics.Proved,
-		typing : KavaTyping.Proved,
+		typing : KavaTypingProved.Proved,
 	},
 	Str,
 )
@@ -276,7 +277,7 @@ Unknown : {
 ## and wasm needs a type for: a function's untyped parameter (its
 ## signature's place), or a `let`, `const` or `for...of` name kava proved
 ## no type for (its name's place).
-first_unknown : Ast.Program, KavaTyping.Proved -> Try(Unknown, [NoneUnknown])
+first_unknown : Ast.Program, KavaTypingProved.Proved -> Try(Unknown, [NoneUnknown])
 first_unknown = |tree, proved| {
 	parameters = proved.signatures.to_list().join_map(
 		|(at, signature)|

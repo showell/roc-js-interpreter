@@ -9,7 +9,7 @@ import js.Ast
 import js.Bytecode
 import Fields
 import kava.KavaTypes
-import kava.KavaTyping
+import kava.KavaTypingProved
 import x86.IntegerSlots
 import LowerTypes
 import LowerWalk
@@ -63,10 +63,10 @@ LowerSignatures :: [].{
 		$hints
 	}
 
-	## Each code's kinds from kava's signatures (KavaTyping.Proved's
+	## Each code's kinds from kava's signatures (KavaTypingProved.Proved's
 	## `signatures`, by each function's definition, which the `MakeClosure`
 	## that makes its code carries).
-	typed_signatures : Bytecode.Program, Dict(Ast.Where, KavaTyping.Signature) -> List(Typed)
+	typed_signatures : Bytecode.Program, Dict(Ast.Where, KavaTypingProved.Signature) -> List(Typed)
 	typed_signatures = |program, signatures| {
 		var $places = Dict.empty()
 		for code in program.codes {
@@ -328,14 +328,14 @@ found_hints = |context, { states, earlier_hints }| {
 }
 
 ## Whether a proof is of an integer type, `i32` or `i64`.
-is_whole : KavaTyping.Proof -> Bool
+is_whole : KavaTypingProved.Proof -> Bool
 is_whole = |proof| match proof {
 	Proved(Whole32) | Proved(Whole64) => True
 	_ => False
 }
 
 ## The kind of a value of a proved type.
-proof_kind : KavaTyping.Proof -> [Typed(Kind), Untyped]
+proof_kind : KavaTypingProved.Proof -> [Typed(Kind), Untyped]
 proof_kind = |proof| match proof {
 	Proved(shape) =>
 		match shape_field(shape) {

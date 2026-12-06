@@ -14,7 +14,7 @@ import Strings
 import Structure
 import Wasm
 import kava.KavaTypes
-import kava.KavaTyping
+import kava.KavaTypingProved
 import x86.IntegerSlots
 import x86.LoweringBasics
 
@@ -211,10 +211,10 @@ LowerTypes :: [].{
 		# While the signatures are gathered, a call's arguments and a return's
 		# value aren't held to them.
 		gathering : Bool,
-		# What kava's types prove each operation answers (KavaTyping.Proved's
-		# `expressions`), and the plain variables they prove integers, each an
-		# `i64` local.
-		operations : Dict(KavaTyping.Site, KavaTypes.Shape),
+		# What kava's types prove each operation answers
+		# (KavaTypingProved.Proved's `expressions`), and the plain variables
+		# they prove integers, each an `i64` local.
+		operations : Dict(KavaTypingProved.Site, KavaTypes.Shape),
 		integer_slots : Set(U64),
 		# The places of the code's object literals scalar replaced (`Scalar`).
 		scalar_sites : List(U64),
@@ -367,7 +367,7 @@ LowerTypes :: [].{
 		heap : Bool,
 		top_constants : List(TopConstant),
 		# What kava's types prove each operation answers.
-		operations : Dict(KavaTyping.Site, KavaTypes.Shape),
+		operations : Dict(KavaTypingProved.Site, KavaTypes.Shape),
 		hints : List(Hint),
 		classes : List(Classes.Class),
 		# The address of an instance's mark, the key of its first entry.

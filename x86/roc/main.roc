@@ -6,7 +6,7 @@
 # rule for which slots keep a typed integer (IntegerSlots), and how an
 # array's items are laid out by their type (ItemLayouts). It reads kava's
 # package for the facts kava proves (KavaProved's kinds and item types,
-# KavaTyping's sites), so each has one home.
+# KavaTypingProved's sites), so each has one home.
 # The modules these import are the package's too, unexposed.
 package
 	[

@@ -553,7 +553,7 @@ by LowerSignatures.roc's passes until none changes:
 
 - **Each code's signature**, its parameters' and result's kinds (a number,
   a string, a boolean, an array or an object of a shape): kava's types
-  where they prove one (KavaTyping.Proved's `signatures`, by the
+  where they prove one (KavaTypingProved.Proved's `signatures`, by the
   definition its `MakeClosure` carries; LowerSignatures.roc's `typed_signatures`,
   every number type a number, a record its fields in its type's order),
   else from its calls and returns (a class's instance, until its fields

@@ -108,7 +108,7 @@ import Strings
 import Structure
 import Wasm
 import kava.KavaTypes
-import kava.KavaTyping
+import kava.KavaTypingProved
 import x86.IntegerSlots
 import x86.Intermediate
 import x86.LoweringBasics
@@ -180,8 +180,8 @@ Lower :: [].{
 	tree_module : Ast.Program,
 	{
 		proved : LoweringBasics.Proved,
-		signatures : Dict(Ast.Where, KavaTyping.Signature),
-		operations : Dict(KavaTyping.Site, KavaTypes.Shape),
+		signatures : Dict(Ast.Where, KavaTypingProved.Signature),
+		operations : Dict(KavaTypingProved.Site, KavaTypes.Shape),
 		exports : List(Str),
 	} -> Try(Wasm.Module, Str)
 	tree_module = |tree, { proved, signatures, operations, exports }| {
@@ -304,7 +304,7 @@ program_module : Kinds.Facts,
 	code_types : List(Typed),
 	whole_locals : List(List(IntegerSlots.Whole)),
 	traps : List(LoweringBasics.Trap),
-	operations : Dict(KavaTyping.Site, KavaTypes.Shape),
+	operations : Dict(KavaTypingProved.Site, KavaTypes.Shape),
 	exports : List(Str),
 	top_scope : U64,
 } -> Try(Wasm.Module, Str)
