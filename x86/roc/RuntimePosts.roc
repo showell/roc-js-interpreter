@@ -1873,10 +1873,7 @@ expect {
 		JmpTo(Runtime.run_timers),
 	])
 	tail_statements = [Mark("runtime_posts_same_text"), Data([104, 105])]
-	done = RuntimePosts.posts({ program_statements, tail_statements })
-	with_runtime = program_statements.concat(RuntimeCode.items)
-	whole = RuntimePosts.posts_of_whole(with_runtime.concat(tail_statements))
-	same = Assembly.assemble(done.statements) == Assembly.assemble(whole)
+	{ done, same } = posted_both_ways(program_statements, tail_statements)
 	# The program's own code: from its main label to its first `jmp`, the
 	# one into the runtime its end leaves.
 	start = done.statements.find_first_index(
@@ -1926,4 +1923,36 @@ expect {
 	found = start.is_ok() and ending.is_ok()
 	passes_ran = loads_forwarded and moves_folded and move_dropped and test_threaded
 	done.way.starts_with("beside") and same and found and passes_ran
+}
+
+## The beside path is the whole path's too when units go through the passes
+## with the program: the allocator's text entry and
+## `runtime_find_element_kind`, which the program calls, stand apart in the
+## whole with a unit done once between them (`gap`), so `posts_beside`
+## passes units with the program.
+expect {
+	main = "runtime_posts_retry_main"
+	program_statements = Runtime.start_items(main).concat([
+		Mark(main),
+		CallTo("runtime_allocate_texts"),
+		CallTo("runtime_find_element_kind"),
+		JmpTo(Runtime.run_timers),
+	])
+	{ done, same } = posted_both_ways(program_statements, [])
+	retried = done.way.starts_with("beside") and !done.way.starts_with("beside (1 tries")
+	same and retried and !done.way.contains(" 0 units passed")
+}
+
+## A program posted both ways: `posts`' answer, and whether it assembles to
+## the bytes `posts_of_whole` makes of the whole.
+posted_both_ways : List(Assembly.Statement),
+List(Assembly.Statement) -> {
+	done : { statements : List(Assembly.Statement), way : Str },
+	same : Bool,
+}
+posted_both_ways = |program_statements, tail_statements| {
+	done = RuntimePosts.posts({ program_statements, tail_statements })
+	with_runtime = program_statements.concat(RuntimeCode.items)
+	whole = RuntimePosts.posts_of_whole(with_runtime.concat(tail_statements))
+	{ done, same: Assembly.assemble(done.statements) == Assembly.assemble(whole) }
 }
