@@ -146,7 +146,7 @@ KavaState :: [].{
 		),
 		signatures : List(KavaState.TypedFunction),
 		# Each typed parameter, by its name's token, for what the typing pass
-		# hands on (`KavaTyping.Proved`'s bindings).
+		# hands on (`KavaTypingProved.Proved`'s bindings).
 		typed_parameters : List({ index : U64, shape : KavaTypes.Shape }),
 		# Each class's declared field, `balance: number = 0;`: its class, its
 		# name's token, its type, and its initializer's tokens (none when

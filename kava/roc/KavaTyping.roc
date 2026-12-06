@@ -15,31 +15,32 @@
 ## context: a typed place, or the other side of an operator. Anything else is
 ## `Unknown`, and an unknown value fits no typed place.
 ##
-## **AN UNTYPED LOCAL HAS ITS INITIALIZER'S TYPE**, fixed where it is
-## declared, and every later write is held to it (`write_rule`). A local
-## that starts as an integer literal, is declared with no value, or is given
-## a value of no known type has none: it fits no typed place, takes no typed
-## array, and a typed number written to the first kind is refused
-## (`literal_written`). So the program is walked once: each function body
-## at the end of the body (or the program) it is written in (`function`),
-## where every declaration it can see has been met, its findings reported
-## where it is written (`Finding`).
+## **AN UNTYPED LOCAL HAS ITS INITIALIZER'S TYPE**, fixed where it is declared,
+## and every later write is held to it (`write_rule`). A local that starts as an
+## integer literal, is declared with no value, or is given a value of no known
+## type has none: it fits no typed place, takes no typed array, and a typed
+## number written to the first kind is refused (`literal_written`). So the
+## program is walked once: each function body at the end of the body (or the
+## program) it is written in (`KavaTypingSweep.function`), where every
+## declaration it can see has been met, its findings reported where it is
+## written (`Finding`).
 ##
-## **AN INTEGER'S ARITHMETIC TRAPS** past its type's range, as Roc's does:
-## each place found (`Trap`) is written as a checked call in checked and
-## counted builds (`checked_edits`), and strip mode writes the plain
-## operators. The conversions `toI32`, `toI64`, `toNumber` and
-## `divTrunc(a, b)` are kava's names, written as plain JavaScript by strip
-## mode (`strip_edits`). js-x86 compiles each trap to throw what checked mode
-## throws (kava/roc/KavaFacts.roc, x86/roc/TypedLowering.roc).
-import js.Ast
-import js.Lexer
+## **AN INTEGER'S ARITHMETIC TRAPS** past its type's range, as Roc's does: each
+## place found (`KavaTypingProved.Trap`) is written as a checked call in checked
+## and counted builds (`checked_edits`), and strip mode writes the plain
+## operators. The conversions `toI32`, `toI64`, `toNumber` and `divTrunc(a, b)`
+## are kava's names, written as plain JavaScript by strip mode (`strip_edits`).
+## js-x86 compiles each trap to throw what checked mode throws
+## (kava/roc/KavaFacts.roc, x86/roc/TypedLowering.roc).
 import Edits
 import KavaChecks
 import KavaClasses
 import KavaCoercions
 import KavaState
 import KavaTypes
+import KavaTypingProved
+import js.Ast
+import js.Lexer
 
 KavaTyping :: [].{
 	Known : [
@@ -213,28 +214,6 @@ KavaTyping :: [].{
 		binding : KavaTyping.Binding,
 	}
 
-	## A place an integer's operation traps, by the token that places it.
-	Trap : {
-		at : Ast.Where,
-		kind : [
-			Overflow,
-			Remainder,
-			Negated,
-			Compound(Str),
-			Stepped(Ast.Step, Ast.Fixity),
-			Divided,
-			Floored,
-			Converted(KavaTypes.Shape),
-			Kept,
-			Wrapped,
-			Absolute,
-			Indexed,
-			Stored,
-			Missing,
-		],
-		scalar : KavaTypes.Shape,
-	}
-
 	## The typed names and the signatures by their place, each found in one
 	## lookup.
 	TypedPlaces : {
@@ -293,7 +272,7 @@ KavaTyping :: [].{
 	BodyFound : {
 		faults : List(KavaTyping.Finding(Lexer.Fault)),
 		coercion_faults : List(KavaTyping.Finding(Lexer.Fault)),
-		traps : List(KavaTyping.Finding(KavaTyping.Trap)),
+		traps : List(KavaTyping.Finding(KavaTypingProved.Trap)),
 	}
 
 	Sweep : {
@@ -315,19 +294,19 @@ KavaTyping :: [].{
 		# The types a callback takes from its place: a sort's comparator's two
 		# items and its number, by the comparator's place.
 		placed : Dict(Ast.Where, KavaTyping.FunctionTypes),
-		traps : List(KavaTyping.Finding(KavaTyping.Trap)),
+		traps : List(KavaTyping.Finding(KavaTypingProved.Trap)),
 		here : Ast.Where,
 		# The class whose table or constructor is being walked, whose
 		# functions are its methods, not values; "" outside one.
 		in_class : Str,
-		# What the walk hands on (`Proved`): each named local's declaring
-		# place and variable, whose type the table holds at the walk's end;
-		# each operation's type; each function's.
+		# What the walk hands on (`KavaTypingProved.Proved`): each named local's
+		# declaring place and variable, whose type the table holds at the walk's
+		# end; each operation's type; each function's.
 		declared : List((Ast.Where, KavaTyping.Variable)),
 		# Each named local's declaring place, by its variable.
 		declared_places : Dict(KavaTyping.Variable, Ast.Where),
-		expressions : Dict(KavaTyping.Site, KavaTypes.Shape),
-		signatures : Dict(Ast.Where, KavaTyping.Signature),
+		expressions : Dict(KavaTypingProved.Site, KavaTypes.Shape),
+		signatures : Dict(Ast.Where, KavaTypingProved.Signature),
 		# The `let`s and `const`s (a class's among them) of the statements
 		# being walked, in this function, whose declarations the walk hasn't
 		# met yet: a read of one runs before it, where JavaScript throws.
@@ -347,56 +326,6 @@ KavaTyping :: [].{
 	}
 
 	Want : [Want(KavaTypes.Shape), Free]
-
-	## What the pass found: each trap's place, and each declared field's,
-	## whose value the tree doesn't hold; and the types it proved, for the
-	## compilers (kava/README.md's "What the type rules hand on"): each named
-	## local's and parameter's by its declaring place, each operation's by
-	## its node and the place its bytecode carries, and each function's
-	## signature by its site. A place with no proved type is absent.
-	Proved : {
-		traps : List(KavaTyping.Trap),
-		declared_fields : List(Ast.Where),
-		bindings : Dict(Ast.Where, KavaTypes.Shape),
-		expressions : Dict(KavaTyping.Site, KavaTypes.Shape),
-		signatures : Dict(Ast.Where, KavaTyping.Signature),
-	}
-
-	## Nothing proved: an untyped program's, which the pass doesn't walk.
-	nothing_proved : KavaTyping.Proved
-	nothing_proved = {
-		traps: [],
-		declared_fields: [],
-		bindings: Dict.empty(),
-		expressions: Dict.empty(),
-		signatures: Dict.empty(),
-	}
-
-	## An operation by its node and the place the js bytecode carries for
-	## it. An operation's node is its kind, as the bytecode names it:
-	## `Binary` an operator's `Binary(op, at)`, a compound assignment's
-	## too (`x += e`, at the assignment); `Unary` a `Unary(op, at)`; `Step`
-	## a `++` or `--` (`UpdateLocal`'s and the others' `step.at`); `Call` a
-	## call's `Call`, `CallMethod` or conversion, at its `(`; `Member` a
-	## property read's `GetProperty(key, at)`, at its `.`; `Index` an item
-	## read's `GetIndex(at)`, at its `[`; `ArrayLit` an array written out
-	## in a typed place that keeps it, at its `[` (`array_type`): a
-	## declaration, an argument, a `return`, a `?:` arm, an item, a field,
-	## but not a place that only reads its items (`without_consumed_site`: a Set's
-	## source, a spread's); `Rest` a destructuring's rest copy of a typed
-	## array, at the rest's name (`take_apart`).
-	Site : { node : [Binary, Unary, Step, Call, Member, Index, ArrayLit, Rest], at : Ast.Where }
-
-	## A type the pass proved, or none.
-	Proof : [Proved(KavaTypes.Shape), Unknown]
-
-	## A function's types as the pass judged them: each name its parameters
-	## bind, in order, and its result, `Unknown` where none is proved.
-	Signature : {
-		name : Str,
-		parameters : List({ name : Str, proof : KavaTyping.Proof }),
-		result : KavaTyping.Proof,
-	}
 
 	reserved : List(Str)
 	reserved = ["toI32", "toI64", "toNumber", "divTrunc", "divFloor", "wrapI32", "wrapI64"]
@@ -469,10 +398,8 @@ KavaTyping :: [].{
 	is_integer : KavaTypes.Shape -> Bool
 	is_integer = |scalar| scalar == Whole32 or scalar == Whole64
 
-	# ---- the whole program -----------------------------------------------------
-
 	## The program's types judged: the traps found, or the first fault.
-	found_in : KavaState.State, Ast.Program -> Try(KavaTyping.Proved, Lexer.Fault)
+	found_in : KavaState.State, Ast.Program -> Try(KavaTypingProved.Proved, Lexer.Fault)
 	found_in = |reader, tree| {
 		for met in reader.uses {
 			if met.role == Bound and KavaTyping.reserved.contains(met.name) {
@@ -488,7 +415,7 @@ KavaTyping :: [].{
 		has_types = !reader.typed_names.is_empty() or !reader.signatures.is_empty()
 		is_untyped = !has_types and reader.typed_fields.is_empty()
 		if is_untyped and !uses_conversion {
-			return Ok(KavaTyping.nothing_proved)
+			return Ok(KavaTypingProved.nothing_proved)
 		}
 		placed = |index| {
 			here = KavaState.token_at(reader, index)
@@ -1036,8 +963,6 @@ KavaTyping :: [].{
 		$all
 	}
 
-	# ---- what the walk hands on ------------------------------------------------
-
 	## Each named local's proved type by its declaring place, from the table
 	## at the walk's end: a typed name's, or its initializer's.
 	bindings_of : KavaTyping.Sweep -> Dict(Ast.Where, KavaTypes.Shape)
@@ -1078,7 +1003,7 @@ KavaTyping :: [].{
 	## The walk with an operation's type kept, when the type is proved.
 	with_expression : KavaTyping.Sweep,
 	{
-		site : KavaTyping.Site,
+		site : KavaTypingProved.Site,
 		known : KavaTyping.Known,
 	} -> KavaTyping.Sweep
 	with_expression = |walk, { site, known }| {
@@ -1092,8 +1017,6 @@ KavaTyping :: [].{
 			_ => walk
 		}
 	}
-
-	# ---- the table -------------------------------------------------------------
 
 	variable_of : KavaTyping.Sweep, Ast.Slot -> Try(KavaTyping.Variable, [Unplaced])
 	variable_of = |walk, slot| match slot {
@@ -1515,8 +1438,6 @@ KavaTyping :: [].{
 	rounded_i64_text : Str -> Str
 	rounded_i64_text = |what| "is ${what}, and an i64 can exceed 2^53, where a number may round it"
 
-	# ---- faults and traps ------------------------------------------------------
-
 	with_refusal : KavaTyping.Sweep, { at : Ast.Where, why : Str } -> KavaTyping.Sweep
 	with_refusal = |walk, { at, why }| {
 		..walk,
@@ -1541,7 +1462,7 @@ KavaTyping :: [].{
 		{ ..walk, coercion_faults: walk.coercion_faults.append(Met(fault)) }
 	}
 
-	with_trap : KavaTyping.Sweep, KavaTyping.Trap -> KavaTyping.Sweep
+	with_trap : KavaTyping.Sweep, KavaTypingProved.Trap -> KavaTyping.Sweep
 	with_trap = |walk, trap| { ..walk, traps: walk.traps.append(Met(trap)) }
 
 	## Whether a value fits a typed place: its own type's, or a place its
@@ -1873,8 +1794,6 @@ KavaTyping :: [].{
 		}
 	}
 
-	# ---- text ------------------------------------------------------------------
-
 	number_text : F64 -> Str
 	number_text = |value| {
 		limit = 18446744073709551615.0
@@ -1985,8 +1904,6 @@ KavaTyping :: [].{
 		ToMember(object, key) => "${KavaTyping.text_of(object)}.${key}"
 		ToIndex(object, key) => "${KavaTyping.text_of(object)}[${KavaTyping.text_of(key)}]"
 	}
-
-	# ---- statements ------------------------------------------------------------
 
 	scope_entered : KavaTyping.Sweep -> KavaTyping.Sweep
 	scope_entered = |walk| {
@@ -3364,9 +3281,6 @@ KavaTyping :: [].{
 		Err(ListWasEmpty) => KavaTyping.free_type(walk, value).0
 	}
 
-	# ---- expressions -----------------------------------------------------------
-
-	## An expression's type where nothing gives a literal a type.
 	## F25: an optional chain's tree with each `?.` step made its plain
 	## step, at the same places, down the chain's object and callee.
 	plain_of : Ast.Expression -> Ast.Expression
@@ -3380,6 +3294,7 @@ KavaTyping :: [].{
 		_ => code
 	}
 
+	## An expression's type where nothing gives a literal a type.
 	free_type : KavaTyping.Sweep, Ast.Expression -> (KavaTyping.Sweep, KavaTyping.Known)
 	free_type = |walk, code| KavaTyping.expression(walk, { code, want: Free })
 
@@ -6665,8 +6580,6 @@ KavaTyping :: [].{
 		)
 	}
 
-	# ---- what the builds write -------------------------------------------------
-
 	index_at : KavaState.State, Ast.Where -> U64
 	index_at = |reader, at| {
 		# The tokens are in the program's order, so the first at or past `at`
@@ -6960,7 +6873,7 @@ KavaTyping :: [].{
 
 	## Strip mode's edits: each conversion written as the plain JavaScript it
 	## stands for.
-	strip_edits : KavaState.State, KavaTyping.Proved -> List(Edits.Edit)
+	strip_edits : KavaState.State, KavaTypingProved.Proved -> List(Edits.Edit)
 	strip_edits = |reader, found| {
 		var $edits = []
 		for trap in found.traps {
@@ -7054,7 +6967,7 @@ KavaTyping :: [].{
 		]
 	}
 
-	patches_of : KavaState.State, KavaTyping.Trap -> List(KavaTyping.Patch)
+	patches_of : KavaState.State, KavaTypingProved.Trap -> List(KavaTyping.Patch)
 	patches_of = |reader, trap| {
 		index = KavaTyping.index_at(reader, trap.at)
 		here = KavaState.token_at(reader, index)
@@ -7423,7 +7336,7 @@ KavaTyping :: [].{
 	## call, each conversion as its checked function. At one byte the
 	## closings come first, the innermost first, then the openings, the
 	## outermost first; each swap after them.
-	checked_edits : KavaState.State, KavaTyping.Proved -> List(Edits.Edit)
+	checked_edits : KavaState.State, KavaTypingProved.Proved -> List(Edits.Edit)
 	checked_edits = |reader, found| {
 		var $patches = []
 		for trap in found.traps {
@@ -7509,7 +7422,7 @@ KavaTyping :: [].{
 	## Why js-x86 refuses the program: a class's declared field, whose value
 	## isn't in the tree js-x86 compiles. (Its traps it compiles:
 	## kava/roc/KavaFacts.roc, x86/roc/TypedLowering.roc.)
-	compile_refusal : KavaTyping.Proved -> Try({}, Lexer.Fault)
+	compile_refusal : KavaTypingProved.Proved -> Try({}, Lexer.Fault)
 	compile_refusal = |found| match found.declared_fields.first() {
 		Ok(at) => Err({
 			why: Str.concat(
@@ -7529,7 +7442,7 @@ KavaTyping :: [].{
 			kind: Overflow,
 			scalar: Whole32,
 		}
-		KavaTyping.compile_refusal({ ..KavaTyping.nothing_proved, traps: [trap] }) == Ok({})
+		KavaTyping.compile_refusal({ ..KavaTypingProved.nothing_proved, traps: [trap] }) == Ok({})
 	}
 
 	## A declared field is refused by js-x86 at its place, saying why.
@@ -7539,7 +7452,7 @@ KavaTyping :: [].{
 			"its value isn't in the tree js-x86 compiles",
 		)
 		KavaTyping.compile_refusal({
-			..KavaTyping.nothing_proved,
+			..KavaTypingProved.nothing_proved,
 			declared_fields: [{ line: 4, column: 3 }],
 		}) == Err({ why, line: 4, column: 3 })
 	}

@@ -15,6 +15,7 @@
 ## twin: a change to one is a change to look at in the other).
 import KavaState
 import KavaTyping
+import KavaTypingProved
 
 KavaFacts :: [].{
 
@@ -22,7 +23,7 @@ KavaFacts :: [].{
 	## range, `zero` for a zero divisor (`%` and `divTrunc`), and `before`
 	## and `after` a conversion's value; each "" where the trap has none.
 	Trapped : {
-		trap : KavaTyping.Trap,
+		trap : KavaTypingProved.Trap,
 		overflow : Str,
 		zero : Str,
 		before : Str,
@@ -30,7 +31,7 @@ KavaFacts :: [].{
 	}
 
 	## A trap with its messages.
-	trap_messages : KavaState.State, KavaTyping.Trap -> KavaFacts.Trapped
+	trap_messages : KavaState.State, KavaTypingProved.Trap -> KavaFacts.Trapped
 	trap_messages = |reader, trap| {
 		index = KavaTyping.index_at(reader, trap.at)
 		named = KavaTyping.name_of(trap.scalar)

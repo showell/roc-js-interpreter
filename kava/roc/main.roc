@@ -3,7 +3,7 @@
 # with the additions blanked out and what the ownership rules found on it
 # (KavaOwnership's `Found`: each owned append's place), so the compiler
 # carries the program's facts into its lowering, the types the type rules
-# proved among them (`KavaTyping.Proved`, in `KavaTypes.Shape`, which
+# proved among them (`KavaTypingProved.Proved`, in `KavaTypes.Shape`, which
 # js-x86 reads by its tags, so KavaTypes is exposed too). KavaOutput
 # writes a program as kava's modes do, for the playground's wasm
 # (js/roc/JsApp.roc), which strips a KavaScript program before it runs. The other

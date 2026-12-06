@@ -10,7 +10,7 @@ import js.Ast
 import js.Lexer
 import KavaFacts
 import KavaTypes
-import KavaTyping
+import KavaTypingProved
 
 KavaProved :: [].{
 
@@ -54,7 +54,7 @@ KavaProved :: [].{
 	traps = |found_traps| found_traps.map(lowered_trap)
 
 	## A function's parameters as kava's type rules proved them
-	## (`KavaTyping.Signature`), placed by its definition's `at`: each
+	## (`KavaTypingProved.Signature`), placed by its definition's `at`: each
 	## parameter's kind (`kind_of_type`), `Err(NoKind)` where none is proved.
 	KindedSignature : {
 		at : Ast.Where,
@@ -62,7 +62,7 @@ KavaProved :: [].{
 	}
 
 	## Each function's signature, as `KindedSignature` places it.
-	signatures : KavaTyping.Proved -> List(KavaProved.KindedSignature)
+	signatures : KavaTypingProved.Proved -> List(KavaProved.KindedSignature)
 	signatures = |typing|
 		typing.signatures.to_list().map(
 			|(at, { name: _, parameters, result: _ })| {
@@ -88,7 +88,7 @@ KavaProved :: [].{
 	## declaration. A type that names no kind says nothing.
 	kinds : Ast.Program,
 	{
-		typing : KavaTyping.Proved,
+		typing : KavaTypingProved.Proved,
 		tokens : List(
 			{
 				kind : Lexer.TokenKind,
@@ -100,7 +100,7 @@ KavaProved :: [].{
 			},
 		),
 	} -> {
-		operations : Dict(KavaTyping.Site, KavaProved.Kind),
+		operations : Dict(KavaTypingProved.Site, KavaProved.Kind),
 		bindings : Dict(Ast.Where, KavaProved.Kind),
 		cells : Dict(Str, KavaProved.Kind),
 	}

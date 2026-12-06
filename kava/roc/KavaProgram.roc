@@ -20,6 +20,7 @@ import KavaRules
 import KavaState
 import KavaTokens
 import KavaTyping
+import KavaTypingProved
 
 KavaProgram :: [].{
 
@@ -30,7 +31,7 @@ KavaProgram :: [].{
 		reader : KavaState.State,
 		tree : Ast.Program,
 		found : KavaOwnership.Found,
-		typing : KavaTyping.Proved,
+		typing : KavaTypingProved.Proved,
 		# Each trap the type rules found, with the messages checked mode
 		# throws there (KavaFacts), for js-x86.
 		traps : List(KavaFacts.Trapped),
@@ -107,7 +108,7 @@ KavaProgram :: [].{
 			}
 			proved
 		} else {
-			KavaTyping.nothing_proved
+			KavaTypingProved.nothing_proved
 		}
 		# The passes read each `expect` as ordinary code; the compilers' tree
 		# has none, as strip mode writes none, so no compiler meets one.
@@ -132,7 +133,7 @@ KavaProgram :: [].{
 
 	## What the type rules hand on for a small program (kava/README.md's
 	## "What the type rules hand on"), nothing when it is refused.
-	proved_of : Str -> KavaTyping.Proved
+	proved_of : Str -> KavaTypingProved.Proved
 	proved_of = |text| match KavaProgram.read({
 		file: "proved.kava",
 		text,
@@ -140,7 +141,7 @@ KavaProgram :: [].{
 		additions: EnforcedOnly,
 	}) {
 		Ok(program) => program.typing
-		Err(_) => KavaTyping.nothing_proved
+		Err(_) => KavaTypingProved.nothing_proved
 	}
 
 	## Typed functions, an untyped one, and a call of each, the places the
