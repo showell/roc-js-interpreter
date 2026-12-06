@@ -131,3 +131,7 @@ From the repository's root:
     shale x86/ladder.shale race=rocco rung=1  # counted against master's js-x86
 
 x86/rocco.shale builds js-x86 and rocco.roc, writes the executable, runs node once, untimed, as the oracle, then the compiled executable and Roc in turn, and holds both outputs to node's: the sizes' line and the checksum. It takes the box's heavy lock, one slot for a single run and the whole box for `runs=` above 1.
+
+## The KavaScript port (2026-12-06): waiting on kava
+
+The races' compiled contestants are moving to typed KavaScript (x86/LADDER.md, "Each race's rungs"). Rocco's port keeps `Pose[]` as rocco.roc keeps `List(Pose)`, a pose a record of a vector and a quaternion. kava refuses an index read of such an array today: ``kava: type: `locals[i]`: an item read of a { pos: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number } }[] would share the item, which can change: loop with `for (const item of ...)`, where each item is lent in place``. A `for ... of` can't reach a parent's pose (`worlds[(i - 1) / 2]`) or a point's (`worlds[j % NODES]`). Kava has a rule for this read decided but not built (kava/LANGUAGE.md, section 3, "Index reads of arrays and records"). The port waits for that rule rather than splitting the poses into parallel arrays, so rocco.js stays the contestant until then. Nothing else in the port was refused: the seed, the sizes and the counters are `i64` (Roc's U64), and the parent's index is `divTrunc(i - 1, 2)`, Roc's `//`.
