@@ -457,7 +457,11 @@ placed_instructions = |code, sites| {
 						for placed in site.body.instructions {
 							moved = slot_renamed(
 								slots_moved(placed.instruction, site.base),
-								{ from: into.from + site.base, to: into.to, renamed: into.renamed },
+								{
+									from: into.from + site.base,
+									to: into.to,
+									renamed: into.renamed,
+								},
 							)
 							target = match placed.target {
 								Toward(place) => New(first + place)
@@ -502,16 +506,31 @@ placed_instructions = |code, sites| {
 ## and loads it only at the end, and the callee's code names none of the
 ## caller's slots, so the caller's slot, which that store sets to the same
 ## value next anyway, changes only where nothing of the body reads it.
-result_slot : [Slot(U64), OnStack], Try(Bytecode.Op, _) -> { from : U64, to : U64, renamed : Bool }
+result_slot : [Slot(U64), OnStack],
+Try(Bytecode.Op, _) -> {
+	from : U64,
+	to : U64,
+	renamed : Bool,
+}
 result_slot = |result, next|
 	match (result, next) {
-		(Slot(from), Ok(StoreLocal(to))) | (Slot(from), Ok(SetLocal(to))) => { from, to, renamed: True }
-		_ => { from: 0, to: 0, renamed: False }
+		(Slot(from), Ok(StoreLocal(to)))
+		| (Slot(from), Ok(SetLocal(to))) => { from, to, renamed: True }
+		_ => {
+			from: 0,
+			to: 0,
+			renamed: False,
+		}
 	}
 
 ## The instruction with its load or set of the slot `from` made one of `to`,
 ## when `renamed`.
-slot_renamed : Bytecode.Op, { from : U64, to : U64, renamed : Bool } -> Bytecode.Op
+slot_renamed : Bytecode.Op,
+{
+	from : U64,
+	to : U64,
+	renamed : Bool,
+} -> Bytecode.Op
 slot_renamed = |instruction, { from, to, renamed }|
 	match instruction {
 		LoadLocal(slot) if renamed and slot == from => LoadLocal(to)
@@ -979,15 +998,24 @@ forward_jump_with_skip = |instruction, ahead|
 		_ => crash "Inlining.forward_jump_with_skip: an instruction that is no forward jump"
 	}
 
-## An inlined body's ops placed at `base` with its result slot renamed as
+## An inlined body's instructions placed at `base` with its result slot renamed as
 ## `result_slot` says for the caller's `next` instruction, for the expects.
-renamed_body : List(Bytecode.Op), { result : [Slot(U64), OnStack], base : U64, next : Bytecode.Op } -> List(Bytecode.Op)
-renamed_body = |ops, { result, base, next }| {
+renamed_body : List(Bytecode.Op),
+{
+	result : [Slot(U64), OnStack],
+	base : U64,
+	next : Bytecode.Op,
+} -> List(Bytecode.Op)
+renamed_body = |instructions, { result, base, next }| {
 	into = result_slot(result, Ok(next))
-	ops.map(
-		|op| slot_renamed(
-			slots_moved(op, base),
-			{ from: into.from + base, to: into.to, renamed: into.renamed },
+	instructions.map(
+		|instruction| slot_renamed(
+			slots_moved(instruction, base),
+			{
+				from: into.from + base,
+				to: into.to,
+				renamed: into.renamed,
+			},
 		),
 	)
 }
@@ -996,20 +1024,90 @@ renamed_body = |ops, { result, base, next }| {
 ## 10, followed by the caller's store to its slot 4: each `return` sets slot
 ## 4 and the end loads slot 4; the parameter's slot (10) is left alone.
 expect {
-	body = [Bytecode.Op.LoadLocal(0), SetLocal(2), Jump(2), LoadLocal(1), SetLocal(2), LoadLocal(2)]
-	renamed_body(body, { result: Slot(2), base: 10, next: StoreLocal(4) })
-		== [LoadLocal(10), SetLocal(4), Jump(2), LoadLocal(11), SetLocal(4), LoadLocal(4)]
-		and renamed_body(body, { result: Slot(2), base: 10, next: SetLocal(4) })
-			== [LoadLocal(10), SetLocal(4), Jump(2), LoadLocal(11), SetLocal(4), LoadLocal(4)]
+	body = [
+		Bytecode.Op.LoadLocal(0),
+		SetLocal(2),
+		Jump(2),
+		LoadLocal(1),
+		SetLocal(2),
+		LoadLocal(2),
+	]
+	renamed_body(
+		body,
+		{
+			result: Slot(2),
+			base: 10,
+			next: StoreLocal(4),
+		},
+	)
+		== [
+			LoadLocal(10),
+			SetLocal(4),
+			Jump(2),
+			LoadLocal(11),
+			SetLocal(4),
+			LoadLocal(4),
+		]
+		and renamed_body(
+			body,
+			{
+				result: Slot(2),
+				base: 10,
+				next: SetLocal(4),
+			},
+		)
+			== [
+				LoadLocal(10),
+				SetLocal(4),
+				Jump(2),
+				LoadLocal(11),
+				SetLocal(4),
+				LoadLocal(4),
+			]
 }
 
 ## The near misses: the caller's next instruction takes the result some
 ## other way (a `Pop`, a `Return`), or the result crosses on the stack: the
 ## body's slots are only moved by the base.
 expect {
-	body = [Bytecode.Op.LoadLocal(0), SetLocal(2), Jump(2), LoadLocal(1), SetLocal(2), LoadLocal(2)]
-	moved = [Bytecode.Op.LoadLocal(10), SetLocal(12), Jump(2), LoadLocal(11), SetLocal(12), LoadLocal(12)]
-	renamed_body(body, { result: Slot(2), base: 10, next: Pop }) == moved
-		and renamed_body(body, { result: Slot(2), base: 10, next: Return }) == moved
-		and renamed_body(body, { result: OnStack, base: 10, next: StoreLocal(4) }) == moved
+	body = [
+		Bytecode.Op.LoadLocal(0),
+		SetLocal(2),
+		Jump(2),
+		LoadLocal(1),
+		SetLocal(2),
+		LoadLocal(2),
+	]
+	moved = [
+		Bytecode.Op.LoadLocal(10),
+		SetLocal(12),
+		Jump(2),
+		LoadLocal(11),
+		SetLocal(12),
+		LoadLocal(12),
+	]
+	renamed_body(
+		body,
+		{
+			result: Slot(2),
+			base: 10,
+			next: Pop,
+		},
+	) == moved
+		and renamed_body(
+			body,
+			{
+				result: Slot(2),
+				base: 10,
+				next: Return,
+			},
+		) == moved
+		and renamed_body(
+			body,
+			{
+				result: OnStack,
+				base: 10,
+				next: StoreLocal(4),
+			},
+		) == moved
 }
