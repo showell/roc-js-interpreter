@@ -1,9 +1,9 @@
 // The squares challenge's examples in typed KavaScript: the program prints
-// the count of squares in each map of MAPS, one line a map, each map's rows
-// apart by newlines. MAPS is empty as written; its expects hold the ten
-// example maps to the counts the puzzle states for them.
+// the count of squares in each map given as an argument, one line a map,
+// each map's rows apart by newlines, as examples.roc does. Its expects hold
+// the ten example maps to the counts the puzzle states for them.
 
-const MAPS: string[] = [];
+const MAPS: string[] = process.argv.slice(2);
 
 // A map's cells, row by row, each whether it is a tree.
 function cells_of(text: string): boolean[] {

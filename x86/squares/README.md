@@ -15,10 +15,10 @@ The two languages' files pair up one for one, with the same names, snake_case th
 | | Roc | KavaScript |
 |---|---|---|
 | the solution: `count_squares`, a map's cells and its width in, its count out, with two small expects | `Squares.roc`, a module (`tree_at`, its read of a cell, crashes off the map) | `squares.kava`, with its cost claim and its `size` generator |
-| the examples: `cells_of`, `width_of`, `squares_in`, their expects and the ten examples' | `examples.roc`, an app importing Squares: each argument a map, one count a line | `examples.kava`, put together after squares.kava by `examples.program`: each map of `MAPS` (empty as written), one count a line |
+| the examples: `cells_of`, `width_of`, `squares_in`, their expects and the ten examples' | `examples.roc`, an app importing Squares: each argument a map, one count a line | `examples.kava`, put together after squares.kava by `examples.program`: each argument a map, one count a line |
 | the race: `seeded_cells`, `race_line` and their expects | `Race.roc`, a module importing Squares, which two apps share: `race.roc`, whose `race_number` reads `MAPS SIZE DENSITY SEED` from its arguments, and `race_wasm.roc`, on `wasm_platform/`, whose host reads them from the module's WASI arguments | `race.kava`, put together after squares.kava by `race.program`, which reads `MAPS SIZE DENSITY SEED` from `process.argv` |
 
-In both, the map is one flat list of booleans, row by row, with its width, since KavaScript refuses an item read of an array of arrays (kava/LANGUAGE.md, section 2.6). A `.program` file lists the files a KavaScript program is put together from, in order (the prelude's `program_pieces`). `MAPS` is filled by same_answers.shale and scaling.shale, each in a copy of the stripped program under the build mount.
+In both, the map is one flat list of booleans, row by row, with its width, since KavaScript refuses an item read of an array of arrays (kava/LANGUAGE.md, section 2.6). A `.program` file lists the files a KavaScript program is put together from, in order (the prelude's `program_pieces`). Both examples programs read their maps from their arguments (examples.kava's `MAPS` is `process.argv.slice(2)`), so same_answers.shale and x86/squares_scaling.shale hand every program the same maps the same way.
 
 With the pinned Roc (`roc-version`, the prelude's `pinned_roc`), from x86/squares/:
 
@@ -50,23 +50,27 @@ The code has one reshape for the check. A first draft held the map's height, `di
 
     shale x86/squares/same_answers.shale
 
-It builds `examples.roc`'s release executable (the prelude's `built_roc`) and strips `examples.program`, then runs each once over 24 seeded maps: two (a Park-Miller generator, as the races') at each of 8 by 8, 31 by 17, 60 by 90 and 200 by 200, at 30%, 40% and 50% trees. The ten examples aren't among them: each program's expects hold those to the puzzle's counts. Roc gets each map as an argument; node runs a copy of the stripped program under the build mount whose `MAPS` line holds the same maps, as x86/bank.shale changes its race's `TRANSFERS` line. It prints a line a group with Roc's counts, and fails at the first map whose counts differ; a wrong count planted in the KavaScript fails it. Its last line, on 2026-12-04:
+It builds `examples.roc`'s release executable (the prelude's `built_roc`) and strips `examples.program`, then runs each once over 24 seeded maps: two (a Park-Miller generator, as the races') at each of 8 by 8, 31 by 17, 60 by 90 and 200 by 200, at 30%, 40% and 50% trees. The ten examples aren't among them: each program's expects hold those to the puzzle's counts. Each map is an argument, to Roc's executable and to node running the stripped program alike. It prints a line a group with Roc's counts, and fails at the first map whose counts differ; a wrong count planted in the KavaScript fails it. Its last line, on 2026-12-04:
 
     PASS: 24 maps, examples.roc and examples.program gave the same count on each
 
 ## No cliffs
 
-    shale x86/squares/scaling.shale
+    shale x86/squares_scaling.shale
 
-It asks whether the Roc examples program grows faster than its algorithm. A step is one scan of a cell to a tree's right in its row, the inner loops' work, counted from the maps. The script counts the Roc program's instructions with valgrind's cachegrind and its allocations with roc-alloc-trace, with a run on the one map "." taken out. node runs the stripped examples.program once a set, untimed and uncounted, as the oracle Roc's counts are held to; it is no contestant (it left the benchmarks on 2026-12-06, x86/RACES.md, and the node column measured before then is gone). On 2026-12-03, at 40% trees, with Roc's release build:
+It asks whether either compiled examples program grows faster than its algorithm: `roc`, examples.roc's release executable, and `kava-x86`, examples.program's KavaScript compiled by js-x86's kava mode, built as x86/squares.shale builds its kava-x86 contestant. A step is one scan of a cell to a tree's right in its row, the inner loops' work, counted from the maps. Both contestants get each set's maps as arguments, and the script counts each one's instructions with valgrind's cachegrind, with a run on the one map "." taken out. node runs the stripped examples.program once a set with the same arguments, untimed and uncounted, as the oracle both contestants' counts are held to; it is no contestant (it left the benchmarks on 2026-12-06, x86/RACES.md).
 
-| a map | steps | Roc instructions (a step) | Roc allocs, reallocs |
-|---|---|---|---|
-| 10 by 10 (1000 maps) | 180 | 21,380 (118.7) | 3, 1 |
-| 100 by 100 (10 maps) | 197,930 | 5,956,761 (30.1) | 9, 9 |
-| 200 by 200 (3 maps) | 1,599,551 | 41,901,340 (26.2) | 10, 12 |
+The allocation counts differ by contestant. Roc's allocations and reallocations come from roc-alloc-trace, which sets breakpoints on roc_alloc and roc_realloc. kava-x86's allocations and collections come from its runtime's own `heapstat` mode, in a separate run (x86/COLLECTOR.md). kava-x86 has no reallocations to count: its runtime grows an array with a fresh allocation, which `heapstat` counts as one, and its executable has no symbols for roc-alloc-trace to break on.
 
-These are the flat layout's (the two programs side by side, below), measured on 2026-12-03 at 16:30, before the files were split as they are now; the split moved no work. From 10 by 10 to 100 by 100 the steps grow 1099x and Roc's instructions 279x. The cost a step falls as the map grows, because the parse and the per-map work spread over more steps; a cliff would make it rise. Roc's allocations are a map's few lists, each grown by doubling (a reallocation a doubling), so they grow with the log of the cells, never a copy. (The earlier list of rows cost 103 allocations a 100 by 100 map, one a row, and 207 before its rows started at their size.)
+The verdict: for each contestant, a step's instructions at each set must be at most 110% of the next smaller set's. The counts are exact, so the 10% is room for the maps' shapes, not noise. The last line is PASS, or FAIL naming each rise, with a nonzero exit. On 2026-12-06, at 40% trees, Roc's release build and js-x86's dev build:
+
+| a map | steps | roc instructions (a step) | kava-x86 instructions (a step) | roc allocs, reallocs | kava-x86 allocs, collections |
+|---|---|---|---|---|---|
+| 10 by 10 (1000 maps) | 180 | 21,782 (121.0) | 33,878 (188.2) | 3, 1 | 6.25, 0 |
+| 100 by 100 (10 maps) | 197,930 | 5,935,554 (30.0) | 10,156,944 (51.3) | 8.7, 9 | 13.9, 0 |
+| 200 by 200 (3 maps) | 1,599,551 | 41,490,878 (25.9) | 72,347,324 (45.2) | 10, 12 | 15.67, 0 |
+
+From 10 by 10 to 200 by 200 the steps grow 8883x, Roc's instructions 1905x and kava-x86's 2136x. The cost a step falls as the map grows, for both, because the parse and the per-map work spread over more steps; a cliff would make it rise. Roc's allocations are a map's few lists, each grown by doubling (a reallocation a doubling), so they grow with the log of the cells, never a copy. kava-x86's grow the same way, a fresh block a doubling, and no map is big enough to start a collection. (The earlier Roc list of rows cost 103 allocations a 100 by 100 map, one a row, and 207 before its rows started at their size.) A planted limit of 87% failed kava-x86 alone, whose step went from 51.32 to 45.23 instructions (88.1%) where Roc's went from 29.99 to 25.94 (86.5%).
 
 ## The race
 
@@ -131,7 +135,7 @@ kava-x86, against each other contestant (it is the same text as kava-wasm's and 
 | 23 | against roc: as js-x86's, rows 18 and 19 | **a gap, js-x86's to close** |
 | 24 | against node: node ran the stripped JavaScript, with no check | **gone**: node left the benchmarks on 2026-12-06 (x86/RACES.md) |
 
-The examples' path differs too (examples.roc reads a map from an argument, examples.kava from its `MAPS` line), but the race never takes it: the race is race.roc and race.program, which hold none of the examples' code, so js-to-wasm, which refuses `charAt` and `charCodeAt`, never meets it.
+The examples' path differs too (each map is an argument there, the race's maps are made in the program), but the race never takes it: the race is race.roc and race.program, which hold none of the examples' code, so js-to-wasm, which refuses `charAt` and `charCodeAt`, never meets it.
 
 **The fixed costs**, what a run pays whatever its maps: node's start, V8's compile of the module, the host's setup, Roc's process start. One round each at 1 and at 10 maps (`maps=1`, `maps=10`), 2026-12-04 at 18:11, unguarded, load about 1.5, so a size, not a timing:
 

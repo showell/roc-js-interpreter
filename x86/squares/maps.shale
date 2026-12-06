@@ -1,6 +1,6 @@
--- x86/squares/maps.shale: the squares challenge's maps, a library that
--- same_answers.shale and scaling.shale `use`: seeded maps, and the stripped
--- examples program's text with its MAPS line holding a list of them.
+-- x86/squares/maps.shale: the squares challenge's seeded maps, a library
+-- that x86/squares/same_answers.shale and x86/squares_scaling.shale `use`;
+-- each program they run is given the maps as its arguments.
 
 -- Park-Miller, as the races' generators: seed * 48271 mod 2^31 - 1.
 const MULTIPLIER = 48271
@@ -20,17 +20,4 @@ function generated(width, height, density, seed)
     push(rows, join(row, ""))
   end
   return join(rows, "\n")
-end
-
--- The stripped program's text `stripped` with its MAPS line holding `maps`,
--- each as JavaScript's string: a map holds `#`, `.` and newlines alone. The
--- line is cut out by place, not by re_replace, so nothing in the maps is
--- read as a replacement's markup. `who` names a stop.
-function with_maps(who, stripped, maps)
-  local literals = {}
-  for map in maps do push(literals, "\"" .. join(lines(map), "\\n") .. "\"") end
-  local from = find(stripped, "\nconst MAPS = [")
-  if from == nil then fail(who .. ": the stripped program has no line `const MAPS = [...];`") end
-  local to = find(stripped, "\n", from + 1)
-  return sub(stripped, 1, from) .. "const MAPS = [" .. join(literals, ", ") .. "];" .. sub(stripped, to)
 end

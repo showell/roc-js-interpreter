@@ -1,0 +1,242 @@
+-- budget: steps=400000000 arena_bytes=536870912
+-- x86/squares_scaling.shale: does either compiled solution of the squares
+-- challenge grow faster than its algorithm? The work is rows × width²: each
+-- tree scans the rest of its row, so a 10x as wide and tall map costs about
+-- 1000x. A hidden copy or rescan (a cliff) shows as a cost per scan step
+-- that rises with the map. From the repository's root:
+--
+--   shale x86/squares_scaling.shale
+--
+-- Three sets of seeded maps at 40% trees: 1000 maps of 10 by 10, 10 of 100
+-- by 100 and 3 of 200 by 200, and a baseline set, the one map ".", whose
+-- cost is taken out, so a run's start and its exit aren't counted as work.
+-- Two contestants, each given every map of a set as an argument:
+--
+-- - **roc**: x86/squares/examples.roc's release executable (the prelude's
+--   built_roc, `speed`);
+-- - **kava-x86**: x86/squares/examples.program's KavaScript compiled by
+--   js-x86's kava mode (`js-x86 kava file=examples.kava`), built as
+--   x86/squares.shale builds its kava-x86 contestant (`written_executable`
+--   of `kava_text`, js-x86's dev build, whose executables are its release
+--   build's, byte for byte).
+--
+-- node runs the stripped examples.program once a set, with the same
+-- arguments, untimed and uncounted: the oracle both contestants' counts are
+-- held to. node is no contestant (x86/RACES.md, 2026-12-06). For each set
+-- it reports, a map:
+--
+-- - **steps**: the scans both inner loops make, one a cell to a tree's right
+--   in its row (counted here from the maps, not by the programs);
+-- - **instructions** of each contestant, by valgrind's cachegrind
+--   (`--cache-sim=no`), exact;
+-- - **allocations**: Roc's allocations and reallocations, by roc-alloc-trace
+--   (`count` mode, its breakpoints on roc_alloc and roc_realloc in the very
+--   executable), built here from the `repos:roc-alloc-trace` checkout;
+--   kava-x86's allocations and collections, by its runtime's own `heapstat`
+--   mode, a separate run. kava-x86 has no reallocation to count: its
+--   runtime grows an array by a fresh allocation, which `heapstat` counts,
+--   and its executable has no symbols for roc-alloc-trace's breakpoints;
+-- - **CPU time** of a plain run of each, for information only.
+--
+-- Then each set's ratios to the 10 by 10 set's, beside the ratio of steps.
+-- **The verdict:** for each contestant, its instructions a step at each set
+-- must be at most LIMIT_PERCENT of the next smaller set's; the last line is
+-- PASS, or FAIL naming each rise, and a FAIL exits nonzero. Everything runs
+-- niced, one program at a time.
+
+use("./executables.shale")
+use("./squares/maps.shale")
+
+const WHO = "x86/squares_scaling.shale"
+const ROC_APP = "x86/squares/examples.roc"
+const PROGRAM = "x86/squares/examples.program"
+const DIR = "build:squares/scaling"
+const STRIPPED = "build:squares/scaling/examples.js"
+const KAVA_X86 = "build:squares/scaling/examples-kava-x86"
+const DENSITY = 40
+const SETS = {{size = 10, maps = 1000}, {size = 100, maps = 10}, {size = 200, maps = 3}}
+-- A step may cost at most this much (percent) of the next smaller set's:
+-- the counts are exact, so the 10% is room for the maps' shapes, not noise.
+const LIMIT_PERCENT = 110
+const WANT_ROC_EXAMPLES = "x86: examples.roc's release executable, measured"
+const WANT_KAVA = "x86: examples.program's KavaScript compiled by js-x86, measured"
+const WANT_ORACLE = "node: the stripped examples.program, the oracle the contestants' counts are held to, untimed"
+const WANT_VALGRIND = "valgrind: cachegrind counts each program's instructions"
+const WANT_TRACE = "alloc-trace: roc-alloc-trace, built here from its checkout, counts the Roc program's allocations"
+
+-- The scans the inner loops make over a map: for each tree, the cells to
+-- its right in its row.
+function steps_of(map)
+  local n = 0
+  for row in lines(map) do
+    local w = #row
+    for c = 1, w do
+      if sub(row, c, c) == "#" then n = n + (w - c) end
+    end
+  end
+  return n
+end
+
+-- A number of valgrind's, roc-alloc-trace's or heapstat's text, its commas
+-- out.
+function number_in(text, pattern, what)
+  local m = re_find(text, pattern)
+  if m == nil then fail(WHO .. ": no " .. what .. " in: " .. sub(text, 1, 1500)) end
+  return tonumber(substitute(m.group, ",", "", {missing_ok = true}))
+end
+
+-- `head` with `maps` after it: a program's argv.
+function followed_by(head, maps)
+  local out = {}
+  for a in head do push(out, a) end
+  for m in maps do push(out, m) end
+  return out
+end
+
+-- The instructions `argv` runs, counted by cachegrind.
+function instructions(label, argv)
+  local log = DIR .. "/" .. label .. ".valgrind"
+  local full = {"valgrind", "--tool=cachegrind", "--cache-sim=no", "--cachegrind-out-file=/dev/null", "--log-file=" .. real(DIR) .. "/" .. label .. ".valgrind"}
+  for a in argv do push(full, a) end
+  local r = run(full, {timeout_ms = 600000, tail = 5, nice = 19, want = WANT_VALGRIND})
+  if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": valgrind on " .. label .. " ended " .. r.ended .. " " .. get(r, "code", -1) .. ": " .. r.out) end
+  return number_in(read(log), "I\\s+refs:\\s+([0-9,]+)", "I refs")
+end
+
+-- The Roc program's allocations and reallocations for `maps`.
+function roc_allocations(trace, roc_exe, maps)
+  local r = run(followed_by({trace, "count", "--timeout", "600", "--", roc_exe}, maps), {timeout_ms = 700000, whole = 20000, nice = 19, want = WANT_TRACE})
+  if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": roc-alloc-trace ended " .. r.ended .. " " .. get(r, "code", -1) .. ": " .. r.out) end
+  return {allocs = number_in(r.out, "\\ballocs\\s+([0-9]+)", "allocs"), reallocs = number_in(r.out, "\\breallocs\\s+([0-9]+)", "reallocs")}
+end
+
+-- kava-x86's allocations and collections for `maps`, from the line its
+-- runtime's `heapstat` mode writes at the exit (x86/COLLECTOR.md): `heap:
+-- <n> allocations, <n> collections, ...`. The mode word is the runtime's,
+-- kept out of `process.argv`, so the program sees the same maps.
+function kava_allocations(maps)
+  local r = run(followed_by({real(KAVA_X86), "heapstat"}, maps), {timeout_ms = 300000, whole = 200000, nice = 19, want = WANT_KAVA})
+  if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": kava-x86 heapstat ended " .. r.ended .. " " .. get(r, "code", -1) .. ": " .. sub(r.out, 1, 1500)) end
+  return {allocs = number_in(r.out, "heap: ([0-9]+) allocations", "heapstat allocations"), collections = number_in(r.out, "allocations, ([0-9]+) collections", "heapstat collections")}
+end
+
+-- One plain run's CPU time, its output held to `want_lines` counts.
+function cpu_of(who, argv, want, want_lines)
+  local r = run(argv, {timeout_ms = 300000, whole = 200000, nice = 19, want = want})
+  if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": " .. who .. " ended " .. r.ended .. ": " .. sub(r.out, 1, 1500)) end
+  local n = 0
+  for l in lines(r.out) do if l ~= "" then n = n + 1 end end
+  if n ~= want_lines then fail(WHO .. ": " .. who .. " printed " .. n .. " counts for " .. want_lines .. " maps") end
+  return {cpu_ms = r.cpu_ms, out = r.out}
+end
+
+-- Everything measured for one list of maps, before the baseline is taken
+-- out; `label` names its files.
+function measured(label, maps, roc_exe, trace)
+  local roc_argv = followed_by({roc_exe}, maps)
+  local kava_argv = followed_by({real(KAVA_X86)}, maps)
+  local oracle = cpu_of("node", followed_by({"node", real(STRIPPED)}, maps), WANT_ORACLE, #maps)
+  local roc_plain = cpu_of("roc", roc_argv, WANT_ROC_EXAMPLES, #maps)
+  if roc_plain.out ~= oracle.out then fail(WHO .. ": " .. label .. ": roc's counts are not node's, the oracle's") end
+  local kava_plain = cpu_of("kava-x86", kava_argv, WANT_KAVA, #maps)
+  if kava_plain.out ~= oracle.out then fail(WHO .. ": " .. label .. ": kava-x86's counts are not node's, the oracle's") end
+  local ra = roc_allocations(trace, roc_exe, maps)
+  local ka = kava_allocations(maps)
+  return {
+    roc_ir = instructions(label .. "-roc", roc_argv),
+    roc_allocs = ra.allocs, roc_reallocs = ra.reallocs,
+    roc_cpu = roc_plain.cpu_ms,
+    kava_ir = instructions(label .. "-kava-x86", kava_argv),
+    kava_allocs = ka.allocs, kava_collections = ka.collections,
+    kava_cpu = kava_plain.cpu_ms,
+  }
+end
+
+-- A whole number with thousands commas.
+function shown(x)
+  local s = "" .. x
+  local out = ""
+  while #s > 3 do
+    out = "," .. sub(s, #s - 2) .. out
+    s = sub(s, 1, #s - 3)
+  end
+  return s .. out
+end
+
+-- a / b to the hundredth (Shale's numbers are integers).
+function ratio(a, b)
+  if b <= 0 then return "n/a" end
+  local hundredths = (a * 100 + b // 2) // b
+  local frac = "" .. hundredths % 100
+  if #frac < 2 then frac = "0" .. frac end
+  return (hundredths // 100) .. "." .. frac
+end
+
+-- A set's total `x` a map, to the hundredth.
+function a_map(row, x)
+  return ratio(x, row.n)
+end
+
+-- One set's total `x` a map against another's `y` a map.
+function against(row, x, first, y)
+  return ratio(x * first.n, y * row.n)
+end
+
+-- Each rise of a contestant's instructions a step past LIMIT_PERCENT of the
+-- next smaller set's, pushed onto `rises`; `key` is its instructions' field.
+function rises_of(who, key, rows, rises)
+  for k = 2, #rows do
+    local small = rows[k - 1]
+    local big = rows[k]
+    if big[key] * small.steps * 100 > LIMIT_PERCENT * small[key] * big.steps then
+      push(rises, who .. " at " .. big.size .. " by " .. big.size .. ", " .. ratio(big[key], big.steps) .. " instructions a step against " .. ratio(small[key], small.steps) .. " at " .. small.size .. " by " .. small.size)
+    end
+  end
+end
+
+function main()
+  mkdir(DIR)
+  local roc_exe = built_roc(WHO, ROC_APP, "squares-examples", "speed")
+  must(run({"cc", "-O2", "-Wall", "-Wextra", "-Werror", "-o", real(DIR) .. "/roc-alloc-trace", real("repos:roc-alloc-trace/roc-alloc-trace.c")}, {timeout_ms = 120000, tail = 20}))
+  local trace = real(DIR) .. "/roc-alloc-trace"
+  must(run({"shale", "kava/kava.shale", "program=" .. PROGRAM, "mode=strip", "out=" .. STRIPPED}, {timeout_ms = 600000, tail = 20, nice = 19}))
+  local js_x86 = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
+  local bytes = written_executable(WHO, js_x86, kava_text(program_text(WHO, PROGRAM), "examples.kava"), KAVA_X86)
+  print("kava-x86's executable " .. shown(bytes) .. " bytes")
+  local base = measured("baseline", {"."}, roc_exe, trace)
+  print("baseline, the one map \".\": roc " .. shown(base.roc_ir) .. " instructions, " .. base.roc_allocs .. " allocs, " .. base.roc_reallocs .. " reallocs; kava-x86 " .. shown(base.kava_ir) .. " instructions, " .. base.kava_allocs .. " allocs, " .. base.kava_collections .. " collections")
+  local rows = {}
+  for set in SETS do
+    local maps = {}
+    local steps = 0
+    for k = 1, set.maps do
+      local map = generated(set.size, set.size, DENSITY, 1000 * set.size + k)
+      push(maps, map)
+      steps = steps + steps_of(map)
+    end
+    local m = measured(set.size .. "x" .. set.size, maps, roc_exe, trace)
+    local row = {
+      size = set.size, n = set.maps, steps = steps,
+      roc_ir = m.roc_ir - base.roc_ir,
+      roc_allocs = m.roc_allocs - base.roc_allocs, roc_reallocs = m.roc_reallocs - base.roc_reallocs,
+      roc_cpu = m.roc_cpu,
+      kava_ir = m.kava_ir - base.kava_ir,
+      kava_allocs = m.kava_allocs - base.kava_allocs, kava_collections = m.kava_collections - base.kava_collections,
+      kava_cpu = m.kava_cpu,
+    }
+    push(rows, row)
+    print(set.size .. " by " .. set.size .. ", " .. set.maps .. " maps, a map: " .. a_map(row, row.steps) .. " steps; roc " .. a_map(row, row.roc_ir) .. " instructions (" .. ratio(row.roc_ir, row.steps) .. " a step), " .. a_map(row, row.roc_allocs) .. " allocs, " .. a_map(row, row.roc_reallocs) .. " reallocs, " .. a_map(row, row.roc_cpu) .. " ms CPU; kava-x86 " .. a_map(row, row.kava_ir) .. " instructions (" .. ratio(row.kava_ir, row.steps) .. " a step), " .. a_map(row, row.kava_allocs) .. " allocs, " .. a_map(row, row.kava_collections) .. " collections, " .. a_map(row, row.kava_cpu) .. " ms CPU")
+  end
+  local first = rows[1]
+  for k = 2, #rows do
+    local r = rows[k]
+    print(r.size .. " against 10, a map: steps " .. against(r, r.steps, first, first.steps) .. "x; roc instructions " .. against(r, r.roc_ir, first, first.roc_ir) .. "x, allocs " .. against(r, r.roc_allocs, first, first.roc_allocs) .. "x, reallocs " .. against(r, r.roc_reallocs, first, first.roc_reallocs) .. "x, CPU " .. against(r, r.roc_cpu, first, first.roc_cpu) .. "x; kava-x86 instructions " .. against(r, r.kava_ir, first, first.kava_ir) .. "x, allocs " .. against(r, r.kava_allocs, first, first.kava_allocs) .. "x, CPU " .. against(r, r.kava_cpu, first, first.kava_cpu) .. "x")
+  end
+  local rises = {}
+  rises_of("roc", "roc_ir", rows, rises)
+  rises_of("kava-x86", "kava_ir", rows, rises)
+  if #rises > 0 then fail(WHO .. ": FAIL, instructions a step rose past " .. LIMIT_PERCENT .. "% of the next smaller set's: " .. join(rises, "; ")) end
+  print("PASS: roc and kava-x86 each cost at most " .. LIMIT_PERCENT .. "% of the next smaller set's instructions a step, at every set")
+end
+
+main()
