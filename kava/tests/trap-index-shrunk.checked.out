@@ -1,0 +1,3 @@
+2
+kava: item read outside the array: `[]` (trap-index-shrunk.kava, line 6, column 14)
+[exit 1]

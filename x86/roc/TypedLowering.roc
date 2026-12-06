@@ -168,6 +168,7 @@ TypedLowering :: [].{
 			Err(NoPlace) => return Ok(lowered)
 		}
 		depth = state.stack_kinds.len()
+		read_throws = TypedLowering.indexed_throw_items(site, { instruction, state }).is_ok()
 		after = match lowered.falls {
 			Falls(after_state) => after_state
 			Ends => return Ok(lowered)
@@ -217,7 +218,9 @@ TypedLowering :: [].{
 				})
 			}
 			# An item read's trap, its message in `overflow`: the index tested
-			# whole and below the array's length before the read.
+			# whole and below the array's length before the read, unless the
+			# read's own tests throw it (`indexed_throw_items`), the one test of both.
+			(GetIndex(_), Indexed) if read_throws => Ok(lowered)
 			(GetIndex(_), Indexed) => {
 				bounded = bounds_items(
 					site,
@@ -453,6 +456,46 @@ TypedLowering :: [].{
 					"an ${named}'s trap on this instruction isn't compiled yet: ${stepped}",
 				)
 			}
+		}
+	}
+
+	## The throw of kava's trap at an item read whose own tests are the
+	## trap's (x86/INTEGERS.md, slice 5): the receiver known an array
+	## (`Array(Boxed)`, so no tag test) and the index an `Integer` or a
+	## double, so the in-line read (IndexLowering's `item_address_items`)
+	## leaves for its slow way exactly when the index is no whole number
+	## below the length the read loads, which is when the trap fires. The
+	## read takes the throw for its slow way (Lowering's `GetIndex`), and
+	## `trap_lowering` adds no test of its own: one test, not two. Its length
+	## is the record's, or the one a loop keeps (LoopInvariants), which every
+	## change to the length refreshes, as the read's load already needs. Any
+	## other read, or one with no trap, keeps `bounds_items`: `NoTrap`.
+	indexed_throw_items : LoweringBasics.Site,
+	{
+		instruction : Bytecode.Op,
+		state : LoweringBasics.State,
+	} -> Try(List(Assembly.Statement), [NoTrap])
+	indexed_throw_items = |site, { instruction, state }| {
+		at = match instruction {
+			GetIndex(read_at) => read_at
+			_ => return Err(NoTrap)
+		}
+		if site.context.traps.is_empty() or state.stack_kinds.len() < 2 {
+			return Err(NoTrap)
+		}
+		in_line = match (LoweringBasics.kind_below(state, 1), LoweringBasics.kind_below(state, 0)) {
+			(Array(Boxed), Integer(_)) | (Array(Boxed), Number) => True
+			_ => False
+		}
+		if !in_line {
+			return Err(NoTrap)
+		}
+		match trap_at(site, at) {
+			Ok(trap) if trap.kind == Indexed => Ok([
+				Emit.address_of(Rsi, LoweringBasics.text_label(site, trap.overflow)),
+				Emit.jmp(TypedLowering.trap_routine),
+			])
+			_ => Err(NoTrap)
 		}
 	}
 

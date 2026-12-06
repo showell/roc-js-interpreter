@@ -437,7 +437,15 @@ versions_tried = |
 		$cells = $cells.append(KnownFunctions.celled_slots(known, index))
 	}
 	cells = $cells
-	versioning = Versioning.versioned_program({ program, heads: lowered.heads, cells, flip })
+	versioning = Versioning.versioned_program(
+		{
+			program,
+			heads: lowered.heads,
+			cells,
+			proved: proved.kinds.operations,
+			flip,
+		},
+	)
 	if versioning.loops == 0 {
 		return unversioned({})
 	}
@@ -6369,13 +6377,19 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 		GetIndex(_) =>
 			match LoweringBasics.kind_below(state, 1) {
 				Array(Boxed) | String | Object | Value | Null | Undefined => {
+					# Where kava traps the read and its tests are the trap's, its
+					# slow way is the trap's throw (TypedLowering's `indexed_throw_items`).
 					called = |_|
-						index_double_items(site, { state, down: 0 }).concat([
-							Emit.load(Rdi, top_place(1)),
-							Emit.load(Rsi, top_place(0)),
-							Emit.call(Runtime.get_index),
-							Emit.store(top_place(1), Rax),
-						])
+						match TypedLowering.indexed_throw_items(site, { instruction, state }) {
+							Ok(thrown) => thrown
+							Err(NoTrap) =>
+								index_double_items(site, { state, down: 0 }).concat([
+									Emit.load(Rdi, top_place(1)),
+									Emit.load(Rsi, top_place(0)),
+									Emit.call(Runtime.get_index),
+									Emit.store(top_place(1), Rax),
+								])
+						}
 					access = item_access(state, { checked, instruction })
 					Ok(
 						LoweringBasics.falling(

@@ -5,7 +5,10 @@
 ## variable it never writes that the lowering keeps as a `Value` at its head
 ## (sat's `nw` and `base`), or, failing that, when it reads or writes the
 ## items of an array held in a slot as a `Value` or an `Array` (sat's
-## `pool`, `value`, `arena`). The guard tests each such number, and each
+## `pool`, `value`, `arena`), unless kava's types prove its items no
+## numbers (`is_unnumbered`: a `boolean[]`'s, whose header never says Int32
+## while it holds an item, so its guard would only fail). The guard tests
+## each such number, and each
 ## variable the loop writes and reads as a number from before (its counters),
 ## for a whole number of 32 bits, and each such array for a header that says
 ## Int32 (Heap.roc's element kinds); when every test holds, the fast copy
@@ -88,14 +91,16 @@ Versioning :: [].{
 	## The program with each loop the rules and the budget allow versioned,
 	## given each code's kinds at its loops' heads (`heads`, by the head's
 	## place) and the slots of its frame that hold a cell (`cells`), from the
-	## program's lowering as it is.
+	## program's lowering as it is, and the kinds kava's types prove of the
+	## program's operations (`proved`, none for JavaScript).
 	versioned_program : {
 		program : Bytecode.Program,
 		heads : List(Dict(U64, LoweringBasics.State)),
 		cells : List(List(U64)),
+		proved : Dict(LoweringBasics.Operation, LoweringBasics.Kind),
 		flip : Bool,
 	} -> Versioning.Versioned
-	versioned_program = |{ program, heads, cells, flip }| {
+	versioned_program = |{ program, heads, cells, proved, flip }| {
 		unversioned = {
 			program,
 			versions: program.codes.map(|_| LoweringBasics.plain_versions),
@@ -117,6 +122,7 @@ Versioning :: [].{
 				{
 					heads: heads.get(index) ?? Dict.empty(),
 					cells: cells.get(index) ?? [],
+					proved,
 					left: Versioning.most_program_instructions - $instructions,
 				},
 			)
@@ -195,6 +201,7 @@ code_versioned : Bytecode.Code,
 {
 	heads : Dict(U64, LoweringBasics.State),
 	cells : List(U64),
+	proved : Dict(LoweringBasics.Operation, LoweringBasics.Kind),
 	left : U64,
 } -> {
 	code : Bytecode.Code,
@@ -203,7 +210,7 @@ code_versioned : Bytecode.Code,
 	instructions : U64,
 	placed : List(U64),
 }
-code_versioned = |code, { heads, cells, left }| {
+code_versioned = |code, { heads, cells, proved, left }| {
 	budget = U64.min(Versioning.most_function_instructions, left)
 	var $chosen = []
 	var $used = 0
@@ -227,6 +234,7 @@ code_versioned = |code, { heads, cells, left }| {
 						back,
 						heads,
 						cells,
+						proved,
 						frame: $frame,
 						scalars,
 					},
@@ -296,14 +304,16 @@ place_order = |one, other|
 ## The loop from `head` to `back` chosen, or not: the rules in the header,
 ## and, with `scalars`, at least one slot it reads as a number and never
 ## writes that holds a `Value` at its head; without, none such and at least
-## one slot holding a `Value` or an `Array` whose items it reads or writes.
-## Its fast slots start at `frame`.
+## one slot holding a `Value` or an `Array` whose items it reads or writes,
+## and that kava's types don't prove holds no numbers (`is_unnumbered`). Its
+## fast slots start at `frame`.
 loop_choice : Bytecode.Code,
 {
 	head : U64,
 	back : U64,
 	heads : Dict(U64, LoweringBasics.State),
 	cells : List(U64),
+	proved : Dict(LoweringBasics.Operation, LoweringBasics.Kind),
 	frame : U64,
 	scalars : Bool,
 } -> Try(Chosen, [NotVersioned])
@@ -314,6 +324,7 @@ loop_choice = |
 		back,
 		heads,
 		cells,
+		proved,
 		frame,
 		scalars,
 	},
@@ -357,7 +368,9 @@ loop_choice = |
 	arrays = receiver_slots(body_instructions).keep_if(
 		|slot| {
 			kind = kind_at_head(slot)
-			!cells.contains(slot) and (kind == Ok(Value) or kind == Ok(Array(Boxed)))
+			!cells.contains(slot)
+				and (kind == Ok(Value) or kind == Ok(Array(Boxed)))
+				and !is_unnumbered(body_instructions, { slot, proved })
 		},
 	)
 	chosen_here =
@@ -661,37 +674,80 @@ receiver_slots = |body_instructions| {
 	$out
 }
 
+## Whether kava's types prove that the array in `slot` holds no numbers:
+## some item read of it in the loop (`receiver_access`) gives a kind no
+## number has (a `boolean`, a string, an array or a record). Arrays are
+## invariant in kava, so every item is of that type, and its header never
+## says Int32 while it holds one: a guard on it would only fail, and the
+## generic copy run, each side exit's target a meeting that makes every
+## `Integer` on the stack a double (an item read's index among them).
+is_unnumbered : List(Bytecode.Op),
+{
+	slot : U64,
+	proved : Dict(LoweringBasics.Operation, LoweringBasics.Kind),
+} -> Bool
+is_unnumbered = |body_instructions, { slot, proved }| {
+	if proved.is_empty() {
+		return False
+	}
+	for (instruction, at) in body_instructions.map_with_index(|instruction, at| (instruction, at)) {
+		match instruction {
+			LoadLocal(read) if read == slot =>
+				match receiver_access(body_instructions, at) {
+					Ok(GetIndex(read_at)) =>
+						match proved.get({ node: Index, at: read_at }) {
+							Ok(Boolean) | Ok(String) | Ok(Object) | Ok(Array(_)) => return True
+							_ => {}
+						}
+					_ => {}
+				}
+			_ => {}
+		}
+	}
+	False
+}
+
 ## Whether the value the instruction at `at` pushes is next taken as the
 ## receiver of an item read or write, in the straight run after it, as
 ## `is_numeric_use` follows it.
 is_receiver_use : List(Bytecode.Op), U64 -> Bool
-is_receiver_use = |body_instructions, at| {
+is_receiver_use = |body_instructions, at| receiver_access(body_instructions, at).is_ok()
+
+## The item read or write that takes the value the instruction at `at`
+## pushes as its receiver, next in the straight run after it
+## (`is_receiver_use`).
+receiver_access : List(Bytecode.Op), U64 -> Try(Bytecode.Op, [NoAccess])
+receiver_access = |body_instructions, at| {
 	var $above = 0
 	var $place = at + 1
 	while $place < body_instructions.len() {
-		instruction = body_instructions.get($place) ?? crash "Versioning.is_receiver_use: a place"
+		instruction = body_instructions.get($place) ?? crash "Versioning.receiver_access: a place"
 		match instruction {
 			Binary(_, _) =>
 				if $above <= 1 {
-					return False
+					return Err(NoAccess)
 				} else {
 					$above = $above - 1
 				}
 			GetIndex(_) =>
-				if $above <= 1 {
-					return $above == 1
+				if $above == 1 {
+					return Ok(instruction)
+				} else if $above == 0 {
+					return Err(NoAccess)
 				} else {
 					$above = $above - 1
 				}
 			SetIndex(_) =>
-				if $above <= 2 {
-					return $above == 2
+				if $above == 2 {
+					return Ok(instruction)
+				} else if $above <= 1 {
+					return Err(NoAccess)
 				} else {
 					$above = $above - 2
 				}
 			Unary(_, _) | GetProperty(_, _) =>
 				if $above == 0 {
-					return False
+					return Err(NoAccess)
 				}
 			PushNumber(_) | PushText(_) | PushBoolean(_) | PushNull | PushUndefined => {
 				$above = $above + 1
@@ -699,11 +755,11 @@ is_receiver_use = |body_instructions, at| {
 			LoadLocal(_) | LoadBoxed(_) | LoadBuiltin(_) => {
 				$above = $above + 1
 			}
-			_ => return False
+			_ => return Err(NoAccess)
 		}
 		$place = $place + 1
 	}
-	False
+	Err(NoAccess)
 }
 
 ## Whether the value the instruction at `at` pushes is next taken as a
