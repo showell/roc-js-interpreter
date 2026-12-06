@@ -48,6 +48,7 @@
 ## without its trap.
 import js.Ast
 import js.Bytecode
+import js.Successors
 import Assembly
 import Boxing
 import Emit
@@ -176,15 +177,27 @@ TypedLowering :: [].{
 		match (instruction, trap.kind) {
 			(Binary(Remainder, _), Remainder) => {
 				divisor = LoweringBasics.stack_place(site.code, depth - 1)
-				zeroed = zero_items(
+				right = LoweringBasics.kind_below(state, 0)
+				shares = TypedLowering.shared_remainder(
 					site,
-					{
-						place: divisor,
-						kind: LoweringBasics.kind_below(state, 0),
-						message: trap.zero,
-						label: ok_label(site, "zero"),
-					},
+					{ at: site.at, left: LoweringBasics.kind_below(state, 1), right },
 				)
+				# A `%` sharing its `divTrunc`'s `idiv` has that call's zero test
+				# before it, of the same divisor (`shared_remainder`).
+				zeroed =
+					if shares.is_ok() {
+						[]
+					} else {
+						zero_items(
+							site,
+							{
+								place: divisor,
+								kind: right,
+								message: trap.zero,
+								label: ok_label(site, "zero"),
+							},
+						)
+					}
 				# `-4 % 2` is -0 in doubles; an integer's is 0. A double's answer
 				# is its truncation, the integer it is (`trapped_answer`).
 				answer = LoweringBasics.stack_place(site.code, after.stack_kinds.len() - 1)
@@ -1122,6 +1135,86 @@ TypedLowering :: [].{
 			Emit.jmp(TypedLowering.trap_routine),
 		],
 	].join()
+	## **A `divTrunc` AND A `%` OF THE SAME TWO SLOTS SHARE ONE `idiv`.**
+	## `const q = divTrunc(a, b); const r = a % b;` divides the same way twice.
+	## The `%` at `at` shares the call's `idiv` when, from seven places before
+	## it, the code is `divTrunc`'s name, `LoadLocal(a)`, `LoadLocal(b)`, the
+	## call of two arguments, `SetLocal(q)` of a third slot (a declaration's,
+	## which takes the quotient off the stack), `LoadLocal(a)`,
+	## `LoadLocal(b)` and the `%`, and no jump lands on any place from the set
+	## to the `%` (Successors' `jump_landing`), so each slot holds at the `%`
+	## what it held at the call. The call's `idiv` then keeps its remainder in
+	## the divisor's place, which nothing between writes (the set reads the
+	## quotient's place below it, and the two loads write the two places below
+	## it), and the `%` takes it from there (`shared_remainder_items`).
+	##
+	## The traps keep checked mode's order and messages: the call's zero test
+	## runs first and traps with `divTrunc`'s message, so the `%`'s own, of the
+	## same divisor, can never fire and is left out (`trap_lowering`); a
+	## remainder never leaves the type. `left` and `right` are the operands'
+	## kinds, the call's arguments' or the `%`'s, the same: the share needs
+	## both `Integer`s (`trapped_integer`, which also asks for the `%`'s trap),
+	## as the call's `idiv` (`integer_quotient_items`) does.
+	shared_remainder : LoweringBasics.Site,
+	{
+		at : U64,
+		left : LoweringBasics.Kind,
+		right : LoweringBasics.Kind,
+	} -> Try(TypedLowering.TrappedInteger, [NotShared])
+	shared_remainder = |site, { at, left, right }| {
+		ops = site.code.ops
+		if at < 7 {
+			return Err(NotShared)
+		}
+		op = |back| ops.get(at - back) ?? Pop
+		operator_at = match (op(7), op(6), op(5), op(4), op(3), op(2), op(1), op(0)) {
+			(
+				MissingName({ name, at: _ }),
+				LoadLocal(dividend),
+				LoadLocal(divisor),
+				Call({ count: 2, written: _, at: _ }),
+				SetLocal(quotient),
+				LoadLocal(again),
+				LoadLocal(by),
+				Binary(Remainder, written),
+			) if
+				name == "divTrunc"
+					and again == dividend
+					and by == divisor
+					and quotient != dividend
+					and quotient != divisor => written
+			_ => return Err(NotShared)
+		}
+		for (instruction, from) in ops.map_with_index(|instruction, from| (instruction, from)) {
+			match Successors.jump_landing(Successors.of(instruction, from)) {
+				Ok(landing) if landing >= at - 3 and landing <= at => return Err(NotShared)
+				_ => {}
+			}
+		}
+		match TypedLowering.trapped_integer(site, { operator: Remainder, at: operator_at, left, right }) {
+			Ok(answer) => Ok(answer)
+			Err(NotInteger) => Err(NotShared)
+		}
+	}
+
+	## The `%` that shares its `divTrunc`'s `idiv` (`shared_remainder`), of the
+	## two `Integer`s on top: the remainder the call left one place above them,
+	## in the first's place.
+	shared_remainder_items : LoweringBasics.Site,
+	{
+		state : LoweringBasics.State,
+		answer : TypedLowering.TrappedInteger,
+	} -> LoweringBasics.Lowered
+	shared_remainder_items = |site, { state, answer }| {
+		depth = state.stack_kinds.len()
+		left = LoweringBasics.stack_place(site.code, depth - 2)
+		kept = LoweringBasics.stack_place(site.code, depth)
+		LoweringBasics.falling(
+			LoweringBasics.site_items(site, |_| [Emit.load(Rax, kept), Emit.store(left, Rax)]),
+			LoweringBasics.with_top(LoweringBasics.without_top(state, 2), answer.kind),
+		)
+	}
+
 }
 
 ## The place an instruction that may trap carries, the one kava's trap names.
@@ -1651,7 +1744,8 @@ is_number_kind = |kind| LoweringBasics.holds_double_bits(kind) or LoweringBasics
 ## differs from the divisor's. A quotient's size is at most the dividend's,
 ## the floor's too, as the divisor's is at least 1; only where that passes
 ## the type's range (an i32's -2^31 by -1) is it tested. An integer's
-## quotient is never -0.
+## quotient is never -0. With `shared`, the remainder is kept in the
+## divisor's place for the `%` after (`shared_remainder`).
 integer_quotient_items : LoweringBasics.Site,
 {
 	gone : LoweringBasics.State,
@@ -1662,6 +1756,7 @@ integer_quotient_items : LoweringBasics.Site,
 	range : { low : I64, high : I64 },
 	floored : Bool,
 	trap : LoweringBasics.Trap,
+	shared : Bool,
 } -> LoweringBasics.Lowered
 integer_quotient_items = |
 	site,
@@ -1674,6 +1769,7 @@ integer_quotient_items = |
 		range,
 		floored,
 		trap,
+		shared,
 	},
 | {
 	bound = nearest_64_bit_value(largest_size(wide_bounds(range)))
@@ -1684,6 +1780,14 @@ integer_quotient_items = |
 		Emit.load(Rcx, divisor),
 		Instruction(Idiv(Rcx)),
 	]
+	# The remainder kept in the divisor's place for the `%` that shares this
+	# `idiv` (`shared_remainder`).
+	kept =
+		if shared {
+			[Emit.store(divisor, Rdx)]
+		} else {
+			[]
+		}
 	rounded =
 		if floored {
 			done = ok_label(site, "floored")
@@ -1718,6 +1822,7 @@ integer_quotient_items = |
 				[
 					zeroed,
 					divided,
+					kept,
 					rounded,
 					tested,
 					[Emit.store(callee, Rax)],
@@ -1784,6 +1889,8 @@ conversion_items = |site, { state, count, name, trap }| {
 								range: dividend,
 								floored: name == "divFloor",
 								trap,
+								shared: name == "divTrunc"
+								and TypedLowering.shared_remainder(site, { at: site.at + 4, left, right }).is_ok(),
 							},
 						),
 					)

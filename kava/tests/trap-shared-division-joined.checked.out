@@ -1,0 +1,3 @@
+2 2
+kava: i64 remainder by zero: `%` (trap-shared-division-joined.kava, line 8, column 20)
+[exit 1]

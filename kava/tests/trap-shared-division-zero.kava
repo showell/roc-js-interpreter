@@ -1,0 +1,11 @@
+// One trap: `divTrunc` by zero ends the program before the `%` of the
+// same slots that shares its `idiv` (x86/roc/TypedLowering.roc,
+// `shared_remainder`): the trap is the quotient's, as checked mode's is.
+function split(a: i64, b: i64): string {
+  const q: i64 = divTrunc(a, b);
+  const r: i64 = a % b;
+  return q + " " + r;
+}
+
+console.log(split(-7, 2));
+console.log(split(7, 0));

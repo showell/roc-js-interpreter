@@ -7339,6 +7339,11 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 		Binary(operator, at) => {
 			left = LoweringBasics.kind_below(state, 1)
 			right = LoweringBasics.kind_below(state, 0)
+			# A `%` that shares its `divTrunc`'s `idiv` takes that remainder.
+			match TypedLowering.shared_remainder(site, { at: site.at, left, right }) {
+				Ok(answer) => return Ok(TypedLowering.shared_remainder_items(site, { state, answer }))
+				Err(NotShared) => {}
+			}
 			match LoweringBasics.integer_arithmetic({ operator, left, right }) {
 				Ok(kind) => Ok(
 					OperatorLowering.integer_arithmetic_items(
