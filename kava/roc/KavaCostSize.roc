@@ -1,5 +1,5 @@
 ## A cost claim's size, parsed once, when the reader reads the claim
-## (KavaReader's `cost_clause`): a sum of terms, each a name, a name's
+## (KavaReaderGrammar's `cost_clause`): a sum of terms, each a name, a name's
 ## `.length`, or a difference `a - b`. The reader refuses a size that is
 ## none of these, so the static check (KavaCostCheck) reads a size's terms
 ## and never its text. The text is kept for what faults quote and what

@@ -31,6 +31,8 @@
 ##
 ## The reader writes the edits of both output modes as it reads (KavaState),
 ## and KavaChecks writes each function's checks once its body is read.
+## KavaReaderGrammar reads every statement and expression; the KavaReader*
+## modules beside it hold what that descent reads without recursing.
 import js.Lexer
 import KavaReaderExpects
 import KavaReaderGrammar

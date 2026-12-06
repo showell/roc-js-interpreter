@@ -80,8 +80,9 @@ KavaState :: [].{
 		body_wraps : List({ opened : Edits.Edit, ended : Edits.Edit }),
 		uses : List(KavaState.Use),
 		# Each use of the name `result`, apart, so the rule that keeps it for
-		# a function's checks reads these alone (KavaReader.result_kept_apart),
-		# not every use at every function.
+		# a function's checks reads these alone
+		# (KavaReaderFunctions.result_kept_apart), not every use at every
+		# function.
 		results_named : List(KavaState.Use),
 		# Each `const`'s name, by the token that binds it.
 		constants : List(U64),
