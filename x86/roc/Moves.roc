@@ -1061,10 +1061,7 @@ units_of = |registers| registers.fold(0, |bits, register| both(bits, general_uni
 ## The registers a call leaves written: all but `rbx`, `rbp`, `rsp` and
 ## `r12` to `r15`, which a callee keeps.
 call_written : U32
-call_written = U32.bitwise_xor(
-	every_unit,
-	units_of([Rbx, Rbp, Rsp, R12, R13, R14, R15]),
-)
+call_written = U32.bitwise_xor(every_unit, units_of([Rbx, Rbp, Rsp, R12, R13, R14, R15]))
 
 ## One stop's ways from `entry` walked forward (`declared_reads_checked`):
 ## at each statement, the registers every way to it has written; a read of
@@ -1129,7 +1126,9 @@ reads_walked = |statements, { stop, entry, allowed, places }| {
 					}
 				}
 				# `xor r, r` zeroes `r`, reading nothing.
-				Instruction(Alu({ operation: Xor, to: zeroed, from })) if X86.register_index(zeroed) == X86.register_index(from) => {
+				Instruction(
+					Alu({ operation: Xor, to: zeroed, from }),
+				) if X86.register_index(zeroed) == X86.register_index(from) => {
 					$work = $work.append((at + 1, both(known, general_unit(zeroed))))
 				}
 				Instruction(instruction) =>
@@ -1147,7 +1146,8 @@ reads_walked = |statements, { stop, entry, allowed, places }| {
 					$work = $work.append((to(label), known)).append((at + 1, known))
 				}
 				CallTo(label) => {
-					$work = $work.append((to(label), known)).append((at + 1, both(known, call_written)))
+					returned = both(known, call_written)
+					$work = $work.append((to(label), known)).append((at + 1, returned))
 				}
 				LeaTo({ to: register, label: _ }) => {
 					$work = $work.append((at + 1, both(known, general_unit(register))))
@@ -1176,7 +1176,8 @@ expect {
 			],
 		].join()
 	reading = |register| [Assembly.Statement.Instruction(MovRegReg({ to: Rdx, from: register }))]
-	written_first = [Assembly.Statement.Instruction(MovRegImm({ to: R9, value: 0 }))].concat(reading(R9))
+	zeroed = Assembly.Statement.Instruction(MovRegImm({ to: R9, value: 0 }))
+	written_first = [zeroed].concat(reading(R9))
 	r9 = X86.register_index(R9)
 	planted = Moves.declared_reads_checked(routine(reading(R9)))
 	planted == Err(Undeclared({ stop: trap, register: r9 }))

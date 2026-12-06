@@ -111,7 +111,7 @@ Registers :: [].{
 		outcome : [Weighed, NotWorth, FrameRule],
 
 		## Each place at `rbp` a plain move names, with what weighed it.
-		considered : List(Registers.Considered),
+		places : List(Registers.Considered),
 
 		## The spare registers the function names itself, which it keeps.
 		named_spares : List(X86.Register),
@@ -141,10 +141,10 @@ Registers :: [].{
 	} -> Registers.Choice
 	choice_of = |{ statements, slot_bytes, worth_renaming }| {
 		if !worth_renaming {
-			return { outcome: NotWorth, considered: [], named_spares: [], chosen: [] }
+			return { outcome: NotWorth, places: [], named_spares: [], chosen: [] }
 		}
 		if !FrameValues.frame_made_at_entries(statements) {
-			return { outcome: FrameRule, considered: [], named_spares: [], chosen: [] }
+			return { outcome: FrameRule, places: [], named_spares: [], chosen: [] }
 		}
 		var $depths_of = Dict.empty()
 		var $barred = []
@@ -185,7 +185,8 @@ Registers :: [].{
 			}
 		}
 		same = |one, other| X86.register_index(one) == X86.register_index(other)
-		named_spares = spare_registers.keep_if(|spare| $named_spares.any(|named| same(named, spare)))
+		named_here = $named_spares
+		named_spares = spare_registers.keep_if(|spare| named_here.any(|named| same(named, spare)))
 		free = spare_registers.drop_if(|spare| named_spares.any(|named| same(named, spare)))
 		carried = loop_carried(statements, depths)
 		lowest = 0 - slot_bytes.to_i32_wrap()
@@ -207,7 +208,7 @@ Registers :: [].{
 						barred: barred.contains(displacement),
 					},
 				)
-				.sort_with(by_weight)
+				.sort_with(weight_order)
 		chosen =
 			considered
 				.keep_if(|place| place.count >= 4 and place.slot and !place.barred)
@@ -220,7 +221,12 @@ Registers :: [].{
 						{ displacement: place.displacement, register }
 					},
 				)
-		{ outcome: Weighed, considered, named_spares, chosen }
+		{
+			outcome: Weighed,
+			places: considered,
+			named_spares,
+			chosen,
+		}
 	}
 
 	## A function's choice as text, for js-x86's `registers` mode: a line for
@@ -230,18 +236,21 @@ Registers :: [].{
 	## at each loop depth, `d<depth>x<moves>`), `weight=`, `bonus=`, and
 	## `slot`, `stack` or `barred`, with its register when chosen.
 	text_of : Str, Registers.Choice -> Str
-	text_of = |label, { outcome, considered, named_spares, chosen }| {
+	text_of = |label, { outcome, places, named_spares, chosen }| {
 		outcome_word = match outcome {
 			Weighed => "weighed"
 			NotWorth => "not-worth-renaming"
 			FrameRule => "frame-rule"
 		}
-		chosen_words = chosen.map(|{ displacement, register }| "${register_word(register)}=${displacement.to_str()}")
+		chosen_word = |{ displacement, register }|
+			"${register_word(register)}=${displacement.to_str()}"
+		chosen_words = chosen.map(chosen_word)
 		kept_words = named_spares.map(register_word)
 		chosen_text = Str.join_with(chosen_words, ",")
 		kept_text = Str.join_with(kept_words, ",")
-		var $text = "registers ${label}: ${outcome_word} chosen=[${chosen_text}] named-by-the-function=[${kept_text}]\n"
-		for place in considered {
+		kept = "named-by-the-function=[${kept_text}]"
+		var $text = "registers ${label}: ${outcome_word} chosen=[${chosen_text}] ${kept}\n"
+		for place in places {
 			kind =
 				if place.barred {
 					"barred"
@@ -257,7 +266,8 @@ Registers :: [].{
 			depths = depths_text(place.depths)
 			counted = "count=${place.count.to_str()} depths=${depths}"
 			weighed = "weight=${place.weight.to_str()} bonus=${place.bonus.to_str()}"
-			$text = $text.concat("  ${place.displacement.to_str()} ${counted} ${weighed} ${kind}${held}\n")
+			at = place.displacement.to_str()
+			$text = $text.concat("  ${at} ${counted} ${weighed} ${kind}${held}\n")
 		}
 		$text
 	}
@@ -1063,8 +1073,8 @@ expect {
 
 ## Heaviest first, weight and bonus together; between equals, the place
 ## nearer `rbp` first.
-by_weight : Registers.Considered, Registers.Considered -> [Before, Same, After]
-by_weight = |one, other| {
+weight_order : Registers.Considered, Registers.Considered -> [Before, Same, After]
+weight_order = |one, other| {
 	one_weight = one.weight + one.bonus
 	other_weight = other.weight + other.bonus
 	if one_weight > other_weight {
@@ -1083,8 +1093,26 @@ by_weight = |one, other| {
 ## A general register's name, for `text_of`.
 register_word : X86.Register -> Str
 register_word = |register| {
-	words = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]
-	words.get(X86.register_index(register).to_u64()) ?? crash "Registers.register_word: a register's number"
+	words = [
+		"rax",
+		"rcx",
+		"rdx",
+		"rbx",
+		"rsp",
+		"rbp",
+		"rsi",
+		"rdi",
+		"r8",
+		"r9",
+		"r10",
+		"r11",
+		"r12",
+		"r13",
+		"r14",
+		"r15",
+	]
+	number = X86.register_index(register).to_u64()
+	words.get(number) ?? crash "Registers.register_word: a register's number"
 }
 
 ## How many moves at each loop depth, `d<depth>x<moves>`, deepest first.
