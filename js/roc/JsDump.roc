@@ -200,6 +200,7 @@ kind_text = |kind|
 	match kind {
 		Mutable => "Mutable"
 		Fixed => "Fixed"
+		SelfName => "SelfName"
 	}
 
 ## What a `try`'s handler is for, as `EnterTry`'s line writes it.

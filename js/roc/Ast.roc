@@ -380,7 +380,10 @@ Ast :: [].{
 
 	Parameter : { pattern : Ast.Pattern, default : Ast.Default }
 
-	Binding : [Let, Const]
+	## How a declaration binds: `let`, `const`, or a named function
+	## expression's own name (Parser's `function_expression`), a constant
+	## whose every write Compile refuses, since node ignores one.
+	Binding : [Let, Const, SelfName]
 
 	Declarator : {
 		pattern : Ast.Pattern,

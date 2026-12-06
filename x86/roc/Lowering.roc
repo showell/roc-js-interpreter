@@ -6830,6 +6830,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			unready = "may be assigned before its declaration has run"
 			match kind {
 				Fixed => Ok(BuiltinLowering.constant_assigned_items(site))
+				SelfName => crash "Lowering: Compile refuses every write to a SelfName"
 				Mutable if state.slots.get(slot) == Ok(Unready) =>
 					Ok(BuiltinLowering.unready_items(site, name))
 				Mutable if state.slots.get(slot) == Ok(Unsure) =>
@@ -6938,6 +6939,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 		UpdateBoxed({ slot, name: _, kind, step }) =>
 			match kind {
 				Fixed => Ok(BuiltinLowering.constant_assigned_items(site))
+				SelfName => crash "Lowering: Compile refuses every write to a SelfName"
 				Mutable =>
 					if site.context.cells.contains(slot) {
 						CallLowering.cell_update_items(site, { state, slot, step })

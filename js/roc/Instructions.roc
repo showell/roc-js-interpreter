@@ -87,6 +87,7 @@ Instructions :: [].{
 			)
 			(Holding(_), Fixed) => Machine.with_error(machine, TypeError, "Assignment to constant variable.", at)
 			(Holding(_), Mutable) => Machine.with_box(machine, box, Machine.value_at(machine, 1))
+			(Holding(_), SelfName) => crash "Instructions: Compile refuses a SelfName's write"
 		}
 	}
 
@@ -420,6 +421,7 @@ Instructions :: [].{
 					step.at,
 				)
 				Mutable => Machine.pushed(Machine.with_box(machine, box, Number(old + step.delta)), Instructions.update_answer(step, old))
+				SelfName => crash "Instructions: Compile refuses every write to a SelfName"
 			}
 			Holding(current) => Instructions.not_a_number_update(machine, current, step.at)
 		}

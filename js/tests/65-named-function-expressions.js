@@ -17,3 +17,12 @@ const pair = { left: function walk(n) { return n === 0 ? [] : [n, ...walk(n - 1)
 console.log(pair.left(4));
 const anonymous = function () { return 1; };
 console.log(anonymous, anonymous());
+// Near misses: a variable of the same name in a nested scope is another
+// binding, written freely.
+const shadow = function twin(n) {
+  const inner = () => { let twin = n; twin += 1; [twin] = [twin * 2]; return twin; };
+  return [inner(), typeof twin];
+};
+console.log(shadow(3));
+const param = function same(same) { same = same + 1; return same; };
+console.log(param(1));

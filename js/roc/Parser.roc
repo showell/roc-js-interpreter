@@ -1064,9 +1064,9 @@ Parser :: [].{
 	## at once that declares it `const` and returns it, so the name is a
 	## variable of a scope of its own, which only the function sees. The
 	## arrow makes no difference to the function's own `this` and
-	## `arguments` (both refused outside a class), nor to `new` of it. Node
-	## ignores an assignment to the name, where the `const` would throw, so
-	## an assignment to it in the function's tokens is refused.
+	## `arguments` (both refused outside a class), nor to `new` of it. The
+	## declaration's binding is `SelfName`, a constant whose every write
+	## Compile refuses (node ignores one, where a constant would throw).
 	function_expression : ParserBasics.State, Ast.Where -> ParserBasics.ParsedExpression
 	function_expression = |after, site| {
 		definition = Parser.function_rest(after, site, Expressed)?
@@ -1074,10 +1074,9 @@ Parser :: [].{
 		if name == "" {
 			return Ok({ parser: definition.parser, value: Function(Box.box(definition.value)) })
 		}
-		Parser.own_name_unassigned(after, { past: definition.parser.at, name })?
 		statements = [
 			Declare(
-				Const,
+				SelfName,
 				[
 					{
 						pattern: Leaf(ToName(name, Unresolved, site)),
@@ -1102,62 +1101,6 @@ Parser :: [].{
 			parser: { ..definition.parser, functions: definition.parser.functions + 1 },
 			value: Call(Function(Box.box(wrapper)), [], site),
 		})
-	}
-
-	## A fault at the first token from `from` to `past` that assigns to
-	## `name` (`name =`, `name += `, `name++`, `--name`, ...), not as a
-	## property (`o.name = `). It reads tokens, not the tree, so it also
-	## refuses a declaration of the same name inside (`let name = 1`): a
-	## refusal, never a wrong answer.
-	own_name_unassigned : ParserBasics.State, { past : U64, name : Str } -> Try({}, Lexer.Fault)
-	own_name_unassigned = |from, { past, name }| {
-		assigning = [
-			"=",
-			"+=",
-			"-=",
-			"*=",
-			"/=",
-			"%=",
-			"**=",
-			"<<=",
-			">>=",
-			">>>=",
-			"&=",
-			"|=",
-			"^=",
-			"&&=",
-			"||=",
-			"??=",
-			"++",
-			"--",
-		]
-		kind_at = |at| from.tokens.get(at).map_ok(|token| token.kind) ?? Punct("")
-		is_assigning = |kind|
-			match kind {
-				Punct(text) => assigning.contains(text)
-				_ => False
-			}
-		var $at = from.at
-		while $at < past {
-			if kind_at($at) == Name(name) {
-				before = if $at == 0 {
-					Punct("")
-				} else {
-					kind_at($at - 1)
-				}
-				stepped = before == Punct("++") or before == Punct("--")
-				if before != Punct(".") and (is_assigning(kind_at($at + 1)) or stepped) {
-					return Err(
-						ParserBasics.fault_here(
-							{ ..from, at: $at },
-							"unsupported: assigning to `${name}`, a function expression's own name",
-						),
-					)
-				}
-			}
-			$at = $at + 1
-		}
-		Ok({})
 	}
 
 	# The parameters in their parentheses: each a name or a pattern, with a

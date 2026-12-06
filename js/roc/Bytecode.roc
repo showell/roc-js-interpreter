@@ -358,7 +358,10 @@ Bytecode :: [].{
 	Assigned : { slot : U64, name : Str, kind : Bytecode.Kind, at : Ast.Where }
 
 	## Whether a variable may be assigned: a `const`'s may not.
-	Kind : [Mutable, Fixed]
+	## A variable's kind: written freely, a constant (a write throws node's
+	## TypeError), or a named function expression's own name (`SelfName`), a
+	## constant no instruction writes, since Compile refuses every write.
+	Kind : [Mutable, Fixed, SelfName]
 
 	## How `++` or `--` steps a variable or a property, and which value it answers.
 	Update : { delta : F64, fixity : Ast.Fixity, at : Ast.Where }

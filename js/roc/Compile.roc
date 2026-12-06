@@ -219,32 +219,28 @@ finished_code = |state, { ops, arguments, form }| {
 # among its statements declares.
 kinds_of : List(Str), List(Ast.Statement) -> List(Bytecode.Kind)
 kinds_of = |names, statements| {
-	var $constants = []
+	var $kinds = Dict.empty()
 	for statement in statements {
 		match statement {
-			Declare(Const, declarators) => {
+			Declare(binding, declarators) if binding != Let => {
 				for declarator in declarators {
-					$constants = List.concat($constants, Ast.pattern_names(declarator.pattern))
+					for name in Ast.pattern_names(declarator.pattern) {
+						$kinds = $kinds.insert(name, kind_of_binding(binding))
+					}
 				}
 			}
 			_ => {}
 		}
 	}
-	constants = $constants
-	names.map(
-		|name|
-			if constants.contains(name) {
-				Fixed
-			} else {
-				Mutable
-			},
-	)
+	kinds = $kinds
+	names.map(|name| kinds.get(name) ?? Mutable)
 }
 
 kind_of_binding : Ast.Binding -> Bytecode.Kind
 kind_of_binding = |binding| match binding {
 	Let => Mutable
 	Const => Fixed
+	SelfName => SelfName
 }
 
 with_function : Compile.State, (Compile.Function -> Compile.Function) -> Compile.State
@@ -1082,10 +1078,12 @@ leaf_bound = |state, target, binding|
 		(Declaring, _) => crash "Compile.leaf_bound: Parser.pattern declares names alone"
 		(Assigning, ToName(name, slot, at)) => {
 			{ state: placed, reached } = reached_of(state, slot)
-			if reached == Undeclared {
-				compiled(placed, [Do(undeclared_refusal(name, at))])
-			} else {
-				compiled(placed, ops_of([name_write(reached, { name: name, at: at }), Pop]))
+			match write_refusal(reached, { name, at }) {
+				Ok(refused) => compiled(placed, [Do(refused)])
+				Err(Writable) => {
+					write = name_write(reached, { name: name, at: at })
+					compiled(placed, ops_of([write, Pop]))
+				}
 			}
 		}
 		(Assigning, ToMember(object, key)) => {
@@ -1413,6 +1411,8 @@ name_peek = |reached| match reached {
 name_write : Compile.Reached, { name : Str, at : Ast.Where } -> Bytecode.Op
 name_write = |reached, { name, at }| match reached {
 	Own({ place: _, kind: _, ready: False }) => ThrowUnready({ name: name, at: at })
+	Own({ kind: SelfName, .. }) => crash "Compile.name_write: write_refusal refuses it first"
+	Captured({ kind: SelfName, .. }) => crash "Compile.name_write: write_refusal refuses it first"
 	Own({ place: _, kind: Fixed, ready: True }) => ThrowConstant(at)
 	Own({ place: Slot(local), kind: Mutable, ready: True }) => StoreLocal(local)
 	Own({ place: Boxed(box), kind: Mutable, ready: True }) => StoreBoxed({ slot: box, name: name, kind: Mutable, at: at })
@@ -1427,6 +1427,25 @@ is_undeclared = |state, tree|
 	match tree {
 		Name(_, slot, _) => reached_of(state, slot).reached == Undeclared
 		_ => False
+	}
+
+# A write to a named function expression's own name, which node ignores
+# (Parser's `function_expression`): refused where it is reached.
+self_name_refusal : Str, Ast.Where -> Bytecode.Op
+self_name_refusal = |name, at| {
+	why = "a function expression's own name, which node ignores"
+	Refuse("unsupported: assigning to `${name}`, ${why}${ValueRules.line_note(at)}")
+}
+
+# The refusal of a write to a name, when the name is one no write may
+# reach: declared nowhere, or a function expression's own name.
+write_refusal : Compile.Reached, { name : Str, at : Ast.Where } -> Try(Bytecode.Op, [Writable])
+write_refusal = |reached, { name, at }|
+	match reached {
+		Undeclared => Ok(undeclared_refusal(name, at))
+		Own({ kind: SelfName, .. }) => Ok(self_name_refusal(name, at))
+		Captured({ kind: SelfName, .. }) => Ok(self_name_refusal(name, at))
+		_ => Err(Writable)
 	}
 
 undeclared_refusal : Str, Ast.Where -> Bytecode.Op
@@ -1444,22 +1463,23 @@ assignment = |state, { target, operator, value, at: site }|
 	match target {
 		ToName(name, slot, at) => {
 			{ state: placed, reached } = reached_of(state, slot)
-			if reached == Undeclared {
-				compiled(placed, [Do(undeclared_refusal(name, at))])
-			} else {
-				made = expression_compiled(placed, value)?
-				write = name_write(reached, { name: name, at: at })
-				ops = match operator {
-					Set => made.ops.append(Do(write))
-					Combine(Add) if is_pure(value) and is_plain_local(reached) => made.ops.append(Do(AppendLocal({ slot: plain_slot(reached), at: site })))
-					Combine(binary) => List.concat([Do(name_peek(reached))], made.ops).append(Do(Binary(binary, site))).append(Do(write))
-					Logically(logical) => {
-						read = name_read(placed, { name: name, slot: slot, at: at })?
-						rest = made.ops.append(Do(write))
-						List.concat(read.ops.append(Do(skip_for(logical, rest.len()))), rest)
+			match write_refusal(reached, { name, at }) {
+				Ok(refused) => compiled(placed, [Do(refused)])
+				Err(Writable) => {
+					made = expression_compiled(placed, value)?
+					write = name_write(reached, { name: name, at: at })
+					ops = match operator {
+						Set => made.ops.append(Do(write))
+						Combine(Add) if is_pure(value) and is_plain_local(reached) => made.ops.append(Do(AppendLocal({ slot: plain_slot(reached), at: site })))
+						Combine(binary) => List.concat([Do(name_peek(reached))], made.ops).append(Do(Binary(binary, site))).append(Do(write))
+						Logically(logical) => {
+							read = name_read(placed, { name: name, slot: slot, at: at })?
+							rest = made.ops.append(Do(write))
+							List.concat(read.ops.append(Do(skip_for(logical, rest.len()))), rest)
+						}
 					}
+					compiled(made.state, ops)
 				}
-				compiled(made.state, ops)
 			}
 		}
 		ToMember(object, key) => {
@@ -1569,6 +1589,8 @@ update_compiled = |state, { target, update }|
 		ToName(name, slot, at) => {
 			{ state: placed, reached } = reached_of(state, slot)
 			ops = match reached {
+				Own({ kind: SelfName, .. }) => [self_name_refusal(name, at)]
+				Captured({ kind: SelfName, .. }) => [self_name_refusal(name, at)]
 				Own({ place: _, kind: _, ready: False }) => [ThrowUnready({ name: name, at: at })]
 				Own({ place: Slot(local), kind: Mutable, ready: True }) => [UpdateLocal({ slot: local, step: update })]
 				Own({ place: Slot(local), kind: Fixed, ready: True }) => [LoadLocal(local), UpdateFixed(update.at)]
