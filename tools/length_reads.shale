@@ -33,11 +33,11 @@ const PATTERN = "(\"length\"|Name\\(\"length\"\\))"
 -- a write of a `length` refused (1 each). KavaCostSyntax: a size's source
 -- traced to a claim (1). KavaCostReachedArrays: `b[b.length]`, the end of
 -- the fresh array `b` written (1). KavaOwnershipHolds: a length is no
--- field holding items, read or optionally read (2). KavaTyping: the type rules' own `length`, typed
--- on a string or an array alone, a typed one's or an inferred one's (4); a
--- pattern's write of a typed array's `length`, refused, whose fix names
--- `slice` (1). KavaCostSize: a claim's written
--- `xs.length` (2).
+-- field holding items, read or optionally read (2). KavaTypingExpressions:
+-- the type rules' own `length`, typed on a string or an array alone, a
+-- typed one's or an inferred one's (4); a pattern's write of a typed
+-- array's `length`, refused, whose fix names `slice` (1). KavaCostSize: a
+-- claim's written `xs.length` (2).
 const HELD = {
   ["KavaBindings.roc"] = 6,
   ["KavaCostCheck.roc"] = 1,
@@ -46,7 +46,7 @@ const HELD = {
   ["KavaCostSyntax.roc"] = 1,
   ["KavaCostSize.roc"] = 2,
   ["KavaOwnershipHolds.roc"] = 2,
-  ["KavaTyping.roc"] = 5,
+  ["KavaTypingExpressions.roc"] = 5,
 }
 
 -- The shapes the fix took out, each one a finding.

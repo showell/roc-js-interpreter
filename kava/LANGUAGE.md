@@ -195,7 +195,7 @@ class Account {
 | a field the class doesn't declare is refused | `refused/class-field-undeclared.kava` |
 | `new C(...)` is held to the constructor's parameters and gives a `C` | `refused/class-constructor-arguments.kava` |
 | a subclass's instance fits a parent's place; a parent's doesn't fit a child's | `refused/class-other-class.kava` |
-| so a subclass's member keeps its parent's types: an override has exactly its parent's parameter and result types, a rest parameter kept a rest (a typed method's override is typed too), a redeclared field its parent's type, and a field never shadows a method or the other way round (KavaTyping's `overrides_checked`) | `refused/class-override-result.kava`, `refused/class-override-parameter.kava`, `refused/class-override-untyped.kava`, `refused/class-field-redeclared.kava`; the near misses in `class-override.kava` |
+| so a subclass's member keeps its parent's types: an override has exactly its parent's parameter and result types, a rest parameter kept a rest (a typed method's override is typed too), a redeclared field its parent's type, and a field never shadows a method or the other way round (KavaTypingClasses' `overrides_checked`) | `refused/class-override-result.kava`, `refused/class-override-parameter.kava`, `refused/class-override-untyped.kava`, `refused/class-field-redeclared.kava`; the near misses in `class-override.kava` |
 | a method is called on a known receiver, held to its parameters | `refused/class-method-arguments.kava`, `refused/class-no-method.kava` |
 | no method of a typed class is taken as a value, read (`a.h`) or taken apart (`const { h } = a`), typed or not: its `this` is typed, and a value called as `o.g()` or `h.call(o)` runs with another `this`; a call on the instance, or an arrow that makes one (`() => a.h()`), is the way | `refused/class-method-value.kava`, `refused/class-untyped-method-value.kava`, `refused/class-method-taken-apart.kava`; the near misses in `class-method-calls.kava` |
 | a type that names no class or alias is refused | `refused/class-not-a-class.kava` |
@@ -451,7 +451,7 @@ Plain ES `import` and `export` between `.kava` files is the only module system, 
 
 An index read of an array of scalars, or of records whose fields are all scalars, is built (section 2.6). One into an array of arrays, or of records with a field that can change, stays refused, since the item would be shared, except in the proved loop-counter pattern: `for (let i = 0; i < xs.length; i++)` over that same array, with `i` not reassigned in the body. Today every such read is refused (`refused/array-item-read.kava`), and queens.kava's events and solutions, and the wasm ports, go through a walk helper instead.
 
-Decided: an item read out of an array of records, even one whose fields are all scalars, is lent, not copied, since in JavaScript `const r = held[i]` names the same object as `held[i]`. Today typing (`KavaTyping.is_read_by_index`) treats such a read as a copy, while ownership (`KavaOwnershipHolds.are_items_values`) treats the item as lent. The rule moves to one home, which both read, and typing follows ownership.
+Decided: an item read out of an array of records, even one whose fields are all scalars, is lent, not copied, since in JavaScript `const r = held[i]` names the same object as `held[i]`. Today typing (`KavaTypingShapes.is_read_by_index`) treats such a read as a copy, while ownership (`KavaOwnershipHolds.are_items_values`) treats the item as lent. The rule moves to one home, which both read, and typing follows ownership.
 
 
 ### Style guidance

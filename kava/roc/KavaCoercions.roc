@@ -7,8 +7,8 @@
 ## in kind; an array's, a record's or an instance's is a walk of the whole
 ## value, and its text is rarely what the program meant.
 ##
-## One entry point, `check_operands`, which KavaTyping calls the same way at every
-## site from the walk it already makes. The rules below are each a plain
+## One entry point, `check_operands`, which the type rules (KavaTyping.roc)
+## call the same way at every site from the walk they already make. The rules below are each a plain
 ## match: what a site takes, then the words of a refusal, each a porting
 ## instruction.
 import KavaTypes

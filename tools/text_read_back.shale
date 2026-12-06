@@ -6,7 +6,7 @@
 -- A fact a pass knows (why a value's type isn't known, which rule refused a
 -- program, where a typed value goes) is carried as a tag with its data, and
 -- the words a message says are written from that tag in one place
--- (KavaTyping's `reason_text`, `untyped_place_text`). Code that tests,
+-- (KavaTypingReasons' `reason_text`, `untyped_place_text`). Code that tests,
 -- splits or searches a message's words to recover the fact (`why.starts_with
 -- ("is given ")`, `fault.why.starts_with("cost: ")`) changes its answer
 -- silently when the words are reworded.

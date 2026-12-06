@@ -1,6 +1,6 @@
 ## This module holds what the type rules proved, as js-x86 reads it beside
 ## the ownership rules' `Found` (KavaProgram.Read's `traps`): each place an
-## integer's operation traps (KavaTyping's `Trap`), with the messages
+## integer's operation traps (KavaTypingProved's `Trap`), with the messages
 ## checked mode throws there, word for word, so compiled code throws the
 ## same Error a checked build does.
 ##
@@ -11,8 +11,8 @@
 ## conversion's `kava: toI32 of <value> traps: no i32 holds it (<file>, line
 ## <n>, column <n>)`, whose value is only known as the program runs, so it
 ## comes as the text before it and the text after. The operator and its
-## place are the ones `KavaTypingPatches.patches_of` names for the same trap (its
-## twin: a change to one is a change to look at in the other).
+## place are the ones `KavaTypingPatches.patches_of` names for the same
+## trap (its twin: a change to one is a change to look at in the other).
 import KavaState
 import KavaTypingOperands
 import KavaTypingPatches
@@ -64,7 +64,10 @@ KavaFacts :: [].{
 			Remainder => { ..blank, zero: message("remainder by zero", "%") }
 			Negated => { ..blank, overflow: message("overflow", "-") }
 			Compound(operator_text) => {
-				operator_index = KavaTypingOperands.first_punct(reader, { index, puncts: [operator_text] })
+				operator_index = KavaTypingOperands.first_punct(
+					reader,
+					{ index, puncts: [operator_text] },
+				)
 				spoken = { operator: operator_text, at: operator_index }
 				if operator_text == "%=" {
 					{ ..blank, zero: message_at("remainder by zero", spoken) }
@@ -74,7 +77,10 @@ KavaFacts :: [].{
 			}
 			Stepped(step, fixity) => {
 				operator_index = match fixity {
-					Postfix => KavaTypingOperands.first_punct(reader, { index, puncts: ["++", "--"] })
+					Postfix => KavaTypingOperands.first_punct(
+						reader,
+						{ index, puncts: ["++", "--"] },
+					)
 					Prefix => index
 				}
 				operator = if step == Increment {
