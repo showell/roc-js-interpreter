@@ -42,6 +42,7 @@ const WHO = "x86/kava.shale"
 -- couldn't write until 2026-11-29).
 const CHECKED = {
   ["kava/tests/absolute.kava"] = true,
+  ["kava/tests/arrow-results.kava"] = true,
   ["kava/tests/collections.kava"] = true,
   ["kava/tests/corner-chain.kava"] = true,
   ["kava/tests/corner-kept.kava"] = true,
