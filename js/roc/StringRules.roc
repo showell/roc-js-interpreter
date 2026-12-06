@@ -45,8 +45,21 @@ StringRules :: [].{
 				machine,
 				"unsupported: `split` into characters of a string with non-ASCII text${ValueRules.line_note(site)}",
 			)
+		} else if !ValueRules.is_numbered(arguments, StringRules.numbered_arguments(name)) {
+			ValueRules.fault_got(machine, ValueRules.unnumbered_why(name, site))
 		} else {
 			StringRules.text_method_of(machine, text, name, arguments, site)
+		}
+
+	# The arguments a string method takes as numbers, by place, which
+	# `ValueRules.is_numbered` holds to numbers.
+	numbered_arguments : Str -> List(U64)
+	numbered_arguments = |name|
+		match name {
+			"charAt" | "charCodeAt" | "at" => [0]
+			"slice" | "substring" => [0, 1]
+			"indexOf" | "includes" => [1]
+			_ => []
 		}
 
 	text_method_of : ValueRules.Machine, Str, Str, List(Heap.Value), Ast.Where -> ValueRules.Got
@@ -57,6 +70,20 @@ StringRules :: [].{
 		}
 		bytes = text.to_utf8()
 		count = bytes.len()
+		# The place `charAt` and `charCodeAt` read, a number or not given
+		# (`ValueRules.is_numbered`): made whole as JavaScript's ToIntegerOrInfinity
+		# makes it (cut toward zero, NaN 0), and place 0 when not given.
+		place_of = |given| match given {
+			Number(x) =>
+				if x.is_nan() or (x > -1.0 and x < 1.0) {
+					Ok(0)
+				} else if x < 0.0 or x >= count.to_f64() {
+					Err(NotIndex)
+				} else {
+					Ok(x.div_trunc_by(1.0).to_u64_try() ?? count)
+				}
+			_ => Ok(0)
+		}
 		sliced = |from, to|
 			if to > from {
 				Text(
@@ -68,7 +95,7 @@ StringRules :: [].{
 				Text("")
 			}
 		match name {
-			"charAt" => match ValueRules.index_of(arguments.first() ?? Number(0.0)) {
+			"charAt" => match place_of(arguments.first() ?? Undefined) {
 				Ok(position) => {
 					got = ValueRules.char_at(machine, text, position, site)
 					match got.value {
@@ -78,7 +105,7 @@ StringRules :: [].{
 				}
 				Err(NotIndex) => { machine: machine, value: Text("") }
 			}
-			"charCodeAt" => match ValueRules.index_of(arguments.first() ?? Number(0.0)) {
+			"charCodeAt" => match place_of(arguments.first() ?? Undefined) {
 				Ok(position) => match bytes.get(position) {
 					Ok(byte) => { machine: machine, value: Number(byte.to_f64()) }
 					Err(OutOfBounds) => { machine: machine, value: Number(0.0 / 0.0) }

@@ -56,8 +56,8 @@ ArrayRules :: [].{
 		$found
 	}
 
-	# A place far into a list is a whole number: a counter left to Roc's
-	# default, Dec, once made 2499 into 2499.0000000000005 here.
+	## A place far into a list is a whole number: a counter left to Roc's
+	## default, Dec, once made 2499 into 2499.0000000000005 here.
 	expect {
 		found = ArrayRules.last_place(List.repeat(Undefined, 2500), |_| True)
 		ArrayRules.place_number(found) == 2499.0
@@ -90,6 +90,18 @@ ArrayRules :: [].{
 		$out
 	}
 
+	# The arguments an array method takes as numbers, by place, which
+	# `ValueRules.is_numbered` holds to numbers.
+	numbered_arguments : Str -> List(U64)
+	numbered_arguments = |name|
+		match name {
+			"at" | "flat" => [0]
+			"slice" | "splice" => [0, 1]
+			"indexOf" | "includes" => [1]
+			"fill" => [1, 2]
+			_ => []
+		}
+
 	## An array's method, for the methods that call nothing back; the VM runs
 	## the others itself.
 	array_method : ValueRules.Machine, U64, Str, List(Heap.Value), Ast.Where -> ValueRules.Got
@@ -101,6 +113,8 @@ ArrayRules :: [].{
 		site,
 	|
 		match name {
+			_ if !ValueRules.is_numbered(arguments, ArrayRules.numbered_arguments(name)) =>
+				ValueRules.fault_got(machine, ValueRules.unnumbered_why(name, site))
 			"push" => {
 				pushed = { ..machine, cells: Heap.with_items_pushed(machine.cells, id, arguments) }
 				{ machine: pushed, value: Number(ArrayRules.item_count(pushed.cells, id).to_f64()) }

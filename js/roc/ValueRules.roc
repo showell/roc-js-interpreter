@@ -486,6 +486,28 @@ ValueRules :: [].{
 			_ => crash "ValueRules.items_of: the interpreter asks only an array for its items"
 		}
 
+	# Whether a method was given, at each place in `numbered` (the arguments
+	# it takes as numbers: a place, a count or a depth), a number or
+	# `undefined` or nothing. Node makes any other value a number (`"1"` 1,
+	# `null` 0, `true` 1), which the subset doesn't, so the method stops by
+	# name (`unnumbered_why`) rather than read the value as not given.
+	is_numbered : List(Heap.Value), List(U64) -> Bool
+	is_numbered = |arguments, numbered|
+		numbered.all(
+			|place| match arguments.get(place) {
+				Ok(Number(_)) | Ok(Undefined) | Err(OutOfBounds) => True
+				Ok(_) => False
+			},
+		)
+
+	# The stop of a method given a value that is not a number where it takes
+	# one (`is_numbered`).
+	unnumbered_why : Str, Ast.Where -> Str
+	unnumbered_why = |name, site| {
+		why = "a value that is not a number, which node makes one"
+		"unsupported: `${name}` given ${why}${ValueRules.line_note(site)}"
+	}
+
 	# A relative index (`slice`'s, negative from the end) as an index in 0..n.
 	relative_index : Heap.Value, U64, U64 -> U64
 	relative_index = |subject, length, otherwise|

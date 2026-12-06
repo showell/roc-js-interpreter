@@ -290,7 +290,14 @@ BuiltinRules :: [].{
 				machine,
 				"sqrt",
 				arguments,
-				|x| x.sqrt(),
+				# Roc's `sqrt` crashes on a negative number; JavaScript's
+				# gives NaN (and -0 for -0, which is not below zero).
+				|x|
+					if x < 0.0 {
+						0.0 / 0.0
+					} else {
+						x.sqrt()
+					},
 				site,
 			)
 			Sin => BuiltinRules.math(
