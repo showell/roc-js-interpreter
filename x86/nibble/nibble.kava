@@ -11,11 +11,12 @@
 // the ToInt32 js-x86 proves an integer from.
 
 const ROUNDS: i32 = 21000; // about a minute compiled
-const rounds: i64 = process.argv.length > 2 ? toI32(Number(process.argv[2])) | 0 : ROUNDS;
 const ACCEPTED: i64 = 4;
 const REJECTED: i64 = 5;
 const POINTS: i64 = 16384;
 const WANT: i64 = 5596;
+// Below every other const: js-x86 stops treating consts as constants after a statement that can run code.
+const rounds: i64 = process.argv.length > 2 ? toI32(Number(process.argv[2])) | 0 : ROUNDS;
 
 // One line: zero accepts at 0, decr rejects at 0 or takes 1 from AX, mod2
 // keeps AX's low bit, nada does nothing. A run that is done stays done.

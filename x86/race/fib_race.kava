@@ -39,9 +39,6 @@
 // decide. x86/race/README.md has what each choice measured.
 
 const N: i32 = 740000; // at least 1000
-// Read whole, as squares' race.kava reads its own: `toI32` traps on a
-// fraction or NaN, and `| 0` is the ToInt32 js-x86 proves an integer from.
-const n: i64 = process.argv.length > 2 ? toI32(Number(process.argv[2])) | 0 : N;
 const BASE: i64 = 10000000; // 10^7: a limb, and the sum of two limbs and a carry, stay exact
 
 // a += b, in place; a and b are limb arrays, b at least as long as a and
@@ -107,6 +104,11 @@ function steps(lo: i64[], hi: i64[], k: i64): void {
 // F(100), computed once offline (node's BigInt): the program holds its own
 // arithmetic to it on the way.
 const F100 = "354224848179261915075";
+
+// N as given, read whole, as squares' race.kava reads its own: `toI32` traps
+// on a fraction or NaN, and `| 0` is the ToInt32 js-x86 proves an integer from.
+// Below every other const: js-x86 stops treating consts as constants after a statement that can run code.
+const n: i64 = process.argv.length > 2 ? toI32(Number(process.argv[2])) | 0 : N;
 
 // The race, all in one function, so that its state is the function's own
 // variables: js-x86 keeps a variable no function literal can capture in the
