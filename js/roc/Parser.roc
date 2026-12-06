@@ -1921,7 +1921,18 @@ Parser :: [].{
 		# Read before the method's body is parsed from the parser handed on.
 		receiver = parser.receiver
 		after = ParserBasics.advance(parser)
-		if ParserBasics.is_punct(after, ":") {
+		if ParserBasics.is_punct(after, ":") and key == "__proto__" {
+			# node sets the object's prototype here, and keeps no key.
+			Err(
+				ParserBasics.fault_here(
+					parser,
+					Str.concat(
+						"unsupported: `__proto__:` in an object literal,",
+						" which sets the object's prototype",
+					),
+				),
+			)
+		} else if ParserBasics.is_punct(after, ":") {
 			parsed_value = Parser.assignment(ParserBasics.advance(after))?
 			Ok({
 				parser: parsed_value.parser,
