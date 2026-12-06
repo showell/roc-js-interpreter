@@ -33,7 +33,8 @@
 --     refused: `, exactly (the prelude's refusal_fault, the rule's one
 --     home), as it exits 1 without writing an executable, or `// stops:
 --     <text>`, a line the executable it writes prints as it exits 1 (`%` of
---     numbers that aren't whole), where node would print the answer;
+--     numbers that aren't whole), where node would print the answer, after
+--     exactly the lines node printed first;
 --   - each race of RACES (a program outside x86/tests/, too long a run at
 --     its own size) is compiled and run at a small size, a copy with its
 --     `const` line set written under the build mount, and held to node's
@@ -280,6 +281,14 @@ function held_to_refusal(exe, dir, js_path)
   if r.ended ~= "exit" or r.code ~= 1 then return "the executable ended " .. r.ended .. " " .. r.code .. ", not exit 1" end
   local said = lines(trim(r.out))
   if #said == 0 or said[#said] ~= stops.group then return "the executable's last line is " .. json_write(trim(r.out)) .. ", not " .. json_write(stops.group) end
+  -- What it printed before the stop must be what node printed first: a
+  -- stop that comes after a wrong line hides that line otherwise.
+  -- node may run on past where the executable stops, even forever
+  -- (interval-forever.js), so its hang guard is no failure here.
+  local n = node_run(js_path, given)
+  local before = join(take(said, #said - 1), "\n")
+  local node_first = join(take(lines(n.out), #said - 1), "\n")
+  if before ~= node_first then return "before its stop it printed " .. json_write(before) .. ", and node first " .. json_write(node_first) end
   local t = executable_run(path, TORTURE, given)
   if hung(t, TORTURE) ~= nil then return hung(t, TORTURE) end
   if t.ended ~= r.ended or t.code ~= r.code or t.out ~= r.out then return "with " .. TORTURE .. ", the executable ended " .. t.ended .. " " .. t.code .. ": " .. json_write(trim(t.out)) end

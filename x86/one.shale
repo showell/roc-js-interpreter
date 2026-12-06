@@ -9,14 +9,20 @@
 -- It builds js-x86 (and js-vm, unless `vm=false`) on the dev backend, runs
 -- node, then js-vm, then the executable with `heapwalk` (plain), with
 -- `gcalways`, and compiled in `guardsflip` mode (run only when its bytes
--- differ), and prints each one's verdict: SAME, or both outputs. A program
--- whose first line is `// stops: <text>` is held to that last line, exit 1,
--- in every x86 run; `// refused: <text>` to js-x86's refusal when js-x86
--- refuses it (js/tests/refused/'s lines are the VM's). It prints
--- the program's `inlined` and `versioned` counts, which programs.shale
--- sums across x86/tests/. It holds nothing: the verdicts are for reading,
--- and programs.shale is the gate. A program's `// arguments:` line is not
--- read: such a program runs with none.
+-- differ), and prints each one's verdict, SAME or a DIFF with both
+-- outputs, and the program's `inlined` and `versioned` counts, which
+-- programs.shale sums across x86/tests/. It exits nonzero on any DIFF:
+--   - node must run and print something (a program that prints nothing
+--     proves nothing), and each run must match its output and exit code;
+--   - a program whose first line is `// stops: <text>` must end in that
+--     line, exit 1, and print before it exactly what node printed first
+--     (`stopped_why`, programs.shale's rule too);
+--   - `// refused: <text>` is held to js-x86's refusal when js-x86 refuses
+--     it (js/tests/refused/'s lines are the VM's, which it holds instead);
+--   - the gcalways run must print what the plain run printed, byte for byte;
+--   - js-vm may stop by name (`js: ...`, exit 1) after node's first lines.
+-- A program's `// arguments:` line is not read: such a program runs with
+-- none. programs.shale stays the gate a merge passes.
 
 use("./executables.shale")
 
@@ -24,27 +30,45 @@ const WHO = "x86/one.shale"
 const PROGRAM = arg("program", "")
 const VM = arg("vm", true)
 const WANT_VM = "js-vm: the interpreter under test, built here"
+-- The VM's run: a hang guard, not a speed check.
+const VM_GUARD_MS = 120000
+const diffs = {count = 0}
 
 function show(label, r)
-  print("---- " .. label .. " (" .. r.ended .. " " .. r.code .. ")")
+  print("---- " .. label .. " (" .. r.ended .. " " .. get(r, "code", -1) .. ")")
   print(r.out)
 end
 
--- Whether an x86 run `r` came to what the program is held to: node's run
--- `n`, or the `// stops:` line `stops`.
-function x86_verdict(label, r, n, stops)
+function diff(label, why, r)
+  diffs.count = diffs.count + 1
+  print("DIFF " .. label .. ": " .. why)
+  if r ~= nil then show(label, r) end
+end
+
+-- Why the run `r` didn't stop as `// stops: <stops>` holds, or nil: its
+-- last line that, exit 1, and the lines before it the first node printed.
+-- A `stops` of "js: " takes any line the VM stops with by name.
+function stopped_why(r, n, stops)
+  if r.ended ~= "exit" or r.code ~= 1 then return "it ended " .. r.ended .. " " .. get(r, "code", -1) .. ", not exit 1" end
+  local said = lines(trim(r.out))
+  if #said == 0 then return "it printed nothing" end
+  if stops == "js: " then
+    if not starts_with(said[#said], "js: ") then return "its last line is no stop of the VM's" end
+  elseif said[#said] ~= stops then return "its last line is not the held stop" end
+  local before = take(said, #said - 1)
+  local first = take(lines(n.out), #before)
+  if join(before, "\n") ~= join(first, "\n") then return "what it printed before the stop is not what node printed first" end
+  return nil
+end
+
+function held_to(label, r, n, stops)
   if stops ~= nil then
-    local said = lines(trim(r.out))
-    if r.ended == "exit" and r.code == 1 and #said > 0 and said[#said] == stops then
-      print(label .. ": stops as held")
-    else
-      show(label .. ", held to stop `" .. stops .. "`", r)
-    end
-  elseif r.out == n.out and r.code == n.code then
+    local why = stopped_why(r, n, stops)
+    if why == nil then print(label .. ": stops as held") else diff(label, why, r) end
+  elseif r.ended == "exit" and r.out == n.out and r.code == n.code then
     print(label .. ": SAME as node")
   else
-    show("node", n)
-    show(label, r)
+    diff(label, "not node's output and exit code", r)
   end
 end
 
@@ -58,33 +82,52 @@ function main()
   local refused = re_find(first, "^// refused: (.+)$")
   local exe = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
   local n = node_run(PROGRAM)
+  if trim(n.out) == "" or (stops == nil and n.ended ~= "exit") then
+    diff("node", "node must run to its end and print something", n)
+  else
+    show("node", n)
+  end
   if VM then
     local vm = built_roc(WHO, "js/roc/JsVm.roc", "js-vm", "dev")
-    local v = run({vm, text}, {timeout_ms = EXECUTABLE_GUARD_MS, whole = 4000000, want = WANT_VM})
-    if v.out == n.out and v.code == n.code then print("vm: SAME as node") else
-      show("node", n)
-      show("vm", v)
+    local v = run({vm, text}, {timeout_ms = VM_GUARD_MS, whole = 4000000, want = WANT_VM})
+    local said = lines(trim(v.out))
+    if refused ~= nil then
+      if v.ended == "exit" and v.code == 1 and #said > 0 and said[#said] == "js: " .. refused.group then print("vm: refused as held") else diff("vm", "not the held refusal", v) end
+    elseif v.ended == "exit" and v.out == n.out and v.code == n.code then
+      print("vm: SAME as node")
+    elseif stopped_why(v, n, "js: ") == nil then
+      -- A stop by name after node's first lines is no wrong answer: the
+      -- VM's subset is its own (js/oracle.shale holds js/tests/ to node).
+      print("vm: stops by name after node's first lines: " .. said[#said])
+    else
+      diff("vm", "not node's output and exit code", v)
     end
   end
   local made = driver_run(exe, text)
   if made.code ~= 0 then
     local said = lines(trim(made.out))
-    if refused ~= nil and said[#said] == "js-x86: refused: " .. refused.group then print("js-x86: refused as held") return nil end
-    print("js-x86 exited " .. made.code .. ": " .. last_lines(made.out))
-    return nil
+    if refused ~= nil and said[#said] == "js-x86: refused: " .. refused.group then print("js-x86: refused as held")
+    elseif refused ~= nil then print("js-x86: refused otherwise (the held line is the VM's): " .. said[#said])
+    else diff("js-x86", "exited " .. made.code .. ": " .. last_lines(made.out), nil) end
+  else
+    local path = executables_dir() .. "/one-" .. re_replace(PROGRAM, "[/.:]", "-")
+    replace(path, bytes_of_hex(WHO, made.out))
+    must(run({"chmod", "755", real(path)}, {timeout_ms = 10000, whole = 4000}))
+    local plain = executable_run(path, "heapwalk")
+    if refused ~= nil then print("x86 plain (js-x86 compiles it; the refusal is the VM's): " .. plain.ended .. " " .. get(plain, "code", -1)) else held_to("x86 plain", plain, n, stops) end
+    local g = executable_run(path, "gcalways")
+    if g.ended == plain.ended and g.out == plain.out and get(g, "code", -1) == get(plain, "code", -1) then print("x86 gcalways: the same as plain") else diff("x86 gcalways", "not the plain run's output", g) end
+    local flip = driver_run(exe, text, "guardsflip")
+    if flip.out == made.out then print("x86 guardsflip: the same bytes, not run again") else
+      replace(path .. "-flip", bytes_of_hex(WHO, flip.out))
+      must(run({"chmod", "755", real(path .. "-flip")}, {timeout_ms = 10000, whole = 4000}))
+      local f = executable_run(path .. "-flip", "heapwalk")
+      if f.ended == plain.ended and f.out == plain.out and get(f, "code", -1) == get(plain, "code", -1) then print("x86 guardsflip: the same as plain") else diff("x86 guardsflip", "not the plain run's output", f) end
+    end
+    print(trim(driver_run(exe, text, "inlined").out) .. "; " .. trim(driver_run(exe, text, "versioned").out))
   end
-  local path = executables_dir() .. "/one-" .. re_replace(PROGRAM, "[/.:]", "-")
-  replace(path, bytes_of_hex(WHO, made.out))
-  must(run({"chmod", "755", real(path)}, {timeout_ms = 10000, whole = 4000}))
-  x86_verdict("x86 plain", executable_run(path, "heapwalk"), n, stops)
-  x86_verdict("x86 gcalways", executable_run(path, "gcalways"), n, stops)
-  local flip = driver_run(exe, text, "guardsflip")
-  if flip.out == made.out then print("x86 guardsflip: the same bytes, not run again") else
-    replace(path .. "-flip", bytes_of_hex(WHO, flip.out))
-    must(run({"chmod", "755", real(path .. "-flip")}, {timeout_ms = 10000, whole = 4000}))
-    x86_verdict("x86 guardsflip", executable_run(path .. "-flip", "heapwalk"), n, stops)
-  end
-  print(trim(driver_run(exe, text, "inlined").out) .. "; " .. trim(driver_run(exe, text, "versioned").out))
+  if diffs.count > 0 then fail(WHO .. ": " .. PROGRAM .. ": " .. diffs.count .. " DIFF") end
+  print("one: " .. PROGRAM .. ": every run as held")
 end
 
 main()
