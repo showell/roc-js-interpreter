@@ -73,7 +73,7 @@ KavaReaderGrammar :: [].{
 			}
 			Name("for") => {
 				at = reader.at
-				headed = KavaReaderGrammar.head_of_for(KavaState.advance(reader))?
+				headed = KavaReaderGrammar.loop_head(KavaState.advance(reader))?
 				KavaReaderGrammar.loop_rest(headed, at)
 			}
 			Name("do") => KavaReaderGrammar.do_while(reader)
@@ -1179,8 +1179,8 @@ KavaReaderGrammar :: [].{
 	# ---- loops -----------------------------------------------------------------
 
 	## A `for`'s head, from its `(`.
-	head_of_for : KavaState.State -> Try(KavaState.State, Lexer.Fault)
-	head_of_for = |reader| {
+	loop_head : KavaState.State -> Try(KavaState.State, Lexer.Fault)
+	loop_head = |reader| {
 		opened = KavaState.expect_punct(reader, "(")?
 		started = if KavaState.is_word(opened, "let") {
 			KavaReaderGrammar.declaration(opened, Let)?.reader
@@ -1240,10 +1240,7 @@ KavaReaderGrammar :: [].{
 				$reader = {
 					..read.reader,
 					loop_claims: read.reader.loop_claims.append(read.parsed.line),
-					drafted: kept.append({
-						what: "a loop's `cost`",
-						index: $reader.at,
-					}),
+					drafted: kept.append({ what: "a loop's `cost`", index: $reader.at }),
 				}
 			} else {
 				$reading = False
