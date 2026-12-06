@@ -26,8 +26,10 @@
 ##   place from a slot here, since none needs to: the numbering says which
 ##   places hold one value, at labels and side exits as everywhere, and only
 ##   the plain moves write a place. A number a register made (a sum stored)
-##   has no home, so a slot it was stored to is never read from a stack place
-##   whose store would otherwise go. A label all of whose jumps come before it (an item
+##   takes the first place it is stored to as its home, so `mov [rbp-64],
+##   rax`, then `rax` written, then a copy of `[rbp-64]` to a stack place
+##   (`mov rax, [rbp-64]`, `mov [rbp-184], rax`) loaded back is loaded from
+##   `[rbp-64]`, and the copy's store goes too. A label all of whose jumps come before it (an item
 ##   read's `done`, a side exit's way back) starts with what every way to it
 ##   knows; any other label a statement names starts with nothing known.
 ## - **A STORE NO WAY LOADS BACK IS DROPPED** (`drop_dead_stores`, backward).
@@ -678,9 +680,18 @@ store_step : Numbering,
 } -> Step
 store_step = |numbering, { unit, offset, next, store }| {
 	given = copied_number(numbering, { from: unit, next })
+	placed = with_place(given.numbering, { offset, number: given.number })
+	# A number no load gave a home (one a register made) takes the first
+	# place it is stored to as its home.
+	homed =
+		if placed.homes.contains(given.number) {
+			placed
+		} else {
+			{ ..placed, homes: placed.homes.insert(given.number, offset) }
+		}
 	{
 		made: [store],
-		numbering: with_place(given.numbering, { offset, number: given.number }),
+		numbering: homed,
 		next: given.next,
 	}
 }
@@ -1270,6 +1281,62 @@ expect {
 	marks = [Assembly.Statement.Mark("stop"), Mark("away")]
 	made = Assembly.assemble(trimmed.concat(marks))
 	made.is_ok() and made == Assembly.assemble(framed_body(expected).concat(marks))
+}
+
+## A number a register made, stored to a slot and copied from it to a stack
+## place, each register written before the next read: the stack place's
+## read is a load of the slot, the number's home, and its store goes.
+expect {
+	body = [
+		Assembly.Statement.Instruction(sum),
+		Instruction(MovMemReg({ to: slot(-64), from: Rcx })),
+		Instruction(MovRegImm({ to: Rcx, value: 7 })),
+		Instruction(MovRegMem({ to: Rax, from: slot(-64) })),
+		Instruction(MovMemReg({ to: slot(-184), from: Rax })),
+		Instruction(MovRegImm({ to: Rax, value: 9 })),
+		Instruction(MovRegMem({ to: Rdx, from: slot(-184) })),
+		Instruction(Ret),
+	]
+	expected = [
+		Assembly.Statement.Instruction(sum),
+		Instruction(MovMemReg({ to: slot(-64), from: Rcx })),
+		Instruction(MovRegImm({ to: Rcx, value: 7 })),
+		Instruction(MovRegMem({ to: Rax, from: slot(-64) })),
+		Instruction(MovRegImm({ to: Rax, value: 9 })),
+		Instruction(MovRegMem({ to: Rdx, from: slot(-64) })),
+		Instruction(Ret),
+	]
+	trims_to(body, expected)
+}
+
+## The near miss: the slot is stored again before the stack place is read,
+## so the home no longer holds the number, the read stays a load of the
+## stack place, and its store stays.
+expect {
+	body = [
+		Assembly.Statement.Instruction(sum),
+		Instruction(MovMemReg({ to: slot(-64), from: Rcx })),
+		Instruction(MovRegImm({ to: Rcx, value: 7 })),
+		Instruction(MovRegMem({ to: Rax, from: slot(-64) })),
+		Instruction(MovMemReg({ to: slot(-184), from: Rax })),
+		Instruction(MovRegImm({ to: Rax, value: 9 })),
+		Instruction(MovMemReg({ to: slot(-64), from: Rsi })),
+		Instruction(MovRegMem({ to: Rdx, from: slot(-184) })),
+		Instruction(MovRegMem({ to: Rdi, from: slot(-64) })),
+		Instruction(Ret),
+	]
+	expected = [
+		Assembly.Statement.Instruction(sum),
+		Instruction(MovMemReg({ to: slot(-64), from: Rcx })),
+		Instruction(MovRegImm({ to: Rcx, value: 7 })),
+		Instruction(MovRegMem({ to: Rax, from: slot(-64) })),
+		Instruction(MovMemReg({ to: slot(-184), from: Rax })),
+		Instruction(MovRegImm({ to: Rax, value: 9 })),
+		Instruction(MovRegMem({ to: Rdx, from: slot(-184) })),
+		Instruction(MovRegReg({ to: Rdi, from: Rsi })),
+		Instruction(Ret),
+	]
+	trims_to(body, expected)
 }
 
 ## A slot copied to a stack place, its register written before the stack
