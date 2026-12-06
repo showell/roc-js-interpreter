@@ -2393,8 +2393,9 @@ KavaTypingExpressions :: [].{
 	## held to its type. `get` gives the value type, and traps (`Missing`) on a
 	## key the Map doesn't hold, as an item read outside its array does: a typed
 	## program asks `has` first, or knows the key is there. `keys()` and
-	## `values()` are walked by `for...of` alone (`KavaTyping.iterated_item`).
-	## Motivated by the bank port's accounts by name.
+	## `values()` are walked by `for...of` alone
+	## (`KavaTypingDeclarations.iterated_item`). Motivated by the bank port's
+	## accounts by name.
 	typed_map_call : KavaTypingSweep.Sweep,
 	{
 		key_type : KavaTypes.Shape,

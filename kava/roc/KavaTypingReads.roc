@@ -68,14 +68,14 @@ KavaTypingReads :: [].{
 		}
 	}
 
-	## The scalar type the items of an array written out with no typed place
-	## agree on, `given` what the walk found each to be: every item a single
-	## value of that one type, an integer literal among them fitting it.
-	## Integer literals alone agree on none (`LiteralsAlone`), since they take
-	## their type from where they go; a spread, an item of another type and an array or a
-	## record disagree. Such an array is inferred (`Plain`): it fits no typed
-	## place and may reach untyped code, so only its length and, written in
-	## a loop's head, its items are known (`KavaTyping.iterated_item`).
+	## The scalar type the items of an array written out with no typed place agree
+	## on, `given` what the walk found each to be: every item a single value of
+	## that one type, an integer literal among them fitting it. Integer literals
+	## alone agree on none (`LiteralsAlone`), since they take their type from
+	## where they go; a spread, an item of another type and an array or a record
+	## disagree. Such an array is inferred (`Plain`): it fits no typed place and
+	## may reach untyped code, so only its length and, written in a loop's head,
+	## its items are known (`KavaTypingDeclarations.iterated_item`).
 	agreed_item : List(Ast.Element),
 	List(KavaTypingTypes.Known) -> [
 		Agreed(KavaTypes.Shape),
