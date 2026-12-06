@@ -314,7 +314,9 @@ BuiltinLowering :: [].{
 	## A string method of StringMethods' table called (its header): on a
 	## known string, the method's routine called directly; on a `Value`,
 	## `runtime_string_method`, which calls the same routine when the value
-	## is a string and the value's own property of that name otherwise.
+	## is a string and the value's own property of that name otherwise, its
+	## arguments in the routine's registers (in an array to
+	## `runtime_string_method_listed` past two).
 	string_method_items : LoweringBasics.Site,
 	{
 		state : LoweringBasics.State,
@@ -329,13 +331,13 @@ BuiltinLowering :: [].{
 			Ok(numbered) => numbered
 			Err(NotAStringMethod) => crash "BuiltinLowering.string_method_items: a table's method"
 		}
+		argument = |{ at, reg }|
+			if at < count {
+				Emit.load(reg, LoweringBasics.stack_place(site.code, base + at))
+			} else {
+				Emit.imm(reg, Boxing.undefined_bits)
+			}
 		if LoweringBasics.kind_below(state, count + 1) == String {
-			argument = |{ at, reg }|
-				if at < count {
-					Emit.load(reg, LoweringBasics.stack_place(site.code, base + at))
-				} else {
-					Emit.imm(reg, Boxing.undefined_bits)
-				}
 			called = |_| [
 				Emit.load(Rdi, receiver),
 				argument({ at: 0, reg: Rsi }),
@@ -350,6 +352,18 @@ BuiltinLowering :: [].{
 					after(string_method_kind(name)),
 				),
 			)
+		} else if count <= 2 {
+			called = |_| [
+				Emit.load(Rdi, receiver),
+				argument({ at: 0, reg: Rsi }),
+				argument({ at: 1, reg: Rdx }),
+				Emit.imm(Rcx, count.to_i64_wrap()),
+				Emit.address_of(R8, LoweringBasics.text_label(site, name)),
+				Emit.imm(R9, number.to_i64_wrap()),
+				Emit.call(StringMethods.method_dispatch),
+				Emit.store(receiver, Rax),
+			]
+			Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(Value)))
 		} else {
 			called = |_|
 				LoweringBasics.arguments_array_items(site, { base, count })
@@ -358,7 +372,7 @@ BuiltinLowering :: [].{
 						Emit.load(Rdi, receiver),
 						Emit.address_of(Rsi, LoweringBasics.text_label(site, name)),
 						Emit.imm(Rcx, number.to_i64_wrap()),
-						Emit.call(StringMethods.method_dispatch),
+						Emit.call(StringMethods.listed_dispatch),
 						Emit.store(receiver, Rax),
 					])
 			Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(Value)))

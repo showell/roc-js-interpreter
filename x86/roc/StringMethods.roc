@@ -13,7 +13,11 @@
 ## routine when the receiver is a string, and otherwise calls the
 ## receiver's own property of the method's name, as
 ## `runtime_collection_method` does, so an object's or a class's `trim`
-## still works.
+## still works. Its arguments come in the routine's registers, so a call on
+## a string makes nothing; only the property's call, which takes them as an
+## array, makes one. A call of three arguments or more, which no routine
+## reads past the second, gives them as an array
+## (`runtime_string_method_listed`).
 ##
 ## Each method matches node's on ASCII, the only strings the subset has.
 ## Where the interpreter's own methods refuse (StringRules: `$` in a
@@ -79,11 +83,18 @@ StringMethods :: [].{
 		Err(NotAStringMethod)
 	}
 
-	## The routine that calls the method numbered `rcx` of the receiver
-	## `rdi`, its name the text `rsi`, with the arguments in the array `rdx`
-	## (the module's header).
+	## The routine that calls the method numbered `r9` of the receiver
+	## `rdi`, its name the text `r8`, with its arguments as a routine takes
+	## them: the first two in `rsi` and `rdx` (`undefined` for one not
+	## given) and their count, at most 2, in `rcx` (the module's header).
 	method_dispatch : Str
 	method_dispatch = "runtime_string_method"
+
+	## The same for a call of any count of arguments: the method numbered
+	## `rcx` of the receiver `rdi`, its name the text `rsi`, with the
+	## arguments in the array `rdx`.
+	listed_dispatch : Str
+	listed_dispatch = "runtime_string_method_listed"
 
 	## The routines, laid down with Runtime's.
 	items : List(Assembly.Statement)
@@ -114,11 +125,15 @@ StringMethods :: [].{
 cut_label : Str
 cut_label = "runtime_slice_string"
 
-## `runtime_string_method`. A string's arguments are taken out of the array
-## into the routine's registers and the routine is jumped to, so it answers
-## the caller itself; any other receiver has its property of the method's
-## name called with the array, the receiver first, in a frame holding the
-## receiver (`[rbp - 8]`) and the array (16).
+## `runtime_string_method_listed` and `runtime_string_method`. A string's
+## arguments, taken out of the array for the first, are in the routine's
+## registers, and the routine numbered `r9` is jumped to, so it answers the
+## caller itself. Any other receiver has its property of the method's name
+## called with an array of the arguments, the receiver first, in a frame
+## holding the receiver (`[rbp - 8]`) and the array (16): the first entry's
+## array, or one the second makes (`runtime_string_method_arrayed`) in a
+## frame holding the receiver (8), the arguments (16, 24), the name (32) and
+## their count (40), so that the arguments outlive the allocation.
 dispatch_items : List(Assembly.Statement)
 dispatch_items = {
 	var $cases = []
@@ -127,7 +142,36 @@ dispatch_items = {
 		$cases = $cases.concat([Emit.cmp_imm(R9, $number), Emit.jcc(E, method.routine)])
 		$number = $number + 1
 	}
-	[Emit.mark(StringMethods.method_dispatch), Emit.mov(R9, Rcx)]
+	arrayed = [
+		Emit.mark("runtime_string_method_arrayed"),
+		Emit.save(Rbp),
+		Emit.mov(Rbp, Rsp),
+		Emit.minus_imm(Rsp, 48),
+		Emit.store(RuntimeBuilders.local(8), Rdi),
+		Emit.store(RuntimeBuilders.local(16), Rsi),
+		Emit.store(RuntimeBuilders.local(24), Rdx),
+		Emit.store(RuntimeBuilders.local(32), R8),
+		Emit.store(RuntimeBuilders.local(40), Rcx),
+		Emit.mov(Rdi, Rcx),
+		Emit.call(Runtime.new_array),
+		Emit.load(Rcx, RuntimeBuilders.local(40)),
+		Emit.test(Rcx, Rcx),
+		Emit.jcc(E, "runtime_string_method_filled"),
+		Emit.load(R10, RuntimeBuilders.local(16)),
+		Emit.store(Emit.mem(Rdx, 0), R10),
+		Emit.cmp_imm(Rcx, 1),
+		Emit.jcc(E, "runtime_string_method_filled"),
+		Emit.load(R10, RuntimeBuilders.local(24)),
+		Emit.store(Emit.mem(Rdx, 8), R10),
+		Emit.mark("runtime_string_method_filled"),
+		Emit.mov(Rdx, Rax),
+		Emit.load(Rdi, RuntimeBuilders.local(8)),
+		Emit.load(Rsi, RuntimeBuilders.local(32)),
+		Emit.mov(Rsp, Rbp),
+		Emit.restore(Rbp),
+		Emit.jmp("runtime_string_method_property"),
+	]
+	[Emit.mark(StringMethods.listed_dispatch), Emit.mov(R9, Rcx)]
 		.concat(
 			RuntimeBuilders.unless_string_items({
 				reg: Rdi,
@@ -147,9 +191,17 @@ dispatch_items = {
 			Emit.cmp_imm(Rcx, 1),
 			Emit.jcc(E, "runtime_string_method_given"),
 			Emit.load(Rdx, Emit.mem(R8, 8)),
+			Emit.jmp("runtime_string_method_given"),
+			Emit.mark(StringMethods.method_dispatch),
+			# The tag in `rax`, so that the count in `rcx` stays.
+			Emit.mov(Rax, Rdi),
+			Emit.shr(Rax, Boxing.tag_shift),
+			Emit.cmp_imm(Rax, Boxing.string_tag),
+			Emit.jcc(Ne, "runtime_string_method_arrayed"),
 			Emit.mark("runtime_string_method_given"),
 		])
 		.concat($cases)
+		.concat(arrayed)
 		.concat([
 			Emit.mark("runtime_string_method_property"),
 			Emit.save(Rbp),

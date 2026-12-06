@@ -1314,7 +1314,7 @@ seed = {
 ## The labels whose units are always passed with the program, beside the
 ## shared paths' (`seed`).
 always_passed : List(Str)
-always_passed = [StringMethods.method_dispatch, Runtime.filter]
+always_passed = [StringMethods.listed_dispatch, StringMethods.method_dispatch, Runtime.filter]
 
 ## The units of each shared path: two or more entries, each a unit ending
 ## with a jump to the label the unit after them starts with, and that unit
