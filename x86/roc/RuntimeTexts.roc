@@ -303,6 +303,13 @@ texts = [
 		),
 	),
 	(
+		"runtime_text_to_string_not_function",
+		Str.concat(
+			"x86: an object whose `toString` is not a function (node tries `valueOf`, then throws",
+			" \"TypeError: Cannot convert object to primitive value\") is not compiled yet\n",
+		),
+	),
+	(
 		"runtime_text_sort_answer",
 		Str.concat(
 			"x86: a `sort` whose function gives a value that is not a number, a boolean,",

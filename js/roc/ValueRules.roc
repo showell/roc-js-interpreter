@@ -285,11 +285,17 @@ ValueRules :: [].{
 					Ok(Str.join_with($parts, ","))
 				}
 			}
+			# node's string conversion: `toString`, then `valueOf` when
+			# `toString` is no function; neither a function is a TypeError.
 			Object(_) | Instance(_, _) => {
-				if ValueRules.has_conversion(cells, { subject, key: "toString" }) {
-					Err(Unsupported(ValueRules.conversion_unsupported("toString")))
-				} else {
-					Ok("[object Object]")
+				shown = ValueRules.conversion_kind(cells, { subject, key: "toString" })
+				valued = ValueRules.conversion_kind(cells, { subject, key: "valueOf" })
+				called = |key| Err(Unsupported(ValueRules.conversion_unsupported(key)))
+				match (shown, valued) {
+					(Absent, _) => Ok("[object Object]")
+					(Callable, _) => called("toString")
+					(NotCallable, Callable) => called("valueOf")
+					(NotCallable, _) => Err(Unsupported(ValueRules.primitive_unsupported))
 				}
 			}
 			MapOf(_) => Ok("[object Map]")
@@ -300,37 +306,58 @@ ValueRules :: [].{
 		}
 	}
 
-	# Whether `subject` is an object or a class's instance with a property
-	# `key`, its own or its class's: `toString` or `valueOf`, a method node
-	# calls to make the object a string or a number. The rules run no
-	# function of the program, so a conversion that would call one is
-	# refused by name (`conversion_unsupported`), never `[object Object]`.
-	has_conversion : List(Heap.Cell), { subject : Heap.Value, key : Str } -> Bool
-	has_conversion = |cells, { subject, key }| match subject {
-		Reference(id) => match Heap.cell_at(cells, id) {
-			Object(properties) => Heap.has_property(properties, key)
-			Instance(class, properties) => {
-				read = Heap.instance_property(cells, { class, properties, key })
-				match read {
-					Ok(_) => True
-					Err(Missing) => False
+	# What `subject`, an object or a class's instance, holds as `key`, its
+	# own or its class's: `toString` or `valueOf`, a method node calls to
+	# make the object a string or a number when it is a function
+	# (`Callable`), and passes over when it is not (`NotCallable`). The
+	# rules run no function of the program, so a conversion that would call
+	# one is refused by name (`conversion_unsupported`), never
+	# `[object Object]`.
+	ConversionKind : [Absent, Callable, NotCallable]
+
+	ConversionAsked : { subject : Heap.Value, key : Str }
+
+	conversion_kind : List(Heap.Cell), ValueRules.ConversionAsked -> ValueRules.ConversionKind
+	conversion_kind = |cells, { subject, key }| {
+		held = match subject {
+			Reference(id) => match Heap.cell_at(cells, id) {
+				Object(properties) => match properties.find_first(|found| found.key == key) {
+					Ok(found) => Ok(found.value)
+					Err(NotFound) => Err(Missing)
 				}
+				Instance(class, properties) => {
+					read = { class, properties, key }
+					Heap.instance_property(cells, read)
+				}
+				_ => Err(Missing)
 			}
-			_ => False
+			_ => Err(Missing)
 		}
-		_ => False
+		match held {
+			Ok(value) if ValueRules.type_of(cells, value) == "function" => Callable
+			Ok(_) => NotCallable
+			Err(Missing) => Absent
+		}
 	}
 
 	conversion_unsupported : Str -> Str
 	conversion_unsupported = |key|
 		"unsupported: the property `${key}` of an object, which node would call here"
 
+	# An object whose `toString` is no function, and whose `valueOf` gives no
+	# primitive either: node throws there.
+	primitive_unsupported : Str
+	primitive_unsupported = Str.concat(
+		"unsupported: an object whose `toString` is not a function, where node throws",
+		" \"TypeError: Cannot convert object to primitive value\"",
+	)
+
 	# The text `+` makes of a value. node calls an object's `valueOf` before
 	# its `toString` there, so an object with one is refused as `text_of`
 	# refuses an object with its own `toString`.
 	added_text : List(Heap.Cell), Heap.Value -> Try(Str, [Unsupported(Str)])
 	added_text = |cells, subject|
-		if ValueRules.has_conversion(cells, { subject, key: "valueOf" }) {
+		if ValueRules.conversion_kind(cells, { subject, key: "valueOf" }) == Callable {
 			Err(Unsupported(ValueRules.conversion_unsupported("valueOf")))
 		} else {
 			ValueRules.text_of(cells, subject)

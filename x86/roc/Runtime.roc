@@ -1611,9 +1611,13 @@ property_items =
 
 ## `Runtime.conversion_check`: the object `rdi` (boxed) holding the key at
 ## `rsi`, its own (`runtime_object_entry`) or its class's table's (as
-## ObjectTable's `inherited_items` reads it), stops at
+## ObjectTable's `inherited_items` reads it), as a function, stops at
 ## `Runtime.conversion_not_compiled`; else it returns, `rdi` and `rsi` kept.
-## A class's table holds the methods of the classes it extends too.
+## A class's table holds the methods of the classes it extends too. node
+## passes over a conversion method that is no function: a `valueOf` so is
+## passed over here too (the `toString` checked next decides), and a
+## `toString` so stops by name, since node tries `valueOf` then and throws
+## a TypeError when that gives no primitive.
 conversion_items : List(Assembly.Statement)
 conversion_items = [
 	[Emit.mark(Runtime.conversion_check), Emit.save(Rdi)],
@@ -1625,7 +1629,7 @@ conversion_items = [
 		Emit.restore(Rsi),
 		Emit.restore(Rdi),
 		Emit.test(Rax, Rax),
-		Emit.jcc(Ne, "runtime_conversion_found"),
+		Emit.jcc(Ne, "runtime_conversion_own"),
 	],
 	RuntimeBuilders.instance_jump_items("runtime_conversion_table"),
 	[
@@ -1642,12 +1646,23 @@ conversion_items = [
 		Emit.restore(Rsi),
 		Emit.restore(Rdi),
 		Emit.test(Rax, Rax),
-		Emit.jcc(Ne, Runtime.conversion_not_compiled),
+		Emit.jcc(Ne, "runtime_conversion_found"),
 		Emit.ret,
-		Emit.mark("runtime_conversion_found"),
+		Emit.mark("runtime_conversion_own"),
 		Emit.restore(Rdi),
-		Emit.jmp(Runtime.conversion_not_compiled),
+		# The entry found at `rax`: its value a function, or not.
+		Emit.mark("runtime_conversion_found"),
+		Emit.load(Rcx, Emit.mem(Rax, 0)),
+		Emit.shr(Rcx, Boxing.tag_shift),
+		Emit.cmp_imm(Rcx, Boxing.function_tag),
+		Emit.jcc(E, Runtime.conversion_not_compiled),
+		Emit.address_of(Rcx, "runtime_text_key_value_of"),
+		Emit.cmp(Rsi, Rcx),
+		Emit.jcc(Ne, "runtime_conversion_not_function"),
+		Emit.ret,
+		Emit.mark("runtime_conversion_not_function"),
 	],
+	RuntimeBuilders.stopping_items("runtime_text_to_string_not_function"),
 ].join()
 
 ## **THE STOPS THAT NAME WHAT THEY MET.** A read the runtime doesn't
