@@ -16,6 +16,7 @@ import Boxing
 import Collections
 import Inspect
 import LanguageRoutines
+import Moves
 import NumberReading
 import ObjectTable
 import OwnedLowering
@@ -65,6 +66,10 @@ expect {
 	checked = RuntimeBuilders.stops_checked(RuntimeCode.items, { calls: Runtime.stop_calls })
 	checked == Ok({})
 }
+
+## Each declared stop's code reads only the registers it declares
+## (`Moves.declared_reads_checked`).
+expect Moves.declared_reads_checked(RuntimeCode.items) == Ok({})
 
 ## Where a value of tag `tag` goes from the runtime's label `start`, read off
 ## its statements as the processor takes them: past the routine's work up

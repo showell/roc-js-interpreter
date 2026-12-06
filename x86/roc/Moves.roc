@@ -108,6 +108,49 @@ Moves :: [].{
 	accesses : X86.Instruction -> Try(Access, [Opaque])
 	accesses = |instruction| register_accesses(instruction)
 
+	## **EACH STOP'S DECLARED READS HELD TO ITS CODE**, as an allow-list: from
+	## each declared stop's label (`RuntimeBuilders.stop_declarations`), the
+	## ways its code takes, its jumps and the routines it calls followed,
+	## every register an instruction reads before the stop's own code has
+	## written it must be one the stop declares, one of the runtime's
+	## registers, `rsp` or `rbp`; `Undeclared` names the first stop and
+	## register that isn't. What `syscall` reads (`rax`, `rdi`, `rsi`, `rdx`)
+	## counts as read, but a `syscall` within two statements of `mov rax,
+	## 231` (the exit) reads only `rax` and `rdi` and ends its way; `xor r,
+	## r` reads nothing. A routine called starts with what every call of it
+	## has written, and after a call every register but `rbx`, `rbp`, `rsp`
+	## and `r12` to `r15` counts as written (the callee's to change); `rbx`
+	## counts as unwritten, so a stop that reads it through a call is held
+	## to it. An instruction the access table can't describe is `Unread`.
+	declared_reads_checked : List(Assembly.Statement) -> Try(
+		{},
+		[Undeclared({ stop : Str, register : U8 }), Unread({ stop : Str, at : U64 })],
+	)
+	declared_reads_checked = |statements| {
+		var $places = Dict.empty()
+		var $at = 0
+		for statement in statements {
+			match statement {
+				Mark(label) | SlowMark({ label, done: _ }) => {
+					$places = $places.insert(label, $at)
+				}
+				_ => {}
+			}
+			$at = $at + 1
+		}
+		places = $places
+		for { label, reads } in RuntimeBuilders.stop_declarations {
+			allowed = both(units_of(reads.concat(RuntimeBuilders.runtime_registers)), frame_units)
+			# A stop these statements don't mark has no code here to hold
+			# (`RuntimeBuilders.stops_checked` holds that the runtime marks each).
+			match places.get(label) {
+				Ok(entry) => reads_walked(statements, { stop: label, entry, allowed, places })?
+				Err(_) => {}
+			}
+		}
+		Ok({})
+	}
+
 	## A general register's bit in an `Access`.
 	register_bit : X86.Register -> U32
 	register_bit = |register| general_unit(register)
@@ -567,11 +610,8 @@ stop_units : Dict(Str, U32)
 stop_units = {
 	var $units = Dict.empty()
 	for { label, reads } in RuntimeBuilders.stop_declarations {
-		var $bits = frame_units
-		for register in reads.concat(RuntimeBuilders.runtime_registers) {
-			$bits = both($bits, general_unit(register))
-		}
-		$units = $units.insert(label, $bits)
+		bits = both(units_of(reads.concat(RuntimeBuilders.runtime_registers)), frame_units)
+		$units = $units.insert(label, bits)
 	}
 	$units
 }
@@ -1012,4 +1052,134 @@ expect {
 		and trims_to(stopping(block, moved), stopping(block, r9_kept))
 		and trims_to(stopping("quit", moved), stopping("quit", moved))
 		and trims_to(addressed, addressed)
+}
+
+## The registers, as bits.
+units_of : List(X86.Register) -> U32
+units_of = |registers| registers.fold(0, |bits, register| both(bits, general_unit(register)))
+
+## The registers a call leaves written: all but `rbx`, `rbp`, `rsp` and
+## `r12` to `r15`, which a callee keeps.
+call_written : U32
+call_written = U32.bitwise_xor(
+	every_unit,
+	units_of([Rbx, Rbp, Rsp, R12, R13, R14, R15]),
+)
+
+## One stop's ways from `entry` walked forward (`declared_reads_checked`):
+## at each statement, the registers every way to it has written; a read of
+## one unwritten and not `allowed` is `Undeclared`.
+reads_walked : List(Assembly.Statement),
+{
+	stop : Str,
+	entry : U64,
+	allowed : U32,
+	places : Dict(Str, U64),
+} -> Try({}, [Undeclared({ stop : Str, register : U8 }), Unread({ stop : Str, at : U64 })])
+reads_walked = |statements, { stop, entry, allowed, places }| {
+	syscall_reads = units_of([Rax, Rdi, Rsi, Rdx])
+	exit_reads = units_of([Rax, Rdi])
+	syscall_writes = units_of([Rax, Rcx, R11])
+	var $written = Dict.empty()
+	var $work = [(entry, 0)]
+	while !$work.is_empty() {
+		(at, arriving) = $work.last() ?? crash "Moves.reads_walked: a place"
+		$work = $work.drop_last(1)
+		known = match $written.get(at) {
+			Ok(before) => U32.bitwise_and(before, arriving)
+			Err(_) => arriving
+		}
+		if $written.get(at) != Ok(known) {
+			$written = $written.insert(at, known)
+			statement = statements.get(at) ?? crash "Moves.reads_walked: a way past the code's end"
+			to = |label| places.get(label) ?? crash "Moves.reads_walked: a label no statement marks"
+			unread = |reads| {
+				missing = U32.bitwise_and(reads, U32.bitwise_xor(both(known, allowed), every_unit))
+				if missing == 0 {
+					Ok({})
+				} else {
+					var $register = 0
+					while U32.bitwise_and(missing, U32.shl_wrap(1, $register)) == 0 {
+						$register = $register + 1
+					}
+					Err(Undeclared({ stop, register: $register }))
+				}
+			}
+			match statement {
+				Mark(_) | SlowMark(_) => {
+					$work = $work.append((at + 1, known))
+				}
+				Instruction(Ret) => {}
+				Instruction(Syscall) => {
+					exiting = |back|
+						match statements.get(at - back) {
+							Ok(Instruction(MovRegImm({ to: Rax, value: 231 }))) => True
+							_ => False
+						}
+					exits = exiting(1) or exiting(2)
+					unread(
+						if exits {
+							exit_reads
+						} else {
+							syscall_reads
+						},
+					)?
+					if !exits {
+						$work = $work.append((at + 1, both(known, syscall_writes)))
+					}
+				}
+				# `xor r, r` zeroes `r`, reading nothing.
+				Instruction(Alu({ operation: Xor, to: zeroed, from })) if X86.register_index(zeroed) == X86.register_index(from) => {
+					$work = $work.append((at + 1, both(known, general_unit(zeroed))))
+				}
+				Instruction(instruction) =>
+					match register_accesses(instruction) {
+						Ok({ reads, writes }) => {
+							unread(reads)?
+							$work = $work.append((at + 1, both(known, writes)))
+						}
+						Err(Opaque) => return Err(Unread({ stop, at }))
+					}
+				JmpTo(label) => {
+					$work = $work.append((to(label), known))
+				}
+				JccTo({ condition: _, label }) => {
+					$work = $work.append((to(label), known)).append((at + 1, known))
+				}
+				CallTo(label) => {
+					$work = $work.append((to(label), known)).append((at + 1, both(known, call_written)))
+				}
+				LeaTo({ to: register, label: _ }) => {
+					$work = $work.append((at + 1, both(known, general_unit(register))))
+				}
+				Data(_) | Distance(_) => return Err(Unread({ stop, at }))
+			}
+		}
+	}
+	Ok({})
+}
+
+## A stop that reads a register it doesn't declare is refused: the kava
+## trap's code reading `r9` (the plant), against the same code reading
+## `rsi`, which it declares; and a stop that writes `r9` before reading it
+## passes.
+expect {
+	trap = RuntimeBuilders.kava_trap
+	routine = |body|
+		[
+			[Assembly.Statement.Mark(trap)],
+			body,
+			[
+				Instruction(MovRegImm({ to: Rax, value: 231 })),
+				Instruction(MovRegImm({ to: Rdi, value: 1 })),
+				Instruction(Syscall),
+			],
+		].join()
+	reading = |register| [Assembly.Statement.Instruction(MovRegReg({ to: Rdx, from: register }))]
+	written_first = [Assembly.Statement.Instruction(MovRegImm({ to: R9, value: 0 }))].concat(reading(R9))
+	r9 = X86.register_index(R9)
+	planted = Moves.declared_reads_checked(routine(reading(R9)))
+	planted == Err(Undeclared({ stop: trap, register: r9 }))
+		and Moves.declared_reads_checked(routine(reading(Rsi))) == Ok({})
+		and Moves.declared_reads_checked(routine(written_first)) == Ok({})
 }
