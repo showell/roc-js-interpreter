@@ -1,7 +1,8 @@
-// stops: x86: out of memory: a block of more than the heap's 2 GiB was asked for
-// A length of 2^62, whose 8-byte items' bytes wrap 64 bits to a 24-byte ask:
-// the count's own bound stops it. Node throws `RangeError: Invalid array
-// length` here, uncaught, and exits 1.
+// stops: x86: a throw that nothing catches, which node reports with its source line, is not compiled yet
+// A length of 2^62, past 2^32 - 1: Array.from throws node's `RangeError:
+// Invalid array length`, uncaught here, as node does, before its items'
+// bytes could wrap 64 bits. (It stopped at the count's bound, out of
+// memory, until that throw.)
 console.log("before");
 const xs = Array.from({ length: 4611686018427387904 });
 console.log(xs.length);

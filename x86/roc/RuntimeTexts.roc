@@ -67,6 +67,7 @@ texts = [
 	("runtime_text_negative_zero", "-0"),
 	("runtime_text_stack_overflow", "RangeError: Maximum call stack size exceeded\n"),
 	("runtime_text_call_stack", "Maximum call stack size exceeded"),
+	("runtime_text_invalid_array_length", "Invalid array length"),
 	("runtime_text_name", "name"),
 	("runtime_text_size", "size"),
 	("runtime_text_entry_before", "Iterator value "),

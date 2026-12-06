@@ -259,6 +259,11 @@ callback_items = {
 most_joins_nested : I64
 most_joins_nested = 4096
 
+## The longest array node makes, 2^32 - 1: `Array.from` of a longer length
+## throws its RangeError.
+most_array_length : F64
+most_array_length = 4294967295.0
+
 ## Where join's frame keeps its walk record, `[rbp - 64]`, its value at
 ## 56, below the frame's other places.
 join_record_at : I64
@@ -1508,8 +1513,14 @@ edit_items = {
 					label: "runtime_array_from_sized",
 				}),
 			)
+			# A length past node's last, 2^32 - 1, infinity among them, throws
+			# node's RangeError (NaN is no greater, and is 0 below).
 			.concat([
 				Emit.to_xmm(Xmm0, Rax),
+				Emit.imm(Rcx, RuntimeBuilders.double_bits(most_array_length)),
+				Emit.to_xmm(Xmm1, Rcx),
+				Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
+				Emit.jcc(A, "runtime_array_from_invalid"),
 				Instruction(Cvttsd2si({ to: Rdi, from: Xmm0 })),
 				Emit.cmp_imm(Rdi, 0),
 				Emit.jcc(Ge, "runtime_array_from_sized"),
@@ -1555,6 +1566,13 @@ edit_items = {
 				Emit.mov(Rsp, Rbp),
 				Emit.restore(Rbp),
 				Emit.ret,
+				# Thrown as `runtime_stack_overflow` throws its RangeError, so a
+				# `try` catches it.
+				Emit.mark("runtime_array_from_invalid"),
+				Emit.address_of(Rdi, Runtime.error_name_label("RangeError")),
+				Emit.address_of(Rsi, "runtime_text_invalid_array_length"),
+				Emit.call(Runtime.new_error),
+				Emit.jmp(Runtime.throw),
 			])
 	[splice, last_index_of, from_char_codes, array_from].join()
 }
