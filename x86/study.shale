@@ -10,6 +10,8 @@
 --   shale x86/study.shale race=nibble fs=1 top=40   # one function, its 40 hottest places
 --   shale x86/cost.shale counted=1 races=bank
 --   shale x86/study.shale race=bank fs=3,9,6,5
+--   shale x86/cost.shale counted=1 races=rocco
+--   shale x86/study.shale race=rocco fs=10,14
 --
 -- It was x86/satstudy.shale, made for the SAT race's study (retired
 -- 2026-11-28, tag parked/sat-race), whose regions it held too.
@@ -196,8 +198,11 @@ function main()
   elseif race == "bank" then
     text = set_const(read("x86/bank/bank_race.js"), "TRANSFERS", "2000000")
     regions_of = BANK_REGIONS
+  elseif race == "rocco" then
+    -- No regions: its functions are read by kind and place alone.
+    text = set_const(read("x86/rocco/rocco.js"), "ROUNDS", "40")
   else
-    fail(WHO .. ": no race named " .. race .. ": nibble or bank")
+    fail(WHO .. ": no race named " .. race .. ": nibble, bank or rocco")
   end
   local dir = executables_dir() .. "/cost"
   local path = dir .. "/" .. race .. "-1"
