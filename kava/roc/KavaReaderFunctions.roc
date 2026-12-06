@@ -90,7 +90,7 @@ KavaReaderFunctions :: [].{
 		invariants : List(KavaChecks.Clause),
 	}
 
-	contract_of : KavaReaderFunctions.Clauses, KavaReaderFunctions.ContractParts -> KavaChecks.Contract
+	contract_of : Clauses, ContractParts -> KavaChecks.Contract
 	contract_of = |clauses, signature| {
 		parameters: signature.parameters,
 		result: signature.result,
