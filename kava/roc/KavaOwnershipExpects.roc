@@ -35,11 +35,12 @@ KavaOwnershipExpects :: [].{
 			"++",
 			"--",
 		]
+		changing_methods = KavaOwnershipHolds.changing_methods
 		for expected in reader.expects {
 			var $at = expected.keyword + 1
 			while $at < expected.past {
 				is_called = KavaState.token_at(reader, $at + 2).kind == Punct("(")
-				is_changing = |method| is_called and KavaOwnershipHolds.changing_methods.contains(method)
+				is_changing = |method| is_called and changing_methods.contains(method)
 				written = match KavaState.token_at(reader, $at).kind {
 					Punct(operator) if writing_operators.contains(operator) => Ok("`${operator}`")
 					Name(word) if word == "own" or word == "inout" => Ok("`${word}`")

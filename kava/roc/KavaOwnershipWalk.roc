@@ -13,7 +13,10 @@ import KavaOwnershipScopes
 
 KavaOwnershipWalk :: [].{
 
-	block : { code : Ast.Block, flow : KavaOwnershipTypes.Flow } -> Try(KavaOwnershipTypes.Out, Lexer.Fault)
+	block : {
+		code : Ast.Block,
+		flow : KavaOwnershipTypes.Flow,
+	} -> Try(KavaOwnershipTypes.Out, Lexer.Fault)
 	block = |{ code, flow }| match code.scoping {
 		Scoped(_) => {
 			entered = KavaOwnershipScopes.scope_entered(flow)
@@ -80,7 +83,10 @@ KavaOwnershipWalk :: [].{
 					})?
 					Uninitialized => $flow
 				}
-				$flow = KavaOwnershipWalk.pattern_declared({ code: declarator.pattern, flow: $flow })?
+				$flow = KavaOwnershipWalk.pattern_declared({
+					code: declarator.pattern,
+					flow: $flow,
+				})?
 			}
 			Ok(KavaOwnershipPaths.falling($flow))
 		}
@@ -150,7 +156,9 @@ KavaOwnershipWalk :: [].{
 			is_mine = |jump| jump.kind == Breaks and jump.label == Named(label)
 			mine = out.jumps.keep_if(is_mine).map(|jump| jump.path)
 			Ok({
-				falls: KavaOwnershipPaths.join_falls(List.concat(KavaOwnershipPaths.falls_paths(out), mine)),
+				falls: KavaOwnershipPaths.join_falls(
+					List.concat(KavaOwnershipPaths.falls_paths(out), mine),
+				),
 				jumps: out.jumps.drop_if(is_mine),
 				gathered: out.gathered,
 			})
@@ -321,7 +329,10 @@ KavaOwnershipWalk :: [].{
 				out = match clause.parameter {
 					Bound(bound) => {
 						entered = KavaOwnershipScopes.scope_entered(caught_flow)
-						given = KavaOwnershipWalk.pattern_declared({ code: bound, flow: entered.flow })?
+						given = KavaOwnershipWalk.pattern_declared({
+							code: bound,
+							flow: entered.flow,
+						})?
 						inside = KavaOwnershipWalk.block({ code: clause.body, flow: given })?
 						KavaOwnershipPaths.prune_out(inside, entered.serial)
 					}
@@ -450,7 +461,10 @@ KavaOwnershipWalk :: [].{
 			if flow.walk.declaring {
 				match KavaOwnershipNames.variable_of(flow.walk, slot) {
 					Ok(variable) => Ok(
-						KavaOwnershipPaths.with_path(flow, KavaOwnershipPaths.renew(flow.path, variable)),
+						KavaOwnershipPaths.with_path(
+							flow,
+							KavaOwnershipPaths.renew(flow.path, variable),
+						),
 					)
 					Err(Unplaced) => Ok(flow)
 				}
@@ -524,7 +538,10 @@ KavaOwnershipWalk :: [].{
 		# alive while the body's gathered lists grow (QUADRATIC.md, entry 11).
 		outer_path = flow.path
 		outer_walk = flow.walk
-		is_here = |fact| KavaOwnershipTypes.is_place(code.at, { line: fact.line, column: fact.column })
+		is_here = |fact| KavaOwnershipTypes.is_place(
+			code.at,
+			{ line: fact.line, column: fact.column },
+		)
 		matched_fact = outer_walk.facts.parameters.find_first(is_here)
 		# The scope entered is taken apart, so what it gathered has one owner.
 		{ flow: entered_flow, serial } = KavaOwnershipScopes.scope_entered(flow)
@@ -564,7 +581,10 @@ KavaOwnershipWalk :: [].{
 					$flow = KavaOwnershipWalk.pattern_declared({ code: item.pattern, flow: $flow })?
 				}
 				match rest {
-					RestOf(inner) => KavaOwnershipWalk.pattern_declared({ code: inner, flow: $flow })?
+					RestOf(inner) => KavaOwnershipWalk.pattern_declared({
+						code: inner,
+						flow: $flow,
+					})?
 					NoRest => $flow
 				}
 			}
@@ -681,7 +701,10 @@ KavaOwnershipWalk :: [].{
 	expression_walked = |{ code, handling, flow }| match code {
 		Name(name, slot, at) => {
 			# `o.k = own v` and `let t = own v` hand `v` over.
-			is_handed = handling == Moved and KavaOwnershipNames.argument_hold(flow.walk, at) == Owned
+			is_handed = handling == Moved and KavaOwnershipNames.argument_hold(
+				flow.walk,
+				at,
+			) == Owned
 			given = if is_handed {
 				Handed
 			} else {
@@ -715,12 +738,19 @@ KavaOwnershipWalk :: [].{
 						handling: Moved,
 						flow: $flow,
 					})?
-					Spread(spread, _) => KavaOwnershipWalk.spread_walked({ code: spread, flow: $flow })?
+					Spread(spread, _) => KavaOwnershipWalk.spread_walked({
+						code: spread,
+						flow: $flow,
+					})?
 				}
 			}
 			Ok($flow)
 		}
-		Unary(_, operand, _) => KavaOwnershipWalk.expression({ code: operand, handling: Lent, flow })
+		Unary(_, operand, _) => KavaOwnershipWalk.expression({
+			code: operand,
+			handling: Lent,
+			flow,
+		})
 		Binary(Add, left, right, _) => {
 			# A sum is never an object, so an item that isn't a value (an
 			# array, a record) is only read by it.
@@ -812,7 +842,10 @@ KavaOwnershipWalk :: [].{
 			handlings: (Lent, Lent),
 			flow,
 		})
-		Call(callee, arguments, at) => KavaOwnershipWalk.call({ code: { callee, arguments, at }, flow })
+		Call(callee, arguments, at) => KavaOwnershipWalk.call({
+			code: { callee, arguments, at },
+			flow,
+		})
 		OptionalCall(
 			Member(_, "take", at),
 			_,
@@ -843,7 +876,11 @@ KavaOwnershipWalk :: [].{
 				flow: read,
 			})
 		}
-		Instance(_, methods) => KavaOwnershipWalk.expression({ code: methods, handling: Moved, flow })
+		Instance(_, methods) => KavaOwnershipWalk.expression({
+			code: methods,
+			handling: Moved,
+			flow,
+		})
 		InstanceOf(given, class, _, _) => KavaOwnershipWalk.operands({
 			code: (given, class),
 			handlings: (Lent, Lent),
@@ -1071,7 +1108,10 @@ KavaOwnershipWalk :: [].{
 					handling: Lent,
 					flow: $flow,
 				})?
-				(Spread(tree, _), _) => KavaOwnershipWalk.spread_walked({ code: tree, flow: $flow })?
+				(Spread(tree, _), _) => KavaOwnershipWalk.spread_walked({
+					code: tree,
+					flow: $flow,
+				})?
 				(Single(Function(definition)), Visits(items)) if $number == 0 => {
 					KavaOwnershipWalk.function_made({
 						code: definition.unbox(),
@@ -1104,7 +1144,10 @@ KavaOwnershipWalk :: [].{
 						Ok(at) => KavaOwnershipNames.argument_hold(flow.walk, at)
 						Err(Unplaced) => Shared
 					}
-					parameter = KavaOwnershipHandlings.parameter_of({ callee, number: $number }, flow)
+					parameter = KavaOwnershipHandlings.parameter_of(
+						{ callee, number: $number },
+						flow,
+					)
 					# A refusal names a callee the program declares, which has a place.
 					nowhere = "KavaOwnershipWalk.call: a refused call's callee is a name"
 					refused = |why| {

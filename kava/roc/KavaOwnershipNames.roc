@@ -186,7 +186,12 @@ KavaOwnershipNames :: [].{
 						why = "${named} is lent for change (`inout`): ${lost}"
 						Err(KavaOwnershipTypes.fault_at(assigned.at, why))
 					}
-					_ => Ok(KavaOwnershipPaths.with_path(flow, KavaOwnershipPaths.renew(flow.path, variable)))
+					_ => Ok(
+						KavaOwnershipPaths.with_path(
+							flow,
+							KavaOwnershipPaths.renew(flow.path, variable),
+						),
+					)
 				}
 			Err(NotFound) => Ok(flow)
 		}
@@ -201,7 +206,10 @@ KavaOwnershipNames :: [].{
 		shape : KavaOwnershipTypes.Typing,
 	},
 	KavaOwnershipTypes.Flow -> KavaOwnershipTypes.Flow
-	declared_in = |declaring, flow| match KavaOwnershipNames.variable_of(flow.walk, declaring.slot) {
+	declared_in = |declaring, flow| match KavaOwnershipNames.variable_of(
+		flow.walk,
+		declaring.slot,
+	) {
 		Ok(variable) => {
 			tracked = {
 				variable: variable,
@@ -218,7 +226,11 @@ KavaOwnershipNames :: [].{
 
 	## The owned variable an assignment's name stands for, when it is one of
 	## the walk's own function.
-	owned_variable : Ast.Slot, KavaOwnershipTypes.Flow -> Try(KavaOwnershipTypes.Variable, [NotOwned])
+	owned_variable : Ast.Slot,
+	KavaOwnershipTypes.Flow -> Try(
+		KavaOwnershipTypes.Variable,
+		[NotOwned],
+	)
 	owned_variable = |slot, flow| match KavaOwnershipNames.variable_of(flow.walk, slot) {
 		Ok(variable) =>
 			match KavaOwnershipPaths.tracked_of(flow.path, variable) {

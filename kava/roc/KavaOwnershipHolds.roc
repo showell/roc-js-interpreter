@@ -267,7 +267,11 @@ KavaOwnershipHolds :: [].{
 		Member(object, method, at) if KavaOwnershipHolds.changing_methods.contains(method) => {
 			KavaOwnershipHolds.change_met({ object, change: "`${method}`", at }, flow)
 		}
-		OptionalMember(object, method, at) if KavaOwnershipHolds.changing_methods.contains(method) => {
+		OptionalMember(
+			object,
+			method,
+			at,
+		) if KavaOwnershipHolds.changing_methods.contains(method) => {
 			KavaOwnershipHolds.change_met({ object, change: "`${method}`", at }, flow)
 		}
 		_ => Ok({})
@@ -313,7 +317,10 @@ KavaOwnershipHolds :: [].{
 				KavaOwnershipHolds.held_of(object, flow),
 				KavaOwnershipHolds.visited_parameters(method, count),
 			) {
-				(Ok(held), Ok(numbers)) if !KavaOwnershipHolds.are_items_values(held.shape) => Visits({
+				(
+					Ok(held),
+					Ok(numbers),
+				) if !KavaOwnershipHolds.are_items_values(held.shape) => Visits({
 					numbers: numbers,
 					container: { name: held.root.name, variable: held.root.variable },
 					shape: KavaOwnershipHolds.reached_shape(held.shape, Item),

@@ -90,7 +90,10 @@ KavaOwnershipScopes :: [].{
 			Ok(fact) => {
 				if count > 1 {
 					return Err(
-						KavaOwnershipTypes.fault_at(at, "`own let` and `own const` declare one name"),
+						KavaOwnershipTypes.fault_at(
+							at,
+							"`own let` and `own const` declare one name",
+						),
 					)
 				}
 				mode = if fact.fixed {

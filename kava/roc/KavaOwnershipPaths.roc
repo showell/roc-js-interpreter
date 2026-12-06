@@ -85,7 +85,11 @@ KavaOwnershipPaths :: [].{
 
 	## The flow a statement after `out` starts from, when one falls there,
 	## standing where `walk` stands.
-	next_flow : KavaOwnershipTypes.Out, KavaOwnershipTypes.Walk -> [Reached(KavaOwnershipTypes.Flow), Unreached]
+	next_flow : KavaOwnershipTypes.Out,
+	KavaOwnershipTypes.Walk -> [
+		Reached(KavaOwnershipTypes.Flow),
+		Unreached,
+	]
 	next_flow = |out, walk| match out.falls {
 		Falls(path) => Reached({
 			path: path,
@@ -196,11 +200,19 @@ KavaOwnershipPaths :: [].{
 			walked = pass({ ..entry, path: $head, gathered: restarted })?
 			$gathered = walked.out.gathered
 			continues = KavaOwnershipPaths.continue_paths(labels, walked.out.jumps)
-			next = KavaOwnershipPaths.join_all(entry.path, List.concat(walked.back_paths, continues))
+			next = KavaOwnershipPaths.join_all(
+				entry.path,
+				List.concat(walked.back_paths, continues),
+			)
 			if KavaOwnershipPaths.is_same(next, $head) {
-				is_break = |jump| jump.kind == Breaks and KavaOwnershipPaths.is_loop_jump(labels, jump)
+				is_break = |jump| jump.kind == Breaks and KavaOwnershipPaths.is_loop_jump(
+					labels,
+					jump,
+				)
 				breaks = walked.out.jumps.keep_if(is_break).map(|jump| jump.path)
-				outer = walked.out.jumps.drop_if(|jump| KavaOwnershipPaths.is_loop_jump(labels, jump))
+				outer = walked.out.jumps.drop_if(
+					|jump| KavaOwnershipPaths.is_loop_jump(labels, jump),
+				)
 				leaving = List.concat(walked.leaving_paths, breaks)
 				return Ok({
 					falls: KavaOwnershipPaths.join_falls(leaving),
@@ -217,7 +229,10 @@ KavaOwnershipPaths :: [].{
 
 	## Where a `catch` starts: any way out of its block, and anything spent in
 	## the block maybe spent, since a throw may come from anywhere in it.
-	caught_path : { tried : KavaOwnershipTypes.Out, flow : KavaOwnershipTypes.Flow } -> KavaOwnershipTypes.Path
+	caught_path : {
+		tried : KavaOwnershipTypes.Out,
+		flow : KavaOwnershipTypes.Flow,
+	} -> KavaOwnershipTypes.Path
 	caught_path = |{ tried, flow }| {
 		ways_out = KavaOwnershipPaths.falls_paths(tried).concat(tried.jumps.map(|jump| jump.path))
 		var $path = KavaOwnershipPaths.join_all(flow.path, ways_out)
@@ -228,7 +243,10 @@ KavaOwnershipPaths :: [].{
 				Live => crash "KavaOwnershipPaths.caught_path: a variable spent is spent"
 			}
 			if flow.walk.scopes.contains(spent.variable.scope) {
-				$path = KavaOwnershipPaths.with_tracked($path, { ..spent, status: MaybeSpent(line) })
+				$path = KavaOwnershipPaths.with_tracked(
+					$path,
+					{ ..spent, status: MaybeSpent(line) },
+				)
 			}
 		}
 		$path
