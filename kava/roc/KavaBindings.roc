@@ -1384,8 +1384,9 @@ KavaBindings :: [].{
 			# ASSUMPTION: the test is walked outside the loop and the update
 			# inside a `Body` boundary, so a store there counts too few loops
 			# round it (KavaBindings.repeated_for, loops_for). That holds only
-			# because KavaCostCheck's loop forms refuse every test and update
-			# that stores; a form that allows one must walk them inside.
+			# because the loop forms KavaCostLoopTrips and KavaCostParameterWalks
+			# read refuse every test and update that stores; a form that allows
+			# one must walk them inside.
 			own = KavaBindings.surround(
 				KavaBindings.surround(tested_below, Body(serial)),
 				Loop({ count, scope: serial, id }),

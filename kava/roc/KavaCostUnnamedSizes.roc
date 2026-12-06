@@ -23,9 +23,10 @@ KavaCostUnnamedSizes :: [].{
 	## claim's n is its own size, and `for (const y of ys)` under
 	## `linear(xs.length)` runs `ys.length` times, which nothing bounds by it.
 	## The walked expression (a `for ... of`'s, a loop's bound in `i < e`, a
-	## walking builtin's receiver) is read by `size_roots`, and each root's
-	## lineage by `reached_arrays`; one kava can't read is refused, never
-	## passed. A loop of no such shape (`while`) isn't judged here.
+	## walking builtin's receiver) is read by `KavaCostSyntax.size_roots`,
+	## and each root's lineage by `KavaCostReachedArrays.reached_arrays`;
+	## one kava can't read is refused, never passed. A loop of no such shape
+	## (`while`) isn't judged here.
 	unnamed_size : KavaCostTypes.Judging,
 	{
 		point : KavaCostTypes.Point,
@@ -99,19 +100,7 @@ KavaCostUnnamedSizes :: [].{
 					fix = if is_parameter {
 						"${required}, `${floor}` a parameter it never writes"
 					} else {
-						# What `is_at_least_zero` takes, in its words.
-						forms = Str.join_with(
-							[
-								"a number at least 0",
-								"an array's or a string's length",
-								"a parameter its `requires` bounds below",
-								"the counter of a loop counting up from one of these",
-								"a `+` of these",
-								"a `%` whose left side is one",
-								"or a local given one of these once and never written again",
-							],
-							", ",
-						)
+						forms = KavaCostFloors.at_least_zero_forms
 						"${wanted_count} what kava proves is at least 0: ${forms}"
 					}
 					return Ok("the loop at line ${line} ${judged}, ${traced}: ${fix}")
@@ -334,7 +323,7 @@ KavaCostUnnamedSizes :: [].{
 }
 
 ## Nothing, or why a loop's walk may grow while it runs, judged as one
-## allow-list (`array_use`) over every array and holder of the walk's
+## allow-list (`KavaCostGrowth.array_use`) over every array and holder of the walk's
 ## family and of the guarded parameters', inside the loop's body and in
 ## every declared function it reaches by a call; a number its bound is
 ## held in may not be written.

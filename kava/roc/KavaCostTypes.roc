@@ -237,7 +237,7 @@ KavaCostTypes :: [].{
 	}
 
 	## What the growth and escape rules read of the program, made once a
-	## program (`flow_of`) so no judgment rescans it: each variable's writes
+	## program (`KavaCostFlow.flow_of`) so no judgment rescans it: each variable's writes
 	## with the keys of the names each reads, the variables that read each
 	## key, the numbers, the top-level variables, the typed containers, the
 	## arrays and strings whose `.length` is a length (KavaLengths), the

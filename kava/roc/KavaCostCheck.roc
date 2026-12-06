@@ -8,7 +8,7 @@
 ## one is past another by its power first, then its logs. Every size the
 ## check can't see is taken as at most n, the claim's size (the runner
 ## measures that it is), except an array the function doesn't declare,
-## whose size the claim must name (`unnamed_size`):
+## whose size the claim must name (`KavaCostUnnamedSizes.unnamed_size`):
 ##
 ## - a loop runs n times (degree 1), unless its head is one of the counted
 ##   shapes, `for (let i = 0; i < 3; i++)` (`let i: i64` too) with a literal bound and `i`
@@ -358,7 +358,7 @@ body_held = |judging, judged| {
 					Same
 				},
 			)
-		trips = KavaCostTexts.trips_of(enclosing_loops)
+		trips = KavaCostPoints.trips_of(enclosing_loops)
 		is_looped = !KavaCostTypes.is_free(trips)
 		faulted = |why| {
 			here = KavaState.token_at(reader, point.index)

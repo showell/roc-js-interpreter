@@ -75,7 +75,7 @@ KavaCostEscape :: [].{
 							return escapes("the function writes into a literal it hands on")
 						}
 						match KavaCostSyntax.call_of_argument(judging, $at) {
-							Builtin(method) if storing_methods.contains(method) => {
+							Builtin(method) if KavaCostSyntax.storing_methods.contains(method) => {
 								return escapes("the function stores by `${method}`")
 							}
 							# A name the program doesn't declare is unpriced, refused
@@ -189,10 +189,6 @@ KavaCostEscape :: [].{
 ## Whether the program declares a function of the name.
 is_declared_name : KavaCostTypes.Judging, Str -> Bool
 is_declared_name = |judging, name| judging.flow.spans.contains(name)
-
-## The builtin methods that store what they are given.
-storing_methods : List(Str)
-storing_methods = ["push", "unshift", "splice", "set", "add", "fill"]
 
 ## Whether the name at `at` is a plain local declaration's value, `const
 ## z = x` (or `let`, `var`): it joins the family, and is read with it.

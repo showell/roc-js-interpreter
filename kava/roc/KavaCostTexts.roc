@@ -41,16 +41,6 @@ KavaCostTexts :: [].{
 		}
 	}
 
-	## What the loops round a point run, one inside the other.
-	trips_of : List(KavaCostTypes.Repeat) -> KavaCostTypes.Degree
-	trips_of = |enclosing_loops| {
-		var $sum = KavaCostTypes.constant
-		for repeat in enclosing_loops {
-			$sum = KavaCostTypes.plus($sum, repeat.trips)
-		}
-		$sum
-	}
-
 	## The loops round a point, as a fault names them.
 	loops_text : List(KavaCostTypes.Repeat) -> Str
 	loops_text = |enclosing_loops| {
@@ -83,7 +73,7 @@ KavaCostTexts :: [].{
 	} -> Str
 	excess_text = |judging, found| {
 		point = found.point
-		degree = KavaCostTypes.plus(KavaCostTexts.trips_of(found.enclosing_loops), point.degree)
+		degree = KavaCostTypes.plus(KavaCostPoints.trips_of(found.enclosing_loops), point.degree)
 		declared = KavaCostTypes.class_text(found.costed.claim)
 		said = KavaCostTexts.point_text(judging, point)
 		is_loop = point.kind == Trips

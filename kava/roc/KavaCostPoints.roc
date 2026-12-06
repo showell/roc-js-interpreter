@@ -314,6 +314,16 @@ KavaCostPoints :: [].{
 	walks_arguments = |method| KavaCost.builtins.any(
 		|builtin| builtin.method == method and builtin.measure == ReceiverAndArgumentLengths,
 	)
+
+	## What the loops round a point run, one inside the other.
+	trips_of : List(KavaCostTypes.Repeat) -> KavaCostTypes.Degree
+	trips_of = |enclosing_loops| {
+		var $sum = KavaCostTypes.constant
+		for repeat in enclosing_loops {
+			$sum = KavaCostTypes.plus($sum, repeat.trips)
+		}
+		$sum
+	}
 }
 
 ## Whether a method the table prices is called on a receiver kava can't

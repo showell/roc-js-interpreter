@@ -186,7 +186,7 @@ KavaCostParameterWalks :: [].{
 	## under `i < e`, `i <= e`, `e > i` or `e >= i`, it walks `e`; counting
 	## down, `i--` (or `--i`, `i -= k`) from `let i = s` over `i > e`, `i >= e`,
 	## `e < i` or `e <= i`, it walks `s`. The other end, the floor (up's
-	## start, down's `e`), must be at least 0 (`is_floored`), or a loop could
+	## start, down's `e`), must be at least 0 (`KavaCostFloors.is_floored`), or a loop could
 	## run past its bound's trips (`Unfloored`); a step `k` is a number of at
 	## least 1, or a parameter the function never writes whose own `requires`
 	## proves it at least 1 (`Unstepped`). Any other `for` is `Unjudged`,
@@ -224,7 +224,7 @@ KavaCostParameterWalks :: [].{
 			# counting loop's floor and ceiling are.
 			initial = |named| {
 				match KavaCostLoopTrips.declaration_of(judging, named) {
-					Ok(declared) => KavaCostLoopTrips.typed_value(reader, declared)
+					Ok(declared) => typed_value(reader, declared)
 					Err(Undeclared) => Err(Untyped)
 				}
 			}
@@ -276,7 +276,7 @@ KavaCostParameterWalks :: [].{
 			[first, second, third] => (first, KavaCostSyntax.inside_parens(reader, second), third)
 			_ => return Err(Unjudged)
 		}
-		step = match KavaCostFloors.step_of(reader, update) {
+		step = match KavaCostLoopTrips.step_of(reader, update) {
 			Ok(stepped) => stepped
 			Err(Unjudged) => return Err(Unjudged)
 		}
@@ -311,7 +311,7 @@ KavaCostParameterWalks :: [].{
 		first_is = kind(test.first) == Name(counter)
 		last_is = test.past >= test.first + 3 and kind(test.past - 1) == Name(counter)
 		before_last = kind(test.past.minus_saturated(2))
-		start = match KavaCostFloors.counter_start(reader, { init, counter }) {
+		start = match KavaCostLoopTrips.counter_start(reader, { init, counter }) {
 			Ok(from) => from
 			Err(Unjudged) => return Err(Unjudged)
 		}
@@ -355,6 +355,25 @@ KavaCostParameterWalks :: [].{
 		}
 		Ok({ walks: [{ range: ceiling, is_array: False }], floors: [floor] })
 	}
+}
+
+## A typed `let name: T = value;`'s value, by its name's token there.
+typed_value : KavaState.State, U64 -> Try(KavaCostTypes.Span, [Untyped])
+typed_value = |reader, declared| {
+	kind = |at| KavaState.token_at(reader, at).kind
+	if kind(declared + 1) != Punct(":") or kind(declared + 3) != Punct("=") {
+		return Err(Untyped)
+	}
+	first = declared + 4
+	var $at = first
+	while $at < reader.tokens.len() and kind($at) != Punct(";") {
+		$at = if kind($at) == Punct("(") or kind($at) == Punct("[") {
+			KavaState.past_closing(reader, $at)
+		} else {
+			$at + 1
+		}
+	}
+	Ok({ first, past: $at })
 }
 
 ## Nothing, or the first walk in the function `name` whose body is

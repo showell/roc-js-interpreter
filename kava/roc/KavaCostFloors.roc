@@ -12,6 +12,7 @@ import KavaLengths
 import KavaState
 import KavaCostTypes
 import KavaCostSyntax
+import KavaCostLoopTrips
 
 KavaCostFloors :: [].{
 
@@ -153,75 +154,20 @@ KavaCostFloors :: [].{
 		$conjuncts
 	}
 
-	## A `for` loop's update that steps one counter: up (`i++`, `++i`, `i +=
-	## k`, or a doubling's `w *= 2` and `w = w * 2`) or down (`i--`, `--i`,
-	## `i -= k`), `k` a number of at least 1 or a name (`ByName`, its token).
-	## A doubling (`Doubled`) must start at a number of at least 1.
-	step_of : KavaState.State,
-	KavaCostTypes.Span -> Try(
-		{
-			counter : Str,
-			up : Bool,
-			by : [ByNumber, ByName(U64), Doubled],
-		},
-		[Unjudged],
+	## What `is_at_least_zero` takes, in its words, as a fault names them.
+	at_least_zero_forms : Str
+	at_least_zero_forms = Str.join_with(
+		[
+			"a number at least 0",
+			"an array's or a string's length",
+			"a parameter its `requires` bounds below",
+			"the counter of a loop counting up from one of these",
+			"a `+` of these",
+			"a `%` whose left side is one",
+			"or a local given one of these once and never written again",
+		],
+		", ",
 	)
-	step_of = |reader, update| {
-		kind = |offset| KavaState.token_at(reader, update.first + offset).kind
-		length = update.past.minus_saturated(update.first)
-		by = match kind(2) {
-			Number(value) if value >= 1 => Ok(ByNumber)
-			Name(_) => Ok(ByName(update.first + 2))
-			_ => Err(Unjudged)
-		}
-		is_two = |offset| KavaState.one_line(
-			reader,
-			{ first: update.first + offset, past: update.first + offset + 1 },
-		) == "2"
-		match (length, kind(0), kind(1)) {
-			(2, Name(counter), Punct("++")) => Ok({ counter, up: True, by: ByNumber })
-			(2, Name(counter), Punct("--")) => Ok({ counter, up: False, by: ByNumber })
-			(2, Punct("++"), Name(counter)) => Ok({ counter, up: True, by: ByNumber })
-			(2, Punct("--"), Name(counter)) => Ok({ counter, up: False, by: ByNumber })
-			(3, Name(counter), Punct("+=")) => Ok({ counter, up: True, by: by? })
-			(3, Name(counter), Punct("-=")) => Ok({ counter, up: False, by: by? })
-			(3, Name(counter), Punct("*=")) if is_two(2) => Ok({ counter, up: True, by: Doubled })
-			(
-				5,
-				Name(counter),
-				Punct("="),
-			) if kind(2) == Name(counter) and kind(3) == Punct("*") and is_two(4) => {
-				Ok({ counter, up: True, by: Doubled })
-			}
-			_ => Err(Unjudged)
-		}
-	}
-
-	## A `for` loop's init that declares its counter alone, `let i = s` (a
-	## type on `i` or not), as the tokens of `s`.
-	counter_start : KavaState.State,
-	{
-		init : KavaCostTypes.Span,
-		counter : Str,
-	} -> Try(KavaCostTypes.Span, [Unjudged])
-	counter_start = |reader, { init, counter }| {
-		kind = |at| KavaState.token_at(reader, at).kind
-		declares = kind(init.first) == Name("let") or kind(init.first) == Name("var")
-		if !declares or kind(init.first + 1) != Name(counter) {
-			return Err(Unjudged)
-		}
-		equals = if kind(init.first + 2) == Punct(":") {
-			init.first + 4
-		} else {
-			init.first + 2
-		}
-		pieces = KavaCostSyntax.split_spans_at(reader, { span: init, separators: [","] })
-		if kind(equals) != Punct("=") or pieces.len() != 1 or equals + 1 >= init.past {
-			Err(Unjudged)
-		} else {
-			Ok({ first: equals + 1, past: init.past })
-		}
-	}
 }
 
 ## Whether a value is at least 0, or NaN, which runs a loop no trips:
@@ -329,7 +275,7 @@ is_up_counter = |judging, { owner, variable }| {
 				update,
 			] if kind(init.first) == Name("let") and kind(init.first + 1) == Name(name) => {
 				if KavaCostSyntax.token_place(judging, init.first + 1) == Bound(variable) {
-					return match KavaCostFloors.step_of(reader, update) {
+					return match KavaCostLoopTrips.step_of(reader, update) {
 						Ok({ counter, up: True, by }) if counter == name => match by {
 							ByNumber => True
 							Doubled => True

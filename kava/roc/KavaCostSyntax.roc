@@ -314,6 +314,10 @@ KavaCostSyntax :: [].{
 		"has",
 	]
 
+	## The builtin methods that store what they are given.
+	storing_methods : List(Str)
+	storing_methods = ["push", "unshift", "splice", "set", "add", "fill"]
+
 	## Whether the bracket at `open` opens an array or object literal: a `[`
 	## that indexes nothing, or a `{` where a value stands.
 	is_literal_opener : KavaState.State, U64 -> Bool

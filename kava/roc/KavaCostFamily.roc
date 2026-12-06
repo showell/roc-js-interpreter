@@ -215,7 +215,7 @@ is_holder_value = |judging, { tree, family }| match tree {
 }
 
 ## Whether a value can't hold an array whatever it reads: a number
-## (`is_number_value`, an array's or a string's length among them), a
+## (`KavaCostFlow.is_number_value`, an array's or a string's length among them), a
 ## counting method's result, or an element of an array of the family
 ## (its items, the open question of nested arrays aside).
 is_counted : KavaCostTypes.ProgramFlow, Ast.Expression -> Bool
