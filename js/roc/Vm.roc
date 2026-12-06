@@ -929,7 +929,16 @@ array_walk! = |host, program, machine, call, walk| {
 	}
 	var $i = 0
 	var $going = True
-	while $going and $i < count and $i < Instructions.item_count($machine, call.id) {
+	# `find` and `findIndex` read each place up to the length they began
+	# with, a place the callback took away read as `undefined`; the rest
+	# skip a place that is gone, so they stop at the end of a shortened
+	# array.
+	reads_every_place = walk == Find or walk == FindIndex
+	in_reach = |place, now| {
+		still_there = place < Instructions.item_count(now, call.id)
+		place < count and (reads_every_place or still_there)
+	}
+	while $going and in_reach($i, $machine) {
 		item = Instructions.item_at($machine, call.id, $i)
 		{ machine: after, value } = answered(call_function!(host, program, Machine.pushed($machine, item), { callee: callback, arguments: [item, Number($i.to_f64()), Reference(call.id)], at: call.at }))
 		if !Machine.is_running(after) {
@@ -991,7 +1000,12 @@ array_walk! = |host, program, machine, call, walk| {
 		Into(out) => Reference(out)
 		Answering => $answer
 	}
-	if Machine.is_running($machine) {
+	if Machine.is_running($machine) and walk == Map and $i < count {
+		# node's `map` answers an array of the length it began with, so the
+		# places the callback took away are holes in it.
+		fault = Str.concat(map_shortened_unsupported, ValueRules.line_note(call.at))
+		Machine.with_fault($machine, fault)
+	} else if Machine.is_running($machine) {
 		Machine.with_result($machine, call.result_at, answer)
 	} else {
 		$machine
@@ -1071,10 +1085,13 @@ array_reduce! = |host, program, machine, call, direction| {
 					Forward => $done
 					Backward => count - 1 - $done
 				}
-				item = Instructions.item_at($machine, call.id, position)
-				{ machine: after, value } = answered(call_function!(host, program, $machine, { callee: callback, arguments: [$accumulated, item, Number(position.to_f64()), Reference(call.id)], at: call.at }))
-				$machine = after
-				$accumulated = value
+				# `reduceRight` skips a place the callback took away, as node does.
+				if position < Instructions.item_count($machine, call.id) {
+					item = Instructions.item_at($machine, call.id, position)
+					{ machine: after, value } = answered(call_function!(host, program, $machine, { callee: callback, arguments: [$accumulated, item, Number(position.to_f64()), Reference(call.id)], at: call.at }))
+					$machine = after
+					$accumulated = value
+				}
 				$done = $done + 1
 			}
 			if Machine.is_running($machine) {
@@ -1301,6 +1318,13 @@ merge_sorted! = |host, program, machine, { items, compare, at }| {
 		{ machine: $machine, values: $out }
 	}
 }
+
+# A `map` whose callback shortened the array, which node answers with holes.
+map_shortened_unsupported : Str
+map_shortened_unsupported = Str.concat(
+	"unsupported: `map` over an array its function shortened,",
+	" which leaves holes in node",
+)
 
 # A comparator's answer `ordering_of!` can't make a number.
 sort_answer_unsupported : Str
