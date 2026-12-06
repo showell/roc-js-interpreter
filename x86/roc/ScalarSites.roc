@@ -392,3 +392,32 @@ expect decided_keys([
 	"function f(n) { const p = { b: n, a: 1, c: n ? 1 : 2 }; return p.a + p.b + p.c; }",
 	"console.log(f(1));",
 ]) == [["b", "a", "c"]]
+
+## A `__proto__` key, which the parser never lets a literal write (so this
+## builds the bytecode itself): refused, and the same code with a plain key
+## decided, so the key rule is what refuses it.
+expect {
+	src = "function f(n) { const p = { x: n }; return p.x; }\nconsole.log(f(1));"
+	tree = Parser.program_of(src, Core) ?? crash "a program that parses"
+	program = Compile.program(tree) ?? crash "a program that compiles"
+	keyed = |key| {
+		codes = program.codes.map(
+			|code| {
+				..code,
+				ops: code.ops.map(
+					|instruction|
+						match instruction {
+							SetField("x") => SetField(key)
+							GetProperty("x", at) => GetProperty(key, at)
+							other => other
+						},
+				),
+			},
+		)
+		changed = { ..program, codes }
+		makers = KnownFunctions.makers_of(changed) ?? crash "its makers"
+		known = { program: changed, makers, statics: KnownFunctions.statics_of(changed, makers) }
+		ScalarSites.program_plans(known).join_map(|plan| plan.sites.map(|decided| decided.keys))
+	}
+	keyed("__proto__") == [] and keyed("y") == [["y"]]
+}

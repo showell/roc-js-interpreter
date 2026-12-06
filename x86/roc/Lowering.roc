@@ -145,6 +145,7 @@ import Runtime
 import RuntimeBuilders
 import RuntimeCode
 import RuntimePosts
+import ScalarReplacement
 import ShapeGuards
 import Sinking
 import SkipThreading
@@ -363,20 +364,18 @@ inlined_lowering = |threaded, { flip, limits, proved, recount }| {
 		if recount {
 			recounted = CountedWalks.counted_program(inlining.program)
 			if recounted.walks > 0 {
-				match rules_items(recounted.program, { limits, proved }) {
-					Ok(lowered) => return Ok(
+				counted = counted_remarks(inlining.remarks, recounted.steps)
+				match replaced_rules(recounted.program, { limits, proved, remarks: counted }) {
+					Ok(replaced) => return Ok(
 						versions_tried(
-							recounted.program,
+							replaced.program,
 							{
-								lowered,
+								lowered: replaced.lowered,
 								inlined: {
 									sites: inlining.sites,
 									instructions: inlining.instructions,
 								},
-								inlining_remarks: counted_remarks(
-									inlining.remarks,
-									recounted.steps,
-								),
+								inlining_remarks: replaced.remarks,
 								flip,
 								limits,
 								proved,
@@ -387,14 +386,14 @@ inlined_lowering = |threaded, { flip, limits, proved, recount }| {
 				}
 			}
 		}
-		match rules_items(inlining.program, { limits, proved }) {
-			Ok(lowered) => return Ok(
+		match replaced_rules(inlining.program, { limits, proved, remarks: inlining.remarks }) {
+			Ok(replaced) => return Ok(
 				versions_tried(
-					inlining.program,
+					replaced.program,
 					{
-						lowered,
+						lowered: replaced.lowered,
 						inlined: { sites: inlining.sites, instructions: inlining.instructions },
-						inlining_remarks: inlining.remarks,
+						inlining_remarks: replaced.remarks,
 						flip,
 						limits,
 						proved,
@@ -405,13 +404,13 @@ inlined_lowering = |threaded, { flip, limits, proved, recount }| {
 			Err(Refused(_)) => {}
 		}
 	}
-	rules_items(threaded, { limits, proved }).map_ok(
-		|lowered| versions_tried(
-			threaded,
+	replaced_rules(threaded, { limits, proved, remarks: inlining.plain_remarks }).map_ok(
+		|replaced| versions_tried(
+			replaced.program,
 			{
-				lowered,
+				lowered: replaced.lowered,
 				inlined: { sites: 0, instructions: 0 },
-				inlining_remarks: inlining.plain_remarks,
+				inlining_remarks: replaced.remarks,
 				flip,
 				limits,
 				proved,
@@ -419,6 +418,60 @@ inlined_lowering = |threaded, { flip, limits, proved, recount }| {
 		),
 	)
 }
+
+## A program lowered by `rules_items` with its object literals scalar
+## replaced first (ScalarReplacement.roc, the sites ScalarSites.roc
+## decides), or as it is when no site is replaced or the replaced program is
+## refused, so replacement never refuses a program: the program lowered,
+## its lowering, and `remarks` (made before the rewrite, Inlining's) each
+## moved to its place in that program. The fallback is the whole
+## program's: a refusal is a text, naming no code to take back alone.
+ReplacedLowered : {
+	program : Bytecode.Program,
+	lowered : RulesLowered,
+	remarks : List(Remarks.Remark),
+}
+
+replaced_rules : Bytecode.Program,
+{
+	limits : LoweringBasics.Limits,
+	proved : LoweringBasics.Proved,
+	remarks : List(Remarks.Remark),
+} -> Try(ReplacedLowered, [Refused(Str), Uncountable])
+replaced_rules = |program, { limits, proved, remarks }| {
+	replacing = ScalarReplacement.replaced_program(program)
+	if replacing.sites > 0 {
+		match rules_items(replacing.program, { limits, proved }) {
+			Ok(lowered) => return Ok({
+				program: replacing.program,
+				lowered,
+				remarks: replaced_remarks(remarks, replacing.placed),
+			})
+			Err(_) => {}
+		}
+	}
+	rules_items(program, { limits, proved }).map_ok(|lowered| { program, lowered, remarks })
+}
+
+## Remarks made before the scalar rewrite, each at its place in the
+## rewritten program (`ScalarReplacement.Replaced`'s `placed`).
+replaced_remarks : List(Remarks.Remark), List(List(U64)) -> List(Remarks.Remark)
+replaced_remarks = |remarks, placed|
+	remarks.map(
+		|remark|
+			match remark.place.at {
+				Function => remark
+				Instruction(old) => {
+					moved = placed.get(remark.place.function) ?? []
+					if moved.is_empty() {
+						remark
+					} else {
+						at = moved.get(old) ?? crash "Lowering.replaced_remarks: an old place"
+						{ ..remark, place: { ..remark.place, at: Instruction(at) } }
+					}
+				}
+			},
+	)
 
 ## A program lowered (`lowered`, by `rule`), and then with its loops
 ## versioned where `Versioning` finds some, lowered again by the same rule:
