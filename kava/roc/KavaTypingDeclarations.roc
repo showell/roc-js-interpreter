@@ -273,8 +273,8 @@ KavaTypingDeclarations :: [].{
 	check_return = |walk, value| match walk.results.last() {
 		Ok({ role: Comparator, result: Typed(scalar), .. }) => {
 			(after, known) = KavaTypingExpressions.free_type(walk, value)
-			# `sort` orders by the answer's sign, which an integer keeps whole:
-			# an i64 is a safe integer, so a number holds it exactly.
+			# `sort` reads only the answer's sign, and an integer's sign is the
+			# same as a number's however JavaScript rounds it.
 			is_integer = match known {
 				Declared(found) => KavaTypingShapes.is_integer(found)
 				Plain(found) => KavaTypingShapes.is_integer(found)

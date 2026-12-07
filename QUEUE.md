@@ -111,6 +111,9 @@ Every removed check moves weight onto a proof. These keep the fast code honest.
 - **wasm keeps its own array-layout hints** (`Fields.apply_hints`, LowerSignatures) rather than reading kava's typed array-literal sites. *Not built.*
 - **Two latent heap edges a review named:** a push that grows an array from capacity 0 (Runtime.roc's doubling, at least 4), and an allocation of exactly the mapped size stopping as "full of what is still reachable" (`ja` where `jae` is meant). *Reported, not checked in the code.*
 - **Escapes' summaries are a fixed point over the whole program**, every code each round, not callees first by recursive group (CLAUDE.md's first smell). Correct, but its cost grows with the program; look at it before lane D leans on it. *Not built.*
+- **A comparator may change the array it sorts:** `people.sort((a, b) => { people.push(...); ... })` and a nested `people.sort(...)` inside the comparator are accepted (the city review's a10, a11). The receiver should be on loan for the sort's length, as for-of's array will be. *Not built.*
+- **A `switch` break inside `while (true)` is refused as reaching the end:** `while (true) { switch (x) { case 1: break; default: return 5; } }` never falls out of the loop, but the end-reaching rule refuses it (the city review's e19). An over-refusal. *Not built.*
+- **A literal past 2^53 is printed rounded in its refusal:** `const big: i64 = 9007199254740993` is refused naming `9007199254740992` (the city review's c01); the refusal should quote the literal as written. *Not built.*
 
 ## Tooling and races
 

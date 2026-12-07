@@ -1,0 +1,4 @@
+// A comparator answering `localeCompare`'s number sorts strings.
+const words: string[] = ["c", "a", "b"];
+words.sort((a, b) => a.localeCompare(b));
+console.log(words.join(","));
