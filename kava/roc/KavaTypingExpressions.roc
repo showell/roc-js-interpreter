@@ -2359,6 +2359,11 @@ KavaTypingExpressions :: [].{
 						holder = KavaTypingSyntax.text_of(object)
 						(passed, KavaTypingShapes.unknown(text, ClosureUsed({ holder, maker })))
 					}
+					# A method of an object written with no type: the object is why.
+					(_, Unknown({ subject, why: UntypedObjectLiteral })) => (
+						passed,
+						KavaTypingShapes.unknown(subject, UntypedObjectLiteral),
+					)
 					# A string's method on a value of no known type: the value is why.
 					(_, Unknown(_)) if KavaTypingShapes.text_method(method) != Unlisted => {
 						receiver = KavaTypingSyntax.text_of(object)
@@ -2432,7 +2437,22 @@ KavaTypingExpressions :: [].{
 		].contains(method) {
 			KavaTypingSweep.with_refusal(read, { at, why: handed })
 		} else if hands_over and method == "sort" and !arguments.is_empty() {
-			KavaTypingSweep.with_refusal(read, { at, why: handed })
+			# A comparator written at the call is typed by the items
+			# (`KavaTypingArguments.comparator_placed`), so its body is typed code;
+			# any other is code the rules don't see. The receiver is a typed
+			# array here, so no other value's `sort` meets this rule.
+			match arguments {
+				[Single(Function(_))] => read
+				_ => {
+					written = "`(a, b) => compare(a, b)`, where `a` and `b` take the items' type"
+					at_call = "write the comparator at the call, ${written}"
+					sorted = Str.concat(
+						"`${text}` hands the items of a ${array} to a comparator ",
+						"the rules don't see, which could change them: ${at_call}",
+					)
+					KavaTypingSweep.with_refusal(read, { at, why: sorted })
+				}
+			}
 		} else {
 			read
 		}
