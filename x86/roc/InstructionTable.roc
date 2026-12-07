@@ -680,7 +680,7 @@ InstructionTable :: [].{
 			}
 			Cqo | Jmp(_) | Jcc(_) | Ret | Syscall => none
 		}
-	}	## Whether an instruction may fault, as an allow-list: `Never` on
+	} ## Whether an instruction may fault, as an allow-list: `Never` on
 	## registers alone, `WhereItLoads` for a load of memory, which faults
 	## only where its memory does, and `May` for the rest: a store, a divide
 	## (by 0), `push`, `pop`, a call, and any not named (`imul r64` and `cqo`
