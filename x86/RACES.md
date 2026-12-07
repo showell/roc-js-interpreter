@@ -10,6 +10,33 @@ Each race has its own README, which says what it runs and how (x86/race for fib,
 
 **The method, for every row below:** the median of three runs, on a quiet box (a shared 2-core VM), each run timed from outside the program, from its start to its exit. Times are wall times. The box's load is its load average while the runs went.
 
+## 2026-12-06, 11:44 to 12:08, master d8b70e0, load 1.00 to 1.16
+
+The first full verdict since 2026-11-29: every race at its full size (`x86/ladder.shale` rung 3, `runs=2`), then the squares race (`x86/squares.shale runs=3`). It follows a week of x86 work, among it registers ranked by loop, byte booleans, rotated loops and the sinking of frame stores (the log has the rest). It was the last run with node as a contestant; node left the benchmarks later that day (above), so its columns are left out here. The compiled executables came from the dev build of js-x86 at d8b70e0.
+
+Every run was pinned to core 1 and held to the box's health bounds (steal at most 0.4%, the other processes' share of core 1 at most 0.3%; no run retried). Each race ran a warm-up round, discarded, then its rounds, the contestants in turn within each. Wall time is from outside, start to exit, the median of 2 (squares: of 3). CPU time was within 0.01 s of wall time in every row.
+
+| race | compiled | Roc | compiled/Roc | CPU spread, compiled / Roc | peak, compiled / Roc |
+|---|---|---|---|---|---|
+| fib F(740,000) | 28.43 s | 47.99 s | 0.59 | 1.9% / 0.1% | 3.1 / 1.1 MiB |
+| bank, 110,000,000 transfers | 16.93 s | 25.26 s | 0.67 | 12.5% / 0.8% | 8.4 / 0.3 MiB |
+| nibble, 21,000 rounds | 21.66 s | 17.58 s | 1.23 | 0.4% / 0.9% | 0.3 / 0.3 MiB |
+| big daddy, 15,000 rounds | 31.02 s | not raced (its Roc contestant came later that day) | | 13.5% | 8.6 MiB |
+| rocco, 60,000 rounds | 26.26 s | 1.12 s | 23.45 | 2.9% / 15.2% | 8.5 / 0.3 MiB |
+| text, 3,000 rounds | 44.62 s | 2.47 s | 18.06 | 0.7% / 6.1% | 8.5 / 0.3 MiB |
+
+The squares race, 400 maps of 200 by 200 at 40% trees, every contestant printing `27103218 squares`:
+
+| contestant | wall | peak | against |
+|---|---|---|---|
+| roc | 5.30 s | 0.3 MiB | |
+| kava-x86 | 5.78 s | 8.0 MiB | kava-x86/roc 1.09 (the three rounds: 1.26, 0.99, 1.17) |
+| js-x86 | 12.44 s | 8.9 MiB | js-x86/roc 2.35 |
+| roc-wasm | 9.53 s | 51.4 MiB | roc-wasm/roc 1.80 |
+| kava-wasm | 6.13 s | 50.5 MiB | kava-wasm/roc-wasm 0.64 |
+
+Against the sections below: fib and bank are ahead of Roc; nibble is within a quarter of it; rocco moved from 24.56 to 23.45 and text from 18.24 to 18.06, so those two had not moved. Bank's and big daddy's compiled spreads (12.5% and 13.5% over two runs) are wide enough that their next rows should take three runs.
+
 ## 2026-11-29, 01:35 to 01:38, master b30ab0c, load 1.23 to 2.01
 
 The first verdict of the text race (x86/textrace/: text layout over a font table and a corpus, three ways). The compiled executables came from the dev build of js-x86 at b30ab0c.
