@@ -18,7 +18,9 @@
 ##   address and no key, and whose slow ways find every fact again
 ##   (`refresh_items`, below); no call, no method but a pure one of the
 ##   global `Math` (`is_pure_math`: `Math.floor(a / b)` runs no code of the
-##   program), no `++` of an item or a property, no `for ... of`, no spread,
+##   program) or a conversion kava reserves (`is_conversion_call`:
+##   `divTrunc(a, b)` runs none either), no `++` of an item or a property,
+##   no `for ... of`, no spread,
 ##   no closure, no `try`;
 ## - no jump from outside it lands in it, its head included: the head is
 ##   reached by the fall from before, where the facts are loaded, and by
@@ -72,6 +74,7 @@ import LoweringBasics
 import Runtime
 import RuntimeBuilders
 import ShapeGuards
+import TypedLowering
 import Versioning
 import X86
 
@@ -573,7 +576,7 @@ is_planned = |code, { head, back, excluded, landed }| {
 		return False
 	}
 	for (instruction, at) in code.ops.map_with_index(|instruction, at| (instruction, at)) {
-		if inside(at) and !keeps_facts_of(instruction) and !is_pure_math(code.ops, { at, landed }) {
+		if inside(at) and !keeps_facts_of(instruction) and !is_pure_math(code.ops, { at, landed }) and !is_conversion_call(code.ops, { at, landed }) {
 			return False
 		}
 		crossing = match Successors.target_of(Successors.of(instruction, at)) {
@@ -657,6 +660,59 @@ is_pure_math = |instructions, { at, landed }|
 			)
 		_ => False
 	}
+
+## Whether the instruction at `at` is a `Call` of a conversion kava
+## reserves (TypedLowering's `conversion_names`: `divTrunc`, `toI64`, ...),
+## its callee the `MissingName` of that name found back through the straight
+## run of instructions that make its arguments, where no jump lands. Such a
+## call runs no code of the program and keeps every fact: in a program with
+## kava's traps it is lowered in line (TypedLowering's `conversion_way`), its
+## arguments numbers kava proved, and its only way out is a trap's stop; in
+## one without, the `MissingName` throws node's ReferenceError first, so the
+## call is never reached. A program's own function of that name is no
+## `MissingName`: kava refuses the name, and plain code loads it as a local.
+is_conversion_call : List(Bytecode.Op), { at : U64, landed : List(Bool) } -> Bool
+is_conversion_call = |instructions, { at, landed }|
+	match instructions.get(at) {
+		Ok(Call({ count, written: _, at: _ })) =>
+			match callee_of_call(instructions, { at, count }) {
+				Ok(callee) =>
+					match instructions.get(callee) {
+						Ok(MissingName({ name, at: _ })) =>
+							TypedLowering.conversion_names.contains(name)
+								and !landed.sublist({
+									start: callee + 1,
+									len: at - callee,
+								}).any(|lands| lands)
+						_ => False
+					}
+				Err(_) => False
+			}
+		_ => False
+	}
+
+## The place of the `MissingName` that pushed the function the `Call` at
+## `at` calls, `count` arguments above it, followed back as `lookup_of_call`
+## follows a method's look-up.
+callee_of_call : List(Bytecode.Op), { at : U64, count : U64 } -> Try(U64, [NotFound])
+callee_of_call = |instructions, { at, count }| {
+	var $depth = count
+	var $place = at
+	while $place > 0 {
+		$place = $place - 1
+		instruction = instructions.get($place) ?? crash "LoopInvariants.callee_of_call: a place"
+		match instruction {
+			MissingName(_) if $depth == 0 => return Ok($place)
+			_ => {}
+		}
+		effect = straight_effect(instruction)?
+		if $depth < effect.given {
+			return Err(NotFound)
+		}
+		$depth = $depth - effect.given + effect.taken
+	}
+	Err(NotFound)
+}
 
 ## Whether the instruction at `at` reads the global `owner`.
 is_builtin_load : List(Bytecode.Op), { at : U64, owner : Str } -> Bool
