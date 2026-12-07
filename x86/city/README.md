@@ -213,3 +213,18 @@ The next refusal, where this stopped: "`residents[stats.oldestAt].job` has no kn
 58. `residents.filter(a function)` hands Residents to untyped code -> the residents at a prime counted in a loop, `let lucky: i32` (JS and city.roc too: only the count was used)
 
 Where it stands: stages 1 to 5 pass the type rules; the next refusal is stage 6's, the words' `[...counts]` pairs, which want records (`{ word, count }`, as city.roc's `Usage`). `registry.set(r.id, r)` has met no refusal yet: ownership runs once the types pass.
+
+59. `word` is an item of a value with no known type (`[...counts]`'s pairs) -> the words as records, `type Usage = { word: string, count: i32 }`, ranked in a typed array by a comparator at the call, the longest found by a loop over the keys, the most used printed by laidOut (JS too; city.roc's longest folds the keys, as the JS, not a Set of them)
+60. (unclear, fixed) refusal 52's example, `const items: string[]`, misnamed rows taken apart in a loop's head: kava now says the rows want records of a type (refused/loop-head-rows.kava)
+61. `residents` is a Resident[], and `litIn`'s parameters have no type -> `function litIn(residents: Resident[], hour: i32): i32`, counting in a loop (its `filter` would hand records over; JS and city.roc count too)
+62. `hour` starts as an integer literal, and `litIn`'s `hour` is i32 -> `let hour: i32` (the evening's loop and the finale's clock)
+63. `sums` is an array written with no type, and `Day`'s `sums` is i32[] -> `const sums: i32[] = []`
+64. a pattern takes the Day record apart (`const { sums, residents } = day(...)`): read its parts by name -> `const today: Day = day(...)`, the sums by index (JS too)
+65. (unclear, fixed) `ledgers[k].sum` "is a property, whose type isn't known": the cause was `ledgers`, an array with no type; kava now says so (refused/field-of-untyped-item.kava) -> `const ledgers: Checksum[]`, a ledger pushed for each stage (JS too)
+66. `lastCity` has no type of its own, so a Resident[] written to it would hide it -> `let lastCity: Resident[] = []`
+67. `combined` is an object written with no type, and `add`'s `checksum` is { sum: i32 } -> `const combined: Checksum`
+68. `i` and `size * 20` are compared without a common type -> `let i: i32 = 0` (the census loop)
+69. `FIRST[draw(...)]` is a template's slot with no proved type (an item of an array written with no type) -> the word lists typed `string[]` (FIRST, LAST, DISTRICTS, JOBS, NEWS, STAGES)
+70. `fields` is joined, but its items mix strings and numbers -> the census line's fields as strings, `String(...)` of the numbers, typed string[] (JS too; the same text)
+
+Where it stands: every stage's own code passes the type rules; the next refusal, "`lookups` is converted, but it has no proved type" (the clerk's counters, `let lookups = 0`), is the first of the stragglers in the functions' bodies, which kava walks after the top level. Ownership has not run yet, so `registry.set(r.id, r)` has met no refusal.

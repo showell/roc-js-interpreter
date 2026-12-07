@@ -41,16 +41,16 @@ function add(inout checksum: Checksum, ...values: string[]): void {
   }
 }
 
-const FIRST = ["ada", "bo", "cy", "dee", "eli", "fay", "gus", "hal", "ivy", "jo"];
-const LAST = ["stone", "brook", "hill", "marsh", "wood"];
-const DISTRICTS = ["harbor", "market", "old town", "uplands"];
-const JOBS = ["baker", "nurse", "doctor", "teacher", "smith", "clerk", "none"];
-const NEWS = [
+const FIRST: string[] = ["ada", "bo", "cy", "dee", "eli", "fay", "gus", "hal", "ivy", "jo"];
+const LAST: string[] = ["stone", "brook", "hill", "marsh", "wood"];
+const DISTRICTS: string[] = ["harbor", "market", "old town", "uplands"];
+const JOBS: string[] = ["baker", "nurse", "doctor", "teacher", "smith", "clerk", "none"];
+const NEWS: string[] = [
   "The market opens early, and the bakers sell bread by the harbor.",
   "A doctor and a nurse walk the uplands; the old town sleeps.",
   "Teachers say the smith fixed the bell, and the bell rings again!",
 ];
-const STAGES = ["census", "clerk", "sort", "streets", "sieve", "words", "evening"];
+const STAGES: string[] = ["census", "clerk", "sort", "streets", "sieve", "words", "evening"];
 
 // The subset has no parseInt, so digits are read one at a time.
 function parseNumber(text: string): i32 {
@@ -97,7 +97,11 @@ function laidOut(parts: string[], open: string, close: string, depth: i64): stri
 }
 
 // Each home turns its lights on at an hour of its own, from 18:00 to 23:00.
-const litIn = (residents, hour) => residents.filter((r) => 18 + (r.house % 6) <= hour).length;
+function litIn(residents: Resident[], hour: i32): i32 {
+  let lit: i32 = 0;
+  for (const r of residents) if (18 + (r.house % 6) <= hour) lit++;
+  return lit;
+}
 
 // One day in the city: the six stages and the evening's count. It gives the
 // checksum after each stage, in STAGES' order, and the residents, for the
@@ -119,6 +123,9 @@ type Street = { to: string, length: i64 };
 // A street both ways: from one corner to the other.
 type Way = { from: string, to: string };
 
+// A word of the newsletter and how often it was used.
+type Usage = { word: string, count: i32 };
+
 type Resident = { id: i64, name: string, district: string, age: i32, house: i32, job: string };
 
 // A day's checksums, a stage's each, and its residents.
@@ -127,17 +134,17 @@ type Day = { sums: i32[], residents: Resident[] };
 function day(seed: i32, talk): Day {
   const random: Random = { state: seed };
   const checksum: Checksum = { sum: 7 };
-  const sums = [];
+  const sums: i32[] = [];
 
   // ── Stage 1: the census, written as text and read back ──
 
   let censusText = "";
-  for (let i = 0; i < size * 20; i++) {
+  for (let i: i32 = 0; i < size * 20; i++) {
     const name = `${FIRST[draw(inout random, FIRST.length)]} ${LAST[draw(inout random, LAST.length)]}`;
     const district = DISTRICTS[draw(inout random, DISTRICTS.length)];
     const job = JOBS[draw(inout random, JOBS.length)];
     // A resident with no job leaves the last field out.
-    const fields = [name, district, 18 + draw(inout random, 70), 1 + draw(inout random, size * 300)];
+    const fields: string[] = [name, district, String(18 + draw(inout random, 70)), String(1 + draw(inout random, size * 300))];
     if (job !== "none") fields.push(job);
     censusText += `  ${fields.join(" ; ")}\n`;
   }
@@ -380,32 +387,38 @@ function day(seed: i32, talk): Day {
   // ── Stage 6: the newsletter, and its words counted ──
 
   let newsletter = "";
-  for (let issue = 1; issue <= size * 4; issue++) {
-    const { name, district } = residents[draw(inout random, residents.length)];
-    newsletter += `${NEWS[issue % NEWS.length]} ${name.toUpperCase()} of ${district} writes in. `;
+  for (let issue: i32 = 1; issue <= size * 4; issue++) {
+    const pick = draw(inout random, residents.length);
+    newsletter += `${NEWS[issue % NEWS.length]} ${residents[pick].name.toUpperCase()} of ${residents[pick].district} writes in. `;
   }
 
-  const counts = new Map();
+  const counts: Map<string, i32> = new Map();
   for (const raw of newsletter.split(" ")) {
     let word = raw.toLowerCase();
     for (const mark of [",", ".", ";", "!"]) word = word.replaceAll(mark, "");
     if (word === "") continue;
     counts.set(word, (counts.has(word) ? counts.get(word) : 0) + 1);
   }
-  const ranked = [...counts].sort(([a, m], [b, n]) => n - m || (a < b ? -1 : 1));
-  const longest = [...new Set(counts.keys())].reduce((best, w) => (w.length > best.length ? w : best), "");
-  for (const [word, n] of ranked.slice(0, 10)) add(inout checksum, word, String(n));
+  // Each word and how often it was used, the most used first, then by the word.
+  const ranked: Usage[] = [];
+  for (const [word, count] of counts) ranked.push({ word, count });
+  ranked.sort((a, b) => (a.count !== b.count ? b.count - a.count : a.word < b.word ? -1 : 1));
+  let longest = "";
+  for (const word of counts.keys()) if (word.length > longest.length) longest = word;
+  for (let k: i64 = 0; k < Math.min(10, ranked.length); k++) add(inout checksum, ranked[k].word, String(ranked[k].count));
   add(inout checksum, longest);
   sums.push(checksum.sum);
   if (talk) {
     console.log(`words: ${counts.size} distinct, the longest "${longest}", checksum ${checksum.sum}`);
-    console.log("most used:", ranked.slice(0, 4));
+    const most: string[] = [];
+    for (let k: i64 = 0; k < Math.min(4, ranked.length); k++) most.push(laidOut([`'${ranked[k].word}'`, `${ranked[k].count}`], "[", "]", 2));
+    console.log(`most used: ${laidOut(most, "[", "]", 0)}`);
     console.log(`${"headline:".padEnd(12)}${newsletter.slice(0, newsletter.indexOf(".") + 1)}`);
   }
 
   // ── The evening's count: the lights on at each hour, 19:00 to 22:00 ──
 
-  for (let hour = 19; hour <= 22; hour++) add(inout checksum, String(hour), String(litIn(residents, hour)));
+  for (let hour: i32 = 19; hour <= 22; hour++) add(inout checksum, String(hour), String(litIn(residents, hour)));
   sums.push(checksum.sum);
 
   return { sums, residents };
@@ -413,16 +426,17 @@ function day(seed: i32, talk): Day {
 
 // ── The days, each stage's checksum kept in a ledger of its own ──
 
-const ledgers = STAGES.map(() => ({ sum: 7 }));
-let lastCity = [];
+const ledgers: Checksum[] = [];
+for (const stage of STAGES) ledgers.push({ sum: 7 });
+let lastCity: Resident[] = [];
 for (let round: i32 = 0; round < rounds; round++) {
-  const { sums, residents } = day(2026 + round, round === 0);
-  for (const [k, sum] of sums.entries()) {
+  const today: Day = day(2026 + round, round === 0);
+  for (let k: i64 = 0; k < today.sums.length; k++) {
     const ledger: Checksum = { sum: ledgers[k].sum };
-    add(inout ledger, String(sum));
+    add(inout ledger, String(today.sums[k]));
     ledgers[k] = ledger;
   }
-  lastCity = residents;
+  lastCity = today.residents;
 }
 
 // ── The finale: evening falls on the last day's city, on the timers ──
@@ -430,14 +444,14 @@ for (let round: i32 = 0; round < rounds; round++) {
 const forgotten = setTimeout(() => console.log("never: this timer is cleared"), 50);
 clearTimeout(forgotten);
 
-let hour = 18;
+let hour: i32 = 18;
 const clock = setInterval(() => {
   hour++;
   console.log(`${hour}:00, lights on in ${litIn(lastCity, hour)} homes`);
   if (hour === 22) {
     clearInterval(clock);
     setTimeout(() => {
-      const combined = { sum: 7 };
+      const combined: Checksum = { sum: 7 };
       for (const ledger of ledgers) add(inout combined, String(ledger.sum));
       const report = { rounds, size, done: typeof combined.sum === "number", combined: combined.sum };
       console.log("ledgers:", STAGES.map((stage, k) => `${stage} ${ledgers[k].sum}`).join(", "));

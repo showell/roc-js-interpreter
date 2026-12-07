@@ -218,7 +218,7 @@ merge_sort = |items|
 ## The homes whose lights are on at `hour`: each turns them on at an hour
 ## of its own, from 18:00 to 23:00.
 lit_in : List(Resident), U64 -> U64
-lit_in = |residents, hour| residents.keep_if(|resident| 18 + resident.house % 6 <= hour).len()
+lit_in = |residents, hour| residents.fold(0, |lit, resident| if (18 + resident.house % 6 <= hour) lit + 1 else lit)
 
 ## The JS's `sectorOf`.
 sector_of : Str -> Str
@@ -830,7 +830,7 @@ day = |{ seed, talk, size }| {
 				After
 			},
 	)
-	longest = Set.from_list($counts.keys()).to_list().fold(
+	longest = $counts.keys().fold(
 		"",
 		|best, word| if (word.count_utf8_bytes() > best.count_utf8_bytes()) word else best,
 	)

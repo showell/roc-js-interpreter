@@ -90,7 +90,11 @@ function laidOut(parts, open, close, depth) {
 }
 
 // Each home turns its lights on at an hour of its own, from 18:00 to 23:00.
-const litIn = (residents, hour) => residents.filter((r) => 18 + (r.house % 6) <= hour).length;
+function litIn(residents, hour) {
+  let lit = 0;
+  for (const r of residents) if (18 + (r.house % 6) <= hour) lit++;
+  return lit;
+}
 
 // One day in the city: the six stages and the evening's count. It gives the
 // checksum after each stage, in STAGES' order, and the residents, for the
@@ -109,7 +113,7 @@ function day(seed, talk) {
     const district = DISTRICTS[draw(random, DISTRICTS.length)];
     const job = JOBS[draw(random, JOBS.length)];
     // A resident with no job leaves the last field out.
-    const fields = [name, district, 18 + draw(random, 70), 1 + draw(random, size * 300)];
+    const fields = [name, district, String(18 + draw(random, 70)), String(1 + draw(random, size * 300))];
     if (job !== "none") fields.push(job);
     censusText += `  ${fields.join(" ; ")}\n`;
   }
@@ -350,8 +354,8 @@ function day(seed, talk) {
 
   let newsletter = "";
   for (let issue = 1; issue <= size * 4; issue++) {
-    const { name, district } = residents[draw(random, residents.length)];
-    newsletter += `${NEWS[issue % NEWS.length]} ${name.toUpperCase()} of ${district} writes in. `;
+    const pick = draw(random, residents.length);
+    newsletter += `${NEWS[issue % NEWS.length]} ${residents[pick].name.toUpperCase()} of ${residents[pick].district} writes in. `;
   }
 
   const counts = new Map();
@@ -361,14 +365,20 @@ function day(seed, talk) {
     if (word === "") continue;
     counts.set(word, (counts.has(word) ? counts.get(word) : 0) + 1);
   }
-  const ranked = [...counts].sort(([a, m], [b, n]) => n - m || (a < b ? -1 : 1));
-  const longest = [...new Set(counts.keys())].reduce((best, w) => (w.length > best.length ? w : best), "");
-  for (const [word, n] of ranked.slice(0, 10)) add(checksum, word, String(n));
+  // Each word and how often it was used, the most used first, then by the word.
+  const ranked = [];
+  for (const [word, count] of counts) ranked.push({ word, count });
+  ranked.sort((a, b) => (a.count !== b.count ? b.count - a.count : a.word < b.word ? -1 : 1));
+  let longest = "";
+  for (const word of counts.keys()) if (word.length > longest.length) longest = word;
+  for (let k = 0; k < Math.min(10, ranked.length); k++) add(checksum, ranked[k].word, String(ranked[k].count));
   add(checksum, longest);
   sums.push(checksum.sum);
   if (talk) {
     console.log(`words: ${counts.size} distinct, the longest "${longest}", checksum ${checksum.sum}`);
-    console.log("most used:", ranked.slice(0, 4));
+    const most = [];
+    for (let k = 0; k < Math.min(4, ranked.length); k++) most.push(laidOut([`'${ranked[k].word}'`, `${ranked[k].count}`], "[", "]", 2));
+    console.log(`most used: ${laidOut(most, "[", "]", 0)}`);
     console.log(`${"headline:".padEnd(12)}${newsletter.slice(0, newsletter.indexOf(".") + 1)}`);
   }
 
@@ -382,16 +392,17 @@ function day(seed, talk) {
 
 // ── The days, each stage's checksum kept in a ledger of its own ──
 
-const ledgers = STAGES.map(() => ({ sum: 7 }));
+const ledgers = [];
+for (const stage of STAGES) ledgers.push({ sum: 7 });
 let lastCity = [];
 for (let round = 0; round < rounds; round++) {
-  const { sums, residents } = day(2026 + round, round === 0);
-  for (const [k, sum] of sums.entries()) {
+  const today = day(2026 + round, round === 0);
+  for (let k = 0; k < today.sums.length; k++) {
     const ledger = { sum: ledgers[k].sum };
-    add(ledger, String(sum));
+    add(ledger, String(today.sums[k]));
     ledgers[k] = ledger;
   }
-  lastCity = residents;
+  lastCity = today.residents;
 }
 
 // ── The finale: evening falls on the last day's city, on the timers ──
