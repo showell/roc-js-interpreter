@@ -11,6 +11,7 @@
 ## program, run before any instruction is lowered, and reads only the
 ## bytecode: what it decides (a function known by its code alone, a
 ## variable in a cell) every lowered instruction then takes as given.
+import js.Ast
 import js.Bytecode
 import js.Compile
 import js.Parser
@@ -164,10 +165,11 @@ KnownFunctions :: [].{
 	## long as the code reads it, with the number: each captured one
 	## (`constant_numbers`), and each of its own boxes the code sets so
 	## (`held_number`: fresh at entry, set once from a number literal in the
-	## declarations it starts with), such as a top-level `const low = 7;` that
-	## the program's own code reads. Every read of its own comes after the set,
-	## since nothing in the declarations reads, and an unready read is
-	## lowered as one before this is asked (`Lowering`'s `LoadBoxed`).
+	## opening run its code starts with, `opening_numbers`), such as a
+	## top-level `const low = 7;` that the program's own code reads. Every
+	## read of its own comes after the set, since the run reads only boxes it
+	## has set, and an unready read is lowered as one before this is asked
+	## (`Lowering`'s `LoadBoxed`).
 	held_numbers : LoweringBasics.Known, U64 -> Dict(U64, F64)
 	held_numbers = |known, index| {
 		code = known.program.codes.get(index) ?? crash "KnownFunctions.held_numbers: a code"
@@ -225,9 +227,9 @@ KnownFunctions :: [].{
 	## The captured slots of code `index`'s frame whose cell holds one number
 	## for as long as the code can run, with the number: a variable of the
 	## maker's frame (`const BASE = 10000000;` at a program's top) that the
-	## maker sets from a number literal in the straight run of declarations its
-	## code starts with, before anything that can run code (a call, a read, an
-	## operator), and that nothing else writes: not the maker again, not any
+	## maker sets from a number literal in the opening run its code starts
+	## with, before anything that can run the program's code
+	## (`opening_numbers`), and that nothing else writes: not the maker again, not any
 	## code it makes that captures it, and no code those make in turn (a code
 	## that passes the cell on to a closure of its own keeps it a cell). A
 	## closure made by the maker can run only once the maker runs code, so
@@ -382,8 +384,8 @@ passes_on = |code, slot|
 
 ## The number a slot of code `parent`'s frame holds for good, as
 ## `constant_numbers` says: its box fresh at the code's entry, set once,
-## from a number literal, in the declarations the code starts with, and
-## written by nothing else.
+## from a number literal, in the opening run the code starts with
+## (`opening_numbers`), and written by nothing else.
 held_number : LoweringBasics.Known, { parent : U64, slot : U64 } -> Try(F64, [Unset])
 held_number = |known, { parent, slot }| {
 	code = known.program.codes.get(parent) ?? crash "KnownFunctions.held_number: a code"
@@ -393,28 +395,11 @@ held_number = |known, { parent, slot }| {
 	if code.ops.count_if(|instruction| writes_slot(instruction, slot)) != 1 {
 		return Err(Unset)
 	}
-	var $number = Err(Unset)
-	var $at = 0
-	var $going = True
-	while $going {
-		match (code.ops.get($at), code.ops.get($at + 1)) {
-			(Ok(PushNumber(number)), Ok(SetBoxed(set))) => {
-				if set == slot {
-					$number = Ok(number)
-				}
-				$at = $at + 2
-			}
-			(Ok(instruction), _) if is_declaring(instruction) => {
-				$at = $at + 1
-			}
-			_ => {
-				$going = False
-			}
+	number =
+		match opening_numbers(code).get(slot) {
+			Ok(found) => found
+			Err(_) => return Err(Unset)
 		}
-	}
-	if $number.is_err() {
-		return Err(Unset)
-	}
 	for (made, maker) in known.makers.to_list() {
 		if maker.parent == parent {
 			for (from, capture) in maker.captures.map_with_index(|from, capture| (from, capture)) {
@@ -424,7 +409,7 @@ held_number = |known, { parent, slot }| {
 			}
 		}
 	}
-	$number
+	Ok(number)
 }
 
 ## Whether code `made` writes the slot its capture `capture` lands in, or
@@ -450,15 +435,243 @@ is_written_where_captured = |known, { made, capture }| {
 	)
 }
 
-## Whether an instruction may run nothing but declarations, so none of the
-## program's code: a closure made, a literal pushed, a declaration set.
-is_declaring : Bytecode.Op -> Bool
-is_declaring = |instruction|
-	match instruction {
-		MakeClosure(_) | SetBoxed(_) | SetLocal(_) => True
-		PushNumber(_) | PushText(_) | PushBoolean(_) | PushNull | PushUndefined => True
+## What a value on the stack of a code's opening run is (`opening_numbers`):
+## a number literal's number; another primitive, which no conversion runs
+## code to read; `process`, or `process.argv`, an array of strings that no
+## code has touched yet; a builtin the run may call or read from (`Number`,
+## `String`, `Math`); a function of `Math` looked up; or anything else,
+## which no instruction of the run takes.
+Opening : [Literal(F64), Primitive, Process, Arguments, Builtin(Str), MathFunction(Str), Other]
+
+## The builtins a code's opening run may call or read from: each, given
+## primitives, runs none of the program's code.
+opening_builtins : List(Str)
+opening_builtins = ["Number", "String", "Math"]
+
+## The functions of `Math` a code's opening run may call: each, given
+## primitives, answers a number and runs none of the program's code.
+opening_math : List(Str)
+opening_math = ["floor", "ceil", "round", "trunc", "abs", "sign", "sqrt", "max", "min", "pow"]
+
+## Whether a value of the opening run is a primitive, which `Number`, an
+## operator or a key converts without running code (no `valueOf`, no
+## `toString`, no getter).
+is_primitive : Opening -> Bool
+is_primitive = |seen|
+	match seen {
+		Literal(_) | Primitive => True
 		_ => False
 	}
+
+## Two ways' values where they meet: the same, or two primitives, or
+## anything else. Two literals are the same number only bit for bit, so 0
+## and -0 meet as a primitive.
+met : Opening, Opening -> Opening
+met = |one, other|
+	match (one, other) {
+		(Literal(a), Literal(b)) if a.to_bits() == b.to_bits() => one
+		(Process, Process) | (Arguments, Arguments) => one
+		(Builtin(a), Builtin(b)) if a == b => one
+		(MathFunction(a), MathFunction(b)) if a == b => one
+		_ if is_primitive(one) and is_primitive(other) => Primitive
+		_ => Other
+	}
+
+## The stacks two ways bring where they meet, or `Unmet` when their depths
+## differ.
+met_stacks : List(Opening), List(Opening) -> Try(List(Opening), [Unmet])
+met_stacks = |one, other|
+	if one.len() != other.len() {
+		Err(Unmet)
+	} else {
+		Ok(one.map2(other, met))
+	}
+
+## What one instruction of a code's opening run does (`opening_numbers`):
+## pushes a value after taking `drops`, takes values, sets a slot from the
+## value on top, jumps `distance` on (taking `drops` on the way that jumps,
+## and the value on top on the way that falls, if it falls), or ends the run.
+OpeningStep : [
+	Pushes({ drops : U64, seen : Opening }),
+	Drops(U64),
+	Sets({ slot : U64, boxed : Bool }),
+	Jumps({ distance : U64, drops : U64, falls : Bool }),
+	Ends,
+]
+
+## A slot read in the opening run: what the run set it to, or the end of the
+## run, for a slot not set yet (a read that may throw or find a parameter).
+opening_read : Dict(U64, Opening), U64 -> OpeningStep
+opening_read = |set, slot|
+	match set.get(slot) {
+		Ok(seen) => Pushes({ drops: 0, seen })
+		Err(_) => Ends
+	}
+
+## Whether the values the opening run passes a builtin are all primitives.
+all_primitive : List(Opening) -> Bool
+all_primitive = |given| given.all(is_primitive)
+
+## One instruction of the opening run, read against the values on the stack
+## and the slots set: the allow-list `opening_numbers` names.
+opening_step : List(Opening), Dict(U64, Opening), Bytecode.Op -> OpeningStep
+opening_step = |stack, set, instruction| {
+	top = stack.last() ?? Other
+	under = stack.drop_last(1).last() ?? Other
+	primitive = |drops| Pushes({ drops, seen: Primitive })
+	match instruction {
+		PushNumber(number) => Pushes({ drops: 0, seen: Literal(number) })
+		PushText(_) | PushBoolean(_) | PushNull | PushUndefined => primitive(0)
+		MakeClosure(_) => Pushes({ drops: 0, seen: Other })
+		SetBoxed(slot) => Sets({ slot, boxed: True })
+		SetLocal(slot) => Sets({ slot, boxed: False })
+		LoadBoxed({ slot, name: _, at: _ }) => opening_read(set, slot)
+		LoadLocal(slot) => opening_read(set, slot)
+		Pop => Drops(1)
+		Unary(_, _) if is_primitive(top) => primitive(1)
+		Binary(_, _) if is_primitive(top) and is_primitive(under) => primitive(2)
+		MissingName({ name, at: _ }) if name == "process" => Pushes({ drops: 0, seen: Process })
+		LoadBuiltin(place) =>
+			match Ast.global_names_of(Core).get(place) {
+				Ok(name) if name == "NaN" or name == "Infinity" => primitive(0)
+				Ok(name) if opening_builtins.contains(name) => Pushes({ drops: 0, seen: Builtin(name) })
+				_ => Ends
+			}
+		GetProperty(key, _) =>
+			match top {
+				Process if key == "argv" => Pushes({ drops: 1, seen: Arguments })
+				Arguments if key == "length" => primitive(1)
+				Builtin(owner) if owner == "Math" and (key == "PI" or key == "E") => primitive(1)
+				_ => Ends
+			}
+		GetIndex(_) =>
+			match (under, top) {
+				(Arguments, Literal(_)) => primitive(2)
+				_ => Ends
+			}
+		Call({ count, written: _, at: _ }) =>
+			match stack.drop_last(count).last() {
+				Ok(Builtin(name)) if (name == "Number" or name == "String") and all_primitive(stack.take_last(count)) =>
+					primitive(count + 1)
+				_ => Ends
+			}
+		MethodLookup(name, _) =>
+			match top {
+				Builtin(owner) if owner == "Math" and opening_math.contains(name) =>
+					Pushes({ drops: 0, seen: MathFunction(name) })
+				_ => Ends
+			}
+		CallMethod({ name, site }) => {
+			called = stack.drop_last(site.count)
+			match (called.drop_last(1).last(), called.last()) {
+				(Ok(Builtin(owner)), Ok(MathFunction(looked))) if owner == "Math" and looked == name and all_primitive(stack.take_last(site.count)) =>
+					primitive(site.count + 2)
+				_ => Ends
+			}
+		}
+		JumpIfFalse(distance) => Jumps({ distance, drops: 1, falls: True })
+		SkipIfFalsy(distance) => Jumps({ distance, drops: 0, falls: True })
+		SkipIfTruthy(distance) => Jumps({ distance, drops: 0, falls: True })
+		Jump(distance) => Jumps({ distance, drops: 0, falls: False })
+		_ => Ends
+	}
+}
+
+## The boxes a code's opening run sets from a number literal, with the
+## number: each such `SetBoxed` that every way through the run reaches.
+##
+## **Why the run must not run code.** A box set here is read as its number
+## everywhere (`held_number`), with no test for an unready box. That holds
+## only if no read of it can come before its set: a closure made at the
+## code's start runs only once the code runs some of the program's code, and
+## the code's own reads in the run come after the set. So the run is an
+## allow-list of instructions that run none of the program's code, by any
+## way: no call of a function the program made, no getter, no `valueOf` or
+## `toString` of an object an operator or a builtin converts
+## (`opening_step`). It takes literals; closures made and declarations set;
+## a box or slot the run has set already, read (an unready read ends it);
+## `Pop`; operators on primitives; `process.argv`, its `length` and its
+## items at a literal place (strings or `undefined`); `Number(...)` and
+## `String(...)` of primitives, `NaN`, `Infinity`, `Math.PI`, `Math.E`, and
+## `Math`'s functions of `opening_math` on primitives; and the forward jumps
+## of `?:`, `&&` and `||`. A box counts only where no jump of the run is
+## still waiting to land, so no way skips its set. Anything else ends the
+## run: a builtin's argument that may be an object ends it before the call.
+opening_numbers : Bytecode.Code -> Dict(U64, F64)
+opening_numbers = |code| {
+	var $numbers = Dict.empty()
+	var $stack = []
+	var $set = Dict.empty()
+	var $waiting = []
+	var $live = True
+	var $at = 0
+	var $going = True
+	while $going {
+		at = $at
+		var $here = if $live { Ok($stack) } else { Err(Unreached) }
+		for (target, brought) in $waiting {
+			if target == at {
+				match $here {
+					Ok(before) =>
+						match met_stacks(before, brought) {
+							Ok(both) => {
+								$here = Ok(both)
+							}
+							Err(Unmet) => {
+								$here = Err(Unmet)
+							}
+						}
+					Err(Unreached) => {
+						$here = Ok(brought)
+					}
+					Err(Unmet) => {}
+				}
+			}
+		}
+		$waiting = $waiting.drop_if(|(target, _)| target == at)
+		match ($here, code.ops.get(at)) {
+			(Ok(stack), Ok(instruction)) =>
+				match opening_step(stack, $set, instruction) {
+					Pushes({ drops, seen }) => {
+						$stack = stack.drop_last(drops).append(seen)
+						$live = True
+						$at = at + 1
+					}
+					Drops(drops) => {
+						$stack = stack.drop_last(drops)
+						$live = True
+						$at = at + 1
+					}
+					Sets({ slot, boxed }) => {
+						top = stack.last() ?? Other
+						match top {
+							Literal(number) if boxed and $waiting.is_empty() => {
+								$numbers = $numbers.insert(slot, number)
+							}
+							_ => {}
+						}
+						$set = $set.insert(slot, top)
+						$stack = stack.drop_last(1)
+						$live = True
+						$at = at + 1
+					}
+					Jumps({ distance, drops, falls }) => {
+						$waiting = $waiting.append((at + 1 + distance, stack.drop_last(drops)))
+						$stack = stack.drop_last(1)
+						$live = falls
+						$at = at + 1
+					}
+					Ends => {
+						$going = False
+					}
+				}
+			_ => {
+				$going = False
+			}
+		}
+	}
+	$numbers
+}
 
 ## Whether an instruction writes a slot of its frame, or makes a fresh box
 ## there: an assignment to a `const` only throws, so it writes nothing.
@@ -550,3 +763,43 @@ expect first_function_numbers(
 expect first_function_numbers(
 	["const BASE = 7;", "function f() { return () => BASE; }", "console.log(f()());"],
 ) == []
+
+## Whether `f` at a program's top finds `const BASE = 7;` a number held for
+## good, with `line` the statement above BASE (`opening_numbers`): 1 when it
+## does, 0 when the line ends the opening run.
+held_beneath : Str -> U64
+held_beneath = |line|
+	first_function_numbers(
+		["function f() { return BASE; }", line, "const BASE = 7;", "console.log(f());"],
+	).len()
+
+## The argv line above the constants: `process.argv`, its length, `Number`
+## of an item, `| 0` and a `?:` reading a constant set above it run none of
+## the program's code, so BASE keeps its number.
+expect {
+	found = first_function_numbers(
+		[
+			"function f() { return BASE; }",
+			"const ROUNDS = 3;",
+			"const rounds = process.argv.length > 2 ? Number(process.argv[2]) | 0 : ROUNDS;",
+			"const BASE = 7;",
+			"console.log(f() + rounds);",
+		],
+	)
+	seven : F64
+	seven = 7
+	found.map(|(_, bits)| bits) == [seven.to_bits()]
+}
+
+## Each near miss beside its twin: a call of a builtin on a primitive keeps
+## the run going, and the same call that may run the program's code ends it.
+expect held_beneath("const x = Number(\"12\");") == 1
+expect held_beneath("function g() { return 1; } const x = g();") == 0
+expect held_beneath("const x = Number(f);") == 0
+expect held_beneath("const x = Math.floor(2.5) + Math.max(1, 2);") == 1
+expect held_beneath("const x = Math.floor(f);") == 0
+expect held_beneath("const x = process.argv.length || 4;") == 1
+expect held_beneath("const x = f.length;") == 0
+expect held_beneath("const x = String(process.argv[2]);") == 1
+expect held_beneath("const x = String(process.argv);") == 0
+expect held_beneath("const x = Number(process.argv[2]) && f();") == 0
