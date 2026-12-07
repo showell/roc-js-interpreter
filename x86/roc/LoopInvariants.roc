@@ -582,8 +582,8 @@ is_planned = |code, { head, back, excluded, landed }| {
 	for (instruction, at) in code.ops.map_with_index(|instruction, at| (instruction, at)) {
 		keeps =
 			keeps_facts_of(instruction)
-			or is_pure_math(code.ops, { at, landed })
-			or is_conversion_call(code.ops, { at, landed })
+				or is_pure_math(code.ops, { at, landed })
+				or is_conversion_call(code.ops, { at, landed })
 		if inside(at) and !keeps {
 			return False
 		}
