@@ -21,7 +21,8 @@
 -- `programs` is a comma list of PROGRAMS' names, all of them unset.
 --
 -- PROGRAMS are those that run long enough to time: the race candidate,
--- wasm/race/fib_remainder_race.js (about a second of CPU), and the
+-- wasm/race/fib_remainder_race.js (about a second of CPU; its typed port is
+-- benchmark_kava_programs/fibonacci_remainder.kava), and the
 -- two tests that run a few milliseconds. The others of wasm/tests/ run in
 -- microseconds, below what a run's timer says. The Nibble machine race and the
 -- Rocco math race (x86/nibble/nibble.js, x86/rocco/rocco.js) are plain
@@ -41,7 +42,7 @@ use("repos:roc-js-interpreter/x86/heavy_lock.shale")
 
 const WHO = "wasm/bench.shale"
 const PROGRAMS = {
-  {name = "fib_remainder_race", path = "wasm/race/fib_remainder_race.js", port = "wasm/race/fib_remainder_race.kava"},
+  {name = "fib_remainder_race", path = "wasm/race/fib_remainder_race.js", port = "benchmark_kava_programs/fibonacci_remainder.kava"},
   {name = "fib-recursive", path = "wasm/tests/fib-recursive.js", port = "kava/tests/wasm/fib-recursive.kava"},
   {name = "fib-remainder", path = "wasm/tests/fib-remainder.js", port = "kava/tests/wasm/fib-remainder.kava"},
 }

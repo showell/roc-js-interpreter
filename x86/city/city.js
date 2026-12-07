@@ -1,4 +1,4 @@
-// The city race: js/tests/54-big-daddy.js, "a day in a little simulated
+// The city race: the playground's all_features_city_day.kava (js/tests/54-big-daddy.js until 2026-12-07), "a day in a little simulated
 // city", made into fixed work. The day is the original's six stages in a
 // function, run ROUNDS times, each round with a seed of its own, so no two
 // rounds build the same city. The first round talks: it prints what the

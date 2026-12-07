@@ -1,6 +1,6 @@
 -- budget: steps=50000000
--- x86/nibble.shale: the Nibble machine's one function, x86/nibble/
--- nibble.kava (nibble.js in typed KavaScript), compiled by js-x86's kava
+-- x86/nibble.shale: the Nibble machine's one function,
+-- benchmark_kava_programs/nibble_machine.kava (nibble.js in typed KavaScript), compiled by js-x86's kava
 -- mode against
 -- x86/nibble/nibble.roc, its Roc port, built by Roc's release build
 -- (LLVM, --opt=speed, from the shared cache), as x86/bank.shale runs the
@@ -27,7 +27,7 @@
 use("./executables.shale")
 
 const WHO = "x86/nibble.shale"
-const RACE = "x86/nibble/nibble.kava"
+const RACE = "benchmark_kava_programs/nibble_machine.kava"
 const ROC_RACE = "x86/nibble/nibble.roc"
 const WANT_ROC_RACE = "x86: nibble.roc's release executable, a contestant"
 const POINTS_WHERE_F_IS_1 = 5596

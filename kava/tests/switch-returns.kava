@@ -1,5 +1,5 @@
 // A `switch` with a `default`, every way out a `return`, ends the function:
-// city's `sectorOf` (x86/city/city.kava), its `default` before
+// city's `sectorOf` (benchmark_kava_programs/city.kava), its `default` before
 // a case. The near miss, a `break` out of it, is
 // refused/switch-break-reaches-end.kava.
 function sectorOf(job: string): string {

@@ -1,5 +1,5 @@
 -- budget: steps=200000000
--- x86/city.shale: the city race, x86/city/city.kava (city.js in typed
+-- x86/city.shale: the city race, benchmark_kava_programs/city.kava (city.js in typed
 -- Kava), compiled by js-x86's kava mode against x86/city/city.roc, its Roc
 -- port,
 -- built by Roc's release build (LLVM, --opt=speed, from the shared cache),
@@ -33,7 +33,7 @@ use("./executables.shale")
 const WHO = "x86/city.shale"
 const RACE = "x86/city/city.js"
 -- The contestant: city.js typed, by refusal (x86/city/README.md).
-const KAVA_RACE = "x86/city/city.kava"
+const KAVA_RACE = "benchmark_kava_programs/city.kava"
 const ROC_RACE = "x86/city/city.roc"
 const WANT_ROC_RACE = "x86: city.roc's release executable, a contestant"
 const SMALL_ROUNDS = 30

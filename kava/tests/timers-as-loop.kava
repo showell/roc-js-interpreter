@@ -1,5 +1,5 @@
 // The evening's hours run in order, as a loop: the near miss of
-// refused/timers.kava (the city race's finale, x86/city/city.kava).
+// refused/timers.kava (the city race's finale, benchmark_kava_programs/city.kava).
 function lit(hour: i32): i32 {
   return hour - 18;
 }

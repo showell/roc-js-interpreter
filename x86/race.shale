@@ -1,5 +1,5 @@
 -- budget: steps=50000000
--- x86/race.shale: the fib race, x86/race/fib_race.kava (fib_race.js in
+-- x86/race.shale: the fib race, benchmark_kava_programs/fibonacci_bignum.kava (fib_race.js in
 -- typed KavaScript), compiled by js-x86's kava mode against x86/race/fibonacci_race.roc, its line-for-line Roc
 -- port, built by Roc's release build (LLVM, --opt=speed, from the shared
 -- cache). Each contestant computes the same F(N) and prints it; the
@@ -37,7 +37,7 @@
 use("./executables.shale")
 
 const WHO = "x86/race.shale"
-const RACE = "x86/race/fib_race.kava"
+const RACE = "benchmark_kava_programs/fibonacci_bignum.kava"
 const ROC_RACE = "x86/race/fibonacci_race.roc"
 const WANT_ROC_RACE = "x86: fibonacci_race.roc's release executable, a contestant"
 const VERIFY = "x86/race/verify.js"

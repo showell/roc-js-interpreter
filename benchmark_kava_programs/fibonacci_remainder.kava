@@ -1,4 +1,4 @@
-// The wasm race candidate, typed (wasm compiles only typed KavaScript):
+// fibonacci_remainder.kava: the wasm race candidate, typed (wasm compiles only typed KavaScript):
 // wasm/race/fib_remainder_race.js, which node runs beside its module in
 // wasm/bench.shale, with each parameter and local given its type.
 function fib_remainder(n: i32, m: number): number {

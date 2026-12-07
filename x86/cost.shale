@@ -122,10 +122,10 @@ end
 -- Each race asked for: `{name, size, text}`, at collector.shale's sizes.
 function races(names)
   local fixed = {
-    fib = {path = "x86/race/fib_race.kava", line = "N", value = "100000"},
+    fib = {path = "benchmark_kava_programs/fibonacci_bignum.kava", line = "N", value = "100000"},
     bank = {path = "x86/bank/bank_race.js", line = "TRANSFERS", value = "2000000"},
-    nibble = {path = "x86/nibble/nibble.kava", line = "ROUNDS", value = "300"},
-    city = {path = "x86/city/city.kava", line = "ROUNDS", value = "300"},
+    nibble = {path = "benchmark_kava_programs/nibble_machine.kava", line = "ROUNDS", value = "300"},
+    city = {path = "benchmark_kava_programs/city.kava", line = "ROUNDS", value = "300"},
     rocco = {path = "x86/rocco/rocco.js", line = "ROUNDS", value = "40"},
     textrace = {path = "x86/textrace/textrace.js", line = "ROUNDS", value = "20"},
   }

@@ -10,7 +10,7 @@ The race is between the program compiled by js-x86 and `nibble.roc`, its Roc por
     shale x86/nibble.shale rounds=300       # about a second compiled, for tuning
     shale x86/nibble.shale rounds=300 runs=5   # five runs of each in turn, and the medians
 
-The compiled contestant is `nibble.kava` since 2026-12-06 (below), and the count is each contestant's argument; before, `rounds=` wrote a copy of `nibble.js` with its `const ROUNDS` line changed and js-x86 compiled the copy. The script builds js-x86 on the dev backend, writes the executable, builds `nibble.roc`'s release executable, then runs the compiled executable and Roc, never at the same time, each timed from outside by its wall clock, start to exit. Each contestant's output must be the three lines the count fixes. `check.shale` doesn't run it, since its numbers are timings.
+The compiled contestant is `benchmark_kava_programs/nibble_machine.kava` (named `nibble.kava`, beside nibble.js, until 2026-12-07) since 2026-12-06 (below), and the count is each contestant's argument; before, `rounds=` wrote a copy of `nibble.js` with its `const ROUNDS` line changed and js-x86 compiled the copy. The script builds js-x86 on the dev backend, writes the executable, builds `nibble.roc`'s release executable, then runs the compiled executable and Roc, never at the same time, each timed from outside by its wall clock, start to exit. Each contestant's output must be the three lines the count fixes. `check.shale` doesn't run it, since its numbers are timings.
 
 **The source is as it was.** No reshape was made for the fixes below: every one is a change to the compiler, and the program reads as the Roc does. Its one shaping, from before, is that the line places are an array made in `main` and passed down, since js-x86 keeps a top-level variable that a function reads in a cell of unknown kind.
 
@@ -96,7 +96,7 @@ Measured in the same copies after fixes 1 to 4 and the in-line rounding (300 rou
 
 ## The KavaScript contestant (2026-12-06)
 
-`nibble.kava` is nibble.js in typed KavaScript, and it is the race's compiled contestant, compiled by js-x86's kava mode (`js-x86 kava`). nibble.js stays as a gate program, held to node by x86/programs.shale. The port keeps nibble.js's machine, loops and output. Every number is an `i64`, as every number in nibble.roc is a U64, so neither side does less work by its types.
+`nibble_machine.kava` (in `benchmark_kava_programs/`) is nibble.js in typed KavaScript, and it is the race's compiled contestant, compiled by js-x86's kava mode (`js-x86 kava`). nibble.js stays as a gate program, held to node by x86/programs.shale. The port keeps nibble.js's machine, loops and output. Every number is an `i64`, as every number in nibble.roc is a U64, so neither side does less work by its types.
 
 What changed from nibble.js:
 

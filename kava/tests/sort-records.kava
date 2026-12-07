@@ -1,6 +1,6 @@
 // A typed array of records sorted by a comparator written at the call: its
 // parameters take the items' type, so its body is typed code (the city
-// race's library sort, x86/city/city.kava). The near misses: a named
+// race's library sort, benchmark_kava_programs/city.kava). The near misses: a named
 // comparator, refused/sort-records-named.kava; a `sort` of a value that is
 // no typed array, refused/sort-not-typed-array.kava; a comparator that
 // writes an item, accepted, sort-records-writes.kava.

@@ -24,19 +24,19 @@ From x86/RACES.md: squares, fib and nibble from the KavaScript verdict of 2026-1
 | race | KavaScript contestant | compiled/Roc at the last verdict | what the port needs |
 |---|---|---|---|
 | squares | `x86/squares/squares.kava` | 11% slower (5.45 s against 4.91 s) | nothing: speed only |
-| fib | `x86/race/fib_race.kava` | 1% slower (49.13 s against 48.69 s, 2026-12-07 after the integer select; its plain JS was 41% faster than Roc) | nothing: speed only |
-| nibble | `x86/nibble/nibble.kava` | 71% slower (31.09 s against 18.21 s, 2026-12-07 after the divTrunc inliner and narrow divides; its plain JS was 23% slower) | nothing: speed only |
+| fib | `benchmark_kava_programs/fibonacci_bignum.kava` | 1% slower (49.13 s against 48.69 s, 2026-12-07 after the integer select; its plain JS was 41% faster than Roc) | nothing: speed only |
+| nibble | `benchmark_kava_programs/nibble_machine.kava` | 71% slower (31.09 s against 18.21 s, 2026-12-07 after the divTrunc inliner and narrow divides; its plain JS was 23% slower) | nothing: speed only |
 | bank | kava/tests/bank/map.kava (checks under kava, held to bank_race.js) | 0.67 (plain JS) | a typed class js-x86 compiles; `Map<string, Account>` in js-x86 (decided 2026-12-07: the port races with the Map, as Roc's Dict) |
 | rocco | a draft, parked as `parked/rocco-kava-draft` | 23.45 (plain JS) | item loans, part B (kava/LOANS.md) |
 | text | none | 18.06 (plain JS) | tagged unions; an item read of an array of arrays (the kerning table) |
-| city | city.kava, fully typed (2026-12-07) | not raced against Roc yet: wired, its first run due in the merge gate | none |
+| city | `benchmark_kava_programs/city.kava`, fully typed (2026-12-07) | 4% faster (27.06 s against 28.18 s, 2026-12-07, its first race) | none |
 
 ## Contestants: giving each race a KavaScript port
 
 - **rocco.** Needs item loans, `f(lent worlds[k])`. *Designed* in full (kava/LOANS.md). Part A, the new-value rule, is *on branch item-read* (f7cc741, 460d3cd, 55e5a81), with its two reviews' holes fixed; it was cut from 279a64f, so it needs a rebase over the kava reader's split (5601392 and after) and one more cold review before it merges. Part B (the loan itself) is *not built*; part C (no ownership words on numbers) is *not built*. Then the port: the types to use, its one disclosed risk and the frame's four steps are in x86/rocco/README.md, "A KavaScript port". A draft of the port is parked as `parked/rocco-kava-draft`.
 - **text.** Needs tagged unions (kava/LANGUAGE.md section 3, "Tagged unions": decided, not built in any backend) and an item read of an array of arrays for the kerning table (refused today; LANGUAGE.md section 3, "Index reads of arrays and records"; part B's loans cover an array of arrays only as a `lent` argument, not a number read out of one), and types on destructured parameters (refused until enforced, section 2.16). *Order decided* 2026-12-07: item loans part B (rocco) first, then tagged unions (text, and city's full port); the kerning read gets its design with the tagged-unions lane.
 - **bank.** Needs a typed class that js-x86 compiles (js-x86 refuses a class's declared field today: "a class's declared field isn't compiled yet") and `Map<string, Account>`. The port exists (kava/tests/bank/map.kava). *Decided* 2026-12-07: it races with the Map, the same shape as bank_race.roc's `Dict(Str, Account)`. js-x86's class fields and Map are *not built*.
-- **city** (big daddy until 2026-12-07). Fully typed: `city.kava` was ported by refusal (x86/city/README.md, "Porting by refusal") and is the contestant; the closures became records and named functions, the exceptions, the `null`s and the timers are gone, and the census's printed object is formatted by hand until typed Kava's `print_line(s: string)` lands (a lane of its own). Its first race against Roc is due.
+- **city** (big daddy until 2026-12-07). Fully typed: `city.kava` was ported by refusal (x86/city/README.md, "Porting by refusal") and is the contestant; the closures became records and named functions, the exceptions, the `null`s and the timers are gone, and the census's printed object is formatted by hand until typed Kava's `print_line(s: string)` lands (a lane of its own). Its first race against Roc, 2026-12-07, was the first Kava win (x86/RACES.md).
 
 ## Speed: making the contestants faster
 

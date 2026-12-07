@@ -1,7 +1,7 @@
 // refused: type: `from` has no known type (it is a part of a row written in the loop's head and taken apart, which has no type), and the Map<string, string>'s key is string: write the rows as records of a type before the loop, and read their fields: `const rows: { <field>: <type>, ... }[] = [...]; for (const row of rows)` (line 6, column 61)
 // Rows written in a loop's head and taken apart: no array type of one
 // scalar holds a pair, so the fix writes them as records (the city race's
-// two ways, x86/city/city.kava). The near miss is loop-head-array.kava.
+// two ways, benchmark_kava_programs/city.kava). The near miss is loop-head-array.kava.
 const seen: Map<string, string> = new Map();
 for (const [from, to] of [["a", "b"], ["b", "a"]]) seen.set(from, to);
 console.log(seen.size);
