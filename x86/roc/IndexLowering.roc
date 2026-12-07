@@ -195,10 +195,11 @@ IndexLowering :: [].{
 
 	## An item read's or write's kinds as its tests take them (an array of
 	## numbers is an `Array` there), what the run's proofs let it skip, and
-	## whether they were asked (`proved`): only an array of numbers' are, the
-	## one kind whose item read's slow way stops the program (the header's
-	## rule). An `Int32Items` array, in a versioned loop's fast copy, asks
-	## none.
+	## whether they were asked (`proved`): only an array of numbers' and an
+	## array laid out raw's are, the kinds whose item read's slow way stops
+	## the program (the header's rule; a raw array's is kava's trap or its
+	## layout's outside stop). An `Int32Items` array, in a versioned loop's
+	## fast copy, asks none.
 	ItemAccess : {
 		kinds : (LoweringBasics.Kind, LoweringBasics.Kind),
 		checks : IndexLowering.Checks,
@@ -231,7 +232,8 @@ IndexLowering :: [].{
 				match receiver {
 					Int32Items => unproved((Array(Boxed), index))
 					Numbers | Integers(_) => by_proofs((Array(Boxed), index))
-					Array(_) | String => as_it_is
+					Array(Boxed) | String => as_it_is
+					Array(_) => by_proofs((receiver, index))
 					Object | Value | Null | Undefined => as_it_is
 					_ => Err(NotAccess)
 				}
@@ -245,7 +247,8 @@ IndexLowering :: [].{
 					Int32Items if valued => unproved((Array(Boxed), index))
 					Int32Items => Err(NoFastWay)
 					Numbers | Integers(_) => by_proofs((Array(Boxed), index))
-					Array(_) | Object | Value | Null | Undefined => as_it_is
+					Array(Boxed) | Object | Value | Null | Undefined => as_it_is
+					Array(_) => by_proofs((receiver, index))
 					_ => Err(NotAccess)
 				}
 			}
@@ -340,9 +343,13 @@ IndexLowering :: [].{
 		depth : U64,
 	} -> IndexLowering.Checked
 	checked_after = |checked, { instruction, before, depth }| {
+		# An array of numbers, or one laid out raw: an item read or write of
+		# one runs no code of the program's and never shortens it, so what was
+		# proved holds past it.
 		is_numbers = |down| {
 			deep = before.stack_kinds.len() > down
-			deep and LoweringBasics.holds_numbers(LoweringBasics.kind_below(before, down))
+			kind = LoweringBasics.kind_below(before, down)
+			deep and (LoweringBasics.holds_numbers(kind) or LoweringBasics.raw_layout(kind).is_ok())
 		}
 		# The places below the `count` the instruction pushed keep their
 		# origins. An ordering lowered with its `JumpIfFalse` leaves nothing
