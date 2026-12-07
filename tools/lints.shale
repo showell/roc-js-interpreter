@@ -125,6 +125,17 @@ const HELD = {
   -- js's three are too. They go when the recipe learns a headerless app's
   -- entry.
   ["x86/find_functions_and_parameters_that_dont_earn_their_keep/dead"] = 25,
+  -- CityRace.day's seed, `2026 + round` in both its callers, city.roc's
+  -- main! and city_wasm.roc's race_bytes, the race's two entries
+  -- (roc-wasm-opponents); one entry function would move city.roc's code.
+  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/fixed"] = 1,
+  -- roc-wasm-opponents: city.roc's body moved into CityRace.roc a tab deeper,
+  -- and four lines passed the width (CityRace.roc's shown_text_from, the
+  -- sieve's and the words' talking lines, city.roc's lights line). Rewrapping
+  -- them takes a new binding or a split string, which can move the native
+  -- contestant's machine code, held identical (a binding moved fib's).
+  ["x86/check_and_fix_group_stacking/long"] = 1,
+  ["x86/check_and_fix_group_stacking/wide string"] = 3,
   -- Shale's recipes' rules of 2026-11-29, held as found, each a debt for a
   -- sweep: `single` counts helpers of up to four statements and a `##` doc
   -- no longer keeps one; `concat_chain` is a `concat` of a `concat`, which
