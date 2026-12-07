@@ -79,6 +79,7 @@ import Boxing
 import Emit
 import HeapElementKinds
 import LoweringBasics
+import RawArrays
 import Remarks
 import RuntimeBuilders
 import X86
@@ -230,7 +231,7 @@ IndexLowering :: [].{
 				match receiver {
 					Int32Items => unproved((Array(Boxed), index))
 					Numbers | Integers(_) => by_proofs((Array(Boxed), index))
-					Array(Boxed) | Array(Bytes) | String => as_it_is
+					Array(_) | String => as_it_is
 					Object | Value | Null | Undefined => as_it_is
 					_ => Err(NotAccess)
 				}
@@ -244,7 +245,7 @@ IndexLowering :: [].{
 					Int32Items if valued => unproved((Array(Boxed), index))
 					Int32Items => Err(NoFastWay)
 					Numbers | Integers(_) => by_proofs((Array(Boxed), index))
-					Array(Boxed) | Array(Bytes) | Object | Value | Null | Undefined => as_it_is
+					Array(_) | Object | Value | Null | Undefined => as_it_is
 					_ => Err(NotAccess)
 				}
 			}
@@ -481,7 +482,7 @@ IndexLowering :: [].{
 	is_length_known : LoweringBasics.Kind -> Bool
 	is_length_known = |kind|
 		match kind {
-			String | Array(Boxed) | Array(Bytes) => True
+			String | Array(_) => True
 			_ => LoweringBasics.holds_numbers(kind)
 		}
 
@@ -511,7 +512,7 @@ IndexLowering :: [].{
 			}
 		# A loop that keeps the array's facts hoisted holds its length.
 		match (kind, hoisted) {
-			(Array(Boxed), Ok(facts)) | (Array(Bytes), Ok(facts)) =>
+			(Array(_), Ok(facts)) =>
 				return [Emit.load(Rax, facts.length)].concat(stored)
 			_ => {}
 		}
@@ -520,7 +521,7 @@ IndexLowering :: [].{
 		done_label = way.done
 		array_label = LoweringBasics.inner_label(site, "array")
 		tested = match kind {
-			Array(Boxed) | Array(Bytes) | String => Ok([Emit.load(Rdi, place)])
+			Array(_) | String => Ok([Emit.load(Rdi, place)])
 			Value => Ok([
 				Emit.load(Rdi, place),
 				Emit.mov(Rcx, Rdi),
@@ -594,9 +595,10 @@ IndexLowering :: [].{
 		}
 	}
 
-	## `receiver[index]` of a `boolean[]` laid out as bytes (ItemLayouts'
-	## `Bytes`), as `used` says: its byte made `false` or `true` (0 or 1 added
-	## to `false`'s bits) in the receiver's place (`Valued`); or, read for the
+	## `receiver[index]` of an array laid out raw, by its layout's `code`
+	## (RawArrays' `layout_code`), as `used` says: its item made a value of
+	## its kind (`code.valued`: a `boolean[]`'s byte made `false` or `true`)
+	## in the receiver's place (`Valued`); or, for a `boolean[]` read for the
 	## `JumpIfFalse` after it (`JumpIfZero(target)`, the typed-array design's
 	## slice B2), the byte tested where it lies and the jump taken when it is
 	## 0, with no boolean made. `slow_items` when the index is no whole number
@@ -611,8 +613,9 @@ IndexLowering :: [].{
 	## too while the byte is 0 or 1, as every store here makes it (the
 	## `and rax, 1` before `item_write_items`' byte store): SF, CF and OF
 	## clear, PF the byte's.
-	byte_read_items : LoweringBasics.Site,
+	raw_read_items : LoweringBasics.Site,
 	{
+		code : RawArrays.LayoutCode,
 		kinds : (LoweringBasics.Kind, LoweringBasics.Kind),
 		receiver : X86.Mem,
 		index : X86.Mem,
@@ -621,7 +624,7 @@ IndexLowering :: [].{
 		slow_items : List(Assembly.Statement),
 		used : [Valued, JumpIfZero(Str)],
 	} -> List(Assembly.Statement)
-	byte_read_items = |site, read| {
+	raw_read_items = |site, read| {
 		way = LoweringBasics.slow_way(site, "")
 		addressing = {
 			kinds: read.kinds,
@@ -633,12 +636,9 @@ IndexLowering :: [].{
 		}
 		byte_used =
 			match read.used {
-				Valued => [
-					Emit.byte_load(Rax, byte_place),
-					Emit.imm(Rcx, Boxing.false_bits),
-					Emit.plus(Rax, Rcx),
+				Valued => (read.code.valued)(read.code.indexed_place).append(
 					Emit.store(read.receiver, Rax),
-				]
+				)
 				JumpIfZero(target) => [
 					Instruction(CmpByteMemImm({ left: byte_place, value: 0 })),
 					Emit.jcc(E, target),
@@ -787,20 +787,22 @@ IndexLowering :: [].{
 			hoisted,
 			label: slow_label,
 		}) {
-			# A `boolean[]`'s byte, the low bit of `false`'s or `true`'s bits.
-			Ok(addressed) if kinds.0 == Array(Bytes) =>
+			# An array laid out raw: the value's bits made its item's and
+			# stored by its layout's code (a `boolean[]`'s byte, the low bit of
+			# `false`'s or `true`'s bits), with no element kind to keep.
+			Ok(addressed) if LoweringBasics.is_raw(kinds.0) => {
+				layout = LoweringBasics.raw_layout(kinds.0) ?? crash "IndexLowering: a raw store"
+				code = RawArrays.layout_code(layout)
 				[
 					addressed,
-					[
-						Emit.load(Rax, value_place),
-						Emit.bit_and_imm(Rax, 1),
-						Emit.byte_store(byte_place, Al),
-						Emit.jmp(done_label),
-						Emit.slow_mark(way),
-					],
+					[Emit.load(Rax, value_place)],
+					(code.prepared)(Rax),
+					(code.stored)(code.indexed_place),
+					[Emit.jmp(done_label), Emit.slow_mark(way)],
 					slow_items,
 					[Emit.mark(done_label)],
 				].join()
+			}
 			Ok(addressed) =>
 				addressed
 					.concat(record)
@@ -953,7 +955,7 @@ item_address_items = |
 	# A loop that keeps the array's facts hoisted holds its length and its
 	# items' address, so the record isn't loaded or untagged.
 	kept = match (kinds.0, hoisted) {
-		(Array(Boxed), Ok(facts)) | (Array(Bytes), Ok(facts)) => Ok(facts)
+		(Array(_), Ok(facts)) => Ok(facts)
 		_ => Err(NotHoisted)
 	}
 	length_place = match kept {
@@ -1012,7 +1014,7 @@ fates_of = |kinds, checks| {
 			Kept
 		}
 	array_tag = match kinds.0 {
-		Array(Boxed) | Array(Bytes) => Ok(Dropped(ByKind))
+		Array(_) => Ok(Dropped(ByKind))
 		Value => Ok(Kept)
 		_ => Err(Untested)
 	}?

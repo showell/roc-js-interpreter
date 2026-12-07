@@ -10,8 +10,8 @@ Like every doc here it orients and drifts: the code and the tiers are what
 is true.
 
 **Status.** B1 and B2 are built (`boolean[]` as bytes, its read and jump
-fused). W0, the refactor that makes a layout one table entry, is being
-built. W1a (fib's `i64[]`), W1b (`for ... of`, nibble), W2 (printing and
+fused). W0, the refactor that makes a layout one table entry, is built for
+groups A, B and C (§3); D and E wait for W1a. W1a (fib's `i64[]`), W1b (`for ... of`, nibble), W2 (printing and
 `join`) and W3 (the rest) follow. The decisions below are Steve's
 (2026-12-07): D1 to D10 at their leans, and D11, W0 first.
 

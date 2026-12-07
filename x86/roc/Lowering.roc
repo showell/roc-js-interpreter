@@ -114,7 +114,6 @@ import js.ValueRules
 import Assembly
 import Boxing
 import BuiltinLowering
-import ByteArrays
 import ColdPaths
 import Emit
 import FrameValues
@@ -130,6 +129,7 @@ import HeapState
 import MethodTables
 import ObjectLiterals
 import ObjectTable
+import RawArrays
 import CallLowering
 import CountedWalks
 import EqualityThreading
@@ -4457,12 +4457,13 @@ fused_jump = |site, { instruction, joined, joined_at, state, checked }| {
 			slow_items = |_|
 				match TypedLowering.indexed_throw_items(site, { instruction, state }) {
 					Ok(thrown) => thrown
-					Err(NoTrap) => [Emit.jmp(ByteArrays.outside_stop)]
+					Err(NoTrap) => [Emit.jmp(RawArrays.layout_code(Bytes).outside_stop)]
 				}
 			statements = |_|
-				IndexLowering.byte_read_items(
+				IndexLowering.raw_read_items(
 					site,
 					{
+						code: RawArrays.layout_code(Bytes),
 						kinds: access.kinds,
 						receiver: LoweringBasics.stack_place(site.code, depth - 2),
 						index: LoweringBasics.stack_place(site.code, depth - 1),
@@ -5527,7 +5528,7 @@ appended_integer = |site, { state, slot, at, right }| {
 takes_integer_index : LoweringBasics.Kind -> Bool
 takes_integer_index = |receiver|
 	match receiver {
-		Array(Boxed) | Array(Bytes) | Numbers | Integers(_) | Int32Items | Value => True
+		Array(_) | Numbers | Integers(_) | Int32Items | Value => True
 		_ => False
 	}
 
@@ -6551,12 +6552,15 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 	depth = state.stack_kinds.len()
 	top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
 	next_place = LoweringBasics.stack_place(site.code, depth)
-	# A literal kava types `boolean[]`, laid out as bytes (LaidOut.roc).
-	makes_bytes =
+	# A literal kava types an array laid out raw (LaidOut.roc), by its layout.
+	made_raw =
 		match instruction {
 			MakeArray({ count: _, at }) =>
-				site.context.proved_kinds.operations.get({ node: ArrayLit, at }) == Ok(Array(Bytes))
-			_ => False
+				match site.context.proved_kinds.operations.get({ node: ArrayLit, at }) {
+					Ok(kind) => LoweringBasics.raw_layout(kind)
+					Err(_) => Err(NotRaw)
+				}
+			_ => Err(NotRaw)
 		}
 	if site.skipped.contains(site.at) {
 		return Ok(LoweringBasics.falling([], state))
@@ -6722,34 +6726,41 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				)
 			}
 		}
-		# A literal kava types `boolean[]`, laid out as bytes (LaidOut.roc):
-		# made with room for its items, each item's bits made its byte (`false`
-		# is ..02 and `true` ..03, so the low bit). Its items lie on the stack,
-		# so the allocation's collection finds them.
-		MakeArray({ count, at: _ }) if makes_bytes => {
+		# A literal kava types an array laid out raw (LaidOut.roc): made with
+		# room for its items, each item's bits made its layout's (RawArrays'
+		# `layout_code`). Its items lie on the stack, so the allocation's
+		# collection finds them.
+		MakeArray({ count, at: _ }) if made_raw.is_ok() => {
+			layout = made_raw ?? crash "Lowering: a raw literal's layout"
+			code = RawArrays.layout_code(layout)
 			base = depth - count
 			made = |_| {
 				var $made = [
 					Emit.imm(Rdi, count.to_i64_wrap()),
-					Emit.call(ByteArrays.made),
+					Emit.call(code.made),
 					Emit.mov(Rdi, Rax),
 					Emit.mov(Rdx, Rax),
 				]
 				items_address = Emit.load(R8, Emit.mem(Rdx, 16))
 				$made = $made.concat(RuntimeBuilders.unboxed_items(Rdx)).append(items_address)
 				for item in 0..<count {
-					$made = $made.concat([
-						Emit.load(Rax, LoweringBasics.stack_place(site.code, base + item)),
-						Emit.bit_and_imm(Rax, 1),
-						Emit.byte_store(Emit.mem(R8, item.to_i64_wrap()), Al),
-					])
+					loaded = Emit.load(Rax, LoweringBasics.stack_place(site.code, base + item))
+					$made = [
+						$made,
+						[loaded],
+						(code.prepared)(Rax),
+						(code.stored)((code.literal_place)(item)),
+					].join()
 				}
 				$made.append(Emit.store(LoweringBasics.stack_place(site.code, base), Rdi))
 			}
 			Ok(
 				LoweringBasics.falling(
 					LoweringBasics.site_items(site, made),
-					LoweringBasics.with_top(LoweringBasics.without_top(state, count), Array(Bytes)),
+					LoweringBasics.with_top(
+						LoweringBasics.without_top(state, count),
+						Array(layout),
+					),
 				),
 			)
 		}
@@ -7071,15 +7082,19 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				),
 			)
 		}
-		# A `boolean[]` laid out as bytes (ItemLayouts' `Bytes`): its byte read
-		# in line, made `false` or `true`. Where kava traps the read, its slow
-		# way is the trap's throw; anywhere else it stops by name, since only a
-		# checked program lays a `boolean[]` out (LaidOut.roc).
-		GetIndex(_) if LoweringBasics.kind_below(state, 1) == Array(Bytes) => {
+		# An array laid out raw (RawArrays' `layout_code`): its item read in
+		# line, made a value of its item's kind. Where kava traps the read, its
+		# slow way is the trap's throw; anywhere else it stops by name, since
+		# only a checked program lays an array out (LaidOut.roc).
+		GetIndex(_) if LoweringBasics.is_raw(LoweringBasics.kind_below(state, 1)) => {
+			layout = LoweringBasics.raw_layout(
+				LoweringBasics.kind_below(state, 1),
+			) ?? crash "Lowering: a raw read's layout"
+			code = RawArrays.layout_code(layout)
 			called = |_|
 				match TypedLowering.indexed_throw_items(site, { instruction, state }) {
 					Ok(thrown) => thrown
-					Err(NoTrap) => [Emit.jmp(ByteArrays.outside_stop)]
+					Err(NoTrap) => [Emit.jmp(code.outside_stop)]
 				}
 			access = item_access(state, { checked, instruction })
 			Ok(
@@ -7087,9 +7102,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					LoweringBasics.site_items(
 						site,
 						|_|
-							IndexLowering.byte_read_items(
+							IndexLowering.raw_read_items(
 								site,
 								{
+									code,
 									kinds: access.kinds,
 									receiver: top_place(1),
 									index: top_place(0),
@@ -7100,21 +7116,24 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 								},
 							),
 					),
-					LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Boolean),
+					LoweringBasics.with_top(LoweringBasics.without_top(state, 2), code.item_kind),
 				),
 			)
 		}
-		# A byte written in line; at the length, an append (ByteArrays'
-		# `stored_at_end`), after which a loop's kept facts are loaded again.
-		SetIndex(_) if LoweringBasics.kind_below(state, 2) == Array(Bytes) => {
+		# An item of an array laid out raw written in line; at the length, an
+		# append (RawArrays' `stored_at_end`), after which a loop's kept facts
+		# are loaded again.
+		SetIndex(_) if LoweringBasics.is_raw(LoweringBasics.kind_below(state, 2)) => {
+			layout = LoweringBasics.raw_layout(
+				LoweringBasics.kind_below(state, 2),
+			) ?? crash "Lowering: a raw store's layout"
+			code = RawArrays.layout_code(layout)
 			value = LoweringBasics.kind_below(state, 0)
 			stored_at_end = [
-				Emit.load(Rdi, top_place(2)),
-				Emit.load(Rsi, top_place(0)),
-				Emit.bit_and_imm(Rsi, 1),
-				Emit.load(Rdx, top_place(1)),
-				Emit.call(ByteArrays.stored_at_end),
-			]
+				[Emit.load(Rdi, top_place(2)), Emit.load(Rsi, top_place(0))],
+				(code.prepared)(Rsi),
+				[Emit.load(Rdx, top_place(1)), Emit.call(code.stored_at_end)],
+			].join()
 			# Where kava traps the store, its test runs first on the slow way
 			# (TypedLowering's `stored_throw_items`).
 			called = |_|
@@ -7908,7 +7927,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				)
 				(Numbers, "push") | (Integers(_), "push") =>
 					Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Method(name))))
-				(Array(Bytes), "push") | (Array(Bytes), "join") =>
+				(
+					raw,
+					method,
+				) if LoweringBasics.is_raw(raw) and (method == "push" or method == "join") =>
 					Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Method(name))))
 				(Array(Boxed), _) if BuiltinLowering.array_methods.contains(name) =>
 					Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Method(name))))

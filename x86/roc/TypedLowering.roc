@@ -2277,10 +2277,14 @@ conversion_items = |site, { state, count, name, trap }| {
 	}
 }
 
-## Whether a receiver is an array whose kind says so (no tag test): boxed
-## items, or a `boolean[]`'s bytes.
+## Whether a receiver is an array whose kind says so (no tag test), in any
+## layout (x86/ARRAY_LAYOUTS.md, §3, group A).
 is_known_array : LoweringBasics.Kind -> Bool
-is_known_array = |kind| kind == Array(Boxed) or kind == Array(Bytes)
+is_known_array = |kind|
+	match kind {
+		Array(_) => True
+		_ => False
+	}
 
 ## Whether an item read or store of a receiver and an index of these kinds
 ## is lowered in line with no tag test (IndexLowering's `access_of` and

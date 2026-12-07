@@ -125,7 +125,7 @@ X86 :: [].{
 		# The memory operand's byte compared with an immediate byte (`cmp
 		# m8, imm8`): the flags of `left - value` on 8 bits. A byte
 		# boolean's jump tests its byte where it lies (IndexLowering's
-		# `byte_read_items`).
+		# `raw_read_items`).
 		CmpByteMemImm({ left : X86.Mem, value : U8 }),
 		# The place of `from`'s highest set bit, 0 to 63, in `to` (`bsr`):
 		# the allocator's size class. `to` is left undefined when `from` is 0.

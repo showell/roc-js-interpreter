@@ -13,9 +13,9 @@
 ## each other's labels.
 import Assembly
 import Boxing
-import ByteArrays
 import Emit
 import Heap
+import RawArrays
 import Runtime
 import RuntimeBuilders
 
@@ -58,10 +58,10 @@ Inspect :: [].{
 				Emit.jcc(E, "runtime_inspect_bytes"),
 				Emit.jmp("runtime_text_of"),
 				# A `boolean[]` laid out as bytes is written as its boxed copy
-				# (ByteArrays' header), the depth in `rsi` kept.
+				# (RawArrays' header), the depth in `rsi` kept.
 				Emit.mark("runtime_inspect_bytes"),
 				Emit.save(Rsi),
-				Emit.call(ByteArrays.boxed),
+				Emit.call(RawArrays.layout_code(Bytes).boxed),
 				Emit.restore(Rsi),
 				Emit.mov(Rdi, Rax),
 				Emit.jmp("runtime_inspect_array"),
