@@ -4,7 +4,7 @@
 # output as the JS, byte for byte: the first day's transcript, the finale's
 # lights, the seven ledgers and the midnight report. Built with --opt=speed
 # for the race.
-import CityRace
+import CityRace exposing [lit_in]
 
 size_given : List(Str), U64 -> U64
 size_given = |arguments, place|
@@ -30,7 +30,9 @@ main! = |arguments| {
 	var $last_city = []
 	for round in 0..<rounds {
 		talk = if (round == 0) Talking else Quiet
-		{ sums, residents, transcript_lines } = CityRace.day({ seed: 2026 + round, talk, size })
+		{ sums, residents, transcript_lines } = CityRace.day(
+			{ seed: CityRace.first_seed + round, talk, size },
+		)
 		for line in transcript_lines {
 			echo!("${line}\n")
 		}
@@ -48,7 +50,7 @@ main! = |arguments| {
 
 	echo!("${rounds.to_str()} days in the city; the last waits for evening\n")
 	for hour in 19..<23 {
-		echo!("${hour.to_str()}:00, lights on in ${CityRace.lit_in($last_city, hour).to_str()} homes\n")
+		echo!("${hour.to_str()}:00, lights on in ${lit_in($last_city, hour).to_str()} homes\n")
 	}
 	var $combined = CityRace.fresh_checksum
 	for ledger in $ledgers {

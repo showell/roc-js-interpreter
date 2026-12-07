@@ -43,6 +43,10 @@ CityRace :: [].{
 	marks : List(Str)
 	marks = [",", ".", ";", "!"]
 
+	## Each day's seed is this and its round.
+	first_seed : U64
+	first_seed = 2026
+
 	checksum_modulus : U64
 	checksum_modulus = 1000003
 
@@ -290,7 +294,9 @@ CityRace :: [].{
 			Number(number) => number.to_str()
 			Flag(flag) => flag_text(flag)
 			Fields(fields) => {
-				parts = fields.map(|field| "${field.name}: ${shown_text_from(field.shown, depth + 2)}")
+				parts = fields.map(
+					|field| "${field.name}: ${shown_text_from(field.shown, depth + 2)}",
+				)
 				laid_out(parts, { open: "{", close: "}", depth })
 			}
 			Entries(entries) => {
@@ -793,7 +799,8 @@ CityRace :: [].{
 		$checksum = $checksum.add([$prime_count.to_str(), $lucky.to_str(), largest])
 		$sums = $sums.append($checksum.sum)
 		if talking {
-			primes = "${$prime_count.to_str()} primes up to ${limit.to_str()}, the largest ${largest}"
+			count = $prime_count.to_str()
+			primes = "${count} primes up to ${limit.to_str()}, the largest ${largest}"
 			lucky_text = "${$lucky.to_str()} residents live at a prime"
 			sum = $checksum.sum.to_str()
 			$lines = $lines.append("sieve: ${primes}; ${lucky_text}, checksum ${sum}")
@@ -860,7 +867,8 @@ CityRace :: [].{
 			padding = " ".repeat(12 - label.count_utf8_bytes())
 			distinct = "${$counts.len().to_str()} distinct"
 			sum = $checksum.sum.to_str()
-			$lines = $lines.append("words: ${distinct}, the longest \"${longest}\", checksum ${sum}")
+			words = "words: ${distinct}, the longest \"${longest}\", checksum ${sum}"
+			$lines = $lines.append(words)
 			$lines = $lines.append("most used: ${shown_text(Items(most))}")
 			$lines = $lines.append("${label}${padding}${headline}")
 		}

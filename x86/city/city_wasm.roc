@@ -24,7 +24,9 @@ race_bytes = |numbers| {
 	var $last_city = []
 	for round in 0..<rounds {
 		talk = if (round == 0) Talking else Quiet
-		{ sums, residents, transcript_lines } = CityRace.day({ seed: 2026 + round, talk, size })
+		{ sums, residents, transcript_lines } = CityRace.day(
+			{ seed: CityRace.first_seed + round, talk, size },
+		)
 		for line in transcript_lines {
 			$out = $out.append("${line}\n")
 		}
