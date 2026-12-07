@@ -45,18 +45,15 @@
 
 use("./executables.shale")
 use("./heavy_lock.shale")
+use("./wasm_contestants.shale")
 
 const WHO = "x86/squares.shale"
 const PROGRAM = "x86/squares/race.program"
 const ROC_RACE = "x86/squares/race.roc"
 const WANT_ROC_RACE = "x86: race.roc's release executable, a contestant"
-const WANT_WASM_DRIVER = "wasm: js-to-wasm, built here, compiles the race's KavaScript"
-const WANT_WASM = "node: wasm/host.mjs runs the race's WebAssembly module, a contestant"
 const WANT_JS_X86 = "x86: the race's JavaScript compiled by js-x86, a contestant"
 const WANT_KAVA_X86 = "x86: the race's KavaScript compiled by js-x86's kava mode, a contestant"
 const ROC_WASM_RACE = "x86/squares/race_wasm.roc"
-const HOST_C = "x86/roc_wasm_race_platform/host.c"
-const HOST_DIR = "x86/roc_wasm_race_platform/targets/wasm32"
 const FULL_MAPS = 400
 const SMALL_MAPS = 20
 const SIZE = 200
@@ -164,40 +161,6 @@ function kava_x86_written(dir)
   return {path = path, bytes = written_executable(WHO, exe, kava_text(program_text(WHO, PROGRAM), "squares_race.kava"), path)}
 end
 
--- The module js-to-wasm makes of `text`, written to `path` (as
--- wasm/bench.shale's `module_written`).
-function wasm_written(exe, text, path)
-  local made = run({exe, "file=squares_race.kava", text}, {timeout_ms = 120000, whole = 4000000, want = WANT_WASM_DRIVER})
-  if made.ended ~= "exit" or made.code ~= 0 then fail(WHO .. ": js-to-wasm refused the race: " .. trim(made.out)) end
-  local spaced = trim(made.out)
-  if spaced == "" or #spaced % 3 ~= 2 then fail(WHO .. ": js-to-wasm printed no spaced hex") end
-  if exists(path) then remove(path) end
-  must(run({"xxd", "-r", "-p", "-", real(dirname(path)) .. "/" .. basename(path)}, {stdin = spaced, timeout_ms = 60000, whole = 4000}))
-  if stat(path).size ~= (#spaced + 1) // 3 then fail(WHO .. ": the module's hex made " .. stat(path).size .. " bytes") end
-  return stat(path).size
-end
-
--- Roc's race module, by its real path: host.c compiled by clang to the
--- object the platform links (as js/build.shale compiles js/wasm's host),
--- then race_wasm.roc's release build for wasm32 from the shared cache,
--- whose key holds that object's bytes.
-function roc_wasm_built()
-  mkdir(HOST_DIR)
-  if exists(HOST_DIR .. "/host.wasm") then remove(HOST_DIR .. "/host.wasm") end
-  -- Bulk memory makes host.c's memcpy a memory.copy, not an import.
-  must(run({"clang", "--target=wasm32-unknown-unknown", "-mbulk-memory", "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror",
-    "-c", HOST_C, "-o", real(HOST_DIR) .. "/host.wasm"}, {timeout_ms = 120000, tail = 20}))
-  return built_roc(WHO, ROC_WASM_RACE, "squares-race-wasm", "speed", {flags = {"--target=wasm32"}})
-end
-
--- The bytes of the file at the real path `path`, one of the build mount's
--- (built_roc's answer).
-function built_bytes(path)
-  local root = real("build:") .. "/"
-  if not starts_with(path, root) then fail(WHO .. ": " .. path .. " is not under the build mount") end
-  return stat("build:" .. sub(path, #root + 1)).size
-end
-
 -- `a`/`b` on wall time, named: `kava-wasm/roc-wasm 1.20`.
 function ratio_text(a, b)
   return a.who .. "/" .. b.who .. " " .. ratio(a.ms, b.ms)
@@ -228,14 +191,15 @@ function contestants_built(racing, given, sizes)
   local out = {}
   for who in racing do
     if who == "roc-wasm" then
-      local module = roc_wasm_built()
-      push(sizes, "roc-wasm's module " .. built_bytes(module) .. " bytes")
-      push(out, {who = who, argv = with_given({"node", real("wasm/host.mjs"), module}, given), want = WANT_WASM})
+      local module = roc_wasm_built(WHO, ROC_WASM_RACE, "squares-race-wasm")
+      push(sizes, "roc-wasm's module " .. built_bytes(WHO, module) .. " bytes")
+      push(out, {who = who, argv = wasm_argv(module, given), want = WANT_WASM})
     elseif who == "kava-wasm" then
       local wasm = dir .. "/squares-race.wasm"
-      local wasm_exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
-      push(sizes, "kava-wasm's module " .. wasm_written(wasm_exe, program_text(WHO, PROGRAM), wasm) .. " bytes")
-      push(out, {who = who, argv = with_given({"node", real("wasm/host.mjs"), real(wasm)}, given), want = WANT_WASM})
+      local made = kava_wasm_written(WHO, "squares_race.kava", program_text(WHO, PROGRAM), wasm)
+      if has_key(made, "refused") then fail(WHO .. ": js-to-wasm refused the race: " .. made.refused) end
+      push(sizes, "kava-wasm's module " .. made.bytes .. " bytes")
+      push(out, {who = who, argv = wasm_argv(real(wasm), given), want = WANT_WASM})
     elseif who == "roc" then
       local exe = built_roc(WHO, ROC_RACE, "squares-race", "speed")
       push(out, {who = who, argv = with_given({exe}, given), want = WANT_ROC_RACE})
