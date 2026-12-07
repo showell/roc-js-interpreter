@@ -505,6 +505,10 @@ Plain ES `import` and `export` between `.kava` files is the only module system, 
 
 **[Status: Decided]** A function with a cost claim needs a cost claim on every function it calls, or the call is to a builtin the cost table prices; the refusal names the callee to claim. A claim is optional where a porter writes it, and once written it pulls in the functions beneath it, as a type pulls in every path its value takes (section 1, rule 2). Today kava instead reads an unclaimed helper's walks and holds them to the caller's claim (section 2.11), which this replaces. **[Status: Planned]** Ownership holds and contracts are to follow it in the same spirit; their rules aren't designed yet.
 
+### Exactly N parameters
+
+**[Status: Decided]** Every function takes exactly the parameters it declares, and every call passes exactly that many: no optional parameters (a default value), no rest parameters, and no API whose meaning changes with how many arguments it is given, since each makes the calling code hard to read. A builtin has one arity, listed once for each target that has it, and a callback written at a call takes exactly the parameters its builtin gives it (a sort's comparator takes two; built). Today kava accepts typed defaults and rest parameters (section 2.5, `kava/tests/rest-parameters.kava`), which this replaces: a rest becomes an array parameter the caller writes out, `add(checksum, texts: string[])`.
+
 ### Refusals say their kind
 
 **[Status: Decided]** Every refusal starts with its kind, so a programmer knows whether to change the program or wait for the compiler: a fact the program left out (an annotation to write), a part of the compiler not built yet (refused by name, rule 5), or code or a claim that is wrong. Built as one sweep over kava's refusals, a test holding each kind (kava/LOANS.md, open question 5). Today a refusal names its area (`kava: type: ...`, `kava: cost: ...`) and not its kind.
