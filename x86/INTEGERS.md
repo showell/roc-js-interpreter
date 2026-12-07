@@ -396,9 +396,12 @@ TypedLowering emits it, the one home of trap code.
   [0, 2^32 - 1] by a divisor proven in [1, 2^32 - 1] is a 32-bit unsigned
   `div` (TypedLowering's `fits_div32`, `nonzero_divisor`), which can't fault
   there; a dividend proven at least 0 by a constant power of two up to
-  2^31 takes its remainder with an `and` (`remainder_mask`); and a quotient
-  of a dividend and a divisor both proven at least 0 is proven at least 0,
-  so its `% 4` is an `and 3` (nibble's port). Anything else is the 64-bit
+  2^31 takes its remainder with an `and` (OperatorLowering's
+  `integer_remainder_items`, which `integer_arithmetic` already gave such a
+  `%`); and a quotient of a dividend and a divisor both proven at least 0 is
+  proven at least 0, so its `% 4` is an `and 3` (nibble's port). Each
+  division gets a remark, applied or missed with the range that refused
+  it (Remarks.roc's "DIVISIONS"). Anything else is the 64-bit
   `idiv` or the magic multiply below. kava/tests/integer-narrow-divisions.kava
   holds both sides of each boundary.
 - **`divTrunc` and `divFloor`.** The zero test comes first, with its own

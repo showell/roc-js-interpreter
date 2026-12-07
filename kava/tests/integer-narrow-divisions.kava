@@ -7,7 +7,9 @@
 // negative, keeps the 64-bit `idiv` (and -2^31 by -1 can't fault there); a
 // dividend that may be negative keeps the magic multiply, its remainder
 // with the dividend's sign; 2^32 is past the `and`'s immediate. The last
-// line divides by 0 on the narrow way, which still traps.
+// line divides by 0 on the narrow way, which still traps. Each division's
+// remark, made narrow or missed with its reason, is held in the golden
+// beside it (x86/remarks.shale).
 function narrowRem(a: i64, b: i64): i64 {
   return a % b;
 }
@@ -28,6 +30,17 @@ function signedRem(a: i64, b: i64): i64 {
 }
 function signedQuot(a: i64, b: i64): i64 {
   return divTrunc(a, b);
+}
+function signedDivisor(a: i64, b: i64): i64 {
+  return a % b;
+}
+function wideDivisor(a: i64, b: i64): i64 {
+  return divTrunc(a, b);
+}
+function thirds(n: i64): i64 {
+  let total: i64 = 0;
+  for (let i: i64 = 0; i < n; i++) total = total + (i % 3);
+  return total;
 }
 function smallQuot(a: i32, b: i32): i32 {
   return divTrunc(a, b);
@@ -57,6 +70,7 @@ console.log(wideRem(4294967296, 4294967295), wideRem(9007199254740991, 429496729
 console.log(wideQuot(4294967296, 4294967295), wideQuot(9007199254740991, 4294967296), wideQuot(5, 3));
 console.log(signedRem(-7, 2), signedRem(7, -2), signedRem(-7, -2), signedRem(-2147483648, -1), signedRem(0, -3));
 console.log(signedQuot(-7, 2), signedQuot(7, -2), signedQuot(-7, -2), signedQuot(-2147483648, -1), signedQuot(0, -3));
+console.log(signedDivisor(7, -2), signedDivisor(7, 3), wideDivisor(7, 4294967296), wideDivisor(4294967295, 3), thirds(7));
 console.log(smallQuot(2147483647, 2), smallQuot(-2147483647, 2), smallQuot(0, 5));
 console.log(quarters(0), quarters(1), quarters(40));
 console.log(masks(3));

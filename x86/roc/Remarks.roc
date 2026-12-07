@@ -149,6 +149,18 @@
 ## (a `cmov`'s arms whose answer doesn't go into an integer slot), where the
 ## branch stays. An arm of more than one instruction (a call, an operator) gets
 ## none: the shape isn't told from an `if`'s there.
+##
+## **DIVISIONS.** In a program with kava's traps, each `%`, `divTrunc` and
+## `divFloor` of two `Integer`s that divides (Lowering's
+## `division_remarks`) gets one remark, its subject `narrow-divide`: by a
+## constant, a `%` is applied `Mask` (a dividend at least 0 by a power of
+## two up to 2^31) or missed `DividendSigned`, `NotPowerOfTwo` or
+## `MaskPastImmediate`, and a `divTrunc` gets none (the magic multiply);
+## by any other divisor, applied `Div32` (both ranges within 32 bits,
+## x86/INTEGERS.md §3) or missed by the first range that isn't:
+## `DividendSigned`, `DividendPast32Bits`, `DivisorSigned`,
+## `DivisorPast32Bits`. A `%` that takes a `divTrunc`'s remainder, a
+## divisor of size 1 and a divisor that can only be 0 get none.
 Remarks :: [].{
 	Remark : {
 		place : Remarks.Place,
@@ -195,6 +207,7 @@ Remarks :: [].{
 		Layout,
 		Sinking,
 		Select,
+		Division,
 	]
 
 	## What a pass would change at the place, and how it came out.
@@ -317,6 +330,17 @@ Remarks :: [].{
 					Remarks.SelectApplied,
 					Remarks.SelectDeclined,
 					Remarks.SelectMissed,
+				),
+			},
+		),
+
+		## A typed integer's `%`, `divTrunc` or `divFloor` done narrow.
+		Division(
+			{
+				outcome : Remarks.Outcome(
+					Remarks.DivisionApplied,
+					Remarks.DivisionDeclined,
+					Remarks.DivisionMissed,
 				),
 			},
 		),
@@ -556,6 +580,32 @@ Remarks :: [].{
 		DoubleDestination,
 	]
 
+	## A 32-bit unsigned `div` (`TypedLowering.fits_div32`), or a remainder
+	## by a constant power of two made an `and`.
+	DivisionApplied : [Div32, Mask]
+
+	DivisionDeclined : []
+
+	DivisionMissed : [
+		## The dividend may be negative.
+		DividendSigned,
+
+		## The dividend may be 2^32 or more.
+		DividendPast32Bits,
+
+		## The divisor may be negative.
+		DivisorSigned,
+
+		## The divisor may be 2^32 or more.
+		DivisorPast32Bits,
+
+		## A constant divisor that is no power of two: the magic multiply.
+		NotPowerOfTwo,
+
+		## A power of two past 2^31, whose mask is no `and`'s immediate.
+		MaskPastImmediate,
+	]
+
 	## The pass a remark is of.
 	pass : Remarks.Remark -> Remarks.Pass
 	pass = |remark|
@@ -570,6 +620,7 @@ Remarks :: [].{
 			Layout(_) => Layout
 			Sinking(_) => Sinking
 			Select(_) => Select
+			Division(_) => Division
 		}
 
 	## The label of function `function`'s code, as the code marks it and
@@ -716,6 +767,7 @@ pass_word = |pass|
 		Layout => "layout"
 		Sinking => "sinking"
 		Select => "select"
+		Division => "division"
 	}
 
 all_passes : List(Remarks.Pass)
@@ -730,6 +782,7 @@ all_passes = [
 	Layout,
 	Sinking,
 	Select,
+	Division,
 ]
 
 # A pass's words for its outcome's tags, and the tags they read back as.
@@ -826,6 +879,7 @@ act_words = |act|
 			outcome_word(outcome, sinking_words),
 		)
 		Select({ outcome }) => ("integer-select", outcome_word(outcome, select_words))
+		Division({ outcome }) => ("narrow-divide", outcome_word(outcome, division_words))
 	}
 
 # The act a pass's word, a subject and an outcome name.
@@ -904,6 +958,10 @@ act_of = |{ pass_text, subject, outcome_text }| {
 		(Select, ["integer-select"]) => {
 			chosen = outcome_of(outcome_text, select_words)?
 			Ok(Select({ outcome: chosen }))
+		}
+		(Division, ["narrow-divide"]) => {
+			chosen = outcome_of(outcome_text, division_words)?
+			Ok(Division({ outcome: chosen }))
 		}
 		_ => Err(NoWord)
 	}
@@ -1254,6 +1312,35 @@ sinking_words = {
 	missed_word: never_word,
 }
 
+division_words : Words(Remarks.DivisionApplied, Remarks.DivisionDeclined, Remarks.DivisionMissed)
+division_words = {
+	applied: [Div32, Mask],
+	applied_word: |how|
+		match how {
+			Div32 => "div32"
+			Mask => "and-mask"
+		},
+	declined: [],
+	declined_word: never_word,
+	missed: [
+		DividendSigned,
+		DividendPast32Bits,
+		DivisorSigned,
+		DivisorPast32Bits,
+		NotPowerOfTwo,
+		MaskPastImmediate,
+	],
+	missed_word: |why|
+		match why {
+			DividendSigned => "dividend-signed"
+			DividendPast32Bits => "dividend-past-32-bits"
+			DivisorSigned => "divisor-signed"
+			DivisorPast32Bits => "divisor-past-32-bits"
+			NotPowerOfTwo => "not-power-of-two"
+			MaskPastImmediate => "mask-past-immediate"
+		},
+}
+
 select_words : Words(Remarks.SelectApplied, Remarks.SelectDeclined, Remarks.SelectMissed)
 select_words = {
 	applied: [Flag, Cmov],
@@ -1479,6 +1566,7 @@ expect {
 		and outcome_words_round_trip(layout_words)
 		and outcome_words_round_trip(sinking_words)
 		and outcome_words_round_trip(select_words)
+		and outcome_words_round_trip(division_words)
 }
 
 ## An owned key's copy at an index write round trips.
@@ -1556,6 +1644,26 @@ expect {
 		saved: 0,
 	}
 	line = "select code_0_38 - direct integer-select applied:cmov saved=2 budget=- count=-"
+	Remarks.line_of(made) == line
+		and [made, missed].all(|remark| Remarks.remark_of(Remarks.line_of(remark)) == Ok(remark))
+}
+
+## A narrow divide and a missed one round trip.
+expect {
+	made = {
+		place: {
+			function: 1,
+			at: Instruction(12),
+			source: Unknown,
+			inlined: Direct,
+		},
+		act: Division({ outcome: Applied(Div32) }),
+		saved: 0,
+		budget: NoBudget,
+		count: Uncounted,
+	}
+	missed = { ..made, act: Division({ outcome: Missed(DivisorPast32Bits) }) }
+	line = "division code_1_12 - direct narrow-divide applied:div32 saved=0 budget=- count=-"
 	Remarks.line_of(made) == line
 		and [made, missed].all(|remark| Remarks.remark_of(Remarks.line_of(remark)) == Ok(remark))
 }

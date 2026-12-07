@@ -1069,7 +1069,6 @@ TypedLowering :: [].{
 			Integer({ low, high: _ }) => low < 0
 			_ => True
 		}
-		mask = remainder_mask(dividend_kind, divisor_kind)
 		narrow = TypedLowering.fits_div32(
 			{ dividend: dividend_kind, divisor: nonzero_divisor(divisor_kind) },
 		)
@@ -1077,12 +1076,6 @@ TypedLowering :: [].{
 			(Ok(_), _) => []
 			(_, Add) => [Emit.plus(Rax, Rcx)]
 			(_, Subtract) => [Emit.minus(Rax, Rcx)]
-			# A dividend at least 0 by a constant power of two: its low bits.
-			(_, Remainder) if mask.is_ok() =>
-				match mask {
-					Ok(low_bits) => [Emit.bit_and_imm(Rax, low_bits)]
-					Err(NoMask) => []
-				}
 			# A constant divisor's remainder by the magic multiply
 			# (MagicDivision), the dividend's sign kept; 0 by a divisor of size 1.
 			(_, Remainder) if constant_by(LoweringBasics.kind_below(state, 0)).is_ok() =>
@@ -1581,23 +1574,6 @@ trapped_remainder = |{ dividend, divisor, trap }| {
 		trap,
 	})
 }
-
-## The mask whose `and` is the remainder of a dividend at least 0 by a
-## constant power of two of at least 2, its size at most 2^31 so the mask is
-## an `and`'s immediate: the remainder of such a dividend is its low bits,
-## whatever the divisor's sign. Not for a dividend that may be negative,
-## whose remainder keeps its sign.
-remainder_mask : LoweringBasics.Kind, LoweringBasics.Kind -> Try(I64, [NoMask])
-remainder_mask = |dividend, divisor|
-	match (dividend, MagicDivision.constant_size(divisor)) {
-		(Integer({ low, high: _ }), Ok(size)) if low >= 0 and size >= 2 and size <= 2147483648 =>
-			if MagicDivision.is_power_of_two(size) {
-				Ok(size.to_i64_wrap() - 1)
-			} else {
-				Err(NoMask)
-			}
-		_ => Err(NoMask)
-	}
 
 ## A divisor's kind past kava's zero test, which traps on 0 before the
 ## divide: an `Integer` whose range starts at 0 starts at 1.
