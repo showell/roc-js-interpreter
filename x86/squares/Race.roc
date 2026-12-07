@@ -2,7 +2,7 @@ import Squares
 
 ## The squares race in Roc, shared by its two entries: race.roc, an app on
 ## Roc's default platform built to an executable, and race_wasm.roc, an app
-## on wasm_platform/ built to a WebAssembly module. Each reads the race's four
+## on x86/roc_wasm_race_platform/ built to a WebAssembly module. Each reads the race's four
 ## numbers where it runs and hands them to `race_line`, so the two run every
 ## line of the race alike. The map is MAPS seeded maps, SIZE by SIZE at
 ## DENSITY% trees, the k-th from the seed SEED + k (k from 0).

@@ -33,8 +33,8 @@
 -- by js-to-wasm and by js-x86's kava mode; the js-x86 contestant is its
 -- stripped JavaScript, compiled by js-x86, which node runs unchanged with
 -- the same arguments. Roc's
--- module is linked with x86/squares/wasm_platform/host.c,
--- which clang compiles first, in milliseconds, so the build's key holds the
+-- module is on the Roc wasm races' platform, x86/roc_wasm_race_platform/,
+-- and is linked with its host.c, which clang compiles first, in milliseconds, so the build's key holds the
 -- host's bytes. Each contestant prints one line, which must name the maps
 -- asked for, and the five lines must be the same.
 --
@@ -55,8 +55,8 @@ const WANT_WASM = "node: wasm/host.mjs runs the race's WebAssembly module, a con
 const WANT_JS_X86 = "x86: the race's JavaScript compiled by js-x86, a contestant"
 const WANT_KAVA_X86 = "x86: the race's KavaScript compiled by js-x86's kava mode, a contestant"
 const ROC_WASM_RACE = "x86/squares/race_wasm.roc"
-const HOST_C = "x86/squares/wasm_platform/host.c"
-const HOST_DIR = "x86/squares/wasm_platform/targets/wasm32"
+const HOST_C = "x86/roc_wasm_race_platform/host.c"
+const HOST_DIR = "x86/roc_wasm_race_platform/targets/wasm32"
 const FULL_MAPS = 400
 const SMALL_MAPS = 20
 const SIZE = 200

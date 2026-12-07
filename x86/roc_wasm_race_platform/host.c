@@ -1,13 +1,14 @@
-// host.c: the squares race's wasm host, the door onto the Roc race
-// (../race_wasm.roc on main.roc), and the memory and crash functions.
+// host.c: the Roc wasm races' host, the door onto a race's Roc (an app on
+// main.roc, such as x86/squares/race_wasm.roc), and the memory and crash
+// functions.
 //
-// x86/squares.shale compiles it with clang (--target=wasm32-unknown-unknown)
-// to an object, wasm_platform/targets/wasm32/host.wasm, and Roc links that
-// with the app. The module is a WASI command, as js-to-wasm's are, so
-// wasm/host.mjs runs both contestants one way: node's WASI calls `_start`,
-// which reads the race's four numbers from the module's arguments, calls the
-// Roc once, and writes its line to stdout with `fd_write`. Its only imports
-// are WASI's.
+// Each race's script compiles it with clang (--target=wasm32-unknown-unknown)
+// to an object, targets/wasm32/host.wasm, and Roc links that with the app.
+// The module is a WASI command, as js-to-wasm's are, so wasm/host.mjs runs
+// both of a race's wasm contestants one way: node's WASI calls `_start`,
+// which reads the race's numbers from the module's arguments, hands them to
+// the Roc once as a list, and writes the bytes it answers to stdout with
+// `fd_write`. Its only imports are WASI's.
 //
 // Memory is a free list per power of two, from 16 bytes up, so what Roc
 // frees is reused. Each block keeps its size class in the 16 bytes before
@@ -27,7 +28,15 @@ typedef struct {
     size_t capacity_or_alloc_ptr;
 } RocBytes;
 
-RocBytes roc_race(uint64_t maps, uint64_t size, uint64_t density, uint64_t seed);
+// Roc's `List(U64)`: its numbers, how many, and its capacity.
+typedef struct {
+    uint64_t *numbers;
+    size_t length;
+    size_t capacity_or_alloc_ptr;
+} RocNumbers;
+
+RocNumbers roc_numbers(uint64_t count);
+RocBytes roc_race(RocNumbers numbers);
 
 // ---- WASI (preview 1) -------------------------------------------------------
 
@@ -55,7 +64,7 @@ static void write_all(uint32_t fd, const unsigned char *bytes, size_t len) {
     }
 }
 
-static const char USAGE[] = "usage: race_wasm MAPS SIZE DENSITY SEED, each a number\n";
+static const char USAGE[] = "usage: a race's module, then its numbers, each a whole number\n";
 
 static _Noreturn void usage(void) {
     write_all(2, (const unsigned char *)USAGE, sizeof USAGE - 1);
@@ -75,19 +84,23 @@ static uint64_t number(const unsigned char *word) {
     return n;
 }
 
-#define MAX_ARGS 8
-#define ARG_BYTES 512
+#define MAX_ARGS 16
+#define ARG_BYTES 1024
 
-// The arguments are the module's path, then MAPS SIZE DENSITY SEED.
+// The arguments are the module's path, then the race's numbers; the Roc
+// says whether their count is the race's.
 void _start(void) {
     static unsigned char *argv[MAX_ARGS];
     static unsigned char buf[ARG_BYTES];
     uint32_t count = 0;
     uint32_t bytes = 0;
-    if (args_sizes_get(&count, &bytes) != 0 || count != 5 || bytes > ARG_BYTES) usage();
+    if (args_sizes_get(&count, &bytes) != 0 || count < 1 || count > MAX_ARGS || bytes > ARG_BYTES) usage();
     if (args_get(argv, buf) != 0) usage();
-    RocBytes line = roc_race(number(argv[1]), number(argv[2]), number(argv[3]), number(argv[4]));
-    write_all(1, line.bytes, line.length);
+    RocNumbers numbers = roc_numbers(count - 1);
+    if (numbers.length != count - 1) __builtin_trap();
+    for (uint32_t i = 1; i < count; i++) numbers.numbers[i - 1] = number(argv[i]);
+    RocBytes out = roc_race(numbers);
+    write_all(1, out.bytes, out.length);
 }
 
 // ---- memory and crashes -----------------------------------------------------
