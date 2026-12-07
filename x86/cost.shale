@@ -196,9 +196,9 @@ function instructions_of(path)
   return out
 end
 
--- The labels of function `f` as `{at, label}`, sorted by offset.
-function labels_of(exe, text, f)
-  local made = driver_run(exe, text, "labels")
+-- The labels of function `f` as `{at, label}`, sorted by offset, from the
+-- race's `labels` view `made`.
+function labels_of(made, f)
   if made.code ~= 0 then fail(WHO .. ": js-x86 labels exited " .. made.code .. ": " .. trim(made.out)) end
   local rows = {}
   local prefix = "code_" .. f .. "_"
@@ -359,9 +359,9 @@ end
 
 -- ── The counts (x86/COST.md, "The counter") ──────────────────────────────
 
--- Every label of the program's code as `{at, label}`, sorted by offset.
-function all_labels(exe, text)
-  local made = driver_run(exe, text, "labels")
+-- Every label of the program's code as `{at, label}`, sorted by offset,
+-- from its `labels` view `made`.
+function all_labels(made)
   if made.code ~= 0 then fail(WHO .. ": js-x86 labels exited " .. made.code .. ": " .. trim(made.out)) end
   local rows = {}
   for l in lines(made.out) do
@@ -375,9 +375,8 @@ end
 -- js-x86's `countmap`: `{points, kept, bounds}`, `points` each counter's
 -- `{k, at, kind, flags}` in counter order (`k` from 1), `bounds` every
 -- block's start and every piece of data's, `{at, k}` (`k` 0 for data),
--- sorted by offset.
-function count_map(exe, text)
-  local made = driver_run(exe, text, "countmap")
+-- sorted by offset, from the race's `countmap` view `made`.
+function count_map(made)
   if made.code ~= 0 then fail(WHO .. ": js-x86 countmap exited " .. made.code .. ": " .. trim(made.out)) end
   local points = {}
   local bounds = {}
@@ -412,11 +411,11 @@ end
 
 -- The counted executable for `race`, run in a folder of its own beside
 -- `path`: `{counts, raw}`, `raw` the counts' file's bytes. What it prints
--- and its exit are held to the uncounted executable's.
-function counted_run(race, d, path, n)
+-- and its exit are held to the uncounted executable's. `made` is the race's
+-- `counted` view.
+function counted_run(race, made, path, n)
   local folder = path .. ".counted"
   mkdir(folder)
-  local made = driver_run(d.exe, race.text, "counted")
   if made.code ~= 0 then fail(WHO .. ": js-x86 counted exited " .. made.code .. ": " .. trim(made.out)) end
   local exe = folder .. "/" .. basename(path)
   hex_written(WHO, made.out, exe)
@@ -570,13 +569,14 @@ function code_instructions(path, map)
 end
 
 -- The counts of one driver's race: its row of the counts table, the
--- instructions run by place and by function, and the counts' bytes.
-function counted(race, d, path, cpu)
-  local map = count_map(d.exe, race.text)
+-- instructions run by place and by function, and the counts' bytes, from
+-- the race's views (`driver_views`).
+function counted(race, d, views, path, cpu)
+  local map = count_map(views.countmap)
   local instructions = code_instructions(path, map)
-  local ran = counted_run(race, d, path, #map.points)
+  local ran = counted_run(race, views.counted, path, #map.points)
   local blocks = blocks_of(instructions, map)
-  local rows = all_labels(d.exe, race.text)
+  local rows = all_labels(views.labels)
   local places = labels_over(instructions, rows, PLACE_LABEL)
   local functions = {}
   for label in labels_over(instructions, rows, FUNCTION_LABEL) do push(functions, function_of(label)) end
@@ -684,9 +684,9 @@ end
 -- many times its place ran: `{lines, rows, by_line}`, the remarks' lines as
 -- Remarks.roc writes them, a row a remark with the instructions its test
 -- saved or costs (`saved` times the count), and a row a JavaScript line. A
--- remark whose place has no label in the code stops the run.
-function remarks_joined(race, d, c)
-  local made = driver_run(d.exe, race.text, "remarks")
+-- remark whose place has no label in the code stops the run. `made` is the
+-- race's `remarks` view.
+function remarks_joined(race, made, c)
   if made.code ~= 0 then fail(WHO .. ": js-x86 remarks exited " .. made.code .. ": " .. trim(made.out)) end
   local runs = place_runs(c)
   local out = {}
@@ -744,9 +744,9 @@ end
 -- unlabelled}`, a row a site, the most run first, and a row an outcome
 -- (`local`, `passed-down`, `escapes <reason>`) with its sites and runs. A
 -- site whose place has no label in the code (an instruction never lowered)
--- ran 0 times and is counted in `unlabelled`.
-function allocs_joined(race, d, c)
-  local made = driver_run(d.exe, race.text, "facts")
+-- ran 0 times and is counted in `unlabelled`. `made` is the race's `facts`
+-- view.
+function allocs_joined(race, made, c)
   if made.code ~= 0 then fail(WHO .. ": js-x86 facts exited " .. made.code .. ": " .. trim(made.out)) end
   local runs = place_runs(c)
   local rows = {}
@@ -1002,14 +1002,18 @@ end
 -- executable's path, or nil for the first.
 function one(race, i, d, dir, places, cpu, show, first, count, top)
   local path = dir .. "/" .. race.name .. "-" .. i
-  local size = written_executable(WHO, d.exe, race.text, path)
+  -- A race whose places or counts are read is lowered once for all its
+  -- views (js-x86's `views`); its bytes alone need only the executable.
+  local views = nil
+  if count or has_key(places, d.label) then views = driver_views(WHO, d.exe, race.text) else views = {default = driver_run(d.exe, race.text)} end
+  local size = made_executable(WHO, views.default, path)
   local same = "yes"
   if first ~= nil and read(path) ~= read(first) then same = "no" end
   local instructions = instructions_of(path)
   local out = {path = path, bytes = {race = race.name .. " " .. race.size, driver = d.label, bytes = size, code_instructions = #instructions, same = same}, place = false, kinds = false, shown = false}
   if has_key(places, d.label) then
     local place = places[d.label]
-    local rows = labels_of(d.exe, race.text, place.f)
+    local rows = labels_of(views.labels, place.f)
     local fp = fast_path(instructions, rows, place)
     local m = mca(fp, cpu, path .. ".mca.s", show)
     out.place = {driver = d.label, places = "code_" .. place.f .. "_" .. place.from .. "-" .. place.to, instructions = m.instructions, uops = m.uops, rthroughput = m.rthroughput, latency = m.latency, free = m.free}
@@ -1030,7 +1034,7 @@ function one(race, i, d, dir, places, cpu, show, first, count, top)
   if count and SKIP_SAME and first ~= nil and same == "yes" then
     replace(path .. ".count.json", json_write({same = true}))
   elseif count then
-    local c = counted(race, d, path, cpu)
+    local c = counted(race, d, views, path, cpu)
     local all = top_rows(c.by_place, c.total, 1000000)
     replace(path .. ".places.txt", table(all, {"name", "instructions", "share"}) .. "\n")
     out.count = {row = c.row, raw = c.raw, places = top_rows(c.by_place, c.total, top), functions = top_rows(c.by_function, c.total, top), file = real(path) .. ".places.txt"}
@@ -1038,8 +1042,8 @@ function one(race, i, d, dir, places, cpu, show, first, count, top)
       out.loop = hot_loop(race.name, c, cpu, path)
       replace(path .. ".loop.txt", join(out.loop.listing, "\n") .. "\n")
     end
-    if REMARKS then out.remarks = remarks_text(race.name, d.label, remarks_joined(race, d, c)) end
-    if ALLOCS then out.allocs = allocs_text(race.name, d.label, allocs_joined(race, d, c), top) end
+    if REMARKS then out.remarks = remarks_text(race.name, d.label, remarks_joined(race, views.remarks, c)) end
+    if ALLOCS then out.allocs = allocs_text(race.name, d.label, allocs_joined(race, views.facts, c), top) end
     local saved = {same = same == "yes", row = c.row, functions = c.by_function}
     if out.loop then saved.loop = out.loop.row end
     replace(path .. ".count.json", json_write(saved))
@@ -1117,8 +1121,9 @@ const LOOP = "let s = 0;\nfor (let i = 0; i < TRIPS; i++) { s = s + i; }\nconsol
 function loop_counted(d, dir, trips, cpu)
   local race = {name = "loop", size = "" .. trips, text = re_replace(LOOP, "TRIPS", "" .. trips)}
   local path = dir .. "/loop-" .. trips
-  written_executable(WHO, d.exe, race.text, path)
-  local c = counted(race, d, path, cpu)
+  local views = driver_views(WHO, d.exe, race.text)
+  made_executable(WHO, views.default, path)
+  local c = counted(race, d, views, path, cpu)
   local instructions = c.instructions
   local from = -1
   local to = -1
@@ -1197,8 +1202,9 @@ const THROUGH_VALUE = "function twice(a) { return a + a; }\nfunction thrice(a) {
 function through_value_counted(d, dir, calls, cpu)
   local race = {name = "value", size = "" .. calls, text = re_replace(THROUGH_VALUE, "CALLS", "" .. calls)}
   local path = dir .. "/value-" .. calls
-  written_executable(WHO, d.exe, race.text, path)
-  local c = counted(race, d, path, cpu)
+  local views = driver_views(WHO, d.exe, race.text)
+  made_executable(WHO, views.default, path)
+  local c = counted(race, d, views, path, cpu)
   local out = {}
   for f in {"code_0", "code_1"} do
     local entries = {}

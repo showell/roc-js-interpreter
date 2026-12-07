@@ -165,7 +165,11 @@ const HELD = {
   -- kava_kinds, one caller's in x86/ and one more's in wasm/roc/JsToWasm.roc.
   -- 110 -> 109 with named-labels: Lowering.is_place_label went with the
   -- name-shape test of FrameValues' `outside` it was.
-  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 105, -- alloc-c: ObjectLiterals.is_plain_key gained a caller (ScalarSites' key rule); squares-sink: Lowering.functions_trimmed left the list (its body passed the recipe's limit of 2 ways with Sinking's match); jumps-reachability: RuntimePosts.posts gained a caller, the gap's expect; generic-registers: two single-use helpers went with Registers' cold set; integer-registers: integers_stepped gained a caller (UpdateBoxed), kava_signatures left the list (its new `Whole` arm takes it past the recipe's limit of 2 ways), and integers_truncated_items joined it
+  -- 105 -> 101 with x86-views: 105 + (106 - 111) = 100, the two sides'
+  -- moves added, and one more, registers_text, the `registers` view's text
+  -- beside the other views', one caller's (view_named), where master's
+  -- write_registers! wasn't counted.
+  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 101, -- alloc-c: ObjectLiterals.is_plain_key gained a caller (ScalarSites' key rule); squares-sink: Lowering.functions_trimmed left the list (its body passed the recipe's limit of 2 ways with Sinking's match); jumps-reachability: RuntimePosts.posts gained a caller, the gap's expect; generic-registers: two single-use helpers went with Registers' cold set; integer-registers: integers_stepped gained a caller (UpdateBoxed), kava_signatures left the list (its new `Whole` arm takes it past the recipe's limit of 2 ways), and integers_truncated_items joined it; x86-views: JsToX86's one-caller write_<mode>! functions became one write_view! over views its modes and `views` share, five singles fewer, and registers_text one more
   ["js/find_calls_nested_three_deep/concat_chain"] = 26,
   -- kava's 1 went to 0 with kava-typing: KavaOutput's checked edits are named
   -- steps now, each one concat, the counted build's built on them.

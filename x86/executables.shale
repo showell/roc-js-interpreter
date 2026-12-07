@@ -144,6 +144,49 @@ function driver_run(exe, argument, mode?)
   return {ended = r.ended, code = get(r, "code", -1), out = r.out, ms = r.ms, cpu_ms = r.cpu_ms, guard_ms = DRIVER_GUARD_MS}
 end
 
+-- The views js-x86's `views` mode prints, in its order (x86/roc/JsToX86.roc's
+-- `views_of`): each the text the mode of that name prints, `default` the
+-- executable's hex, which the driver prints with no mode.
+const VIEWS = {"default", "inlined", "versioned", "posts", "labels", "remarks", "facts", "counted", "countmap"}
+
+-- `views`' text split into its sections: a map from each of VIEWS to
+-- `{ended, code, out}`, what that view's mode prints and its exit. Each section is
+-- a line `view <name> <exit> <bytes>` and then that many bytes; a section
+-- missing, out of VIEWS' order, cut short, or anything after the last
+-- stops the run.
+function views_split(who, text)
+  local out = {}
+  local at = 1
+  for name in VIEWS do
+    local nl = find(text, "\n", at)
+    if nl == nil then fail(who .. ": js-x86 views ends before its view " .. name) end
+    local head = sub(text, at, nl - 1)
+    local m = re_find(head, "^view ([a-z]+) ([01]) ([0-9]+)$")
+    if m == nil or m.groups[1] ~= name then fail(who .. ": js-x86 views has no view " .. name .. " where it says " .. json_write(sub(head, 1, 200))) end
+    local n = tonumber(m.groups[3])
+    if nl + n > #text then fail(who .. ": js-x86 views' view " .. name .. " says " .. n .. " bytes, and " .. (#text - nl) .. " are left") end
+    out[name] = {ended = "exit", code = tonumber(m.groups[2]), out = sub(text, nl + 1, nl + n)}
+    at = nl + n + 1
+  end
+  if at <= #text then fail(who .. ": js-x86 views prints more after its view " .. VIEWS[#VIEWS] .. ": " .. json_write(sub(text, at, at + 200))) end
+  return out
+end
+
+-- Every view of one lowering of `argument` (js-x86's `views`), as
+-- `views_split` gives them. A program with no lowering ends with the line
+-- `js-x86: <why>` and exit 1, which each view's mode prints too; a run past
+-- its hang guard is each view's run, so `hung` reads it in each.
+function driver_views(who, exe, argument)
+  local made = driver_run(exe, argument, "views")
+  if made.ended == "timeout" or (made.code == 1 and starts_with(made.out, "js-x86: ")) then
+    local out = {}
+    for name in VIEWS do out[name] = made end
+    return out
+  end
+  if made.code ~= 0 then fail(who .. ": js-x86 views exited " .. made.code .. ": " .. trim(sub(made.out, 1, 400))) end
+  return views_split(who, made.out)
+end
+
 -- ── Timed runs, pinned (x86/LADDER.md, rungs 2 and 3) ─────────────────────
 
 const WANT_PINNED = "x86: /usr/bin/time reads a timed contestant's peak memory"
@@ -422,13 +465,19 @@ function hex_written(who, spaced, path)
   return size
 end
 
+-- The executable of the driver's run `made` (`{code, out}`, a run's or a
+-- view's), written to `path` and made executable; its size in bytes. A
+-- driver that failed stops the run with what it printed.
+function made_executable(who, made, path)
+  if made.code ~= 0 then fail(who .. ": the driver exited " .. made.code .. ": " .. trim(made.out)) end
+  return hex_written(who, made.out, path)
+end
+
 -- The executable the driver at `exe` writes for `argument`, written to
 -- `path` and made executable; its size in bytes. A driver that fails stops
 -- the run with what it printed.
 function written_executable(who, exe, argument, path)
-  local made = driver_run(exe, argument)
-  if made.code ~= 0 then fail(who .. ": the driver exited " .. made.code .. ": " .. trim(made.out)) end
-  return hex_written(who, made.out, path)
+  return made_executable(who, driver_run(exe, argument), path)
 end
 
 -- An executable's run: `{ended, code, out, ms, cpu_ms, guard_ms}`, stdout

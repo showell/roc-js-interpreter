@@ -19,6 +19,12 @@ app [main!] {
 #   js-x86 "<program>" countmap   # each counter's place in the uncounted code
 #   js-x86 "<program>" remarks    # what the passes did and didn't do (Remarks)
 #   js-x86 "<program>" facts      # what the lowering proved, place by place (Facts)
+#   js-x86 "<program>" registers  # what Registers weighed and chose, function by function
+#   js-x86 "<program>" views      # every view above but guardsflip and registers, from one lowering
+#
+# `views` prints each mode's text from the one lowering the others each make
+# for themselves, in sections a script splits by their counts
+# (`write_views!`), so a tier that needs several views lowers once.
 #
 # It runs on the native platform (native/README.md), whose one effect,
 # Echo.write!, writes text to stdout, so it prints the executable's bytes
@@ -92,19 +98,19 @@ main! = |arguments| {
 		(Ok(text), _) => ({ text, dialect: Plain }, arguments.drop_first(1))
 		_ => return write_usage!()
 	}
+	plain = { flip: False }
 	match (rest.get(0), rest.get(1)) {
-		(Err(_), _) => write_program!(src, { flip: False })
-		(Ok("guardsflip"), Err(_)) => write_program!(src, { flip: True })
-		(Ok("inlined"), Err(_)) => write_inlined!(src)
-		(Ok("versioned"), Err(_)) => write_versioned!(src)
-		(Ok("labels"), Err(_)) => write_labels!(src)
-		(Ok("posts"), Err(_)) => write_posts!(src)
-		(Ok("counted"), Err(_)) => write_counted!(src)
-		(Ok("countmap"), Err(_)) => write_count_map!(src)
-		(Ok("remarks"), Err(_)) => write_remarks!(src)
-		(Ok("registers"), Err(_)) => write_registers!(src)
-		(Ok("facts"), Err(_)) => write_facts!(src)
-		(Ok(phase), Err(_)) => write_stopped!(src, phase)
+		(Err(_), _) => write_view!(lowered_view(lowering_of(src, plain), program_view))
+		(Ok("guardsflip"), Err(_)) => {
+			flipped = lowering_of(src, { flip: True })
+			write_view!(lowered_view(flipped, program_view))
+		}
+		(Ok("views"), Err(_)) => write_views!(src)
+		(Ok(mode), Err(_)) =>
+			match view_named(mode) {
+				Ok(view) => write_view!(lowered_view(lowering_of(src, plain), view))
+				Err(NotFound) => write_stopped!(src, mode)
+			}
 		_ => write_usage!()
 	}
 }
@@ -112,7 +118,7 @@ main! = |arguments| {
 write_usage! : () => Try({}, [Exit(I8)])
 write_usage! = || {
 	lowerings = "inlined | versioned | guardsflip | labels | posts | remarks | registers | facts"
-	modes = "${lowerings} | counted | countmap | stop=<phase>"
+	modes = "${lowerings} | counted | countmap | views | stop=<phase>"
 	Echo.write!("usage: js-x86 [kava [file=<name>]] \"<program>\" [${modes}]\n")
 	Err(Exit(2))
 }
@@ -256,207 +262,20 @@ stopped_at = |src, phase| {
 
 ## The code for `statements`, or why it has none.
 code_of : List(Assembly.Statement) -> Try(List(U8), Str)
-code_of = |statements|
-	match Assembly.assemble(statements) {
-		Ok(code) => Ok(code)
-		Err(UnknownLabel(label)) => Err("no label ${label}")
-		Err(DuplicateLabel(label)) => Err("the label ${label} is marked twice")
-	}
+code_of = |statements| laid_of(statements).map_ok(|laid| laid.bytes)
 
-## The executable's hex. With `flip`, js-x86's `guardsflip` torture mode,
-## each side exit of a versioned loop's fast copy is also taken at every
-## eighth of its tests the program makes (LoweringBasics.Versions' `flip`),
-## so the exits run and the program must still print node's lines.
-write_program! : Source, { flip : Bool } => Try({}, [Exit(I8)])
-write_program! = |src, { flip }| {
-	executable = match lowering_of(src, { flip: flip }) {
-		Ok(lowered) => code_of(lowered.statements).map_ok(Elf.executable)
-		Err(why) => Err(why)
-	}
-	match executable {
-		Ok(file) => {
-			Echo.write!(X86.hex_text(file))
-			Ok({})
-		}
-		Err(why) => {
-			Echo.write!("js-x86: ${why}\n")
-			Err(Exit(1))
-		}
-	}
-}
+## Code laid out: its bytes, and each label's offset in them
+## (Assembly.laid_out).
+Laid : { bytes : List(U8), marks : Dict(Str, U64) }
 
-## The line `inlined: <sites> sites, <instructions> instructions` for a
-## program that lowers:
-## how many call sites Inlining put in line, and the instructions their
-## bodies placed, for x86/programs.shale's held count.
-write_inlined! : Source => Try({}, [Exit(I8)])
-write_inlined! = |src| {
-	match lowering_of(src, { flip: False }) {
-		Ok(lowered) => {
-			sites = lowered.inlined.sites.to_str()
-			instructions = lowered.inlined.instructions.to_str()
-			Echo.write!("inlined: ${sites} sites, ${instructions} instructions\n")
-			Ok({})
-		}
-		Err(why) => {
-			Echo.write!("js-x86: ${why}\n")
-			Err(Exit(1))
-		}
-	}
-}
+## A view of a program's lowering: the text a mode prints, or why it has
+## none, which the mode prints as `js-x86: <why>` and exits 1.
+View : Try(Str, Str)
 
-## The line `versioned: <loops> loops, <instructions> instructions` for a
-## program that lowers: how many loops Versioning placed twice, and the
-## instructions their fast copies hold, for x86/programs.shale's held count.
-write_versioned! : Source => Try({}, [Exit(I8)])
-write_versioned! = |src| {
-	match lowering_of(src, { flip: False }) {
-		Ok(lowered) => {
-			loops = lowered.versioned.loops.to_str()
-			instructions = lowered.versioned.instructions.to_str()
-			Echo.write!("versioned: ${loops} loops, ${instructions} instructions\n")
-			Ok({})
-		}
-		Err(why) => {
-			Echo.write!("js-x86: ${why}\n")
-			Err(Exit(1))
-		}
-	}
-}
-
-## The line `posts: beside` for a program whose post-passes took the
-## runtime's as done when js-x86 was built, or `posts: <why>` naming why
-## the whole was passed (RuntimePosts), for x86/programs.shale's check.
-write_posts! : Source => Try({}, [Exit(I8)])
-write_posts! = |src| {
-	match lowering_of(src, { flip: False }) {
-		Ok(lowered) => {
-			Echo.write!("posts: ${lowered.posts}\n")
-			Ok({})
-		}
-		Err(why) => {
-			Echo.write!("js-x86: ${why}\n")
-			Err(Exit(1))
-		}
-	}
-}
-
-## The remarks of the program's lowering (Remarks.roc), sorted, a line each
-## (`Remarks.text_of`), each `count=-`: x86/remarks.shale joins them with
-## the counter's counts.
-write_remarks! : Source => Try({}, [Exit(I8)])
-write_remarks! = |src| {
-	match lowering_of(src, { flip: False }) {
-		Ok(lowered) => {
-			Echo.write!(Remarks.text_of(lowered.remarks))
-			Ok({})
-		}
-		Err(why) => {
-			Echo.write!("js-x86: ${why}\n")
-			Err(Exit(1))
-		}
-	}
-}
-
-## What Registers weighed and chose in each function of the program's
-## lowering (Registers.text_of), a function's lines after another's.
-write_registers! : Source => Try({}, [Exit(I8)])
-write_registers! = |src| {
-	match lowering_of(src, { flip: False }) {
-		Ok(lowered) => {
-			var $text = ""
-			for { index, choice } in lowered.registers {
-				label = LoweringBasics.code_label(index)
-				$text = $text.concat(
-					match choice {
-						Trying => "registers ${label}: trying\n"
-						Chosen(chosen) => Registers.text_of(label, chosen)
-					},
-				)
-			}
-			Echo.write!($text)
-			Ok({})
-		}
-		Err(why) => {
-			Echo.write!("js-x86: ${why}\n")
-			Err(Exit(1))
-		}
-	}
-}
-
-## The analysis of the program's lowering (Facts.roc), a fact a line
-## (`Facts.text_of`): x86/remarks.shale holds it to the kernels' goldens
-## beside their remarks.
-write_facts! : Source => Try({}, [Exit(I8)])
-write_facts! = |src| {
-	match lowering_of(src, { flip: False }) {
-		Ok(lowered) => {
-			Echo.write!(Facts.text_of(lowered.analysis))
-			Ok({})
-		}
-		Err(why) => {
-			Echo.write!("js-x86: ${why}\n")
-			Err(Exit(1))
-		}
-	}
-}
-
-## A line `<offset> <label>` for each label of the program's code, the
-## offset in bytes from the code's start (the executable's 0x400078), for
-## reading the code back with a disassembler (x86/profile.shale).
-write_labels! : Source => Try({}, [Exit(I8)])
-write_labels! = |src| {
-	laid = match lowering_of(src, { flip: False }) {
-		Ok(lowered) =>
-			match Assembly.laid_out(lowered.statements) {
-				Ok(it) => it
-				Err(_) => {
-					Echo.write!("js-x86: the code does not assemble\n")
-					return Err(Exit(1))
-				}
-			}
-		Err(why) => {
-			Echo.write!("js-x86: ${why}\n")
-			return Err(Exit(1))
-		}
-	}
-	var $text = ""
-	for (label, at) in laid.marks.to_list() {
-		$text = $text.concat("${at.to_str()} ${label}\n")
-	}
-	Echo.write!($text)
-	Ok({})
-}
-
-## The executable of js-x86's `counted` mode (Counter): the program's code
-## with a counter at each block's start, which writes `x86.counts` in its
-## working folder.
-write_counted! : Source => Try({}, [Exit(I8)])
-write_counted! = |src| {
-	made = match lowering_of(src, { flip: False }) {
-		Ok(lowered) => code_of(Counter.plan(lowered.statements).counted).map_ok(Elf.executable)
-		Err(why) => Err(why)
-	}
-	match made {
-		Ok(file) => {
-			Echo.write!(X86.hex_text(file))
-			Ok({})
-		}
-		Err(why) => {
-			Echo.write!("js-x86: ${why}\n")
-			Err(Exit(1))
-		}
-	}
-}
-
-## Counter's map of the program's counters, for x86/cost.shale.
-write_count_map! : Source => Try({}, [Exit(I8)])
-write_count_map! = |src| {
-	made = match lowering_of(src, { flip: False }) {
-		Ok(lowered) => Counter.map_text(Counter.plan(lowered.statements))
-		Err(why) => Err(why)
-	}
-	match made {
+## The text a mode prints for its view, or `js-x86: <why>` and exit 1.
+write_view! : View => Try({}, [Exit(I8)])
+write_view! = |view| {
+	match view {
 		Ok(text) => {
 			Echo.write!(text)
 			Ok({})
@@ -468,6 +287,198 @@ write_count_map! = |src| {
 	}
 }
 
+## `view` of a program's lowering, or why the program has none.
+lowered_view : Try(Lowering.ProgramLowered, Str), (Lowering.ProgramLowered -> View) -> View
+lowered_view = |lowering, view| view(lowering?)
+
+## The view a mode prints, by its name: each mode but the default
+## (`program_view`), `guardsflip` (the same view of another lowering) and
+## `views` (all of them).
+view_named : Str -> Try((Lowering.ProgramLowered -> View), [NotFound])
+view_named = |mode| {
+	match mode {
+		"inlined" => Ok(|lowered| Ok(inlined_text(lowered)))
+		"versioned" => Ok(|lowered| Ok(versioned_text(lowered)))
+		"posts" => Ok(|lowered| Ok("posts: ${lowered.posts}\n"))
+		"labels" => Ok(|lowered| labels_text(laid_of(lowered.statements)))
+		"remarks" => Ok(|lowered| Ok(Remarks.text_of(lowered.remarks)))
+		"registers" => Ok(|lowered| Ok(registers_text(lowered)))
+		"facts" => Ok(|lowered| Ok(Facts.text_of(lowered.analysis)))
+		"counted" => Ok(|lowered| counted_text(Counter.plan(lowered.statements)))
+		"countmap" => Ok(|lowered| Counter.map_text(Counter.plan(lowered.statements)))
+		_ => Err(NotFound)
+	}
+}
+
+## Every view of one lowering, by its mode's name, `default` the
+## executable's: what `views` prints, each view the text its own mode
+## prints, the code laid out once and Counter's plan made once. `registers`
+## is left out: no gate reads it.
+views_of : Lowering.ProgramLowered -> List((Str, View))
+views_of = |lowered| {
+	laid = laid_of(lowered.statements)
+	plan = Counter.plan(lowered.statements)
+	[
+		("default", executable_text(laid)),
+		("inlined", Ok(inlined_text(lowered))),
+		("versioned", Ok(versioned_text(lowered))),
+		("posts", Ok("posts: ${lowered.posts}\n")),
+		("labels", labels_text(laid)),
+		("remarks", Ok(Remarks.text_of(lowered.remarks))),
+		("facts", Ok(Facts.text_of(lowered.analysis))),
+		("counted", counted_text(plan)),
+		("countmap", Counter.map_text(plan)),
+	]
+}
+
+## js-x86's `views`: every view of the program's one lowering (`views_of`),
+## each a line `view <mode> <exit> <bytes>`, then the `<bytes>` bytes its
+## mode prints, exactly, as that mode exits `<exit>` (0, or 1 after a line
+## `js-x86: <why>`), so a script splits them by the counts alone. A program
+## with no lowering prints `js-x86: <why>` and exits 1, as every mode does.
+write_views! : Source => Try({}, [Exit(I8)])
+write_views! = |src| {
+	lowered = match lowering_of(src, { flip: False }) {
+		Ok(it) => it
+		Err(why) => return write_view!(Err(why))
+	}
+	var $text = ""
+	for (name, view) in views_of(lowered) {
+		(exit, body) = match view {
+			Ok(text) => ("0", text)
+			Err(why) => ("1", "js-x86: ${why}\n")
+		}
+		bytes = body.count_utf8_bytes().to_str()
+		$text = $text.concat("view ${name} ${exit} ${bytes}\n${body}")
+	}
+	Echo.write!($text)
+	Ok({})
+}
+
+## The executable's hex (X86.hex_text). With `flip`, js-x86's `guardsflip`
+## torture mode, each side exit of a versioned loop's fast copy is also
+## taken at every eighth of its tests the program makes
+## (LoweringBasics.Versions' `flip`), so the exits run and the program must
+## still print node's lines.
+program_view : Lowering.ProgramLowered -> View
+program_view = |lowered| executable_text(laid_of(lowered.statements))
+
+## The hex of the executable of the code laid out, or why it has none.
+executable_text : Try(Laid, Str) -> View
+executable_text = |laid| laid.map_ok(|it| X86.hex_text(Elf.executable(it.bytes)))
+
+## The code for `statements` with each label's place in it, or why it has
+## none.
+laid_of : List(Assembly.Statement) -> Try(Laid, Str)
+laid_of = |statements|
+	match Assembly.laid_out(statements) {
+		Ok(laid) => Ok(laid)
+		Err(UnknownLabel(label)) => Err("no label ${label}")
+		Err(DuplicateLabel(label)) => Err("the label ${label} is marked twice")
+	}
+
+## The line `inlined: <sites> sites, <instructions> instructions`: how many
+## call sites Inlining put in line, and the instructions their bodies
+## placed, for x86/programs.shale's held count.
+inlined_text : Lowering.ProgramLowered -> Str
+inlined_text = |lowered| {
+	sites = lowered.inlined.sites.to_str()
+	instructions = lowered.inlined.instructions.to_str()
+	"inlined: ${sites} sites, ${instructions} instructions\n"
+}
+
+## The line `versioned: <loops> loops, <instructions> instructions`: how
+## many loops Versioning placed twice, and the instructions their fast
+## copies hold, for x86/programs.shale's held count.
+versioned_text : Lowering.ProgramLowered -> Str
+versioned_text = |lowered| {
+	loops = lowered.versioned.loops.to_str()
+	instructions = lowered.versioned.instructions.to_str()
+	"versioned: ${loops} loops, ${instructions} instructions\n"
+}
+
+## What Registers weighed and chose in each function of the program's
+## lowering (Registers.text_of), a function's lines after another's.
+registers_text : Lowering.ProgramLowered -> Str
+registers_text = |lowered| {
+	var $text = ""
+	for { index, choice } in lowered.registers {
+		label = LoweringBasics.code_label(index)
+		$text = $text.concat(
+			match choice {
+				Trying => "registers ${label}: trying\n"
+				Chosen(chosen) => Registers.text_of(label, chosen)
+			},
+		)
+	}
+	$text
+}
+
+## A line `<offset> <label>` for each label of the program's code, the
+## offset in bytes from the code's start (the executable's 0x400078), for
+## reading the code back with a disassembler (x86/profile.shale).
+labels_text : Try(Laid, Str) -> View
+labels_text = |laid|
+	match laid {
+		Ok(it) => {
+			var $text = ""
+			for (label, at) in it.marks.to_list() {
+				$text = $text.concat("${at.to_str()} ${label}\n")
+			}
+			Ok($text)
+		}
+		Err(_) => Err("the code does not assemble")
+	}
+
+## The executable of js-x86's `counted` mode (Counter): the program's code
+## with a counter at each block's start, which writes `x86.counts` in its
+## working folder.
+counted_text : Counter.Plan -> View
+counted_text = |plan| executable_text(laid_of(plan.counted))
+
+## Each view `views` prints is the text its own mode prints: the default's
+## the executable's, the rest by their names, a mode each.
+expect {
+	called = "function f(a) { return a + 1; }\n"
+	looped = "let s = 0;\nfor (let i = 0; i < 10; i++) { s = f(s); }\n"
+	src = { text: "${called}${looped}console.log(s);\n", dialect: Plain }
+	match lowering_of(src, { flip: False }) {
+		Ok(lowered) => {
+			views = views_of(lowered)
+			names = views.map(|(name, _)| name)
+			named = [
+				"default",
+				"inlined",
+				"versioned",
+				"posts",
+				"labels",
+				"remarks",
+				"facts",
+				"counted",
+				"countmap",
+			]
+			names == named
+				and views.all(
+					|(name, view)| {
+						alone = if name == "default" {
+							Ok(program_view)
+						} else {
+							view_named(name)
+						}
+						match alone {
+							Ok(mode) => {
+								printed = lowered_view(lowering_of(src, { flip: False }), mode)
+								printed == view and view.is_ok()
+							}
+							Err(NotFound) => False
+						}
+					},
+				)
+		}
+		Err(_) => False
+	}
+}
+
 ## The executable a program compiles to, or why it doesn't.
 executable_of : Source -> Try(List(U8), Str)
 executable_of = |src| {
@@ -476,7 +487,7 @@ executable_of = |src| {
 }
 
 ## A program's lowering, its side exits taken often with `flip`
-## (`write_program!`), or why it has none. KavaScript's owned appends, each
+## (`guardsflip`), or why it has none. KavaScript's owned appends, each
 ## by the place of its `+`, are appended in place (OwnedLowering.roc).
 lowering_of : Source, { flip : Bool } -> Try(Lowering.ProgramLowered, Str)
 lowering_of = |src, { flip }| {

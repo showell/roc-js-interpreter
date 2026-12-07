@@ -9,7 +9,9 @@
 --
 --   shale x86/programs.shale
 --
--- It builds js-x86 on the dev backend, then:
+-- It builds js-x86 on the dev backend, then, from one lowering of each
+-- program of x86/tests/ and each race (js-x86's `views`, every view of it
+-- in one run) and one more with `guardsflip`:
 --   - each program in x86/tests/ is compiled to a static executable under the
 --     build mount and run, and what it printed and its exit code must be
 --     node's for the same program, exactly; a program whose first line
@@ -158,10 +160,11 @@ function program_arguments(js_path)
   return {}
 end
 
--- Why the program at `js_path` failed, or nil. `copy`, when given, is the
--- `{path, text}` of the copy to compile and to run under node in its place
--- (a race's, at its small size).
-function held_to_node(exe, dir, js_path, copy?)
+-- Why the program at `js_path` failed, or nil. `made` is the driver's run
+-- for it, `{code, out}` (its `default` view, or the run with no mode).
+-- `copy`, when given, is the `{path, text}` of the copy compiled and run
+-- under node in its place (a race's, at its small size).
+function held_to_node(exe, dir, js_path, made, copy?)
   local path = executable_path(dir, js_path)
   local text = nil
   local node_path = js_path
@@ -170,7 +173,6 @@ function held_to_node(exe, dir, js_path, copy?)
     node_path = copy.path
   end
   local given = program_arguments(js_path)
-  local made = driver_run(exe, text)
   if hung(made, "js-x86") ~= nil then return hung(made, "js-x86") end
   if made.code ~= 0 then return "js-x86 exited " .. made.code .. ": " .. last_lines(made.out) end
   replace(path, bytes_of_hex(WHO, made.out))
@@ -204,11 +206,10 @@ function held_to_node(exe, dir, js_path, copy?)
   return nil
 end
 
--- What the driver says it inlined in the program at `js_path`: `{sites,
--- instructions}`, and why it differs from the count the program's first line holds,
--- or nil.
-function inlined_count(exe, js_path)
-  local made = driver_run(exe, read(js_path), "inlined")
+-- What the driver says it inlined in the program at `js_path`, its
+-- `inlined` view `made`: `{sites, instructions}`, and why it differs from
+-- the count the program's first line holds, or nil.
+function inlined_count(made, js_path)
   if hung(made, "js-x86 inlined") ~= nil then return {sites = 0, instructions = 0, why = hung(made, "js-x86 inlined")} end
   local said = trim(made.out)
   local m = re_find(said, "^inlined: ([0-9]+) sites, ([0-9]+) instructions$")
@@ -219,11 +220,10 @@ function inlined_count(exe, js_path)
   return counted
 end
 
--- What the driver says it versioned in the program at `js_path`: `{loops,
--- instructions}`, and why it differs from the count the program's first
--- line holds, or nil.
-function versioned_count(exe, js_path)
-  local made = driver_run(exe, read(js_path), "versioned")
+-- What the driver says it versioned in the program at `js_path`, its
+-- `versioned` view `made`: `{loops, instructions}`, and why it differs from
+-- the count the program's first line holds, or nil.
+function versioned_count(made, js_path)
   if hung(made, "js-x86 versioned") ~= nil then return {loops = 0, instructions = 0, why = hung(made, "js-x86 versioned")} end
   local said = trim(made.out)
   local m = re_find(said, "^versioned: ([0-9]+) loops, ([0-9]+) instructions$")
@@ -234,10 +234,10 @@ function versioned_count(exe, js_path)
   return counted
 end
 
--- Why the program `text` had the whole runtime passed with it, not the
--- runtime's post-passes done once (RuntimePosts), or nil.
-function posts_why(exe, text)
-  local made = driver_run(exe, text, "posts")
+-- Why the program `text`, whose `posts` view is `made`, had the whole
+-- runtime passed with it, not the runtime's post-passes done once
+-- (RuntimePosts), or nil.
+function posts_why(exe, text, made)
   if hung(made, "js-x86 posts") ~= nil then return hung(made, "js-x86 posts") end
   local said = trim(made.out)
   if not starts_with(said, "posts: beside (") then return "js-x86 posts said " .. json_write(said) .. ", not \"posts: beside (...)\"" end
@@ -335,7 +335,7 @@ function corpus_check(exe, dir)
   local names = {}
   local all = js_files("js/tests")
   for p in all do
-    local why = held_to_node(exe, dir, p)
+    local why = held_to_node(exe, dir, p, driver_run(exe, read(p)))
     yield()
     local name = basename(p)
     if why == nil then why = heap_held_why(dir, p) end
@@ -372,16 +372,17 @@ function main()
   local loops = 0
   local copied = 0
   for p in held do
-    local why = held_to_node(exe, dir, p)
+    local views = driver_views(WHO, exe, read(p))
+    local why = held_to_node(exe, dir, p, views.default)
     if why == nil then why = heap_held_why(dir, p) end
     if why ~= nil then push(wrong, p .. ": " .. why) end
-    local counted = inlined_count(exe, p)
+    local counted = inlined_count(views.inlined, p)
     if has_key(counted, "why") then push(wrong, p .. ": " .. counted.why) end
-    local posts = posts_why(exe, read(p))
+    local posts = posts_why(exe, read(p), views.posts)
     if posts ~= nil then push(wrong, p .. ": " .. posts) end
     sites = sites + counted.sites
     instructions = instructions + counted.instructions
-    local versions = versioned_count(exe, p)
+    local versions = versioned_count(views.versioned, p)
     if has_key(versions, "why") then push(wrong, p .. ": " .. versions.why) end
     loops = loops + versions.loops
     copied = copied + versions.instructions
@@ -404,9 +405,10 @@ function main()
     else
       local copy = {path = executable_path(dir, race.path) .. "-small.js", text = re_replace(text, pattern, "\nconst " .. race.name .. " = " .. race.value .. ";")}
       replace(copy.path, copy.text)
-      local why = held_to_node(exe, dir, race.path, copy)
+      local views = driver_views(WHO, exe, copy.text)
+      local why = held_to_node(exe, dir, race.path, views.default, copy)
       if why ~= nil then push(wrong, race.path .. " (" .. race.name .. " " .. race.value .. "): " .. why) end
-      local posts = posts_why(exe, copy.text)
+      local posts = posts_why(exe, copy.text, views.posts)
       if posts ~= nil then push(wrong, race.path .. " (" .. race.name .. " " .. race.value .. "): " .. posts) end
     end
     yield()

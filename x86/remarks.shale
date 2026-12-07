@@ -100,14 +100,22 @@ function main()
   for p in kernels do
     local golden = sub(p, 1, #p - 3) .. ".remarks"
     push(held, golden)
-    local made = driver_run(exe, read(p), "remarks")
+    local name = basename(sub(p, 1, #p - 3))
+    -- A kernel of FACTS is lowered once for both (js-x86's `views`).
+    local views = nil
+    local made = nil
+    if has_item(FACTS, name) then
+      views = driver_views(WHO, exe, read(p))
+      made = views.remarks
+    else
+      made = driver_run(exe, read(p), "remarks")
+    end
     if made.code ~= 0 then fail(WHO .. ": js-x86 " .. p .. " remarks exited " .. made.code .. ": " .. trim(made.out)) end
     held_text(golden, made.out, freeze, "remarks", p)
-    local name = basename(sub(p, 1, #p - 3))
-    if has_item(FACTS, name) then
+    if views ~= nil then
       local facts_golden = sub(p, 1, #p - 3) .. ".facts"
       push(held, facts_golden)
-      local facts = driver_run(exe, read(p), "facts")
+      local facts = views.facts
       if facts.code ~= 0 then fail(WHO .. ": js-x86 " .. p .. " facts exited " .. facts.code .. ": " .. trim(facts.out)) end
       held_text(facts_golden, facts.out, freeze, "facts", p)
     end

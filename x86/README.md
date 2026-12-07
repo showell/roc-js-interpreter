@@ -178,6 +178,8 @@ From the repository's root:
 
 The drivers alone, once built: `x86-hello "Hello, world!"` and `js-x86 "<program>"` print an executable's bytes as hex; a program js-x86 refuses ends with a line `js-x86: <why>` and exit 1.
 
+js-x86's modes, a second argument, are listed in `roc/JsToX86.roc`'s header. `inlined`, `versioned`, `posts`, `labels`, `remarks`, `facts`, `counted` and `countmap` each print one view of the program's lowering, and `guardsflip` prints the executable of another lowering, its side exits taken often. `views` prints every view but guardsflip's from one lowering: each is a line `view <mode> <exit> <bytes>`, then the bytes that mode prints, exactly. programs.shale, remarks.shale and cost.shale read it through executables.shale's `driver_views`, so a program they need several views of is lowered once.
+
 Tools no tier runs, by hand from the root (each header says more):
 
     shale x86/buildtime.shale parts=identity build=dev save=FILE      # byte identity: every output of js-x86 (executables, remarks, facts) hashed
