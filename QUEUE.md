@@ -94,6 +94,7 @@ Every removed check moves weight onto a proof. These keep the fast code honest.
 - **`is_known_array` in `is_moved` and `is_sum_moved`** (x86/roc/TypedLowering.roc) should become `is_in_line`, the allow-list 64cae5a made one home. *Not built.*
 - **A crash in the allocation facts should fall back** to the program as it was, as a refused inlining does. *Not built.*
 - **A refusal as a record** (`{code, at, why}`), so each code can fall back on its own rather than as text. *Not designed.*
+- **kava's checked build mislabels a trap whose operand is itself checked arithmetic:** `divTrunc(bump(st), 2 - i)` with `i == 2` prints `kava: i64 division by zero: undefined (undefined)`, because the inner `$kava_i64(...)` call's labels land in the outer `$kava_div_i64`'s place; a `toI32` trap nested inside `toI64` does the same. js-x86 prints the right message. Found by nibble-div's review (2026-12-07). *Not built.*
 - **Counted mode's TypeError names `Symbol(kava site n)`** where it should name the method. *Not built.*
 - **Every refusal prints its kind** (kava's kinds: needs a fact, incomplete compiler, wrong code or claim), each message starting with it. *Decided* 2026-12-07: one sweep lane, a test holding each kind. *Not built.*
 - **for-of freezes its array** (item loans' A4): `for (const p of xs) { xs[0] = v; ... }` is accepted today. Its own lane (decided 2026-12-07); it unlocks a loop's item as a loan root. *Designed* (kava/LOANS.md, "A4").
