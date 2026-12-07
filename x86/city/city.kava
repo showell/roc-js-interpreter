@@ -238,8 +238,8 @@ function day(seed: i32, talk): Day {
     return "";
   }
 
-  let lookups = 0;
-  let missing = 0;
+  let lookups: i32 = 0;
+  let missing: i32 = 0;
   const ids: i64[] = [3, -1, residents.length, 7];
   for (const id of ids) {
     lookups++;
@@ -285,7 +285,7 @@ function day(seed: i32, talk): Day {
     return `${x},${y}`;
   }
   const streets: Map<string, Street[]> = new Map();
-  const closed = new Set();
+  const closed: Set<string> = new Set();
   for (let y: i32 = 0; y < WIDTH; y++) {
     for (let x: i32 = 0; x < WIDTH; x++) {
       if ((x + y) % 2 === 1 && draw(inout random, 9) === 0) closed.add(corner(x, y));
@@ -348,7 +348,7 @@ function day(seed: i32, talk): Day {
   }
 
   const far = corner(WIDTH - 1, WIDTH - 1);
-  const walk = [];
+  const walk: string[] = [];
   let at = walks.distance.has(far) ? far : "";
   while (at !== "") {
     walk.unshift(at);
@@ -369,13 +369,14 @@ function day(seed: i32, talk): Day {
   // ── Stage 5: which house numbers are prime, by the sieve of Eratosthenes ──
 
   const LIMIT = size * 300;
-  const isPrime = Array.from({ length: LIMIT + 1 }, (_, n) => n >= 2);
-  for (let p = 2; p * p <= LIMIT; p++) {
+  const isPrime: boolean[] = [];
+  for (let n: i32 = 0; n <= LIMIT; n++) isPrime.push(n >= 2);
+  for (let p: i32 = 2; p * p <= LIMIT; p++) {
     if (!isPrime[p]) continue;
-    for (let multiple = p * p; multiple <= LIMIT; multiple += p) isPrime[multiple] = false;
+    for (let multiple: i32 = p * p; multiple <= LIMIT; multiple += p) isPrime[multiple] = false;
   }
-  let primeCount = 0;
-  for (let n = 0; n <= LIMIT; n++) if (isPrime[n]) primeCount++;
+  let primeCount: i32 = 0;
+  for (let n: i32 = 0; n <= LIMIT; n++) if (isPrime[n]) primeCount++;
   // The residents who live at a prime, counted.
   let lucky: i32 = 0;
   for (const resident of residents) if (isPrime[resident.house]) lucky++;
@@ -386,7 +387,7 @@ function day(seed: i32, talk): Day {
 
   // ── Stage 6: the newsletter, and its words counted ──
 
-  let newsletter = "";
+  let newsletter: string = "";
   for (let issue: i32 = 1; issue <= size * 4; issue++) {
     const pick = draw(inout random, residents.length);
     newsletter += `${NEWS[issue % NEWS.length]} ${residents[pick].name.toUpperCase()} of ${residents[pick].district} writes in. `;

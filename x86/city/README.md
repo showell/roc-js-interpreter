@@ -228,3 +228,14 @@ Where it stands: stages 1 to 5 pass the type rules; the next refusal is stage 6'
 70. `fields` is joined, but its items mix strings and numbers -> the census line's fields as strings, `String(...)` of the numbers, typed string[] (JS too; the same text)
 
 Where it stands: every stage's own code passes the type rules; the next refusal, "`lookups` is converted, but it has no proved type" (the clerk's counters, `let lookups = 0`), is the first of the stragglers in the functions' bodies, which kava walks after the top level. Ownership has not run yet, so `registry.set(r.id, r)` has met no refusal.
+
+71. `lookups` is converted, but it has no proved type -> the clerk's counters `let lookups: i32`, `let missing: i32`
+72. `walk.length` is converted, but it has no proved type -> `const walk: string[] = []`
+73. `closed.size` is a template's slot with no proved type -> `const closed: Set<string>`
+74. (unclear, fixed) "`n` and `2` are compared, but a comparison takes two numbers or two strings": the cause was `n`, `Array.from`'s callback's parameter, with no proved type; kava now names the unproved side (three held tests' lines follow) -> the sieve's booleans pushed in a loop, `const isPrime: boolean[]`, as city.roc builds it (JS too)
+75. `isPrime[multiple]` stores at `multiple`, which is no integer: type the index -> `let multiple: i32 = p * p`, and `p` with it
+76. `n` and `LIMIT` are compared, but `n` has no proved type -> `let n: i32`, and `let primeCount: i32` beside it
+77. (unclear, fixed: kava gave `replaceAll` an answer in lane commit 58a412a9 but no argument types) "kava doesn't know `a string's replaceAll`'s types yet" -> kava now takes `replaceAll(string, string)`, a pattern or a replacer refused
+78. (unclear, not fixed) "`newsletter.indexOf(".") + 1` is a built-in's index or count, ... but it has no proved type": the cause was `newsletter`, a local typed only by its `""`; `let newsletter: string` passed it
+
+**Stopped at a decision (2026-12-07):** "type: kava doesn't know `setTimeout`'s types yet: write what it does with the built-ins it knows, or out of typed code" (the finale's timers, `setTimeout`, `clearTimeout`, `setInterval`, `clearInterval`, their callbacks capturing `lastCity` and `hour`). Every day's code passes the type rules; ownership has not run yet.

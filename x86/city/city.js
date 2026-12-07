@@ -335,7 +335,8 @@ function day(seed, talk) {
   // ── Stage 5: which house numbers are prime, by the sieve of Eratosthenes ──
 
   const LIMIT = size * 300;
-  const isPrime = Array.from({ length: LIMIT + 1 }, (_, n) => n >= 2);
+  const isPrime = [];
+  for (let n = 0; n <= LIMIT; n++) isPrime.push(n >= 2);
   for (let p = 2; p * p <= LIMIT; p++) {
     if (!isPrime[p]) continue;
     for (let multiple = p * p; multiple <= LIMIT; multiple += p) isPrime[multiple] = false;
