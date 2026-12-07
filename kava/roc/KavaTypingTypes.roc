@@ -70,6 +70,8 @@ KavaTypingTypes :: [].{
 		# The `Math` method called on an i64.
 		MathOnI64(Str),
 		LoopHeadItem,
+		# A part of a row written in a loop's head and taken apart there.
+		LoopHeadRows,
 		UnknownItem,
 		# A typed Map's entry, in a loop's head, taken apart past `[key, value]`.
 		EntryTakenApart,
@@ -78,6 +80,8 @@ KavaTypingTypes :: [].{
 		MadeUntyped([Map, Set]),
 		# The array an item is read of, as its root is written.
 		ItemOfUntypedArray(Str),
+		# A field read of such an item: the array, as its root is written.
+		FieldOfUntypedItem(Str),
 		# The key's text, and its type.
 		IndexNotInteger(Str, KavaTypes.Shape),
 		# The key's text.

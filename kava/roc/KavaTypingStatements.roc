@@ -22,6 +22,13 @@ KavaTypingStatements :: [].{
 		Unscoped => KavaTypingStatements.statements(walk, code.statements)
 	}
 
+	## Whether a loop's head binds one plain name, `for (const x of ...)`.
+	is_plain_name : Ast.Pattern -> Bool
+	is_plain_name = |pattern| match pattern {
+		Leaf(ToName(_, _, _)) => True
+		_ => False
+	}
+
 	## The statements in order, the functions they declare bound first (a
 	## declaration is hoisted).
 	statements : KavaTypingSweep.Sweep, List(Ast.Statement) -> KavaTypingSweep.Sweep
@@ -181,6 +188,10 @@ KavaTypingStatements :: [].{
 				)
 				(_, pattern) => {
 					why = match (known, loop.iterable) {
+						# Rows written in the head and taken apart: no array type of one
+						# scalar holds them.
+						(_, ArrayLit(_, _)) if !KavaTypingStatements.is_plain_name(pattern) =>
+							LoopHeadRows
 						(_, ArrayLit(_, _)) => LoopHeadItem
 						# A typed Map's entry taken apart further than `[key, value]`.
 						(Declared(Keyed(_, _)), _) => EntryTakenApart

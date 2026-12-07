@@ -1,0 +1,9 @@
+// refused: type: `ledgers[0].sum` has no known type (it is a field of an item of `ledgers`, an array with no known type), and `{ sum: i32 }`'s field `sum` is i32: type `ledgers` where it is declared, as an array of its items' type: `const ledgers: <item type>[] = ...` (line 8, column 32)
+// A field of an item of an array with no type: the array is why, and the
+// fix types the array, not the field (the city race's ledgers,
+// x86/city/city.kava). The near miss is record-index.kava.
+type Checksum = { sum: i32 };
+
+const ledgers = [1, 2].map(() => ({ sum: 7 }));
+const first: Checksum = { sum: ledgers[0].sum };
+console.log(first.sum);

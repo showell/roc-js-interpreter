@@ -79,6 +79,10 @@ KavaTypingReasons :: [].{
 			"which has no type",
 		)
 		UnknownItem => "is an item of a value with no known type"
+		LoopHeadRows => Str.concat(
+			"is a part of a row written in the loop's head and taken apart, ",
+			"which has no type",
+		)
 		EntryTakenApart => "is a part of a typed Map's entry, taken apart past `[key, value]`"
 		GivenBoth(one, other) => {
 			other_text = KavaTypingReasons.description_text(other)
@@ -87,6 +91,10 @@ KavaTypingReasons :: [].{
 		MadeUntyped(Map) => "is a Map made with no declared type"
 		MadeUntyped(Set) => "is a Set made with no declared type"
 		ItemOfUntypedArray(_) => "is an item read of an array with no known type"
+		FieldOfUntypedItem(array) => Str.concat(
+			"is a field of an item of `${array}`, ",
+			"an array with no known type",
+		)
 		IndexNotInteger(key, found) => {
 			named = KavaTypingShapes.name_of(found)
 			"is an item read at `${key}`, which is ${named}, not an integer"
@@ -302,6 +310,18 @@ KavaTypingReasons :: [].{
 					LoopHeadItem => Str.concat(
 						"write the array as a typed const before the loop, and loop over it: ",
 						"`const items: ${target}[] = [...]; for (const ${named} of items)`",
+					)
+					FieldOfUntypedItem(array) => Str.concat(
+						"type `${array}` where it is declared, as an array of its items' type: ",
+						"`const ${array}: <item type>[] = ...`",
+					)
+					LoopHeadRows => Str.join_with(
+						[
+							"write the rows as records of a type before the loop, ",
+							"and read their fields: ",
+							"`const rows: { <field>: <type>, ... }[] = [...]; for (const row of rows)`",
+						],
+						"",
 					)
 					UnknownItem => Str.concat(
 						"type the array or the Map the loop walks where it is declared: ",

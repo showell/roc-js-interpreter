@@ -798,6 +798,11 @@ KavaTypingExpressions :: [].{
 								after,
 								KavaTypingShapes.unknown(subject, UntypedObjectLiteral),
 							)
+							# A field of an item of an array with no type: the array is why.
+							Unknown({ why: ItemOfUntypedArray(array), .. }) => (
+								after,
+								KavaTypingShapes.unknown(text, FieldOfUntypedItem(array)),
+							)
 							_ => (after, KavaTypingShapes.unknown(text, UntypedProperty))
 						}
 				}
