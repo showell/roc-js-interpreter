@@ -55,8 +55,9 @@
 --     cited test paths to files git tracks, its status tags to their form
 --     and its section references to headings, its plants caught each run;
 --   - js/oracle.shale, which grades the bytecode VM against node on every
---     program in js/tests/, and js/canvas.shale, which holds each canvas
---     sample in js/canvas/ to its golden log of effects;
+--     program in js/tests/ and every console program of the playground, and
+--     js/canvas.shale, which holds each canvas program of the playground to
+--     its golden log of effects;
 --   - wasm/programs.shale, which compiles each program in wasm/tests/ with
 --     js-to-wasm and holds it under node to node, and each in
 --     wasm/tests/refused/ to its refusal, and wasm/counted.shale, which

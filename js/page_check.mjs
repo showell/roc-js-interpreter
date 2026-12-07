@@ -1,6 +1,6 @@
 // page_check -- the JavaScript playground's page, run with no browser.
 //
-//   node js/page_check.mjs <build-dir> <tests-dir> <canvas-dir>
+//   node js/page_check.mjs <build-dir> <tests-dir> <goldens-dir> <programs-dir>
 //
 // It finds the page's files as a browser does, by their hashed names
 // (js/build.shale names each by its bytes): index.html's module script,
@@ -19,7 +19,8 @@
 //   must still be running after its ticks, as it would be in node;
 // - ticks each program's clock a frame at a time, as the page does, until
 //   it ends or `MOST_TICKS` have run, so its timers run;
-// - runs each canvas sample <canvas-dir>/goldens.txt names, as js-canvas
+// - runs each canvas sample <goldens-dir>/goldens.txt names (from
+//   <programs-dir>/<name>.kava), as js-canvas
 //   does (its reads answered and logged as js-canvas answers and logs them,
 //   its clicks queued before their frames), and holds the wasm's lines to the
 //   sample's golden log, byte for byte;
@@ -29,7 +30,7 @@
 // - holds the page's column to its flow: on load, on a pick and after an
 //   edit, only the line saying the program hasn't run; on Run, the canvas
 //   (or a console sample's console); after Stop, the drawing still in view;
-// - runs each KavaScript sample (its first line `// KavaScript`), which kava
+// - runs each Kava sample (its first line `// Kava:`), which kava
 //   checks and strips in the wasm, to what it must print, then plants the
 //   edit each of its `// CHANGE:` markers invites, on the line below the
 //   marker, and holds the page to kava's own line for it;
@@ -44,9 +45,9 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const [dir, tests, canvasDir] = process.argv.slice(2);
-if (!dir || !tests || !canvasDir) {
-  console.error("usage: node js/page_check.mjs <build-dir> <tests-dir> <canvas-dir>");
+const [dir, tests, canvasDir, programsDir] = process.argv.slice(2);
+if (!dir || !tests || !canvasDir || !programsDir) {
+  console.error("usage: node js/page_check.mjs <build-dir> <tests-dir> <goldens-dir> <programs-dir>");
   process.exit(2);
 }
 
@@ -166,7 +167,7 @@ for (const entry of goldens) {
   const [name, frames, keys = "", clickText = ""] = entry.split(" ");
   const clicks = clickText === "" ? [] : clickText.split(",").map((c) => c.split(":").map(Number));
   const want = readFileSync(join(canvasDir, `${name}.log`), "utf8");
-  const got = recorded(readFileSync(join(canvasDir, `${name}.js`), "utf8"), Number(frames), (keys === "-" ? "" : keys).split(","), clicks);
+  const got = recorded(readFileSync(join(programsDir, `${name}.kava`), "utf8"), Number(frames), (keys === "-" ? "" : keys).split(","), clicks);
   if (got !== want) {
     const a = want.split("\n");
     const b = got.split("\n");
@@ -313,7 +314,7 @@ else console.log(`page_check: “${GARBAGE_SAMPLE}” on the page: ${garbageSaid
   if (shown() !== "not run" || page.status.textContent !== "") fail(`after an edit the page shows ${shown()}, status \`${page.status.textContent}\``);
 }
 
-// The KavaScript samples, first and second on the page: kava accepts each and
+// The Kava samples, first and second on the page: kava accepts each and
 // the VM runs what kava strips; each one-line change a `// CHANGE:` marker
 // invites is refused by kava, before any of it runs, the page showing kava's
 // own line. A plant names its line by its code, from the line's start, and
@@ -322,7 +323,7 @@ else console.log(`page_check: “${GARBAGE_SAMPLE}” on the page: ${garbageSaid
 // are as many.
 const KAVA_SAMPLES = [
   {
-    title: "KavaScript: types, a contract and a cost claim",
+    title: "Kava: types, a contract and a cost claim",
     prints: "2 words to a row: 3 rows\n4 words to a row: 2 rows\n0 words to a row: no rows\n",
     plants: [
       ["\n  if (width >= 1) {", "\n  if (width >= 0) {", "kava: `rows`'s `requires 1 <= width` isn't proved at this call"],
@@ -331,7 +332,7 @@ const KAVA_SAMPLES = [
     ],
   },
   {
-    title: "KavaScript: own, lent and inout",
+    title: "Kava: own, lent and inout",
     prints: "apples: 2\nthe cart holds 3 items\nreceipt: apples bread apples \n",
     plants: [
       ["\n  for (const c of cart) if (c === item) n++;", "\n  for (const c of cart) if (c === item) cart.push(item);", "kava: `cart` is lent, and `push` would change it: lend it for change instead (`inout cart`) (line 20, column 41)"],
@@ -353,7 +354,7 @@ let kavaChecks = 0;
 let kavaPlants = 0;
 for (const [k, sample] of KAVA_SAMPLES.entries()) {
   const index = SAMPLES.findIndex((s) => s.title === sample.title);
-  if (index !== k || !SAMPLES[index].source.startsWith("// KavaScript")) { fail(`the page offers no sample “${sample.title}” at ${k + 1}, starting \`// KavaScript\``); continue; }
+  if (index !== k || !SAMPLES[index].source.startsWith("// Kava:")) { fail(`the page offers no sample “${sample.title}” at ${k + 1}, starting \`// Kava:\``); continue; }
   const markers = SAMPLES[index].source.split("\n").filter((l) => l.trim().startsWith("// CHANGE:")).length;
   if (markers !== sample.plants.length) fail(`“${sample.title}” has ${markers} \`// CHANGE:\` markers and ${sample.plants.length} plants`);
   const r = await runSample(index);
@@ -407,4 +408,4 @@ for (const [k, sample] of KAVA_SAMPLES.entries()) {
 
 const total = programs.length + refused.length + goldens.length + SAMPLES.length + 3 + kavaPlants + KAVA_SAMPLES.length;
 if (failures > 0) { console.error(`page_check: ${failures} of ${total} failed`); process.exit(1); }
-console.log(`page_check: ${named.size} files, each linked and named by its bytes; the ${KAVA_SAMPLES.length} KavaScript samples ran and ${kavaChecks - KAVA_SAMPLES.length} plants were refused by kava; ${programs.length} programs print what node prints, ${refused.length} refused, ${goldens.length} canvas samples match their logs, ${SAMPLES.length} samples run on the page (${looped} three frames on), each shown from its top, nothing shows before Run and Stop keeps the drawing; the memory view opens and closes each way, and ${memoryChecks} runs drew their memory, collections marked`);
+console.log(`page_check: ${named.size} files, each linked and named by its bytes; the ${KAVA_SAMPLES.length} Kava samples ran and ${kavaChecks - KAVA_SAMPLES.length} plants were refused by kava; ${programs.length} programs print what node prints, ${refused.length} refused, ${goldens.length} canvas samples match their logs, ${SAMPLES.length} samples run on the page (${looped} three frames on), each shown from its top, nothing shows before Run and Stop keeps the drawing; the memory view opens and closes each way, and ${memoryChecks} runs drew their memory, collections marked`);

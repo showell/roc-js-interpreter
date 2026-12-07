@@ -1,41 +1,54 @@
--- js/playground.shale: the playground's programs, the ones a user can pick
--- on the page, in the page's order. One home: js/build.shale writes the
--- page's js_samples.js from it, and run_playground_gates.shale reads it and
--- cross-checks it against a list of its own (see that script's
--- `reconcile_programs`).
+-- js/playground.shale: the playground's programs in the order the page
+-- presents them, the one place that order is set. js/build.shale writes the
+-- page's sample list from it; js/oracle.shale holds its console programs to
+-- node; run_playground_gates.shale cross-checks it against its own list and
+-- against the folder's files.
 --
--- The page opens on the featured samples (the KavaScript samples, then
--- three console samples taken from the corpus), then the canvas samples in
--- js/canvas/ and the console samples in js/console/, each folder in its
--- files' order, each titled by its first line, `// <title>`.
+-- Every program lives in playground_kava_programs/, named for what it is,
+-- with its title on its first line, `// <title>`. To move a program up the
+-- page, move its line here. `kind` says how the page runs it:
+--
+--   - "kava": checked by kava and stripped before it runs (its first line
+--     starts `// Kava:`, the marker js/roc/JsApp.roc reads);
+--   - "console": run as it is, its output in the page's console;
+--   - "canvas": run as it is, drawing on the page's canvas.
 
-const PLAYGROUND_FEATURED = {
-  {title = "KavaScript: types, a contract and a cost claim", file = "js/web/kavascript.kava"},
-  {title = "KavaScript: own, lent and inout", file = "js/web/ownership.kava"},
-  {title = "all features", file = "js/tests/54-big-daddy.js"},
-  {title = "garbage collection", file = "js/tests/55-garbage.js"},
-  {title = "classes", file = "js/tests/61-classes-tour.js"},
+const PLAYGROUND_DIR = "playground_kava_programs"
+
+const PLAYGROUND_ORDER = {
+  {name = "types_contracts_and_cost_claims", kind = "kava"},
+  {name = "shopping_cart_ownership", kind = "kava"},
+  {name = "all_features_city_day", kind = "console"},
+  {name = "garbage_collection", kind = "console"},
+  {name = "bank_morning_with_classes", kind = "console"},
+  {name = "bouncing_ball", kind = "canvas"},
+  {name = "turtle_spiral", kind = "canvas"},
+  {name = "ticking_clock", kind = "canvas"},
+  {name = "starfield", kind = "canvas"},
+  {name = "fractal_tree", kind = "canvas"},
+  {name = "arrow_keys_coin_game", kind = "canvas"},
+  {name = "click_to_place_dots", kind = "canvas"},
+  {name = "countdown_on_timers", kind = "canvas"},
+  {name = "garbage_collection_heard", kind = "canvas"},
+  {name = "closures", kind = "console"},
+  {name = "fib", kind = "console"},
+  {name = "word_count", kind = "console"},
+  {name = "quicksort", kind = "console"},
+  {name = "timers", kind = "console"},
+  {name = "maps_patterns_and_errors", kind = "console"},
 }
 
--- The samples of one folder, `{title, file}` each, in their files' order,
--- each titled by its first line, `// <title>`; `who` names the caller in a
+-- Every playground program, `{title, file, name, kind}`, in the page's
+-- order, its title read from its first line; `who` names the caller in a
 -- stop.
-function playground_folder(who, folder)
-  local items = {}
-  for f in glob(folder .. "/*.js") do
-    local first = lines(read(f))[1]
-    if not starts_with(first, "// ") then fail(who .. ": " .. f .. " has no first line `// <title>`") end
-    push(items, {title = sub(first, 4, #first), file = f})
-  end
-  return items
-end
-
--- Every playground program, `{title, file, kind}`, in the page's order;
--- `kind` is "featured", "canvas" or "console".
 function playground_programs(who)
   local all = {}
-  for s in PLAYGROUND_FEATURED do push(all, {title = s.title, file = s.file, kind = "featured"}) end
-  for s in playground_folder(who, "js/canvas") do push(all, {title = s.title, file = s.file, kind = "canvas"}) end
-  for s in playground_folder(who, "js/console") do push(all, {title = s.title, file = s.file, kind = "console"}) end
+  for p in PLAYGROUND_ORDER do
+    local file = PLAYGROUND_DIR .. "/" .. p.name .. ".kava"
+    if not exists(file) then fail(who .. ": js/playground.shale names " .. p.name .. ", which has no " .. file) end
+    local first = lines(read(file))[1]
+    if not starts_with(first, "// ") then fail(who .. ": " .. file .. " has no first line `// <title>`") end
+    push(all, {title = sub(first, 4, #first), file = file, name = p.name, kind = p.kind})
+  end
   return all
 end

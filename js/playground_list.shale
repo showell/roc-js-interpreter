@@ -1,0 +1,10 @@
+-- js/playground_list.shale: prints js/playground.shale's list, one program
+-- a line in the page's order, `<kind> <file>`, for a script that can't name
+-- the list's library itself (js-book/book.shale, outside js/, which `use`
+-- reaches only through a literal mount path, and so only one checkout's).
+--
+--   cd <roc-js-interpreter checkout> && shale js/playground_list.shale
+
+use("./playground.shale")
+
+for p in playground_programs("js/playground_list.shale") do print(p.kind .. " " .. p.file) end

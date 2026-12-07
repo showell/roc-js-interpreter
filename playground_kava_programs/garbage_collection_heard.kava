@@ -1,4 +1,4 @@
-// garbage, heard by onCollect
+// garbage collection, heard by onCollect
 // The garbage collection sample again, listening: onCollect(fn) is this
 // page's own, like onClick, not JavaScript's. After each collection, between
 // two instructions as a timer runs, fn is called with what the collection

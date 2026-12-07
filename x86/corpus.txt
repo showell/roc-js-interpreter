@@ -45,14 +45,11 @@
 51-collector-roots.js
 52-collector-timers.js
 53-collector-callbacks.js
-54-big-daddy.js
-55-garbage.js
 56-call-depth.js
 57-map-set-churn.js
 58-classes.js
 59-class-extends.js
 60-many-instances.js
-61-classes-tour.js
 62-bitwise.js
 63-bitwise-kernel.js
 64-fround.js

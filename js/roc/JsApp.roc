@@ -21,7 +21,7 @@
 # - `end thrown <line>`: the program stopped with a throw nothing caught,
 #   `<line>` what js-vm prints for it (`Uncaught TypeError: ...`);
 # - `end refused <why>`: the parser or the compiler refused the program,
-#   before any of it ran; for a KavaScript program (`kava_marker`), kava
+#   before any of it ran; for a Kava program (`kava_marker`), kava
 #   may refuse it first, its `<why>` starting `kava: `.
 #
 # The `<why>` is what js-vm's last line says after its `js: `.
@@ -50,13 +50,13 @@ source_buffer = |length| List.repeat(0, length.to_u64())
 start! : List(U8) => Box(Model)
 start! = |bytes| {
 	text = Str.from_utf8_lossy(bytes)
-	# The first line that marks a program as KavaScript: kava judges it (its
+	# The first line that marks a program as Kava: kava judges it (its
 	# types, contracts and cost claims) and strips it to the JavaScript the VM
 	# runs, each line where it was, or refuses it with kava's own line, `end
 	# refused kava: <why> (line <n>, column <n>)`. Any other program is
 	# JavaScript, run as it is. The marker is the program's own text, so it is
 	# in view on the page, and a program of the reader's own may carry it.
-	if text.starts_with("// KavaScript") {
+	if text.starts_with("// Kava:") {
 		match KavaOutput.output_of({
 			file: "program.kava",
 			text,

@@ -41,13 +41,13 @@ digraph {
 }
 ```
 
-Every script of the project, a `.shale` file, is written in [Shale](https://github.com/showell/shale), a small scripting language. `js/oracle.shale` runs each program in `js/tests/` through node 22 and through `js-vm`, and the two transcripts, exit codes included, must match byte for byte. A program outside the subset gets an error that names what it used: each program in `js/tests/refused/` names, on its first line, the message `js-vm` must end with. Program 54, `54-big-daddy.js`, is a day in a small city that uses every feature of the subset.
+Every script of the project, a `.shale` file, is written in [Shale](https://github.com/showell/shale), a small scripting language. `js/oracle.shale` runs each program in `js/tests/` through node 22 and through `js-vm`, and the two transcripts, exit codes included, must match byte for byte. A program outside the subset gets an error that names what it used: each program in `js/tests/refused/` names, on its first line, the message `js-vm` must end with. The playground's `all_features_city_day.kava` is a day in a small city that uses every feature of the subset.
 
 ### The playground
 
 The interpreter also runs in a browser playground at [roc.lynrummy.com/js/](https://roc.lynrummy.com/js/), where a program draws on a canvas as it runs and a memory view shows its heap over time. Here is one of the playground's samples, a turtle drawing a spiral:
 
-{{file js/canvas/2-turtle-spiral.js}}
+{{file playground_kava_programs/turtle_spiral.kava}}
 
 ```shot turtle-spiral
 The turtle spiral on the playground's canvas, once it has drawn (js-book/canvas_shots.mjs).
@@ -519,7 +519,7 @@ Between two instructions every value the program holds is in the machine. The on
 
 ### The collector on the page
 
-`js/tests/55-garbage.js` makes rounds of short-lived objects, arrays and closures, so the memory view's chart shows a sawtooth: the cells in use climb as the program allocates and drop at each collection, a dashed line, and the dots are what each collection kept.
+The playground's `garbage_collection.kava` makes rounds of short-lived objects, arrays and closures, so the memory view's chart shows a sawtooth: the cells in use climb as the program allocates and drop at each collection, a dashed line, and the dots are what each collection kept.
 
 ```shot garbage-memory
 The memory view's chart of the cells in use over one run of the garbage sample (js-book/canvas_shots.mjs).
@@ -585,9 +585,9 @@ In the playground, a program is JavaScript from the subset plus a deliberately s
 | the memory view's hook | `onCollect(handler)` |
 | output | `console.log`, which writes under the canvas |
 
-The playground's "click dots" sample uses most of it:
+The playground's "Click to place dots" sample uses most of it:
 
-{{file js/canvas/7-click-dots.js}}
+{{file playground_kava_programs/click_to_place_dots.kava}}
 
 ```shot click-dots
 The click-dots sample after six clicks on its canvas (js-book/canvas_shots.mjs).

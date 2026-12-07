@@ -1,5 +1,5 @@
-// KavaScript: types, a contract and a cost claim
-// KavaScript is this JavaScript with types, contracts and cost claims. kava
+// Kava: types, a contract and a cost claim
+// Kava is this JavaScript with types, contracts and cost claims. kava
 // proves each one before the program runs, then strips them out, and the
 // interpreter runs the plain JavaScript that is left.
 //

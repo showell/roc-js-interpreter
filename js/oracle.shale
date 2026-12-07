@@ -1,5 +1,7 @@
 -- This script grades the JavaScript subset against node, its oracle. Every
--- program in js/tests/ is real JavaScript, so node runs it too: each runs
+-- program in js/tests/, and every console program of the playground
+-- (js/playground.shale's "console" ones, in playground_kava_programs/), is
+-- real JavaScript, so node runs it too: each runs
 -- through node and through js-vm, the bytecode VM, and the two outputs
 -- (stdout and the exit code) must match byte for byte, but for node's
 -- report of a throw nothing caught, which js-vm writes as one line
@@ -60,6 +62,17 @@ function is_vm_refusal(out)
 end
 
 use("./js_builds.shale")
+use("./playground.shale")
+
+-- The programs held to node: the corpus, then the playground's console
+-- programs.
+function oracle_programs()
+  local all = glob("js/tests/*.js")
+  for p in playground_programs("js/oracle.shale") do
+    if p.kind == "console" then push(all, p.file) end
+  end
+  return all
+end
 
 -- What a program printed and how it ended, as one text to compare.
 function transcript(r)
@@ -127,7 +140,7 @@ function grade_oracle(exe)
   local n = 0
   local bad = 0
   local refused = 0
-  for f in glob("js/tests/*.js") do
+  for f in oracle_programs() do
     if ONLY == "" or starts_with(basename(f), ONLY) then
       n = n + 1
       local node = run({"node", "--require", real(NODE_CLOCK), real(f)}, {timeout_ms = RUN_MS, cpu_budget_ms = RUN_CPU_MS, stage = "node " .. basename(f), whole = 4000000, want = WANT_NODE})

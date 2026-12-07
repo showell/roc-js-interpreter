@@ -8,34 +8,26 @@
 //
 // The frame loop calls `frame(t)` about 30 times a second, `t` being the
 // frame's number over 30, so a frame's `t` is the same on the page and in
-// the recording host's logs (js/canvas/*.log). Each call is a tick of the
+// the recording host's logs (playground_canvas_goldens/*.log). Each call is a tick of the
 // program's clock, on which its timers run, and its clicks: a click on the
 // canvas is queued at once and runs in the next frame. Pause works between
 // frames.
 
 import { loadRunner, unescaped } from "./js_runner.js";
 import { makePainter, SIZE } from "./js_painter.js";
-import { CANVAS_SAMPLES, CONSOLE_SAMPLES, FEATURED_SAMPLES } from "./js_samples.js";
+import { SAMPLES } from "./js_samples.js";
 import { memoryView, MEMORY_CSS, STRATEGY } from "./js_memory.js";
 
 const FRAMES_PER_SECOND = 30;
 const OUTPUT_KEPT = 20000;
 
-// A console sample draws nothing, so the page hides the canvas for it and its
-// output sits at the top of the column. The page opens with the two KavaScript
-// samples (js/web/kavascript.kava, then js/web/ownership.kava): a first line
-// `// KavaScript` has the wasm check the program with kava and strip it
-// before it runs (JsApp.roc's `start!`). "all features", "garbage
-// collection" and "classes" (js/tests/54-big-daddy.js, 55-garbage.js and
-// 61-classes-tour.js) come third to fifth, and the canvas samples after
-// them, the bouncing ball sixth; js/build.shale writes the featured ones into
-// js_samples.js.
-const asConsole = (s) => ({ ...s, console: true });
-export const SAMPLES = [
-  ...FEATURED_SAMPLES.map(asConsole),
-  ...CANVAS_SAMPLES,
-  ...CONSOLE_SAMPLES.map(asConsole),
-];
+// The samples, in the order js/playground.shale presents them (js/build.shale
+// writes js_samples.js from it). A console sample (`console: true`) draws
+// nothing, so the page hides the canvas for it and its output sits at the
+// top of the column. A Kava sample's first line, `// Kava:`, has the wasm
+// check the program with kava and strip it before it runs (JsApp.roc's
+// `start!`).
+export { SAMPLES };
 
 const BUILTINS = [
   ["background(color)", "fills the whole canvas with a color"],
@@ -59,7 +51,7 @@ const BUILTINS = [
 // What KavaScript adds to the JavaScript below, for a reader of the sample;
 // kava/LANGUAGE.md has it whole.
 const KAVASCRIPT = [
-  ["// KavaScript", "a program whose first line starts so is checked by kava before it runs; any other program runs as plain JavaScript"],
+  ["// Kava:", "a program whose first line starts so is checked by kava before it runs; any other program runs as it is"],
   ["i32, i64, number, string, boolean", "the scalar types; i32 and i64 are whole numbers that trap on overflow, an exact widening happens by itself, and any other conversion is written by name: toI32, toI64, toNumber"],
   ["string[], { x: i64, y: i64 }, Map<string, i64>, Set<i64>", "arrays, records, Maps and Sets of a type; a Map's keys and a Set's items are strings or integers"],
   ["function f(xs: string[], n: i64): i64, let count: i64 = 0", "a type goes after a parameter, after the parameters for the result (void when there is none), and after a let's or a const's name; each value that reaches a typed place is proved to fit"],

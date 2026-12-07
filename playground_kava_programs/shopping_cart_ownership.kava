@@ -1,4 +1,4 @@
-// KavaScript: own, lent and inout
+// Kava: own, lent and inout
 // kava knows who owns each array. `own` hands a value over, and the giver
 // may not touch it again; `lent` lends it to read, and `inout` lends it to
 // change in place. kava proves before the program runs that no value is used

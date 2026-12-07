@@ -242,15 +242,20 @@ page lists them:
   the collection ran in), never inside the collection. A program without
   one pays nothing for it. node has no collector to hear, so a program
   using it is held as a canvas sample is, to its log
-  (`js/canvas/9-garbage-heard.js`), and js-vm, on the core library,
+  (`playground_kava_programs/garbage_collection_heard.kava`), and js-vm, on the core library,
   refuses it as it refuses every canvas builtin. A second `onCollect`
   replaces the first.
 - **A frame loop:** a program that declares `function frame(t)` has it
   called 30 times a second, `t` being the frame's number over 30.
 
-**The first sample, "KavaScript," which the page opens on,** is
-`js/web/kavascript.kava`: a program whose
-first line starts with `// KavaScript` is checked by kava inside the wasm
+**The playground's programs** are the files of `playground_kava_programs/`,
+each named for what it is and titled by its first line; `js/playground.shale`
+lists them in the page's order, the one place that order is set, and says
+how the page runs each ("kava", "console" or "canvas").
+
+**The first sample, "Kava: types, a contract and a cost claim," which the
+page opens on,** is `types_contracts_and_cost_claims.kava`: a program whose
+first line starts with `// Kava:` is checked by kava inside the wasm
 (`KavaOutput.output_of`, the `kava` command's own entry) and stripped to the
 JavaScript the interpreter runs; a refusal shows kava's own line.
 Each edit a reader may try is marked on the line it changes by a
@@ -260,24 +265,23 @@ output, and plants the three edits its markers name, a broken contract, a
 quadratic loop and a looser claim than kava proves, to see each refused.
 Kava more than doubles the page's wasm (2.6 MB to 6.4 MB).
 
-**The second sample, "KavaScript: own, lent and inout,"** is
-`js/web/ownership.kava`, checked and stripped the same way: a shopping cart
+**The second sample, "Kava: own, lent and inout,"** is
+`shopping_cart_ownership.kava`, checked and stripped the same way: a shopping cart
 owned by the program, lent to change (`inout`) and to read (`lent`), then
 handed over (`own`) for its receipt. `page_check.mjs` holds its output, and
 plants the three edits its `// CHANGE:` markers name, a push to a cart lent
 to read, a handover the call doesn't say and a read after the handover, to
 see each refused.
 
-**The third, "all features,"** is the corpus program
-`js/tests/54-big-daddy.js`, which js/build.shale writes into the page's list,
-so node holds it: a day in a little city that uses every feature of the
+**The third, "all features,"** is `all_features_city_day.kava`, a console
+program, so js/oracle.shale holds it to node: a day in a little city that uses every feature of the
 subset, in stages (a census parsed from text, a clerk's lookups that fail, a
 merge sort, Dijkstra's shortest walks, a prime sieve, a word count and an
 evening on the timers), each printing a checksum. Its `SIZE` scales the work;
 at its default, 5, node takes about 55 ms of CPU, 40 of them node's own start.
 
-**The fourth, "garbage collection,"** is the corpus program
-`js/tests/55-garbage.js`, written into the list the same way: rounds of short-lived
+**The fourth, "garbage collection,"** is `garbage_collection.kava`, held to
+node the same way: rounds of short-lived
 objects, arrays and closures, with a live set that rises and falls, so the
 collector runs about 25 times in a fifth of a second on the page. It ends by
 pointing at the memory link, whose chart shows each collection as a tooth;
@@ -330,9 +334,9 @@ three hosts:
   nothing else can happen.
 
 **A canvas builtin isn't node's, so the samples have an oracle of their
-own:** `js/canvas.shale` holds each sample in `js/canvas/` to its golden log
-(`<name>.log`) for the frames, keys and clicks `js/canvas/goldens.txt`
-names, and `page_check.mjs` holds the wasm to the same logs. A log moves only by
+own:** `js/canvas.shale` holds each canvas program to its golden log
+(`playground_canvas_goldens/<name>.log`) for the frames, keys and clicks
+`playground_canvas_goldens/goldens.txt` names, and `page_check.mjs` holds the wasm to the same logs. A log moves only by
 `freeze=<name>`, with every moved line explained in the commit.
 
 **The rails.** The program before its first frame may run 3,000,000
@@ -580,7 +584,7 @@ through, and `freeze=1` writes it anew.
 `js/build.shale` compiles the host, `js/wasm/platform/host.c`, with clang
 to a wasm object, then builds `JsApp.roc`, which Roc links with that object
 into `js.wasm` (the platform's `exports:` name the page's exports), writes `js_samples.js` from
-`js/canvas/`, `js/console/` and the featured corpus programs, and replaces the page only after `js/page_check.mjs` passes.
+`js/playground.shale`'s list, and replaces the page only after `js/page_check.mjs` passes.
 Every file but `index.html` is named by its bytes (`js_page.<hash>.js`,
 `js.<hash>.wasm`, the first 16 hex digits of its sha256), each file's
 references to the others rewritten first, so a deploy can't leave a browser
@@ -607,7 +611,7 @@ across them is a write in place.
   rails above so a loop that never ends stops with a message rather than
   freezing the tab. js-canvas on the dev backend takes about 2.0 s of CPU
   to run a frame out of its 300,000 steps, and 8.8 s for a program out of
-  its 3,000,000 (`js/canvas/rails/`), so a frame near its
+  its 3,000,000 (`js/tests/canvas_rails/`), so a frame near its
   budget slows the loop well below 30 a second before it stops it.
 - **A turtle's trigonometry is exact only on the square headings,** so a
   turtle that walks a square ends where it began; at any other heading its

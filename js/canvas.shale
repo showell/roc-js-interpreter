@@ -1,19 +1,21 @@
--- This script holds each canvas sample in js/canvas/ to its golden log: the
+-- This script holds each canvas sample of the playground (js/playground.shale's
+-- canvas programs, in playground_kava_programs/) to its golden log: the
 -- sample run by js-canvas, the recording host (js/roc/JsCanvas.roc), on the
 -- bytecode VM, whose
 -- every effect and read, in the order the program made them, must be
--- js/canvas/<name>.log byte for byte, its exit code included.
+-- playground_canvas_goldens/<name>.log byte for byte, its exit code included.
 --
 --   cd <roc-js-interpreter checkout> && shale js/canvas.shale            build js-canvas, then grade
---   cd <roc-js-interpreter checkout> && shale js/canvas.shale freeze=4-starfield
+--   cd <roc-js-interpreter checkout> && shale js/canvas.shale freeze=starfield
 --                                  write that sample's log anew from what it does now
 --
--- js/canvas/goldens.txt names each sample, one a line: its name, the frames
+-- playground_canvas_goldens/goldens.txt names each canvas sample, one a line: its name, the frames
 -- to record, the keys down in each (`-` for none) and the clicks before
 -- them (js-canvas's header says how both are written), the last two left
--- out when there are none. Every sample there is graded and every sample file must be
--- named there: none is skipped, and the run fails unless all of them pass.
--- Each program in js/canvas/rails/ must stop: its first line, `// stops:
+-- out when there are none. Every sample there is graded and every canvas
+-- program of the playground must be named there: none is skipped, and the
+-- run fails unless all of them pass.
+-- Each program in js/tests/canvas_rails/ must stop: its first line, `// stops:
 -- <text>`, is what js-canvas's last line (`js: <why>`) must hold, after three
 -- frames at most, and js-canvas must exit 1; each line `// before: <line>`
 -- must be a line it printed first, so what a program drew before its stop
@@ -32,10 +34,13 @@ const RUN_MS = 60000
 const FREEZE = arg("freeze", "")
 
 use("./js_builds.shale")
+use("./playground.shale")
+
+const GOLDENS = "playground_canvas_goldens"
 
 -- What a sample printed and how it ended, as one text.
 function recorded(exe, entry)
-  local argv = {exe, entry.frames, read("js/canvas/" .. entry.name .. ".js")}
+  local argv = {exe, entry.frames, read(PLAYGROUND_DIR .. "/" .. entry.name .. ".kava")}
   if entry.keys ~= "" or entry.clicks ~= "" then push(argv, entry.keys) end
   if entry.clicks ~= "" then push(argv, entry.clicks) end
   local r = run(argv, {timeout_ms = RUN_MS, whole = 8000000, want = WANT_CANVAS})
@@ -45,7 +50,7 @@ end
 
 function entries()
   local out = {}
-  for l in lines(trim(read("js/canvas/goldens.txt"))) do
+  for l in lines(trim(read(GOLDENS .. "/goldens.txt"))) do
     local w = words(l)
     if #w < 2 or #w > 4 then fail("js/canvas.shale: goldens.txt: `" .. l .. "` is not `<name> <frames> [<keys>|-] [<clicks>]`") end
     local keys = get(w, 3, "")
@@ -54,12 +59,17 @@ function entries()
   end
   local named = {}
   for e in out do
-    if not exists("js/canvas/" .. e.name .. ".js") then fail("js/canvas.shale: goldens.txt names " .. e.name .. ", which has no js/canvas/" .. e.name .. ".js") end
     named[e.name] = true
   end
-  for f in glob("js/canvas/*.js") do
-    local name = sub(basename(f), 1, #basename(f) - 3)
-    if not has_key(named, name) then fail("js/canvas.shale: " .. f .. " is named in no line of goldens.txt") end
+  local canvas = {}
+  for p in playground_programs("js/canvas.shale") do
+    if p.kind == "canvas" then
+      canvas[p.name] = true
+      if not has_key(named, p.name) then fail("js/canvas.shale: the canvas program " .. p.file .. " is named in no line of goldens.txt") end
+    end
+  end
+  for e in out do
+    if not has_key(canvas, e.name) then fail("js/canvas.shale: goldens.txt names " .. e.name .. ", which js/playground.shale lists as no canvas program") end
   end
   return out
 end
@@ -81,7 +91,7 @@ end
 function grade_rails(exe)
   local n = 0
   local bad = 0
-  for f in glob("js/canvas/rails/*.js") do
+  for f in glob("js/tests/canvas_rails/*.js") do
     n = n + 1
     local src = read(f)
     local m = re_find(lines(src)[1], "^// stops: (.+)$")
@@ -112,7 +122,7 @@ function main()
   local frozen = false
   for e in all do
     local got = recorded(exe, e)
-    local log = "js/canvas/" .. e.name .. ".log"
+    local log = GOLDENS .. "/" .. e.name .. ".log"
     if e.name == FREEZE then
       if exists(log) then remove(log) end
       create(log, got)

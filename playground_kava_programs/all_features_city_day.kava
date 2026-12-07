@@ -1,4 +1,5 @@
-// all features: a day in a little simulated city, in stages. Each stage
+// all features
+// A day in a little simulated city, in stages. Each stage
 // prints a checksum, so any engine that runs it can be held to node's answer.
 // SIZE scales the work: the residents, the street map, the sieve and the
 // newsletter all grow with it. Each `SUPPORTS` comment marks the first use

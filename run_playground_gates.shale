@@ -7,20 +7,21 @@
 --   shale run_playground_gates.shale target=x86
 --   shale run_playground_gates.shale target=wasm  # not built yet: says so
 --
--- **TWO LISTS, CROSS-CHECKED.** The page's own list comes from
--- js/playground.shale, the one home js/build.shale writes the page from.
--- PROGRAMS below is a second list, written by hand: one record a program,
--- saying whether each target runs it, why not when it doesn't, and the
--- refusal a program written to be refused must give. Before anything runs,
--- `reconcile_programs` holds the two lists to the same programs and stops
--- the whole run when they differ, so a sample added, renamed or dropped
+-- **THREE THINGS, CROSS-CHECKED.** The playground's programs are the files of
+-- playground_kava_programs/; the page's order is js/playground.shale's, the
+-- one place it is set; PROGRAMS below is this gate's own list, in the order
+-- it runs them, written by hand: one record a program, saying whether each
+-- target runs it, why not when it doesn't, and the refusal a program written
+-- to be refused must give. Before anything runs, `reconcile_programs` holds
+-- the folder, the page's list and PROGRAMS to the same programs and stops
+-- the whole run when they differ, so a program added, renamed or dropped
 -- can't slip past the gate unseen.
 --
--- On x86, a `.js` program goes through x86/one.shale (vm=false): the
--- executable, plain, under gcalways and in guardsflip mode, each held to
--- node, whose timers run on node_clock.cjs's virtual clock. A `.kava`
--- program is compiled by js-x86's kava mode and held to node running its
--- strip build. A program with `refuses` must be refused by js-x86 with that
+-- On x86, a program js/playground.shale calls "kava" is compiled by js-x86's
+-- kava mode and held to node running its strip build; any other goes
+-- through x86/one.shale (vm=false): the executable, plain, under gcalways
+-- and in guardsflip mode, each held to node, whose timers run on
+-- node_clock.cjs's virtual clock. A program with `refuses` must be refused by js-x86 with that
 -- text. Nothing is ever allowed to fail by count: a program a target doesn't
 -- run is named here, with the reason.
 
@@ -34,33 +35,35 @@ const NO_CANVAS = "a canvas sample: the compiled targets have no canvas library 
 -- runs it; `why`: the reason when one doesn't; `refuses`: the refusal a
 -- program written to be refused must give.
 const PROGRAMS = {
-  {program = "js/web/kavascript.kava", x86 = true, wasm = true},
-  {program = "js/web/ownership.kava", x86 = true, wasm = true},
-  {program = "js/tests/54-big-daddy.js", x86 = true, wasm = true},
-  {program = "js/tests/55-garbage.js", x86 = false, wasm = true, why = "it never triggers x86's collector (0 collections in 9,073 allocations), so on x86 it shows nothing it means to"},
-  {program = "js/tests/61-classes-tour.js", x86 = true, wasm = true},
-  {program = "js/canvas/1-bouncing-ball.js", x86 = false, wasm = false, why = NO_CANVAS},
-  {program = "js/canvas/2-turtle-spiral.js", x86 = false, wasm = false, why = NO_CANVAS},
-  {program = "js/canvas/3-clock.js", x86 = false, wasm = false, why = NO_CANVAS .. "; it also uses timers"},
-  {program = "js/canvas/4-starfield.js", x86 = false, wasm = false, why = NO_CANVAS},
-  {program = "js/canvas/5-fractal-tree.js", x86 = false, wasm = false, why = NO_CANVAS .. "; x86 also refuses its Math.sin"},
-  {program = "js/canvas/6-arrow-keys.js", x86 = false, wasm = false, why = NO_CANVAS},
-  {program = "js/canvas/7-click-dots.js", x86 = false, wasm = false, why = NO_CANVAS},
-  {program = "js/canvas/8-countdown.js", x86 = false, wasm = false, why = NO_CANVAS .. "; it also uses timers"},
-  {program = "js/canvas/9-garbage-heard.js", x86 = false, wasm = false, why = NO_CANVAS},
-  {program = "js/console/1-closures.js", x86 = true, wasm = true},
-  {program = "js/console/2-fibonacci.js", x86 = true, wasm = true},
-  {program = "js/console/3-word-count.js", x86 = true, wasm = true},
-  {program = "js/console/4-quicksort.js", x86 = true, wasm = true},
-  {program = "js/console/5-timers.js", x86 = true, wasm = false, why = "timers: x86 runs them until they leave the compiled backends (queue); wasm has none"},
-  {program = "js/console/6-maps-patterns-and-errors.js", x86 = true, wasm = true},
-  {program = "js/console/7-outside-the-subset.js", x86 = true, wasm = true, refuses = "unsupported: getters, setters and async methods (line 4, column 3)"},
+  {program = "playground_kava_programs/types_contracts_and_cost_claims.kava", x86 = true, wasm = true},
+  {program = "playground_kava_programs/shopping_cart_ownership.kava", x86 = true, wasm = true},
+  {program = "playground_kava_programs/all_features_city_day.kava", x86 = true, wasm = true},
+  {program = "playground_kava_programs/garbage_collection.kava", x86 = false, wasm = true, why = "it never triggers x86's collector (0 collections in 9,073 allocations), so on x86 it shows nothing it means to"},
+  {program = "playground_kava_programs/bank_morning_with_classes.kava", x86 = true, wasm = true},
+  {program = "playground_kava_programs/bouncing_ball.kava", x86 = false, wasm = false, why = NO_CANVAS},
+  {program = "playground_kava_programs/turtle_spiral.kava", x86 = false, wasm = false, why = NO_CANVAS},
+  {program = "playground_kava_programs/ticking_clock.kava", x86 = false, wasm = false, why = NO_CANVAS .. "; it also uses timers"},
+  {program = "playground_kava_programs/starfield.kava", x86 = false, wasm = false, why = NO_CANVAS},
+  {program = "playground_kava_programs/fractal_tree.kava", x86 = false, wasm = false, why = NO_CANVAS .. "; x86 also refuses its Math.sin"},
+  {program = "playground_kava_programs/arrow_keys_coin_game.kava", x86 = false, wasm = false, why = NO_CANVAS},
+  {program = "playground_kava_programs/click_to_place_dots.kava", x86 = false, wasm = false, why = NO_CANVAS},
+  {program = "playground_kava_programs/countdown_on_timers.kava", x86 = false, wasm = false, why = NO_CANVAS .. "; it also uses timers"},
+  {program = "playground_kava_programs/garbage_collection_heard.kava", x86 = false, wasm = false, why = NO_CANVAS},
+  {program = "playground_kava_programs/closures.kava", x86 = true, wasm = true},
+  {program = "playground_kava_programs/fib.kava", x86 = true, wasm = true},
+  {program = "playground_kava_programs/word_count.kava", x86 = true, wasm = true},
+  {program = "playground_kava_programs/quicksort.kava", x86 = true, wasm = true},
+  {program = "playground_kava_programs/timers.kava", x86 = true, wasm = false, why = "timers: x86 runs them until they leave the compiled backends (queue); wasm has none"},
+  {program = "playground_kava_programs/maps_patterns_and_errors.kava", x86 = true, wasm = true},
 }
+local program_paths = {} for p in PROGRAMS do push(program_paths, p.program) end named_files(WHO, "PROGRAMS", program_paths)
 
 -- The page's list and PROGRAMS hold the same programs, or the run stops.
 function reconcile_programs()
   local page = {}
   for p in playground_programs(WHO) do page[p.file] = true end
+  local folder = {}
+  for f in glob(PLAYGROUND_DIR .. "/*") do folder[f] = true end
   local mine = {}
   for p in PROGRAMS do
     if has_key(mine, p.program) then fail(WHO .. ": PROGRAMS names " .. p.program .. " twice") end
@@ -71,23 +74,30 @@ function reconcile_programs()
   local extra = {}
   for f in sort(keys(page)) do if not has_key(mine, f) then push(missing, f) end end
   for f in sort(keys(mine)) do if not has_key(page, f) then push(extra, f) end end
-  if #missing > 0 or #extra > 0 then
+  local unlisted = {}
+  local absent = {}
+  for f in sort(keys(folder)) do if not has_key(page, f) then push(unlisted, f) end end
+  for f in sort(keys(page)) do if not has_key(folder, f) then push(absent, f) end end
+  if #missing > 0 or #extra > 0 or #unlisted > 0 or #absent > 0 then
     local said = WHO .. ": YOU UPDATED THE PLAYGROUND'S SAMPLES WITHOUT FIXING THE GATE: see reconcile_programs."
     if #missing > 0 then said = said .. "\n  on the page but not in PROGRAMS: " .. join(missing, ", ") end
     if #extra > 0 then said = said .. "\n  in PROGRAMS but not on the page: " .. join(extra, ", ") end
+    if #unlisted > 0 then said = said .. "\n  in " .. PLAYGROUND_DIR .. "/ but not in js/playground.shale: " .. join(unlisted, ", ") end
+    if #absent > 0 then said = said .. "\n  in js/playground.shale but not in " .. PLAYGROUND_DIR .. "/: " .. join(absent, ", ") end
     fail(said)
   end
 end
 
--- One program on x86: "PASS ...", or a stop's reason as "FAIL ...".
-function on_x86(exe, p)
+-- One program on x86 (`kind`, js/playground.shale's): "PASS ...", or a
+-- stop's reason as "FAIL ...".
+function on_x86(exe, p, kind)
   local f = p.program
   if has_key(p, "refuses") then
     local made = driver_run(exe, read(f))
     if made.code ~= 0 and contains(made.out, p.refuses) then return "PASS " .. f .. ": refused as it must be" end
     return "FAIL " .. f .. ": wanted the refusal `" .. p.refuses .. "`, got exit " .. made.code .. ": " .. trim(sub(made.out, 1, 300))
   end
-  if ends_with(f, ".kava") then
+  if kind == "kava" then
     local made = driver_run(exe, kava_text(read(f), basename(f)))
     if made.code ~= 0 then return "FAIL " .. f .. ": js-x86 refused it: " .. trim(sub(made.out, 1, 300)) end
     local path = executables_dir() .. "/playground-" .. basename(f)
@@ -110,12 +120,14 @@ function main()
   reconcile_programs()
   if target == "wasm" then fail(WHO .. ": target=wasm isn't built yet (queue): x86 is the axis done first") end
   local exe = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
+  local kinds = {}
+  for q in playground_programs(WHO) do kinds[q.file] = q.kind end
   local passed = 0
   local exempt = 0
   local failed = 0
   for p in PROGRAMS do
     if p.x86 then
-      local said = on_x86(exe, p)
+      local said = on_x86(exe, p, kinds[p.program])
       print(said)
       if starts_with(said, "PASS") then passed = passed + 1 else failed = failed + 1 end
     else

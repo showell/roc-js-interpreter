@@ -5,14 +5,10 @@
 -- the pinned Roc on the dev backend, which links it with that object into
 -- js.wasm (the platform's `exports:` name the page's exports), beside
 -- the page's files from js/web/ and js_samples.js, which it writes from the
--- canvas samples in js/canvas/ and the console samples in js/console/ (each
--- sample's first line, a `// ` comment, is its title) and the featured
--- console samples, "all features", "garbage collection" and "classes",
--- which are the corpus programs js/tests/54-big-daddy.js, 55-garbage.js and
--- 61-classes-tour.js, so node holds them, and the KavaScript samples,
--- js/web/kavascript.kava and js/web/ownership.kava, whose first line
--- `// KavaScript` has the wasm
--- check it with kava and strip it before it runs (JsApp.roc's
+-- playground's programs in playground_kava_programs/, in the order
+-- js/playground.shale presents them (each program's first line, a `// `
+-- comment, is its title). A Kava sample's first line, `// Kava:`, has the
+-- wasm check it with kava and strip it before it runs (JsApp.roc's
 -- `kava_marker`), which js/page_check.mjs holds. The page is replaced only by
 -- a build that js/page_check.mjs passed.
 --
@@ -47,25 +43,19 @@ const HOST_DIR = "js/wasm/platform/targets/wasm32"
 const WANT_NODE = "js-page: page_check.mjs drives the built page under node"
 
 -- The playground's programs, in the page's order: js/playground.shale, the
--- one home that run_playground_gates.shale reads too.
+-- one place that order is set.
 use("./playground.shale")
-local featured_paths = {} for f in PLAYGROUND_FEATURED do push(featured_paths, f.file) end named_files("js/build.shale", "PLAYGROUND_FEATURED", featured_paths)
 
--- The canvas samples and the console samples as a module the page imports,
--- each folder in its files' order, and the featured console samples beside
--- them.
+-- The page's samples as a module it imports, one list in the page's order;
+-- a sample that isn't a canvas one runs in the console.
 function samples_module()
   local items = {}
-  local console = {}
-  local featured = {}
-  local files = {}
   for s in playground_programs("js/build.shale") do
-    local item = "  { title: " .. json_write(s.title) .. ", source: " .. json_write(read(s.file)) .. " },"
-    if s.kind == "canvas" then push(items, item)
-    elseif s.kind == "console" then push(console, item)
-    else push(featured, item) push(files, s.file) end
+    local console = ""
+    if s.kind ~= "canvas" then console = ", console: true" end
+    push(items, "  { title: " .. json_write(s.title) .. ", source: " .. json_write(read(s.file)) .. console .. " },")
   end
-  return "// Written by js/build.shale from js/canvas/*.js, js/console/*.js, " .. join(files, " and ") .. "; not checked in.\nexport const CANVAS_SAMPLES = [\n" .. join(items, "\n") .. "\n];\nexport const CONSOLE_SAMPLES = [\n" .. join(console, "\n") .. "\n];\nexport const FEATURED_SAMPLES = [\n" .. join(featured, "\n") .. "\n];\n"
+  return "// Written by js/build.shale from playground_kava_programs/, in js/playground.shale's order; not checked in.\nexport const SAMPLES = [\n" .. join(items, "\n") .. "\n];\n"
 end
 
 -- The first 16 hex digits of the file's sha256.
@@ -142,7 +132,7 @@ function main()
   end
   print("roc build JsApp.roc --target=wasm32 --opt=dev: " .. r.ms .. " ms; js.wasm " .. stat(staging .. "/js.wasm").size .. " bytes")
   write_hashed(staging)
-  local c = run({"node", "js/page_check.mjs", out, "js/tests", "js/canvas"}, {timeout_ms = 300000, tail = 40, want = WANT_NODE})
+  local c = run({"node", "js/page_check.mjs", out, "js/tests", "playground_canvas_goldens", "playground_kava_programs"}, {timeout_ms = 300000, tail = 40, want = WANT_NODE})
   print(trim(c.out))
   if c.code ~= 0 then fail("js/build.shale: the page check failed") end
   if exists(dest) then remove_tree(dest) end

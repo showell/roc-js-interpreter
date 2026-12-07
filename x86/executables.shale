@@ -93,8 +93,9 @@ end
 -- A driver's compile: 120 s, about five times the slowest compile measured
 -- under it, the dev js-x86 lowering the SAT race (retired since, tag
 -- parked/sat-race) in 25 s of wall time and 22 s of CPU at a load of 2.3
--- (2026-11-28; 36 to 40 s at a load of 3 to 4). The gate's slowest now is
--- js/tests/54-big-daddy.js, 2.95 s quiet (2026-12-05).
+-- (2026-11-28; 36 to 40 s at a load of 3 to 4). The slowest since was the
+-- program now playground_kava_programs/all_features_city_day.kava, 2.95 s
+-- quiet (2026-12-05).
 const DRIVER_GUARD_MS = 120000
 -- An executable's run: 160 s, five times the slowest quiet run, 31.8 s
 -- (js/tests/57-map-set-churn.js under gcalways, 2026-12-05); others under

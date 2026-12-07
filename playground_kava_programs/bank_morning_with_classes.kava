@@ -1,3 +1,4 @@
+// classes
 // A morning at a small bank, told with classes. Each `SUPPORTS` comment
 // marks the first use of a class's feature. No account is printed whole:
 // node prints `Account { owner: 'ada', ... }`, which the subset refuses

@@ -1,0 +1,9 @@
+bouncing_ball 3
+turtle_spiral 0
+ticking_clock 65
+starfield 2
+fractal_tree 0
+arrow_keys_coin_game 25 ArrowRight+ArrowUp,ArrowRight+ArrowUp,ArrowRight+ArrowUp,ArrowRight+ArrowUp,ArrowRight+ArrowUp,ArrowRight+ArrowUp,ArrowRight+ArrowUp,ArrowUp,ArrowUp,ArrowUp,ArrowUp,ArrowUp,ArrowUp,ArrowUp,ArrowUp,ArrowUp,ArrowUp,ArrowUp,ArrowUp,ArrowUp,ArrowUp,ArrowUp,ArrowUp,ArrowUp
+click_to_place_dots 12 - 1:100:120,4:300:90,7:250:300,7:252:302,10:80:330
+countdown_on_timers 190 - 40:200:200,100:200:200
+garbage_collection_heard 2
