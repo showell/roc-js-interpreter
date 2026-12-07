@@ -93,102 +93,69 @@ import Assembly
 import FrameValues
 import InstructionTable
 import Runtime
+import Webs
 import RuntimeBuilders
 import X86
 
 Registers :: [].{
 
-	## One function's statements, its busiest places at `rbp` kept in
-	## registers, with its frame of `frame_bytes` made room below for the
-	## registers it saves; the statements as they are when the rule above
-	## keeps it from renaming any.
+	## One function's statements, its values at `rbp` kept in registers as
+	## Webs colors them, with its frame of `frame_bytes` made room below for
+	## the registers it saves; the statements as they are when the rule
+	## above keeps it from renaming any.
 	promote_statements : {
 		statements : List(Assembly.Statement),
 		frame_bytes : U64,
-		slot_bytes : U64,
 		worth_renaming : Bool,
 		stops : Str -> Bool,
 	} -> List(Assembly.Statement)
-	promote_statements = |{ statements, frame_bytes, slot_bytes, worth_renaming, stops }| {
-		choice = Registers.choice_of({ statements, slot_bytes, worth_renaming })
-		Registers.promoted_with(statements, { frame_bytes, stops, chosen: choice.chosen })
+	promote_statements = |{ statements, frame_bytes, worth_renaming, stops }| {
+		choice = Registers.choice_of({ statements, worth_renaming, stops })
+		Registers.promoted_with(statements, { frame_bytes, answer: choice.answer })
 	}
 
-	## What Registers weighed of one function's places and what it chose
+	## What Registers prepared of one function and what Webs colored
 	## (`choice_of`), for js-x86's `registers` mode (`text_of`).
 	Choice : {
 		## Why nothing was renamed, or `Weighed`.
 		outcome : [Weighed, NotWorth, FrameRule],
 
-		## Each place at `rbp` a plain move names, with what weighed it.
-		places : List(Registers.Considered),
-
 		## The spare registers the function names itself, which it keeps.
 		named_spares : List(X86.Register),
-		chosen : List({ displacement : I32, register : X86.Register }),
+		answer : Webs.Answer,
 	}
 
-	## A place at `rbp` that plain moves name: how many (`count`), the loop
-	## depth of each, its weight by those depths, its carried bonus, whether
-	## it is a slot (not a bytecode stack place) and whether some other
-	## access bars it.
-	Considered : {
-		displacement : I32,
-		count : U64,
-		depths : List(U64),
-		weight : U64,
-		bonus : U64,
-		slot : Bool,
-		barred : Bool,
-
-		## Where it ranks (`places_ranked`): its weight and bonus, raised for a
-		## carried place just past every place it outranks.
-		rank : U64,
-	}
-
-	## The places the rule above weighs in one function and the four it
-	## chooses (fewer when the function names a spare register itself).
+	## The facts Webs reads, prepared from one function's statements (the
+	## spare registers it doesn't name itself, the places an access other
+	## than a plain move names, the live sets, the reaching stores, the loop
+	## depths, the innermost loops and what each statement spoils), and
+	## Webs' answer for them.
 	choice_of : {
 		statements : List(Assembly.Statement),
-		slot_bytes : U64,
 		worth_renaming : Bool,
+		stops : Str -> Bool,
 	} -> Registers.Choice
-	choice_of = |{ statements, slot_bytes, worth_renaming }| {
+	choice_of = |{ statements, worth_renaming, stops }| {
+		nothing = { moves: Dict.empty(), around: Dict.empty(), registers: [], colored: [] }
 		if !worth_renaming {
-			return { outcome: NotWorth, places: [], named_spares: [], chosen: [] }
+			return { outcome: NotWorth, named_spares: [], answer: nothing }
 		}
 		if !FrameValues.frame_made_at_entries(statements) {
-			return { outcome: FrameRule, places: [], named_spares: [], chosen: [] }
+			return { outcome: FrameRule, named_spares: [], answer: nothing }
 		}
-		var $depths_of = Dict.empty()
-		var $barred = []
+		var $barred = Set.empty()
 		var $named_spares = []
-		depths = loop_depths(statements)
-		var $counted_at = 0
 		for statement in statements {
-			depth =
-				depths.get($counted_at)
-					?? crash "Registers.choice_of: a statement's depth"
-			$counted_at = $counted_at + 1
 			match statement {
 				Instruction(instruction) => {
-					named_here = registers_named(instruction).keep_if(is_spare)
-					$named_spares = $named_spares.concat(named_here)
+					$named_spares = $named_spares.concat(registers_named(instruction).keep_if(is_spare))
 					match plain_place(instruction) {
-						Ok(displacement) => {
-							$depths_of = $depths_of.insert(
-								displacement,
-								match $depths_of.get(displacement) {
-									Ok(before) => before.append(depth)
-									Err(_) => [depth]
-								},
-							)
-						}
+						Ok(_) => {}
 						Err(NotPlain) =>
 							for mem in InstructionTable.operands_of(instruction).mems {
 								match mem {
 									Based({ base: Rbp, index: _, displacement }) => {
-										$barred = $barred.append(displacement)
+										$barred = $barred.insert(displacement)
 									}
 									_ => {}
 								}
@@ -198,124 +165,84 @@ Registers :: [].{
 				_ => {}
 			}
 		}
-		same = |one, other| X86.register_index(one) == X86.register_index(other)
 		named_here = $named_spares
-		named_spares = spare_registers.keep_if(|spare| named_here.any(|named| same(named, spare)))
-		free = spare_registers.drop_if(|spare| named_spares.any(|named| same(named, spare)))
-		carried = loop_carried(statements, depths)
-		lowest = 0 - slot_bytes.to_i32_wrap()
-		barred = $barred
-		weighed =
-			$depths_of
-				.to_list()
-				.map(
-					|(displacement, place_depths)| {
-						displacement,
-						count: place_depths.len(),
-						depths: place_depths,
-						weight: place_depths.fold(0, |sum, depth| sum + depth_weight(depth)),
-						bonus: match carried.get(displacement) {
-							Ok(depth) => depth_weight(depth) // 2
-							Err(_) => 0
-						},
-						slot: displacement < 0 and displacement >= lowest,
-						barred: barred.contains(displacement),
-						rank: 0,
-					},
-				)
-		considered = places_ranked(weighed, carried).sort_with(weight_order)
-		chosen =
-			considered
-				.keep_if(may_be_chosen)
-				.take_first(free.len())
-				.map_with_index(
-					|place, at| {
-						register =
-							free.get(at)
-								?? crash "Registers.choice_of: a spare register"
-						{ displacement: place.displacement, register }
-					},
-				)
-		{
-			outcome: Weighed,
-			places: considered,
-			named_spares,
-			chosen,
-		}
+		named_spares = spare_registers.keep_if(|spare| named_here.any(|named| same_register(named, spare)))
+		free = spare_registers.drop_if(|spare| named_spares.any(|named| same_register(named, spare)))
+		loops = backward_jumps(statements)
+		holds = |outer, inner| outer.head < inner.head and inner.back < outer.back
+		innermost = loops.drop_if(|outer| loops.any(|inner| holds(outer, inner)))
+		spoiled_by = |written| free.keep_if(|register| written.any(|one| same_register(one, register)))
+		spoils = statements.map(
+			|statement|
+				match statement {
+					CallTo(label) =>
+						if Runtime.keeps_spare_registers(label) {
+							[]
+						} else {
+							spoiled_by(InstructionTable.form_of(Call(0)).implicit.writes)
+						}
+					Instruction(instruction) => spoiled_by(InstructionTable.form_of(instruction).implicit.writes)
+					_ => []
+				},
+		)
+		answer = Webs.colored({
+			statements,
+			live: FrameValues.live_sets_after(statements, stops),
+			reaching: FrameValues.reaching_before(statements),
+			depths: loop_depths(statements),
+			innermost,
+			free,
+			barred: $barred,
+			spoils,
+		})
+		{ outcome: Weighed, named_spares, answer }
 	}
 
 	## A function's choice as text, for js-x86's `registers` mode: a line for
-	## the function (`registers <label>: <outcome>`, the four chosen and the
-	## spare registers it names itself), then a line a place, heaviest
-	## first: its displacement, `count=`, `depths=` (how many of its moves
-	## at each loop depth, `d<depth>x<moves>`), `weight=`, `bonus=`, and
-	## `slot`, `stack` or `barred`, with its register when chosen.
+	## the function (`registers <label>: <outcome>`, each colored web as
+	## `register=displacement` and the spare registers it names itself),
+	## then a line a colored web: its place, register, weight and moves.
 	text_of : Str, Registers.Choice -> Str
-	text_of = |label, { outcome, places, named_spares, chosen }| {
+	text_of = |label, { outcome, named_spares, answer }| {
 		outcome_word = match outcome {
 			Weighed => "weighed"
 			NotWorth => "not-worth-renaming"
 			FrameRule => "frame-rule"
 		}
-		chosen_word = |{ displacement, register }|
-			"${register_word(register)}=${displacement.to_str()}"
-		chosen_words = chosen.map(chosen_word)
-		kept_words = named_spares.map(register_word)
+		chosen_words = answer.colored.map(|web| "${register_word(web.register)}=${web.displacement.to_str()}")
 		chosen_text = Str.join_with(chosen_words, ",")
-		kept_text = Str.join_with(kept_words, ",")
-		kept = "named-by-the-function=[${kept_text}]"
-		var $text = "registers ${label}: ${outcome_word} chosen=[${chosen_text}] ${kept}\n"
-		for place in places {
-			kind =
-				if place.barred {
-					"barred"
-				} else if place.slot {
-					"slot"
-				} else {
-					"stack"
-				}
-			held = match chosen.find_first(|pick| pick.displacement == place.displacement) {
-				Ok(pick) => " ${register_word(pick.register)}"
-				Err(_) => ""
-			}
-			depths = depths_text(place.depths)
-			counted = "count=${place.count.to_str()} depths=${depths}"
-			weight = "weight=${place.weight.to_str()}"
-			weighed = "${weight} bonus=${place.bonus.to_str()} rank=${place.rank.to_str()}"
-			at = place.displacement.to_str()
-			$text = $text.concat("  ${at} ${counted} ${weighed} ${kind}${held}\n")
+		kept_text = Str.join_with(named_spares.map(register_word), ",")
+		var $text = "registers ${label}: ${outcome_word} chosen=[${chosen_text}] named-by-the-function=[${kept_text}]\n"
+		for web in answer.colored {
+			at = web.displacement.to_str()
+			$text = $text.concat("  ${at} ${register_word(web.register)} weight=${web.weight.to_str()} moves=${web.moves.to_str()}\n")
 		}
 		$text
 	}
 
-	## The statements with each chosen place renamed to its register, as the
-	## header says.
-	promoted_with : List(Assembly.Statement),
-	{
-		frame_bytes : U64,
-		stops : Str -> Bool,
-		chosen : List({ displacement : I32, register : X86.Register }),
-	} -> List(Assembly.Statement)
-	promoted_with = |statements, { frame_bytes, stops, chosen }| {
-		if chosen.is_empty() {
+	## The statements with each colored web's moves made moves of its
+	## register, its places stored and loaded back around each statement
+	## that spoils its register while it is live (Webs' `around`), and the
+	## registers it uses saved below the frame at its entries and put back
+	## before its `ret`.
+	promoted_with : List(Assembly.Statement), { frame_bytes : U64, answer : Webs.Answer } -> List(Assembly.Statement)
+	promoted_with = |statements, { frame_bytes, answer }| {
+		if answer.registers.is_empty() {
 			return statements
 		}
-		saved = chosen.map_with_index(
-			|{ displacement: _, register }, at| {
+		saved = answer.registers.map_with_index(
+			|register, at| {
 				save = place((0 - frame_bytes.to_i32_wrap()) - 8 * (at.to_i32_wrap() + 1))
 				{ register, save }
 			},
 		)
-		live_after = FrameValues.live_sets_after(statements, stops)
 		var $out = List.with_capacity(statements.len())
 		var $after_frame_pointer = False
 		var $at = 0
 		for statement in statements {
-			live = live_after.get($at) ?? crash "Registers.promote_statements: live places"
+			at = $at
 			$at = $at + 1
-			kept_live = |places| places.keep_if(
-				|pick| FrameValues.may_be_live(live, pick.displacement),
-			)
+			around = answer.around.get(at) ?? []
 			made_frame = $after_frame_pointer
 			$after_frame_pointer = match statement {
 				Instruction(MovRegReg({ to: Rbp, from: Rsp })) => True
@@ -354,21 +281,15 @@ Registers :: [].{
 							)
 							.append(statement)
 				}
-				CallTo(label) => {
-					places =
-						if Runtime.keeps_spare_registers(label) {
-							[]
-						} else {
-							kept_live(spoiled_places(InstructionTable.form_of(Call(0)), chosen))
-						}
-					$out = $out.concat(kept_around_statements(statement, places))
+				CallTo(_) => {
+					$out = $out.concat(kept_around_statements(statement, around))
 				}
 				Instruction(instruction) => {
-					renamed = Instruction(rename_place(instruction, chosen))
-					places = kept_live(
-						spoiled_places(InstructionTable.form_of(instruction), chosen),
-					)
-					$out = $out.concat(kept_around_statements(renamed, places))
+					renamed = match answer.moves.get(at) {
+						Ok(register) => Instruction(renamed_to(instruction, register))
+						Err(_) => statement
+					}
+					$out = $out.concat(kept_around_statements(renamed, around))
 				}
 				_ => {
 					$out = $out.append(statement)
@@ -378,20 +299,6 @@ Registers :: [].{
 		$out
 	}
 }
-
-## The chosen places whose registers the form writes besides its operands
-## (`implicit`): those it spoils.
-spoiled_places : InstructionTable.Form,
-List(
-	{ displacement : I32, register : X86.Register },
-) -> List({ displacement : I32, register : X86.Register })
-spoiled_places = |form, chosen|
-	chosen.keep_if(
-		|{ displacement: _, register }|
-			form.implicit.writes.any(
-				|written| X86.register_index(written) == X86.register_index(register),
-			),
-	)
 
 ## The statement with each spoiled place's register stored to the place
 ## before it and loaded back after.
@@ -411,37 +318,6 @@ kept_around_statements = |statement, places| {
 		),
 	)
 	spills.append(statement).concat(reloads)
-}
-
-## The places an innermost loop carries from one time round to the next:
-## between a label and a jump back to it, with no other loop inside, a place
-## whose first plain move there is a load, and which is also stored there.
-## Its store and its load the next time round are a chain through memory
-## that no forwarding inside one time round removes, so it is kept in a
-## register before any busier place no deeper (`places_ranked`). An outer
-## loop's are left to the counts: what it carries round moves once a time round of
-## its inner loop, and would take an inner loop's registers. Each carried
-## place with the depth of the deepest loop that carries it.
-loop_carried : List(Assembly.Statement), List(U64) -> Dict(I32, U64)
-loop_carried = |statements, depths| {
-	loops = backward_jumps(statements)
-	holds = |outer, inner| outer.head < inner.head and inner.back < outer.back
-	innermost = loops.drop_if(|outer| loops.any(|inner| holds(outer, inner)))
-	var $carried = Dict.empty()
-	for { head, back } in innermost {
-		body_statements = statements.sublist({ start: head, len: back - head })
-		head_depth = depths.get(head) ?? crash "Registers.loop_carried: a loop head's depth"
-		for displacement in carried_between(body_statements) {
-			$carried = $carried.insert(
-				displacement,
-				match $carried.get(displacement) {
-					Ok(before) => U64.max(before, head_depth)
-					Err(_) => head_depth
-				},
-			)
-		}
-	}
-	$carried
 }
 
 ## Each jump back to a label behind it, as the label's place (`head`) and
@@ -506,46 +382,6 @@ loop_depths = |statements| {
 	$depths
 }
 
-## What one plain move of a place weighs at a loop depth: 8 times what it
-## weighs one loop out, so an innermost loop's places come before those its
-## loops hold outside it, to four loops deep.
-depth_weight : U64 -> U64
-depth_weight = |depth| {
-	var $weight = 1
-	for _ in 0..<U64.min(depth, 4) {
-		$weight = $weight * 8
-	}
-	$weight
-}
-
-## The places of a loop's body, in order, that are loaded before they are
-## first stored, and stored too.
-carried_between : List(Assembly.Statement) -> Set(I32)
-carried_between = |body_statements| {
-	var $loaded_first = Set.empty()
-	var $stored = Set.empty()
-	for statement in body_statements {
-		match statement {
-			Instruction(instruction) =>
-				match plain_place(instruction) {
-					Ok(displacement) =>
-						match instruction {
-							MovMemReg(_) | MovsdStore(_) => {
-								$stored = $stored.insert(displacement)
-							}
-							_ =>
-								if !$stored.contains(displacement) {
-									$loaded_first = $loaded_first.insert(displacement)
-								}
-						}
-					Err(NotPlain) => {}
-				}
-			_ => {}
-		}
-	}
-	$loaded_first.intersection($stored)
-}
-
 ## The registers a function's places may be kept in.
 spare_registers : List(X86.Register)
 spare_registers = [R9, R10, R11, Rbx]
@@ -575,7 +411,6 @@ promotes_to = |statements, expected| {
 	promoted = Registers.promote_statements({
 		statements,
 		frame_bytes: 16,
-		slot_bytes: 16,
 		worth_renaming: True,
 		stops: is_declared_stop,
 	})
@@ -607,29 +442,21 @@ plain_place = |instruction|
 		_ => Err(NotPlain)
 	}
 
-## The instruction with each plain move of a chosen place made a move to or
-## from its register.
-rename_place : X86.Instruction,
-List(
-	{ displacement : I32, register : X86.Register },
-) -> X86.Instruction
-rename_place = |instruction, chosen| {
-	held = |displacement|
-		chosen
-			.find_first(|pick| pick.displacement == displacement)
-			.map_ok(|pick| pick.register)
-	match plain_place(instruction).map_ok(held) {
-		Ok(Ok(register)) =>
-			match instruction {
-				MovRegMem({ to, from: _ }) => MovRegReg({ to, from: register })
-				MovMemReg({ to: _, from }) => MovRegReg({ to: register, from })
-				MovsdLoad({ to, from: _ }) => MovqToXmm({ to, from: register })
-				MovsdStore({ to: _, from }) => MovqFromXmm({ to: register, from })
-				_ => instruction
-			}
+## A plain move of a place made a move to or from `register`, which holds
+## the place's value there.
+renamed_to : X86.Instruction, X86.Register -> X86.Instruction
+renamed_to = |instruction, register|
+	match instruction {
+		MovRegMem({ to, from: _ }) => MovRegReg({ to, from: register })
+		MovMemReg({ to: _, from }) => MovRegReg({ to: register, from })
+		MovsdLoad({ to, from: _ }) => MovqToXmm({ to, from: register })
+		MovsdStore({ to: _, from }) => MovqFromXmm({ to: register, from })
 		_ => instruction
 	}
-}
+
+## Whether two general registers are one.
+same_register : X86.Register, X86.Register -> Bool
+same_register = |one, other| X86.register_index(one) == X86.register_index(other)
 
 ## The general registers an instruction names as operands, its memory
 ## operands' bases and indexes among them, from InstructionTable's
@@ -775,11 +602,9 @@ expect InstructionTable.forms.all(
 
 ## A call, either form, spoils all four spare registers, by the convention.
 expect [Call(0), CallReg(Rax)].all(
-	|call| spoiled_places(
-		InstructionTable.form_of(call),
-		spare_registers.map(|register| { displacement: 0, register }),
-	).len()
-		== spare_registers.len(),
+	|call| spare_registers.all(
+		|spare| InstructionTable.form_of(call).implicit.writes.any(|written| same_register(written, spare)),
+	),
 )
 
 ## Around a `syscall`, only r11's place is stored and loaded back.
@@ -818,7 +643,6 @@ expect {
 	promoted = Registers.promote_statements({
 		statements,
 		frame_bytes: 32,
-		slot_bytes: 32,
 		worth_renaming: True,
 		stops: is_declared_stop,
 	})
@@ -859,7 +683,6 @@ expect {
 		Registers.promote_statements({
 			statements: unlooped,
 			frame_bytes: 16,
-			slot_bytes: 16,
 			worth_renaming: False,
 			stops: is_declared_stop,
 		}),
@@ -922,7 +745,6 @@ expect {
 	promoted = Registers.promote_statements({
 		statements,
 		frame_bytes: 64,
-		slot_bytes: 64,
 		worth_renaming: True,
 		stops: is_declared_stop,
 	})
@@ -979,7 +801,6 @@ expect {
 		Registers.promote_statements({
 			statements,
 			frame_bytes: 16,
-			slot_bytes: 16,
 			worth_renaming: True,
 			stops: is_declared_stop,
 		})
@@ -1037,7 +858,6 @@ expect {
 	promoted = Registers.promote_statements({
 		statements,
 		frame_bytes: 64,
-		slot_bytes: 48,
 		worth_renaming: True,
 		stops: is_declared_stop,
 	})
@@ -1055,120 +875,6 @@ expect {
 		}
 	}
 	$in_frame == Set.from_list([-24, -32, -40])
-}
-
-## Whether a place may get a register: four moves or more, below `rbp`
-## (not an argument) and named by plain moves alone.
-may_be_chosen : Registers.Considered -> Bool
-may_be_chosen = |one| one.count >= 4 and one.displacement < 0 and !one.barred
-
-## **CARRIED FIRST, BUT ONLY AGAINST PLACES NO DEEPER.** The places, each
-## with its rank: its weight and bonus; for a place a loop carries
-## (`carried`, its loop's depth), at least one more than the weight of
-## every place that may be chosen, isn't carried, and has no move deeper
-## than that loop. So a counter carried by a depth-1 loop comes before
-## every busier place of depth 1 or less, and a busier place with moves at
-## depth 2 stays ahead of it, by weight. The rank is one number a place, so
-## the order is a total one.
-places_ranked : List(Registers.Considered), Dict(I32, U64) -> List(Registers.Considered)
-places_ranked = |places, carried| {
-	others = places.keep_if(|one| may_be_chosen(one) and !carried.contains(one.displacement))
-	places.map(
-		|one| {
-			own = one.weight + one.bonus
-			rank = match carried.get(one.displacement) {
-				Ok(depth) => {
-					shallower = others.keep_if(|other| other.depths.all(|moved| moved <= depth))
-					U64.max(own, shallower.fold(0, |most, other| U64.max(most, other.weight + 1)))
-				}
-				Err(_) => own
-			}
-			{ ..one, rank }
-		},
-	)
-}
-
-## A counter a depth-1 loop carries ranks before places no deeper, but not
-## before a depth-2 loop's busier places: four of those, loaded four times
-## each, take the four registers, and the counter stays in the frame.
-expect {
-	load = |displacement| Assembly.Statement.Instruction(
-		MovRegMem({ to: Rcx, from: place(displacement) }),
-	)
-	store = |displacement| Assembly.Statement.Instruction(
-		MovMemReg({ to: place(displacement), from: Rcx }),
-	)
-	statements = [
-		[
-			Assembly.Statement.Instruction(Push(Rbp)),
-			Instruction(MovRegReg({ to: Rbp, from: Rsp })),
-			Instruction(
-				AluImm({
-					operation: Sub,
-					to: Rsp,
-					value: 48,
-				}),
-			),
-		],
-		[
-			Mark("counted"),
-			load(-8),
-			store(-8),
-			JccTo({ condition: E, label: "counted" }),
-		],
-		[Mark("outer"), Mark("inner")],
-		[-16, -24, -32, -40].join_map(|displacement| List.repeat(load(displacement), 4)),
-		[JccTo({ condition: E, label: "inner" }), JmpTo("outer")],
-		[
-			Instruction(MovRegReg({ to: Rsp, from: Rbp })),
-			Instruction(Pop(Rbp)),
-			Instruction(Ret),
-		],
-	].join()
-	promoted = Registers.promote_statements({
-		statements,
-		frame_bytes: 48,
-		slot_bytes: 48,
-		worth_renaming: True,
-		stops: is_declared_stop,
-	})
-	var $in_frame = Set.empty()
-	for statement in promoted {
-		match statement {
-			Instruction(instruction) =>
-				match plain_place(instruction) {
-					Ok(displacement) if displacement > -48 => {
-						$in_frame = $in_frame.insert(displacement)
-					}
-					_ => {}
-				}
-			_ => {}
-		}
-	}
-	$in_frame == Set.from_list([-8])
-}
-
-## Highest rank first; between equals, heaviest first, weight and bonus
-## together; then the place nearer `rbp` first.
-weight_order : Registers.Considered, Registers.Considered -> [Before, Same, After]
-weight_order = |one, other| {
-	one_weight = one.weight + one.bonus
-	other_weight = other.weight + other.bonus
-	if one.rank > other.rank {
-		Before
-	} else if one.rank < other.rank {
-		After
-	} else if one_weight > other_weight {
-		Before
-	} else if one_weight < other_weight {
-		After
-	} else if one.displacement > other.displacement {
-		Before
-	} else if one.displacement < other.displacement {
-		After
-	} else {
-		Same
-	}
 }
 
 ## A general register's name, for `text_of`.
@@ -1196,19 +902,3 @@ register_word = |register| {
 	words.get(number) ?? crash "Registers.register_word: a register's number"
 }
 
-## How many moves at each loop depth, `d<depth>x<moves>`, deepest first.
-depths_text : List(U64) -> Str
-depths_text = |depths| {
-	deepest = depths.fold(0, |most, depth| U64.max(most, depth))
-	var $words = []
-	var $depth = deepest + 1
-	while $depth > 0 {
-		$depth = $depth - 1
-		at = $depth
-		moves = depths.count_if(|one| one == at)
-		if moves > 0 {
-			$words = $words.append("d${at.to_str()}x${moves.to_str()}")
-		}
-	}
-	Str.join_with($words, ",")
-}
