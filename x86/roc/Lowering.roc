@@ -6021,6 +6021,20 @@ array_kind = |kind|
 		kind
 	}
 
+## kava's test of an item store, for the store's slow way, where its fast way
+## leaves the test there (TypedLowering's `stored_throw_items`); none for any
+## other store, whose test `trap_lowering` puts in front.
+kava_store_items : LoweringBasics.Site,
+{
+	instruction : Bytecode.Op,
+	state : LoweringBasics.State,
+} -> List(Assembly.Statement)
+kava_store_items = |site, { instruction, state }|
+	match TypedLowering.stored_throw_items(site, { instruction, state }) {
+		Ok(tested) => tested
+		Err(NoTrap) => []
+	}
+
 ## The item read's or write's access (`IndexLowering.access_of`), in an arm
 ## of `instruction_items` whose kinds take one.
 item_access : LoweringBasics.State,
@@ -6678,6 +6692,13 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			})
 		}
 		GetIndex(_) if LoweringBasics.holds_numbers(LoweringBasics.kind_below(state, 1)) => {
+			# Where kava traps the read and its tests are the trap's, its slow
+			# way is the trap's throw (TypedLowering's `indexed_throw_items`).
+			missed = |_|
+				match TypedLowering.indexed_throw_items(site, { instruction, state }) {
+					Ok(thrown) => thrown
+					Err(NoTrap) => [Emit.jmp(Runtime.numbers_read_not_compiled)]
+				}
 			access = item_access(state, { checked, instruction })
 			read = |_|
 				IndexLowering.item_read_items(
@@ -6688,7 +6709,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						index: top_place(0),
 						checks: access.checks,
 						hoisted: hoisted_receiver(site, { state, down: 1 }),
-						slow_items: [Emit.jmp(Runtime.numbers_read_not_compiled)],
+						slow_items: missed({}),
 					},
 				)
 			item = item_integer(LoweringBasics.kind_below(state, 1), top_place(1))
@@ -6744,8 +6765,11 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				Emit.load(Rdx, top_place(1)),
 				Emit.call(ByteArrays.stored_at_end),
 			]
+			# Where kava traps the store, its test runs first on the slow way
+			# (TypedLowering's `stored_throw_items`).
 			called = |_|
 				[
+					kava_store_items(site, { instruction, state }),
 					index_double_items(site, { state, down: 1 }),
 					stored_at_end,
 					LoopInvariants.refresh_items(site),
@@ -6825,9 +6849,12 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					value = LoweringBasics.kind_below(state, 0)
 					written = LoweringBasics.kind_below(state, 2)
 					# The runtime's write may append or add a key, so a loop's kept
-					# facts are loaded again after it (LoopInvariants).
+					# facts are loaded again after it (LoopInvariants). Where kava
+					# traps the store, its test runs first (TypedLowering's
+					# `stored_throw_items`).
 					called = |_|
-						index_double_items(site, { state, down: 1 })
+						kava_store_items(site, { instruction, state })
+							.concat(index_double_items(site, { state, down: 1 }))
 							.concat([
 								Emit.load(Rdi, top_place(2)),
 								Emit.load(Rsi, top_place(1)),

@@ -82,6 +82,12 @@ says Int32), which only ever ran the generic copy, whose side exits'
 targets are meetings that made each read's `Integer` index a double.
 kava/tests/trap-index-edges, -negative, -shrunk and -called hold the
 edges (0, the last, a push, a pop, a call's index, -1, the length).
+An array of numbers (`Numbers`, `Integers`) is read the same way, and a
+store into a known array runs kava's test (at most the length) on its
+cold way, ahead of the append, with none in front
+(`stored_throw_items`); kava/tests/trap-index-numbers-* and
+trap-store-numbers-* hold those edges. A `Value` receiver and a versioned
+loop's `Int32Items` copy keep kava's test in front.
 Squares: 787,937,383 to 487,564,462 instructions, 99.5 to 61.6 a step.
 
 Slice 5's second step moves two range tests out of the hot path, each an
