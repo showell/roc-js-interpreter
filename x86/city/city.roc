@@ -905,9 +905,7 @@ main! = |arguments| {
 	}
 
 	# ── The finale: evening falls on the last day's city ──
-	# The JS runs it on timers: a timeout cleared, which prints nothing, and
-	# an interval from 19:00 to 22:00 that ends by scheduling the report.
-	# Their callbacks run after the line below, in this order.
+	# A loop over the hours, then the report, as the JS's.
 
 	echo!("${rounds.to_str()} days in the city; the last waits for evening\n")
 	for hour in 19..<23 {

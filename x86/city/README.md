@@ -239,3 +239,16 @@ Where it stands: every stage's own code passes the type rules; the next refusal,
 78. (unclear, not fixed) "`newsletter.indexOf(".") + 1` is a built-in's index or count, ... but it has no proved type": the cause was `newsletter`, a local typed only by its `""`; `let newsletter: string` passed it
 
 **Stopped at a decision (2026-12-07):** "type: kava doesn't know `setTimeout`'s types yet: write what it does with the built-ins it knows, or out of typed code" (the finale's timers, `setTimeout`, `clearTimeout`, `setInterval`, `clearInterval`, their callbacks capturing `lastCity` and `hour`). Every day's code passes the type rules; ownership has not run yet.
+
+71. `lookups` is converted, but it has no proved type -> the clerk's counters `let lookups: i32`, `let missing: i32`
+72. `walk.length` is converted, but it has no proved type -> `const walk: string[] = []`
+73. `closed.size` is a template's slot with no proved type -> `const closed: Set<string>`
+74. (unclear, fixed) "`n` and `2` are compared, but a comparison takes two numbers or two strings": the cause was `n`, `Array.from`'s callback's parameter, with no proved type; kava now names the unproved side (three held tests' lines follow) -> the sieve's booleans pushed in a loop, `const isPrime: boolean[]`, as city.roc builds it (JS too)
+75. `isPrime[multiple]` stores at `multiple`, which is no integer: type the index -> `let multiple: i32 = p * p`, and `p` with it
+76. `n` and `LIMIT` are compared, but `n` has no proved type -> `let n: i32`, and `let primeCount: i32` beside it
+77. (unclear, fixed: kava gave `replaceAll` an answer in lane commit 58a412a9 but no argument types) "kava doesn't know `a string's replaceAll`'s types yet" -> kava now takes `replaceAll(string, string)`, a pattern or a replacer refused
+78. (unclear, not fixed) "`newsletter.indexOf(".") + 1` is a built-in's index or count, ... but it has no proved type": the cause was `newsletter`, a local typed only by its `""`; `let newsletter: string` passed it
+78 (now fixed). the `newsletter.indexOf(".") + 1` refusal now blames `newsletter`, typed only by its `""` (refused/string-local-index.kava)
+79. (decided) "`setInterval`: Kava has no async: timers aren't in the language; run the work in order (a loop) instead" -> the evening is a loop over hours 19 to 22 after the last day, then the ledgers and the midnight line (laidOut), in JS and Kava alike, as city.roc does; node's output is unchanged
+
+**city.kava passes kava's checked mode whole, ownership included** (2026-12-07), and js-x86's kava mode compiles it. `registry.set(r.id, r)` met no ownership refusal: a resident is a record of scalars, whose items are values (kava/LANGUAGE.md, section 2.10), so the array and the registry share them freely. Its strip build under node prints the full size's ledgers held in x86/city.shale.

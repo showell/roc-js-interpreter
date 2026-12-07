@@ -406,24 +406,16 @@ for (let round = 0; round < rounds; round++) {
   lastCity = today.residents;
 }
 
-// ── The finale: evening falls on the last day's city, on the timers ──
+// ── The finale: evening falls on the last day's city, in order ──
+// (Kava has no async, so the evening is a loop, not timers: the lines come
+// in the order node's timers printed them.)
 
-const forgotten = setTimeout(() => console.log("never: this timer is cleared"), 50);
-clearTimeout(forgotten);
-
-let hour = 18;
-const clock = setInterval(() => {
-  hour++;
-  console.log(`${hour}:00, lights on in ${litIn(lastCity, hour)} homes`);
-  if (hour === 22) {
-    clearInterval(clock);
-    setTimeout(() => {
-      const combined = { sum: 7 };
-      for (const ledger of ledgers) add(combined, String(ledger.sum));
-      const report = { rounds, size, done: typeof combined.sum === "number", combined: combined.sum };
-      console.log("ledgers:", STAGES.map((stage, k) => `${stage} ${ledgers[k].sum}`).join(", "));
-      console.log("midnight:", report);
-    }, 0);
-  }
-}, 0);
 console.log(`${rounds} days in the city; the last waits for evening`);
+for (let hour = 19; hour <= 22; hour++) console.log(`${hour}:00, lights on in ${litIn(lastCity, hour)} homes`);
+const combined = { sum: 7 };
+for (const ledger of ledgers) add(combined, String(ledger.sum));
+const stageSums = [];
+for (let k = 0; k < STAGES.length; k++) stageSums.push(`${STAGES[k]} ${ledgers[k].sum}`);
+console.log(`ledgers: ${stageSums.join(", ")}`);
+const report = [`rounds: ${rounds}`, `size: ${size}`, "done: true", `combined: ${combined.sum}`];
+console.log(`midnight: ${laidOut(report, "{", "}", 0)}`);
