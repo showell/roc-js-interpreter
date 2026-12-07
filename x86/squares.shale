@@ -156,18 +156,18 @@ function js_x86_written(dir)
 end
 
 -- The executable js-x86's kava mode makes of race.program's KavaScript,
--- its types read (`js-x86 kava file=race.kava`, as kava-wasm's module is
+-- its types read (`js-x86 kava file=squares_race.kava`, as kava-wasm's module is
 -- named), written to `dir`: `{path, bytes}`.
 function kava_x86_written(dir)
   local exe = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
   local path = dir .. "/squares-race-kava-x86"
-  return {path = path, bytes = written_executable(WHO, exe, kava_text(program_text(WHO, PROGRAM), "race.kava"), path)}
+  return {path = path, bytes = written_executable(WHO, exe, kava_text(program_text(WHO, PROGRAM), "squares_race.kava"), path)}
 end
 
 -- The module js-to-wasm makes of `text`, written to `path` (as
 -- wasm/bench.shale's `module_written`).
 function wasm_written(exe, text, path)
-  local made = run({exe, "file=race.kava", text}, {timeout_ms = 120000, whole = 4000000, want = WANT_WASM_DRIVER})
+  local made = run({exe, "file=squares_race.kava", text}, {timeout_ms = 120000, whole = 4000000, want = WANT_WASM_DRIVER})
   if made.ended ~= "exit" or made.code ~= 0 then fail(WHO .. ": js-to-wasm refused the race: " .. trim(made.out)) end
   local spaced = trim(made.out)
   if spaced == "" or #spaced % 3 ~= 2 then fail(WHO .. ": js-to-wasm printed no spaced hex") end

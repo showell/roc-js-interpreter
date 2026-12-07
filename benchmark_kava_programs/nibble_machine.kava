@@ -7,7 +7,7 @@
 // ROUNDS is the full size's; a run gives its own as its argument, `nibble
 // ROUNDS`, as nibble.roc takes it, so no compiler knows it before the run.
 // With none, the run is the full size. It is read whole, as squares'
-// x86/squares/race.kava reads its own: `toI32` traps on a fraction or NaN, and `| 0` is
+// squares_race.kava reads its own: `toI32` traps on a fraction or NaN, and `| 0` is
 // the ToInt32 js-x86 proves an integer from.
 
 const ROUNDS: i32 = 21000; // about a minute compiled

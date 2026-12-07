@@ -23,7 +23,7 @@ From x86/RACES.md: squares, fib and nibble from the KavaScript verdict of 2026-1
 
 | race | KavaScript contestant | compiled/Roc at the last verdict | what the port needs |
 |---|---|---|---|
-| squares | `x86/squares/squares.kava` | 11% slower (5.45 s against 4.91 s) | nothing: speed only |
+| squares | `benchmark_kava_programs/squares_solution.kava` + `squares_race.kava` (x86/squares/race.program) | 11% slower (5.45 s against 4.91 s) | nothing: speed only |
 | fib | `benchmark_kava_programs/fibonacci_bignum.kava` | 1% slower (49.13 s against 48.69 s, 2026-12-07 after the integer select; its plain JS was 41% faster than Roc) | nothing: speed only |
 | nibble | `benchmark_kava_programs/nibble_machine.kava` | 71% slower (31.09 s against 18.21 s, 2026-12-07 after the divTrunc inliner and narrow divides; its plain JS was 23% slower) | nothing: speed only |
 | bank | kava/tests/bank/map.kava (checks under kava, held to bank_race.js) | 0.67 (plain JS) | a typed class js-x86 compiles; `Map<string, Account>` in js-x86 (decided 2026-12-07: the port races with the Map, as Roc's Dict) |

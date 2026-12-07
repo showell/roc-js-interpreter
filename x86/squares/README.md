@@ -10,13 +10,13 @@ A map is a grid of trees (`#`) and open ground (`.`). How many squares does it h
 
 ## The files
 
-The two languages' files pair up one for one, with the same names, snake_case throughout:
+The two languages' files pair up one for one, snake_case throughout. The race's two KavaScript pieces, the solution and the race, live in `benchmark_kava_programs/` (since 2026-12-07) with the other races' Kava contestants; the examples program and the `.program` files that put each program together stay here:
 
 | | Roc | KavaScript |
 |---|---|---|
-| the solution: `count_squares`, a map's cells and its width in, its count out, with two small expects | `Squares.roc`, a module (`tree_at`, its read of a cell, crashes off the map) | `squares.kava`, with its cost claim and its `size` generator |
-| the examples: `cells_of`, `width_of`, `squares_in`, their expects and the ten examples' | `examples.roc`, an app importing Squares: each argument a map, one count a line | `examples.kava`, put together after squares.kava by `examples.program`: each argument a map, one count a line |
-| the race: `seeded_cells`, `race_line` and their expects | `Race.roc`, a module importing Squares, which two apps share: `race.roc`, whose `race_number` reads `MAPS SIZE DENSITY SEED` from its arguments, and `race_wasm.roc`, on `wasm_platform/`, whose host reads them from the module's WASI arguments | `race.kava`, put together after squares.kava by `race.program`, which reads `MAPS SIZE DENSITY SEED` from `process.argv` |
+| the solution: `count_squares`, a map's cells and its width in, its count out, with two small expects | `Squares.roc`, a module (`tree_at`, its read of a cell, crashes off the map) | `squares_solution.kava`, with its cost claim and its `size` generator |
+| the examples: `cells_of`, `width_of`, `squares_in`, their expects and the ten examples' | `examples.roc`, an app importing Squares: each argument a map, one count a line | `examples.kava`, put together after squares_solution.kava by `examples.program`: each argument a map, one count a line |
+| the race: `seeded_cells`, `race_line` and their expects | `Race.roc`, a module importing Squares, which two apps share: `race.roc`, whose `race_number` reads `MAPS SIZE DENSITY SEED` from its arguments, and `race_wasm.roc`, on `wasm_platform/`, whose host reads them from the module's WASI arguments | `squares_race.kava`, put together after squares_solution.kava by `race.program`, which reads `MAPS SIZE DENSITY SEED` from `process.argv` |
 
 In both, the map is one flat list of booleans, row by row, with its width, since KavaScript refuses an item read of an array of arrays (kava/LANGUAGE.md, section 2.6). A `.program` file lists the files a KavaScript program is put together from, in order (the prelude's `program_pieces`). Both examples programs read their maps from their arguments (examples.kava's `MAPS` is `process.argv.slice(2)`), so same_answers.shale and x86/squares_scaling.shale hand every program the same maps the same way.
 
@@ -29,10 +29,10 @@ With the pinned Roc (`roc-version`, the prelude's `pinned_roc`), from x86/square
 
 and for the KavaScript, from the repository's root:
 
-    shale kava/kava.shale file=x86/squares/squares.kava mode=test out=build:squares/squares.test.js
+    shale kava/kava.shale file=benchmark_kava_programs/squares_solution.kava mode=test out=build:squares/squares.test.js
     shale kava/kava.shale program=x86/squares/examples.program mode=test out=build:squares/examples.test.js
     shale kava/kava.shale program=x86/squares/race.program mode=test out=build:squares/race.test.js
-    shale kava/cost.shale file=x86/squares/squares.kava    # its cost claim, measured
+    shale kava/cost.shale file=benchmark_kava_programs/squares_solution.kava    # its cost claim, measured
 
 Test mode writes the checked build with each expect kept in place; node runs it, and it exits 1 when an expect failed, naming the file and line the expect is on. The race's build reads its four numbers as the race does, so node runs it with them: `node race.test.js 0 200 40 20261203` counts no map, and with none it stops at the missing argument's read, as race.roc does.
 
@@ -84,7 +84,7 @@ From 10 by 10 to 200 by 200 the steps grow 8883x, Roc's instructions 1905x and k
 - **roc-wasm**: `race_wasm.roc` built by Roc's release build for wasm32 (`--opt=speed --target=wasm32`), run as `node wasm/host.mjs squares-race-wasm 400 200 40 20261203`;
 - **kava-wasm**: `race.program`'s text compiled by js-to-wasm, run as `node wasm/host.mjs squares-race.wasm 400 200 40 20261203`;
 - **roc**: `race.roc`'s executable run as `squares-race 400 200 40 20261203`, Roc's release build (`--opt=speed`);
-- **kava-x86**: `race.program`'s KavaScript compiled by js-x86's kava mode (`js-x86 kava file=race.kava`, as x86/INTEGERS.md measures typed squares), which reads its types, to an executable, run as `squares-race-kava-x86 400 200 40 20261203`; the row each typed-array slice moves;
+- **kava-x86**: `race.program`'s KavaScript compiled by js-x86's kava mode (`js-x86 kava file=squares_race.kava`, as x86/INTEGERS.md measures typed squares), which reads its types, to an executable, run as `squares-race-kava-x86 400 200 40 20261203`; the row each typed-array slice moves;
 - **js-x86**: `race.program`'s plain JavaScript (kava/kava.shale's strip mode, which takes out every type) compiled by js-x86 to an executable, run as `squares-race-js-x86 400 200 40 20261203`.
 
 The headline is roc-wasm against kava-wasm: the same node, the same host, the same flags, so the back end that turns each module into machine code is the same, V8's (Liftoff, then TurboFan), and the race measures the wasm each compiler writes. The second pair is roc against js-x86: both compilers write a static x86-64 executable ahead of time, with no V8 between, so the race measures the machine code each writes. js-x86 reads no type: its input is plain JavaScript. node hosts both wasm contestants and is no contestant itself (it left the benchmarks on 2026-12-06, x86/RACES.md). kava-x86 is the same compiler on the typed program, so kava-x86 against js-x86 is what reading the types buys (or costs) today.
@@ -111,9 +111,9 @@ The headline is roc-wasm against kava-wasm: the same node, the same host, the sa
 | 4 | the generator | **the same**: the same Park-Miller draw, `draw * 48271 % 2147483647`, then `draw % 100 < density`, one draw a cell in row order, a map from seed + k for k from 0 |
 | 5 | the output | **the same**: one line, `400 maps of 200 by 200 at 40% trees: <total> squares`, the total summed in the same order |
 | 6 | the integer types: Roc's are `U64`, the KavaScript's `i64` | **forced**: a Roc list is indexed by `U64` alone, and KavaScript has no unsigned type; no value of the race leaves 0 to 2^47, so neither type's overflow trap can fire |
-| 7 | the sizes: race.roc read its four numbers from its arguments; race.kava held them as `RACE_` consts, which x86/squares.shale set | **the same**: race.kava reads them from `process.argv`, which js-x86 and js-to-wasm now compile (x86/README.md; wasm/roc/Arguments.roc), so nothing of the race is known when any compiler compiles it (Roc runs at compile time any call whose arguments are all known then: a probe with the four numbers written in `main!` was still in `roc build --opt=speed` after 7 minutes). race.roc hands them to `race_line` in a record, Roc's style for four values that travel together; KavaScript has no record parameter here, so it hands four |
+| 7 | the sizes: race.roc read its four numbers from its arguments; squares_race.kava held them as `RACE_` consts, which x86/squares.shale set | **the same**: squares_race.kava reads them from `process.argv`, which js-x86 and js-to-wasm now compile (x86/README.md; wasm/roc/Arguments.roc), so nothing of the race is known when any compiler compiles it (Roc runs at compile time any call whose arguments are all known then: a probe with the four numbers written in `main!` was still in `roc build --opt=speed` after 7 minutes). race.roc hands them to `race_line` in a record, Roc's style for four values that travel together; KavaScript has no record parameter here, so it hands four |
 | 8 | the generated map's list: Roc started it at its size (`List.with_capacity`), the KavaScript's `[]` grows by doubling | **same**: Roc's starts empty and grows too; KavaScript has no way to reserve, and a later wasm lane presizes arrays whose trip count is known |
-| 9 | a cell's size: Roc's `Bool` is a byte; wasm's and kava-x86's `boolean[]` item was 8 bytes | **the same**: js-to-wasm stores a `boolean[]`'s items one byte each (wasm/roc/Arrays.roc's `byte_item_routine` and `byte_store_routine`, an `I32Store8` an item), and so does kava-x86 (x86/roc/ByteArrays.roc, laid out by x86/roc/LaidOut.roc, which keeps race.kava's maps as bytes: a map is 40 KB, not 320 KB); js-x86, which compiles the stripped JavaScript, still stores 8-byte NaN-boxed items (row 18) |
+| 9 | a cell's size: Roc's `Bool` is a byte; wasm's and kava-x86's `boolean[]` item was 8 bytes | **the same**: js-to-wasm stores a `boolean[]`'s items one byte each (wasm/roc/Arrays.roc's `byte_item_routine` and `byte_store_routine`, an `I32Store8` an item), and so does kava-x86 (x86/roc/ByteArrays.roc, laid out by x86/roc/LaidOut.roc, which keeps squares_race.kava's maps as bytes: a map is 40 KB, not 320 KB); js-x86, which compiles the stripped JavaScript, still stores 8-byte NaN-boxed items (row 18) |
 | 10 | the process: wasm starts node and has V8 compile its module (Liftoff, then TurboFan); Roc's executable starts bare | **forced**: how each runs |
 | 11 | memory: wasm had no free, so its peak held every map; Roc frees each map | **the same in effect**: wasm has no collector, but js-to-wasm hands each pass's heap back at the end of a loop's pass it proves may (wasm/roc/PassReset.roc, placed by wasm/roc/Lower.roc), and `race_line`'s loop over maps is such a loop, so each map is made over the last one's blocks; its peak is node's own, the same at 1, 10 and 400 maps |
 | 12 | the two Roc contestants: race.roc and race_wasm.roc | **the same**: both call `Race.race_line`, so every line of the race is shared; they differ only in their entry, where the numbers come from (the command line, or WASI arguments read by host.c) and how the line is written (`echo!`, or the line's bytes handed to host.c, which writes them) |
@@ -131,7 +131,7 @@ kava-x86, against each other contestant (it is the same text as kava-wasm's and 
 | | difference | now |
 |---|---|---|
 | 21 | against js-x86: the same compiler, build, runtime and arguments; kava-x86 reads the typed program, js-x86 the stripped one | **chosen**: the pair measures the types. kava-x86 keeps kava's checks, as kava-wasm does: `toI32`'s trap on each argument, the ±2^53 range test after each `i64` `+ - *` (Roc's `U64` traps with one `jo`), and kava's in-range test before each item read, beside the lowering's own |
-| 22 | against kava-wasm: the same text and file name (`race.kava`, its traps' messages); an ELF ahead of time against a module V8 compiles | **forced**: the backends. Its `boolean[]` items are 8-byte NaN-boxed values (kava-wasm's are bytes), and its collector reclaims maps where kava-wasm's pass reset reuses them, rows 18 and 19's gaps, js-x86's to close (the typed-array plan's slice B1) |
+| 22 | against kava-wasm: the same text and file name (`squares_race.kava`, its traps' messages); an ELF ahead of time against a module V8 compiles | **forced**: the backends. Its `boolean[]` items are 8-byte NaN-boxed values (kava-wasm's are bytes), and its collector reclaims maps where kava-wasm's pass reset reuses them, rows 18 and 19's gaps, js-x86's to close (the typed-array plan's slice B1) |
 | 23 | against roc: as js-x86's, rows 18 and 19 | **a gap, js-x86's to close** |
 | 24 | against node: node ran the stripped JavaScript, with no check | **gone**: node left the benchmarks on 2026-12-06 (x86/RACES.md) |
 
