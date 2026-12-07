@@ -112,6 +112,7 @@ local wording_paths = {} for w in COUNTED_WORDING do push(wording_paths, w.path)
 -- hold each to its refusal, exit 1, in every mode; an entry naming no
 -- corpus program fails.
 const CORPUS_REFUSED = {
+  {path = "x86/tests/conversion-named.js", refusal = "type: `divTrunc` is kava's own conversion: a program may not declare it: rename it (line 9, column 10)"},
   {path = "js/tests/49-loops-labels.js", refusal = "a labelled `continue` (`continue rows`) jumps back across loops, which costs every loop's optimizations: `break` out of the inner loop instead, and if the outer loop's body goes on after it, set a flag before the `break` and test it there with a plain `continue` (line 40, column 18)"},
 }
 local refused_paths = {} for c in CORPUS_REFUSED do push(refused_paths, c.path) end named_files(WHO, "CORPUS_REFUSED", refused_paths)
