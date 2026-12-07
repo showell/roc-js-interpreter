@@ -131,7 +131,7 @@ type Resident = { id: i64, name: string, district: string, age: i32, house: i32,
 // A day's checksums, a stage's each, and its residents.
 type Day = { sums: i32[], residents: Resident[] };
 
-function day(seed: i32, talk): Day {
+function day(seed: i32, talk: boolean): Day {
   const random: Random = { state: seed };
   const checksum: Checksum = { sum: 7 };
   const sums: i32[] = [];
