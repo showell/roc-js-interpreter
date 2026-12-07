@@ -132,6 +132,39 @@ From the repository's root:
 
 x86/rocco.shale builds js-x86 and rocco.roc, writes the executable, runs node once, untimed, as the oracle, then the compiled executable and Roc in turn, and holds both outputs to node's: the sizes' line and the checksum. It takes the box's heavy lock, one slot for a single run and the whole box for `runs=` above 1.
 
-## The KavaScript port (2026-12-06): waiting on kava
+## A KavaScript port
 
-The races' compiled contestants are moving to typed KavaScript (x86/LADDER.md, "Each race's rungs"). Rocco's port keeps `Pose[]` as rocco.roc keeps `List(Pose)`, a pose a record of a vector and a quaternion. kava refuses an index read of such an array today: ``kava: type: `locals[i]`: an item read of a { pos: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number } }[] would share the item, which can change: loop with `for (const item of ...)`, where each item is lent in place``. A `for ... of` can't reach a parent's pose (`worlds[(i - 1) / 2]`) or a point's (`worlds[j % NODES]`). Kava has a rule for this read decided but not built (kava/LANGUAGE.md, section 3, "Index reads of arrays and records"). The port waits for that rule rather than splitting the poses into parallel arrays, so rocco.js stays the contestant until then. Nothing else in the port was refused: the seed, the sizes and the counters are `i64` (Roc's U64), and the parent's index is `divTrunc(i - 1, 2)`, Roc's `//`.
+The races' compiled contestants are moving to typed KavaScript (x86/LADDER.md, "Each race's rungs"). On 2026-12-07 a draft port exists, uncommitted; it waits on kava's item loans (kava/LOANS.md, part B), and QUEUE.md tracks it.
+
+**The types it should use, to match rocco.roc** (from the fidelity audit of 2026-12-06):
+
+- Vec3 `{ x: number, y: number, z: number }`, Quat `{ x: number, y: number, z: number, w: number }` and Pose `{ pos: Vec3, rot: Quat }`, Rocco's own shapes.
+- The loop counters, NODES, POINTS, ROUNDS and the seed as `i64`. Roc uses U64; kava has no u64, every value is far below 2^53, and the seed's products stay below 2^46.
+- The parent's index `(i - 1) // 2` as `divTrunc(i - 1, 2)` on i64, and `j % NODES` on i64.
+- `unitOf` as `toNumber(seed) / 1073741823.5 - 1`, and the sum as a `number`.
+
+**The one risk the audit names.** If kava refuses reading a Pose out of an array, flattening Pose into 7 number fields would match Roc's layout but change Rocco's routine signatures. That change would be forced by kava, so it must be disclosed here, not made quietly. The item loans are the fix the port waits for instead. Records stay heap objects with identity in kava (it has no value marker), so the allocation difference stays a forced one (x86/ALLOCATION.md).
+
+**The audit's other findings.** Rocco's math is verbatim and Roc's count is real work: nothing is dead or folded (counted with callgrind, 2,943,522 instructions at 40 rounds, 63 nodes and 1,000 points). Roc is built with AVX2, and LLVM's vectoriser pairs the x and y lanes, so its point loop's 36 float operations take about 27 instructions where scalar code would take about 55 to 60 (inferred): every instruction ratio against Roc should name that. Roc's start-up is 13% of its 40-round count, so a ratio per round, about 39x at the time (inferred), is wider than a whole-run one; compare one-round and 40-round counts per contestant.
+
+**The frame's four steps.** One frame runs:
+
+- **A, spin:** turns each local's rotation by its spin and normalises it. The only state carried from round to round.
+- **B, compose:** rebuilds every world pose from the locals, parents first.
+- **C, the between loop:** `between` for each node, added to the sum.
+- **D, the point loop:** rotate and add for each point, added to the sum.
+
+The flow is A, then B, then C and D side by side; C and D share only the running sum. Roc's instructions a round (counted, 40 rounds):
+
+| step | instructions a round | share |
+|---|---|---|
+| D, the point loop (49 a point, 1,000 points) | 49,000 | 77% |
+| B, compose (67 a node, 62 nodes) | 4,154 | 6% |
+| A and C together (168 a node, 63 nodes) | 10,584 | 17% |
+| the frame's own overhead | 150 | under 1% |
+| a round | 63,900 | |
+| start-up and the scene, once | about 388,000 | |
+
+A alone is about 3.5 K and C about 7 K (inferred from their float operations). The race is not split along these steps: both halves would have to keep A and B (with fixed worlds, every round computes the same values and LLVM could collapse the rounds), and two half-sums don't add back to the published checksum bit for bit. The maintainer's rule was to split only at a clean seam, and this isn't one. Counts per step at 1 and 40 rounds, for each contestant, separate C from D without new programs; with Roc twins of the point loop and compose kernels, that is the next analysis once the port exists.
+
+**What the port found in kava, 2026-12-06.** Rocco's port keeps `Pose[]` as rocco.roc keeps `List(Pose)`, a pose a record of a vector and a quaternion. kava refuses an index read of such an array today: ``kava: type: `locals[i]`: an item read of a { pos: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number } }[] would share the item, which can change: loop with `for (const item of ...)`, where each item is lent in place``. A `for ... of` can't reach a parent's pose (`worlds[(i - 1) / 2]`) or a point's (`worlds[j % NODES]`). Kava has a rule for this read decided but not built (kava/LANGUAGE.md, section 3, "Index reads of arrays and records"). The port waits for that rule rather than splitting the poses into parallel arrays, so rocco.js stays the contestant until then. Nothing else in the port was refused: the seed, the sizes and the counters are `i64` (Roc's U64), and the parent's index is `divTrunc(i - 1, 2)`, Roc's `//`.

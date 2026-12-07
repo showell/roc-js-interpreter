@@ -13,6 +13,7 @@ Its parts, each with its own README or manuscript:
 - [wasm/](wasm/README.md): a WebAssembly target, for typed KavaScript.
 - [native/](native/README.md): the platform kava, js-x86 and js-to-wasm are built on, Roc's default platform redone with a C host whose memory comes from glibc's malloc rather than brk alone, held to the default byte for byte.
 - [canvas/](canvas/campfire/README.md): scenes in plain JavaScript drawn on a canvas (the robot campfire), headed for typed KavaScript on wasm.
+- [QUEUE.md](QUEUE.md): the compiler's pending work in one place, by outcome, each item's state and where its detail lives.
 - [QUADRATIC.md](QUADRATIC.md): the ledger of the compiler's own slowdowns that grew faster than they should.
 - [GBA.md](GBA.md): a future backend to the Game Boy Advance, and what it must respect before it's built.
 

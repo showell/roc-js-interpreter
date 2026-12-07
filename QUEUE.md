@@ -77,6 +77,11 @@ The listing's estimate: with all but the last, about 100 to 110 instructions a p
 | F | Merged sibling sites replaced as one set of slots (text's pen chain) | the pen chain is about 83% of text's allocations (inferred) | designed in outline |
 | G | Frame slots for `passed-down` sites lane C refuses | about 5% of rocco's instructions, if D leaves them | designed in outline |
 
+**Registers and frames (every race).**
+
+- **Register homes per loop** (the slice above, parked), then the later slices of the registers design: calls inside a region, doubles in xmm homes (none exist; x86/kernels/README.md names the gap), the stack limit and heap end read from the runtime's state rather than held in r12 and r14 (measured on fib first), and liveness, so a dead home skips its loads and stores. *Not built.*
+- **Twin coalescing in a versioned loop:** a fast copy's integer twins handed back as one move. Blocked: `Lowering.guard_items` converts slot by slot, and the exit copies hand back only written slots. *Designed, blocked.*
+
 **Rocco beyond allocation.** Rocco's hand-inlined ceiling in plain JavaScript, every allocation gone and every call inlined, still runs 16.6 times Roc's instructions (counted, 2026-12-06): 47 M of its 48.8 M are program code, and where they go is not known. *Not analysed.* It decides how much D to G can win.
 
 ## Correctness
@@ -94,6 +99,10 @@ Every removed check moves weight onto a proof. These keep the fast code honest.
 - **for-of freezes its array** (item loans' A4): `for (const p of xs) { xs[0] = v; ... }` is accepted today. Its own lane; it unlocks a loop's item as a loan root. *Designed* (kava/LOANS.md, "A4").
 - **Bare reads of records of numbers need `lent`** (queens has 4 such reads). *Decision* (kava/LOANS.md, open question 3).
 - **A class field of record type can't be declared,** and its message's suggested fix doesn't compile. A plain bug. *Not built.*
+- **wasm copies the heap's kind codes by hand** (wasm/roc/Arrays.roc and Objects.roc write the numbers) rather than calling `HeapKinds.kind_code`, and Arrays.roc's comments predate BooleanBytes and RawItems. A second home that can drift. *Not built.*
+- **wasm's `reserve` choice between Items and RawItems is untested,** and no running program reads a header back. *Reported by a review, not checked against today's expects.*
+- **wasm keeps its own array-layout hints** (`Fields.apply_hints`, LowerSignatures) rather than reading kava's typed array-literal sites. *Not built.*
+- **Two latent heap edges a review named:** a push that grows an array from capacity 0 (Runtime.roc's doubling, at least 4), and an allocation of exactly the mapped size stopping as "full of what is still reachable" (`ja` where `jae` is meant). *Reported, not checked in the code.*
 - **Escapes' summaries are a fixed point over the whole program**, every code each round, not callees first by recursive group (CLAUDE.md's first smell). Correct, but its cost grows with the program; look at it before lane D leans on it. *Not built.*
 
 ## Tooling and races
@@ -101,7 +110,11 @@ Every removed check moves weight onto a proof. These keep the fast code honest.
 - **x86/one.shale ignores a test's `// arguments:` line** (its header says so): a test that reads argv runs with none. *Not built.*
 - **Whether the ports' `toI32(Number(process.argv[k]))` ends the run of constants.** 24b509d's allow-list names `Number(...)`, `process.argv` and `?:`, not `toI32`. The ports put the line below the constants (8305d81), so they don't depend on it; a port that didn't would. *Unchecked: one probe.*
 - **kava's identity check as a committed tool** (wasm has wasm/identity.shale; kava's is uncommitted). *Not built.*
-- **A committed `x86/grind_hot.shale`:** callgrind joined to objdump with js-x86's labels, which two gap analyses have now written for themselves. *Not built.*
+- **A committed `x86/grind_hot.shale`:** callgrind joined to objdump with js-x86's labels, which three gap analyses have now written for themselves; and a mode that prints the op or source line behind a `code_N_M` label. x86/profile.shale doesn't take squares or the kava races. *Not built.*
+- **kava's cost check scans each claim in `length_held`** (kava/roc/KavaCostCheck.roc), a per-claim scan not yet in QUADRATIC.md's ledger. *Not measured.*
+- **The gate's cost:** run guardsflip only where the compiler reports side exits (about 75 s a run, estimated by a review of the test strategy, not measured); and measure the cost tests' CPU, lowering `base` only where a test spends over 5 s. *Not built.*
+- **The callees-first survey's open measures:** the sweeps' counts and typing's share of compile time, and whether the optimistic phase is monotone, which a Gauss-Seidel order would need. *Not measured.*
+- **`Int32Array` as a heap kind's name** (x86/roc/HeapKinds.roc) collides with JavaScript's typed array. Low. *Not built.*
 - **consumed_read's shape for a helper that returns `{reader, ...}` in a loop.** *Not built.*
 - **`examples.program`'s path runs 45 instructions a step against Roc's 26.** *Not analysed.*
 - **rocco and text read their sizes from the arguments,** as big daddy's `args` list does; today their sizes are `const`s, which favours js-x86. *Not built.*
@@ -121,3 +134,4 @@ Every removed check moves weight onto a proof. These keep the fast code honest.
 | text's port | tagged unions' build order, and how an array of arrays is read | none |
 | Item loans' open questions (kava/LOANS.md) | records and arrays of numbers stay out of A1's T5; field loans with a Plain root come in; bare reads of records of numbers need `lent`; A4 its own lane; every refusal prints its kind | yes to each but the first, which stays out for now; none on kinds |
 | Branch `x86-views` | rebase and gate; drop | none |
+| wasm's `i32[]` at the page's boundary | cross it as an `Int32Array`; keep today's form | none |
