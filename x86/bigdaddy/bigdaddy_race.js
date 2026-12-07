@@ -101,14 +101,17 @@ function day(seed, talk) {
   const residents = [];
   for (const line of censusText.split("\n")) {
     if (line.trim() === "") continue;
-    const [name, district, ageText, houseText, job = "retired"] = line.split(";").map((field) => field.trim());
-    residents.push({ id: residents.length, name, district, age: parseNumber(ageText), house: parseNumber(houseText), job });
+    const fields = [];
+    for (const field of line.split(";")) fields.push(field.trim());
+    // A resident with no job has four fields, and is retired.
+    const job = fields.length > 4 ? fields[4] : "retired";
+    residents.push({ id: residents.length, name: fields[0], district: fields[1], age: parseNumber(fields[2]), house: parseNumber(fields[3]), job });
   }
 
   // sectorOf is called here and declared below.
   const sectors = new Map();
-  for (const { job } of residents) {
-    const sector = sectorOf(job);
+  for (const resident of residents) {
+    const sector = sectorOf(resident.job);
     sectors.set(sector, (sectors.has(sector) ? sectors.get(sector) : 0) + 1);
   }
 
@@ -146,19 +149,20 @@ function day(seed, talk) {
   // The oldest is kept by its place in `residents`, the first to begin with.
   const stats = { oldestAt: 0, anyDoctor: false, allAdults: true, perks: 0 };
   for (const person of residents) {
-    const { district, age, ...rest } = person;
+    const district = person.district;
+    const age = person.age;
     const entry = byDistrict.has(district) ? byDistrict.get(district) : { people: 0, totalAge: 0 };
     entry.people++;
     entry.totalAge += age;
     byDistrict.set(district, entry);
 
     if (age > residents[stats.oldestAt].age) stats.oldestAt = person.id;
-    stats.anyDoctor ||= rest.job === "doctor";
+    stats.anyDoctor ||= person.job === "doctor";
     stats.allAdults &&= age >= 18;
-    stats.perks += perksOf(sectorOf(rest.job));
+    stats.perks += perksOf(sectorOf(person.job));
   }
 
-  for (const [district, { people, totalAge }] of byDistrict) add(checksum, district, String(people), String(totalAge));
+  for (const [district, count] of byDistrict) add(checksum, district, String(count.people), String(count.totalAge));
   for (const [sector, count] of sectors.entries()) add(checksum, sector, String(count));
   sums.push(checksum.sum);
   if (talk) {
@@ -356,7 +360,11 @@ const ledgers = STAGES.map(() => ({ sum: 7 }));
 let lastCity = [];
 for (let round = 0; round < rounds; round++) {
   const { sums, residents } = day(2026 + round, round === 0);
-  for (const [k, sum] of sums.entries()) add(ledgers[k], String(sum));
+  for (const [k, sum] of sums.entries()) {
+    const ledger = { sum: ledgers[k].sum };
+    add(ledger, String(sum));
+    ledgers[k] = ledger;
+  }
   lastCity = residents;
 }
 
