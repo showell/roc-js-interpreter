@@ -197,3 +197,19 @@ The next refusal, where this stopped: "`residents[stats.oldestAt].job` has no kn
 45. (unclear, fixed) "a comparator answers a number ... and `byDistrictThenAge(a, b)` isn't one", for an i64 answer: `sort` reads only the sign, and an i64 is a safe integer, so kava now takes an integer comparator (comparator-integer.kava, its near miss comparator-not-number.kava)
 
 **Stopped at a decision (2026-12-07):** "type: `expected.sort(a function)` hands the items of a { id: i64, name: string, district: string, age: i32, house: i32, job: string }[] to untyped code, which could change them: loop with `for (const item of ...)`, where each item keeps its type" (the sort check, `expected.sort((a, b) => byDistrictThenAge(a, b))`). A comparator over an array of records is refused by rule, and the loop it names is no fix for a sort. The choices are the maintainer's.
+
+46. (decided, fixed) the sort of typed records by a comparator at the call now passes; a named comparator's refusal now says to write it at the call
+47. `ordered.every(a function)` hands Residents to untyped code -> a loop comparing ids, as city.roc does (JS too; ids are unique, so the verdict is identity's)
+48. `entries` on a Resident[] isn't among the methods the type rules know: use a loop -> every 25th by `k += 25` (JS too; the same ids in the same order)
+49. `place` is an item of a value with no known type (the Dijkstra scan over `distance`) -> `const distance: Map<string, i32> = new Map(); distance.set(start, 0)` (JS too)
+50. `start` is a parameter with no type -> `function shortestWalks(start: string): Walks`, `type Walks = { distance, previous }`
+51. `to` is an item of a value with no known type (the streets out of `nearest`) -> `const streets: Map<string, Street[]>`
+52. `from` is an item of an array written in the loop's head (`[[a, b], [b, a]]`), which has no type; its example `const items: string[]` misnames a pair -> the two ways as records, `const ways: Way[] = [{ from: a, to: b }, { from: b, to: a }]`, as city.roc's, and `connect` typed (JS too)
+53. `1 + draw(random, 5)` is i64, and `connect`'s `length` is i32: `toI32(...)` -> instead a street's length and the distances are i64, as `draw` answers
+54. `to` is a part of a typed value, taken apart (`for (const { to, length } of ...)`): read it as a field -> `street.to`, `street.length` (JS too)
+55. `previous` is a Map made with no declared type -> `Map<string, string>`
+56. a pattern takes the Walks record apart (`const { distance, previous } = ...`): read its parts by their typed name -> `const walks: Walks = ...`, read as `walks.distance`, `walks.previous` (JS too)
+57. `totalDistance` starts as an integer literal, and `+= d` gives it an i64 -> `let totalDistance: i64 = 0`
+58. `residents.filter(a function)` hands Residents to untyped code -> the residents at a prime counted in a loop, `let lucky: i32` (JS and city.roc too: only the count was used)
+
+Where it stands: stages 1 to 5 pass the type rules; the next refusal is stage 6's, the words' `[...counts]` pairs, which want records (`{ word, count }`, as city.roc's `Usage`). `registry.set(r.id, r)` has met no refusal yet: ownership runs once the types pass.

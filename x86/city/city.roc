@@ -771,16 +771,22 @@ day = |{ seed, talk, size }| {
 			$prime_count = $prime_count + 1
 		}
 	}
-	lucky = residents.keep_if(|{ house, .. }| item_at($is_prime, house))
+	# The residents who live at a prime, counted, as the JS counts them.
+	var $lucky = 0.U64
+	for resident in residents {
+		if item_at($is_prime, resident.house) {
+			$lucky = $lucky + 1
+		}
+	}
 	largest = match $is_prime.find_last_index(|prime| prime) {
 		Ok(place) => place.to_str()
 		Err(NotFound) => "-1"
 	}
-	$checksum = $checksum.add([$prime_count.to_str(), lucky.len().to_str(), largest])
+	$checksum = $checksum.add([$prime_count.to_str(), $lucky.to_str(), largest])
 	$sums = $sums.append($checksum.sum)
 	if talking {
 		primes = "${$prime_count.to_str()} primes up to ${limit.to_str()}, the largest ${largest}"
-		lucky_text = "${lucky.len().to_str()} residents live at a prime"
+		lucky_text = "${$lucky.to_str()} residents live at a prime"
 		sum = $checksum.sum.to_str()
 		$lines = $lines.append("sieve: ${primes}; ${lucky_text}, checksum ${sum}")
 	}

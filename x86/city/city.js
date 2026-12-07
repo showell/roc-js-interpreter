@@ -220,8 +220,10 @@ function day(seed, talk) {
   const ordered = mergeSort(residents);
   const expected = [...residents];
   expected.sort((a, b) => byDistrictThenAge(a, b));
-  const agrees = ordered.every((r, k) => r === expected[k]);
-  for (const [k, r] of ordered.entries()) if (k % 25 === 0) add(checksum, String(r.id));
+  // The ids are unique, so the same ids in the same places are the same order.
+  let agrees = true;
+  for (let k = 0; k < ordered.length; k++) if (ordered[k].id !== expected[k].id) agrees = false;
+  for (let k = 0; k < ordered.length; k += 25) add(checksum, String(ordered[k].id));
   const eldest = [];
   for (const d of DISTRICTS) {
     let name = "nobody";
@@ -255,9 +257,10 @@ function day(seed, talk) {
 
   function connect(a, b, length) {
     if (closed.has(a) || closed.has(b)) return;
-    for (const [from, to] of [[a, b], [b, a]]) {
-      if (!streets.has(from)) streets.set(from, []);
-      streets.get(from).push({ to, length });
+    const ways = [{ from: a, to: b }, { from: b, to: a }];
+    for (const way of ways) {
+      if (!streets.has(way.from)) streets.set(way.from, []);
+      streets.get(way.from).push({ to: way.to, length });
     }
   }
 
@@ -270,7 +273,8 @@ function day(seed, talk) {
 
   // Dijkstra's algorithm, picking the nearest open corner by a scan.
   function shortestWalks(start) {
-    const distance = new Map([[start, 0]]);
+    const distance = new Map();
+    distance.set(start, 0);
     const previous = new Map();
     const done = new Set();
     while (true) {
@@ -281,18 +285,18 @@ function day(seed, talk) {
       if (nearest === "") break;
       done.add(nearest);
       if (!streets.has(nearest)) continue;
-      for (const { to, length } of streets.get(nearest)) {
-        const through = distance.get(nearest) + length;
-        if (!distance.has(to) || through < distance.get(to)) {
-          distance.set(to, through);
-          previous.set(to, nearest);
+      for (const street of streets.get(nearest)) {
+        const through = distance.get(nearest) + street.length;
+        if (!distance.has(street.to) || through < distance.get(street.to)) {
+          distance.set(street.to, through);
+          previous.set(street.to, nearest);
         }
       }
     }
     return { distance, previous };
   }
 
-  const { distance, previous } = shortestWalks(corner(0, 0));
+  const walks = shortestWalks(corner(0, 0));
 
   // The first closed corner, in reading order.
   let firstClosed = "none";
@@ -307,20 +311,20 @@ function day(seed, talk) {
 
   const far = corner(WIDTH - 1, WIDTH - 1);
   const walk = [];
-  let at = distance.has(far) ? far : "";
+  let at = walks.distance.has(far) ? far : "";
   while (at !== "") {
     walk.unshift(at);
-    at = previous.has(at) ? previous.get(at) : "";
+    at = walks.previous.has(at) ? walks.previous.get(at) : "";
   }
 
   let totalDistance = 0;
-  for (const d of distance.values()) totalDistance += d;
+  for (const d of walks.distance.values()) totalDistance += d;
   const straight = Math.sqrt((WIDTH - 1) ** 2 * 2);
-  add(checksum, String(distance.size), String(totalDistance), String(walk.length), firstClosed);
+  add(checksum, String(walks.distance.size), String(totalDistance), String(walk.length), firstClosed);
   sums.push(checksum.sum);
   if (talk) {
-    console.log(`streets: ${WIDTH}x${WIDTH} corners, ${closed.size} closed (first ${firstClosed}), ${distance.size} reachable`);
-    console.log(`  the far corner is ${distance.has(far) ? String(distance.get(far)) : "unreachable"} blocks away, ${Math.round(straight * 100)} hundredths as the crow flies, ${walk.length} corners on the way`);
+    console.log(`streets: ${WIDTH}x${WIDTH} corners, ${closed.size} closed (first ${firstClosed}), ${walks.distance.size} reachable`);
+    console.log(`  the far corner is ${walks.distance.has(far) ? String(walks.distance.get(far)) : "unreachable"} blocks away, ${Math.round(straight * 100)} hundredths as the crow flies, ${walk.length} corners on the way`);
     console.log(`  checksum ${checksum.sum}`);
   }
 
@@ -334,11 +338,13 @@ function day(seed, talk) {
   }
   let primeCount = 0;
   for (let n = 0; n <= LIMIT; n++) if (isPrime[n]) primeCount++;
-  const lucky = residents.filter(({ house }) => isPrime[house]);
+  // The residents who live at a prime, counted.
+  let lucky = 0;
+  for (const resident of residents) if (isPrime[resident.house]) lucky++;
   const largest = isPrime.lastIndexOf(true);
-  add(checksum, String(primeCount), String(lucky.length), String(largest));
+  add(checksum, String(primeCount), String(lucky), String(largest));
   sums.push(checksum.sum);
-  if (talk) console.log(`sieve: ${primeCount} primes up to ${LIMIT}, the largest ${largest}; ${lucky.length} residents live at a prime, checksum ${checksum.sum}`);
+  if (talk) console.log(`sieve: ${primeCount} primes up to ${LIMIT}, the largest ${largest}; ${lucky} residents live at a prime, checksum ${checksum.sum}`);
 
   // ── Stage 6: the newsletter, and its words counted ──
 
