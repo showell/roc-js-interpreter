@@ -486,6 +486,7 @@ meet = |one, other| {
 	for (number, value) in other.immediates.to_list() {
 		$immediates = $immediates.insert(number, value)
 	}
+	unread = one.unread.union(other.unread)
 	# A home is only a place to look: a load trusts it when the place still
 	# holds the number there, so either way's home will do.
 	var $homes = other.homes
@@ -497,7 +498,7 @@ meet = |one, other| {
 		places: $places,
 		immediates: $immediates,
 		homes: $homes,
-		unread: one.unread.union(other.unread),
+		unread,
 	}
 }
 
