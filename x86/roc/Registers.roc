@@ -185,7 +185,7 @@ Registers :: [].{
 							)
 						}
 						Err(NotPlain) =>
-							for mem in mems_named(instruction) {
+							for mem in InstructionTable.operands_of(instruction).mems {
 								match mem {
 									Based({ base: Rbp, index: _, displacement }) => {
 										$barred = $barred.append(displacement)
@@ -631,29 +631,20 @@ rename_place = |instruction, chosen| {
 	}
 }
 
-## The memory operands an instruction names.
-mems_named : X86.Instruction -> List(X86.Mem)
-mems_named = |instruction|
-	match instruction {
-		MovRegMem({ to: _, from }) | Lea({ to: _, from }) | MovzxByteLoad({ to: _, from }) => [from]
-		MovsdLoad({ to: _, from }) => [from]
-		AluMem({ operation: _, to: _, from }) | ImulMem({ to: _, from }) => [from]
-		CmpMemReg({ left, right: _ })
-		| CmpMemImm({ left, value: _ })
-		| CmpByteMemImm({ left, value: _ })
-		| TestMem({ left, right: _ }) => [left]
-		MovMemReg({ to, from: _ })
-		| MovByteStore({ to, from: _ })
-		| MovsdStore({ to, from: _ }) => [to]
-		_ => []
-	}
-
-## The general registers an instruction names, its memory operands' bases
-## and indexes among them. (`RepMovsb`, `Div`, `Cqo` and the like name
-## others by their nature, none of them `rbp` or a spare one.)
+## The general registers an instruction names as operands, its memory
+## operands' bases and indexes among them, from InstructionTable's
+## `operands_of`. (What it uses by its nature, `div`'s rdx:rax and the like,
+## is its form's `implicit`, none of it `rbp` or a spare register but a
+## call's, which Registers spills around.)
 registers_named : X86.Instruction -> List(X86.Register)
 registers_named = |instruction| {
-	based = mems_named(instruction).join_map(
+	operands = InstructionTable.operands_of(instruction)
+	general = |unit|
+		match unit {
+			General(register) => [register]
+			Xmm(_) => []
+		}
+	based = operands.mems.join_map(
 		|mem|
 			match mem {
 				Based(
@@ -667,36 +658,8 @@ registers_named = |instruction| {
 				Rip(_) => []
 			},
 	)
-	direct_registers(instruction).concat(based)
+	operands.reads.concat(operands.writes).join_map(general).concat(based)
 }
-
-## The general registers an instruction names as operands of their own, not
-## as a memory operand's base or index.
-direct_registers : X86.Instruction -> List(X86.Register)
-direct_registers = |instruction|
-	match instruction {
-		MovRegReg({ to, from }) | Alu({ operation: _, to, from }) | Imul({ to, from }) => [to, from]
-		Bsr({ to, from }) | Movsxd({ to, from }) | Mov32({ to, from }) => [to, from]
-		Cmov({ condition: _, to, from }) => [to, from]
-		MovRegImm({ to, value: _ }) | AluImm({ operation: _, to, value: _ }) => [to]
-		MovRegMem({ to, from: _ }) | Lea({ to, from: _ }) | MovzxByteLoad({ to, from: _ }) => [to]
-		MovMemReg({ to: _, from }) => [from]
-		MovzxByte({ to, from: _ })
-		| Cvttsd2si({ to, from: _ })
-		| Cvttsd2si32({ to, from: _ })
-		| MovqFromXmm({ to, from: _ }) => [to]
-		Cvtsi2sd({ to: _, from })
-		| Cvtsi2sd32({ to: _, from })
-		| MovqToXmm({ to: _, from }) => [from]
-		Div(register) | Div32(register) | Idiv(register) | ImulWide(register) => [register]
-		Neg(register) | Not(register) => [register]
-		Push(register) | Pop(register) | CallReg(register) => [register]
-		Test({ left, right }) => [left, right]
-		AluMem({ operation: _, to, from: _ }) | ImulMem({ to, from: _ }) => [to]
-		CmpMemReg({ left: _, right }) | TestMem({ left: _, right }) => [right]
-		Shift({ operation: _, reg, count: _ }) | ShiftCl({ operation: _, reg }) => [reg]
-		_ => []
-	}
 
 ## A loop's busiest place is kept in r9, spilled around a call.
 expect {

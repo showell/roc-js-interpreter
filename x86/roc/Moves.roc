@@ -88,6 +88,7 @@
 ## operation on doubles is scalar), so a `movq` into one counts as a copy
 ## of the whole.
 import Assembly
+import InstructionTable
 import RuntimeBuilders
 import X86
 
@@ -178,23 +179,12 @@ Moves :: [].{
 		Ok({})
 	}
 
-	## Whether an instruction is known to write no memory: the instructions
-	## `accesses` names, but its stores and `push`. Any other may. The one
-	## home of the rule, which Forwarding and the folds read.
+	## Whether an instruction is known to write no memory: one `accesses`
+	## names that stores nothing (InstructionTable's `operands_of`). Any other
+	## may. Forwarding and the folds read it.
 	stores_nothing : X86.Instruction -> Bool
 	stores_nothing = |instruction|
-		match instruction {
-			MovRegReg(_) | MovRegImm(_) | MovRegMem(_) | Lea(_) | MovzxByteLoad(_) => True
-			Alu(_) | AluImm(_) | Imul(_) | Bsr(_) | Neg(_) | Div32(_) | Shift(_) | Test(_) => True
-			AluMem(_) | ImulMem(_) | CmpMemReg(_) | CmpMemImm(_) | TestMem(_) => True
-			CmpByteMemImm(_) => True
-			ShiftCl(_) | Movsxd(_) | Mov32(_) | Not(_) => True
-			Setcc(_) | MovzxByte(_) | Pop(_) | Cmov(_) => True
-			MovsdRegReg(_) | MovsdLoad(_) | Sse(_) | Ucomisd(_) => True
-			Cvtsi2sd(_) | Cvttsd2si(_) | MovqToXmm(_) | MovqFromXmm(_) => True
-			Cvtsi2sd32(_) | Cvttsd2si32(_) => True
-			_ => False
-		}
+		!reads_every_register(instruction) and !InstructionTable.operands_of(instruction).stores
 
 	## A general register's bit in an `Access`.
 	register_bit : X86.Register -> U32
@@ -204,25 +194,15 @@ Moves :: [].{
 	xmm_bit : X86.Xmm -> U32
 	xmm_bit = |xmm| xmm_unit(xmm)
 
-	## Whether an instruction can't fault, as an allow-list: those on
-	## registers alone, and loads of the frame. A load elsewhere may fault,
-	## and so may a divide (by 0), `pop` and anything not named. The one home
-	## of the rule, which the folds and LoopRotation read.
+	## Whether an instruction can't fault: InstructionTable's `faults_of`
+	## says, a load faulting only off the frame (a place at `rbp` never
+	## does). LoopRotation, Sinking and the folds read it.
 	never_faults : X86.Instruction -> Bool
 	never_faults = |instruction|
-		match instruction {
-			MovRegMem({ to: _, from })
-			| MovsdLoad({ to: _, from })
-			| MovzxByteLoad({ to: _, from }) => in_frame(from)
-			AluMem({ operation: _, to: _, from }) | ImulMem({ to: _, from }) => in_frame(from)
-			CmpMemReg({ left, right: _ }) | TestMem({ left, right: _ }) => in_frame(left)
-			CmpMemImm({ left, value: _ }) | CmpByteMemImm({ left, value: _ }) => in_frame(left)
-			MovRegReg(_) | MovRegImm(_) | Lea(_) | Alu(_) | AluImm(_) | Imul(_) | Bsr(_) => True
-			Neg(_) | Not(_) | Shift(_) | ShiftCl(_) | Test(_) | Movsxd(_) | Mov32(_) => True
-			Setcc(_) | MovzxByte(_) | Cmov(_) | MovsdRegReg(_) | Sse(_) | Ucomisd(_) => True
-			Cvtsi2sd(_) | Cvttsd2si(_) | Cvtsi2sd32(_) | Cvttsd2si32(_) => True
-			MovqToXmm(_) | MovqFromXmm(_) => True
-			_ => False
+		match InstructionTable.faults_of(instruction) {
+			Never => True
+			WhereItLoads => InstructionTable.operands_of(instruction).mems.all(in_frame)
+			May => False
 		}
 }
 
@@ -245,16 +225,6 @@ general_unit = |register| U32.shl_wrap(1, X86.register_index(register))
 ## An xmm register's bit.
 xmm_unit : X86.Xmm -> U32
 xmm_unit = |xmm| U32.shl_wrap(1, 16 + X86.xmm_index(xmm))
-
-## A byte register's bit: its general register's.
-byte_unit : X86.ByteRegister -> U32
-byte_unit = |byte|
-	match byte {
-		Al => general_unit(Rax)
-		Cl => general_unit(Rcx)
-		Dl => general_unit(Rdx)
-		Bl => general_unit(Rbx)
-	}
 
 ## The registers a memory operand reads: its base and its index.
 mem_units : X86.Mem -> U32
@@ -284,116 +254,40 @@ is_compare = |operation|
 		_ => False
 	}
 
-## The register an operation writes: none for a compare.
-written_unless_compare : X86.AluOperation, X86.Register -> U32
-written_unless_compare = |operation, to|
-	match operation {
-		Cmp => 0
-		_ => general_unit(to)
-	}
-
-## The registers an instruction reads and writes, for the instructions whose
-## every register is named; `Opaque` for the rest (a call, a `ret`, a
-## `syscall`, a 64-bit divide, `rep movsb`, a jump), which may read any
-## register.
+## The registers an instruction reads and writes, from InstructionTable's
+## `operands_of` and its form's `implicit`, the one home of those facts;
+## `Opaque` for those Moves reads as reading every register
+## (`reads_every_register`).
 register_accesses : X86.Instruction -> Try(Access, [Opaque])
-register_accesses = |instruction|
+register_accesses = |instruction| {
+	if reads_every_register(instruction) {
+		return Err(Opaque)
+	}
+	operands = InstructionTable.operands_of(instruction)
+	implicit = InstructionTable.form_of(instruction).implicit
+	unit_bit = |unit|
+		match unit {
+			General(register) => general_unit(register)
+			Xmm(xmm) => xmm_unit(xmm)
+		}
+	units = |list| list.fold(0, |bits, unit| both(bits, unit_bit(unit)))
+	generals = |list| list.fold(0, |bits, register| both(bits, general_unit(register)))
+	based = operands.mems.fold(0, |bits, mem| both(bits, mem_units(mem)))
+	Ok({
+		reads: both(both(units(operands.reads), based), generals(implicit.reads)),
+		writes: both(units(operands.writes), generals(implicit.writes)),
+	})
+}
+
+## The instructions Moves takes to read every register: those that leave
+## the straight run (a jump, a call, a `ret`, a `syscall`) and those it
+## doesn't follow (a 64-bit divide, `rep movsb`).
+reads_every_register : X86.Instruction -> Bool
+reads_every_register = |instruction|
 	match instruction {
-		MovRegReg({ to, from }) => Ok({ reads: general_unit(from), writes: general_unit(to) })
-		MovRegImm({ to, value: _ }) => Ok({ reads: 0, writes: general_unit(to) })
-		MovRegMem({ to, from }) | Lea({ to, from }) | MovzxByteLoad({ to, from }) =>
-			Ok({ reads: mem_units(from), writes: general_unit(to) })
-		MovMemReg({ to, from }) => Ok({ reads: both(mem_units(to), general_unit(from)), writes: 0 })
-		MovByteStore({ to, from }) => Ok({ reads: both(mem_units(to), byte_unit(from)), writes: 0 })
-		Alu({ operation, to, from }) =>
-			Ok({
-				reads: both(general_unit(to), general_unit(from)),
-				writes: written_unless_compare(operation, to),
-			})
-		AluImm({ operation, to, value: _ }) =>
-			Ok({ reads: general_unit(to), writes: written_unless_compare(operation, to) })
-		Imul({ to, from }) => Ok({
-			reads: both(general_unit(to), general_unit(from)),
-			writes: general_unit(to),
-		})
-		AluMem({ operation, to, from }) => Ok({
-			reads: both(general_unit(to), mem_units(from)),
-			writes: written_unless_compare(operation, to),
-		})
-		ImulMem({ to, from }) => Ok({
-			reads: both(general_unit(to), mem_units(from)),
-			writes: general_unit(to),
-		})
-		CmpMemReg({ left, right }) | TestMem({ left, right }) => Ok({
-			reads: both(mem_units(left), general_unit(right)),
-			writes: 0,
-		})
-		CmpMemImm({ left, value: _ }) | CmpByteMemImm({ left, value: _ }) =>
-			Ok({ reads: mem_units(left), writes: 0 })
-		# `bsr` leaves its destination as it was when the source is 0.
-		Bsr({ to, from }) => Ok({
-			reads: both(general_unit(to), general_unit(from)),
-			writes: general_unit(to),
-		})
-		Neg(register) => Ok({ reads: general_unit(register), writes: general_unit(register) })
-		# `div r32` reads edx:eax and its divisor, and writes eax and edx,
-		# each zero-extended into its whole register.
-		Div32(register) => Ok({
-			reads: both(both(general_unit(Rax), general_unit(Rdx)), general_unit(register)),
-			writes: both(general_unit(Rax), general_unit(Rdx)),
-		})
-		Shift({ operation: _, reg, count: _ }) | Not(reg) => Ok({
-			reads: general_unit(reg),
-			writes: general_unit(reg),
-		})
-		ShiftCl({ operation: _, reg }) => Ok({
-			reads: both(general_unit(reg), general_unit(Rcx)),
-			writes: general_unit(reg),
-		})
-		Movsxd({ to, from }) | Mov32({ to, from }) =>
-			Ok({ reads: general_unit(from), writes: general_unit(to) })
-		Test({ left, right }) => Ok({
-			reads: both(general_unit(left), general_unit(right)),
-			writes: 0,
-		})
-		Setcc({ condition: _, to }) => Ok({ reads: byte_unit(to), writes: byte_unit(to) })
-		MovzxByte({ to, from }) => Ok({ reads: byte_unit(from), writes: general_unit(to) })
-		Push(register) => Ok({
-			reads: both(general_unit(register), general_unit(Rsp)),
-			writes: general_unit(Rsp),
-		})
-		Pop(register) => Ok({
-			reads: general_unit(Rsp),
-			writes: both(general_unit(register), general_unit(Rsp)),
-		})
-		MovsdRegReg({ to, from }) => Ok({
-			reads: both(xmm_unit(to), xmm_unit(from)),
-			writes: xmm_unit(to),
-		})
-		MovsdLoad({ to, from }) => Ok({ reads: mem_units(from), writes: xmm_unit(to) })
-		Cmov({ condition: _, to, from }) => Ok({
-			reads: both(general_unit(to), general_unit(from)),
-			writes: general_unit(to),
-		})
-		MovsdStore({ to, from }) => Ok({ reads: both(mem_units(to), xmm_unit(from)), writes: 0 })
-		Sse({ operation: _, to, from }) => Ok({
-			reads: both(xmm_unit(to), xmm_unit(from)),
-			writes: xmm_unit(to),
-		})
-		Ucomisd({ left, right }) => Ok({ reads: both(xmm_unit(left), xmm_unit(right)), writes: 0 })
-		Cvtsi2sd({ to, from }) => Ok({
-			reads: both(general_unit(from), xmm_unit(to)),
-			writes: xmm_unit(to),
-		})
-		Cvttsd2si({ to, from }) => Ok({ reads: xmm_unit(from), writes: general_unit(to) })
-		Cvtsi2sd32({ to, from }) => Ok({
-			reads: both(general_unit(from), xmm_unit(to)),
-			writes: xmm_unit(to),
-		})
-		Cvttsd2si32({ to, from }) => Ok({ reads: xmm_unit(from), writes: general_unit(to) })
-		MovqToXmm({ to, from }) => Ok({ reads: general_unit(from), writes: xmm_unit(to) })
-		MovqFromXmm({ to, from }) => Ok({ reads: xmm_unit(from), writes: general_unit(to) })
-		_ => Err(Opaque)
+		Jmp(_) | Jcc(_) | Call(_) | CallReg(_) | Ret | Syscall => True
+		Div(_) | Idiv(_) | RepMovsb => True
+		_ => False
 	}
 
 ## Whether a memory operand is a place at `rbp`, which a load never faults on.

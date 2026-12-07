@@ -88,6 +88,18 @@ InstructionTable :: [].{
 	## header), which no code holds a value in across one.
 	Implicit : { reads : List(X86.Register), writes : List(X86.Register) }
 
+	## A register an operand names: a general one or an xmm one.
+	OperandRegister : [General(X86.Register), Xmm(X86.Xmm)]
+
+	## What an instruction's operands read and write, its memory operands,
+	## and whether it writes memory (`operands_of`).
+	Operands : {
+		reads : List(InstructionTable.OperandRegister),
+		writes : List(InstructionTable.OperandRegister),
+		mems : List(X86.Mem),
+		stores : Bool,
+	}
+
 	## An encoding's shape, in the order of its bytes: the mandatory prefix,
 	## a REX byte (there when it says anything, and REX.W as `rex_w` says),
 	## the opcode, the ModRM byte with any SIB and displacement, and the
@@ -498,6 +510,192 @@ InstructionTable :: [].{
 					Keeps
 				}
 			}
+		}
+
+	## **THE ONE HOME OF AN INSTRUCTION'S REGISTERS.** What its operands read
+	## and write, a byte register counted as its general register and an
+	## operand both read and written listed in both (`setcc`, `movsd xmm,
+	## xmm`, a conversion into an xmm register keep the rest of what they
+	## write, so they read it), and its memory operands, whose bases and
+	## indexes it reads, with whether it writes memory (`stores`: a store, a
+	## `push`, a call, `rep movsb`). What it uses besides its operands is its
+	## form's `implicit`. Moves, Registers and Forwarding read their register
+	## and memory facts from here.
+	operands_of : X86.Instruction -> InstructionTable.Operands
+	operands_of = |instruction| {
+		general = |register| General(register)
+		xmm_unit = |xmm| Xmm(xmm)
+		none = { reads: [], writes: [], mems: [], stores: False }
+		unless_compare = |operation, to|
+			match operation {
+				Cmp => []
+				_ => [general(to)]
+			}
+		match instruction {
+			MovRegReg({ to, from }) => {
+				..none,
+				reads: [general(from)],
+				writes: [general(to)],
+			}
+			MovRegImm({ to, value: _ }) => { ..none, writes: [general(to)] }
+			MovRegMem({ to, from }) | Lea({ to, from }) | MovzxByteLoad({ to, from }) =>
+				{
+					..none,
+					writes: [general(to)],
+					mems: [from],
+				}
+			MovMemReg({ to, from }) => {
+				..none,
+				reads: [general(from)],
+				mems: [to],
+				stores: True,
+			}
+			MovByteStore({ to, from }) =>
+				{
+					..none,
+					reads: [general(byte_general(from))],
+					mems: [to],
+					stores: True,
+				}
+			Alu({ operation, to, from }) =>
+				{
+					..none,
+					reads: [general(to), general(from)],
+					writes: unless_compare(operation, to),
+				}
+			AluImm({ operation, to, value: _ }) =>
+				{
+					..none,
+					reads: [general(to)],
+					writes: unless_compare(operation, to),
+				}
+			Imul({ to, from }) | Bsr({ to, from }) | Cmov({ condition: _, to, from }) =>
+				{
+					..none,
+					reads: [general(to), general(from)],
+					writes: [general(to)],
+				}
+			AluMem({ operation, to, from }) =>
+				{
+					..none,
+					reads: [general(to)],
+					writes: unless_compare(operation, to),
+					mems: [from],
+				}
+			ImulMem({ to, from }) => {
+				..none,
+				reads: [general(to)],
+				writes: [general(to)],
+				mems: [from],
+			}
+			CmpMemReg({ left, right }) | TestMem({ left, right }) =>
+				{
+					..none,
+					reads: [general(right)],
+					mems: [left],
+				}
+			CmpMemImm({ left, value: _ }) => { ..none, mems: [left] }
+			CmpByteMemImm({ left, value: _ }) => { ..none, mems: [left] }
+			Neg(register) | Not(register) => {
+				..none,
+				reads: [general(register)],
+				writes: [general(register)],
+			}
+			Shift({ operation: _, reg, count: _ }) => {
+				..none,
+				reads: [general(reg)],
+				writes: [general(reg)],
+			}
+			ShiftCl({ operation: _, reg }) => {
+				..none,
+				reads: [general(reg), general(Rcx)],
+				writes: [general(reg)],
+			}
+			Div(register) | Idiv(register) | Div32(register) | ImulWide(register) =>
+				{ ..none, reads: [general(register)] }
+			Movsxd({ to, from }) | Mov32({ to, from }) => {
+				..none,
+				reads: [general(from)],
+				writes: [general(to)],
+			}
+			Test({ left, right }) => { ..none, reads: [general(left), general(right)] }
+			Setcc({ condition: _, to }) =>
+				{
+					..none,
+					reads: [general(byte_general(to))],
+					writes: [general(byte_general(to))],
+				}
+			MovzxByte({ to, from }) => {
+				..none,
+				reads: [general(byte_general(from))],
+				writes: [general(to)],
+			}
+			Push(register) => {
+				..none,
+				reads: [general(register)],
+				stores: True,
+			}
+			Pop(register) => { ..none, writes: [general(register)] }
+			CallReg(register) => {
+				..none,
+				reads: [general(register)],
+				stores: True,
+			}
+			Call(_) => { ..none, stores: True }
+			RepMovsb => { ..none, stores: True }
+			MovsdRegReg({ to, from }) | Sse({ operation: _, to, from }) =>
+				{
+					..none,
+					reads: [xmm_unit(to), xmm_unit(from)],
+					writes: [xmm_unit(to)],
+				}
+			MovsdLoad({ to, from }) => {
+				..none,
+				writes: [xmm_unit(to)],
+				mems: [from],
+			}
+			MovsdStore({ to, from }) => {
+				..none,
+				reads: [xmm_unit(from)],
+				mems: [to],
+				stores: True,
+			}
+			Ucomisd({ left, right }) => { ..none, reads: [xmm_unit(left), xmm_unit(right)] }
+			Cvtsi2sd({ to, from }) | Cvtsi2sd32({ to, from }) =>
+				{
+					..none,
+					reads: [general(from), xmm_unit(to)],
+					writes: [xmm_unit(to)],
+				}
+			Cvttsd2si({ to, from }) | Cvttsd2si32({ to, from }) | MovqFromXmm({ to, from }) =>
+				{
+					..none,
+					reads: [xmm_unit(from)],
+					writes: [general(to)],
+				}
+			MovqToXmm({ to, from }) => {
+				..none,
+				reads: [general(from)],
+				writes: [xmm_unit(to)],
+			}
+			Cqo | Jmp(_) | Jcc(_) | Ret | Syscall => none
+		}
+	}	## Whether an instruction may fault, as an allow-list: `Never` on
+	## registers alone, `WhereItLoads` for a load of memory, which faults
+	## only where its memory does, and `May` for the rest: a store, a divide
+	## (by 0), `push`, `pop`, a call, and any not named (`imul r64` and `cqo`
+	## among them, though they can't, kept so until a change says why).
+	faults_of : X86.Instruction -> [Never, WhereItLoads, May]
+	faults_of = |instruction|
+		match instruction {
+			MovRegMem(_) | MovsdLoad(_) | MovzxByteLoad(_) | AluMem(_) | ImulMem(_) => WhereItLoads
+			CmpMemReg(_) | TestMem(_) | CmpMemImm(_) | CmpByteMemImm(_) => WhereItLoads
+			MovRegReg(_) | MovRegImm(_) | Lea(_) | Alu(_) | AluImm(_) | Imul(_) | Bsr(_) => Never
+			Neg(_) | Not(_) | Shift(_) | ShiftCl(_) | Test(_) | Movsxd(_) | Mov32(_) => Never
+			Setcc(_) | MovzxByte(_) | Cmov(_) | MovsdRegReg(_) | Sse(_) | Ucomisd(_) => Never
+			Cvtsi2sd(_) | Cvttsd2si(_) | Cvtsi2sd32(_) | Cvttsd2si32(_) => Never
+			MovqToXmm(_) | MovqFromXmm(_) => Never
+			_ => May
 		}
 
 	## Whether `bytes` are exactly one instruction of `form`'s shape: its
@@ -1570,3 +1768,13 @@ expect {
 		and keeps.all(|one| InstructionTable.flags_use(one) == Keeps)
 		and reads.all(|one| InstructionTable.flags_use(one) == Reads)
 }
+
+## A byte register's general register.
+byte_general : X86.ByteRegister -> X86.Register
+byte_general = |byte|
+	match byte {
+		Al => Rax
+		Cl => Rcx
+		Dl => Rdx
+		Bl => Rbx
+	}
