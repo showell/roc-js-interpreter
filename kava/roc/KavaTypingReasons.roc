@@ -128,7 +128,7 @@ KavaTypingReasons :: [].{
 		}
 		ParameterCalled(name) => "is a call of `${name}`, ${KavaTypingReasons.passed_function_why}"
 		UnknownReceiver(receiver) => Str.concat(
-			"is a string's method called on `${receiver}`, ",
+			"is a method called on `${receiver}`, ",
 			"which has no known type",
 		)
 	}
@@ -350,7 +350,7 @@ KavaTypingReasons :: [].{
 					)
 					UnknownReceiver(receiver) => Str.concat(
 						"type `${receiver}` where it comes from, ",
-						"as `string`",
+						"as the type it holds",
 					)
 					# A pattern's names take no type (section 2.16), so the fix is the read.
 					TakenApart => Str.concat(

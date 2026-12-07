@@ -1,0 +1,7 @@
+// refused: type: `arr.indexOf(2)` has no known type (it is a method called on `arr`, which has no known type), and `n` is i32: type `arr` where it comes from, as the type it holds (line 6, column 16)
+// A method called on a value of no known type: the value is why, and
+// nothing says what type it holds. The near miss is
+// method-typed-receiver.kava.
+const arr = JSON.parse("[1, 2, 3]");
+const n: i32 = arr.indexOf(2);
+console.log(n);
