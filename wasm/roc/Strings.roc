@@ -98,6 +98,15 @@ Strings :: [].{
 	slice_routine : U64
 	slice_routine = 12
 
+	## The stop of a `slice` whose place falls between a surrogate pair's two
+	## units, which the runtime's area holds past the scratch string in a module
+	## with a heap (wasm/roc/Printing.roc), written by the trap routine.
+	cut_text : Str
+	cut_text = Str.concat(
+		"wasm: a string's `slice` inside a surrogate pair isn't compiled yet: ",
+		"`slice` compiles cuts on code-point boundaries",
+	)
+
 	## How many routines `routines` gives; the arrays' (wasm/roc/Arrays.roc)
 	## follow them.
 	routines_count : U64
@@ -201,6 +210,8 @@ Strings :: [].{
 		space : U64,
 		newline : U64,
 		scratch : U64,
+		trap : U64,
+		cut : U64,
 	} -> List(Strings.Routine)
 	routines = |places| {
 		allocate = places.first + Strings.allocate_routine
@@ -277,7 +288,7 @@ Strings :: [].{
 			{
 				signature: { parameters: [I64, F64, F64], results: [I64] },
 				locals: List.repeat(I32, 8).append(F64),
-				instructions: slice_instructions(allocate),
+				instructions: slice_instructions({ allocate, trap: places.trap, cut: places.cut }),
 			},
 		]
 	}
@@ -1053,10 +1064,15 @@ concat3_instructions = |allocate| {
 ## of bytes and units are the same, has a byte a unit; any other is walked
 ## from its start, a character at a time, to the byte of each place. A place
 ## between a surrogate pair's two units, which UTF-8 can't hold apart,
-## isn't compiled yet: the walk passes it, and the routine traps
-## (`unreachable`).
-slice_instructions : U64 -> List(Wasm.Instruction)
-slice_instructions = |allocate| {
+## isn't compiled yet: the walk passes it, and the routine stops the run as
+## a trap of kava's does, Printing.roc's trap routine (`trap`) writing
+## `cut_text` (at `cut`) and exiting 1.
+slice_instructions : {
+	allocate : U64,
+	trap : U64,
+	cut : U64,
+} -> List(Wasm.Instruction)
+slice_instructions = |{ allocate, trap, cut }| {
 	start = 1
 	end = 2
 	text = 3
@@ -1096,7 +1112,7 @@ slice_instructions = |allocate| {
 	# The walk on from byte `place`, `seen` units before it, a character at a
 	# time to the place in local `unit`: a lead byte's character is 1 unit, 2
 	# from 0xF0, and 1 byte, 2 from 0xC0, 3 from 0xE0, 4 from 0xF0. `count`
-	# holds the lead byte. Past the place, it was inside a pair: a trap.
+	# holds the lead byte. Past the place, it was inside a pair: the stop.
 	walked = |unit| [
 		Block(Empty),
 		Loop(Empty),
@@ -1140,7 +1156,13 @@ slice_instructions = |allocate| {
 		LocalGet(unit),
 		I32Ne,
 		If(Empty),
-		Unreachable,
+		I32Const(cut.to_i32_wrap()),
+		I32Const(Strings.cut_text.count_utf8_bytes().to_i32_wrap()),
+		F64Const(0.0),
+		I32Const(0),
+		I32Const(0),
+		I32Const(0),
+		Call(trap),
 		End,
 	]
 	List.join([
@@ -1275,6 +1297,8 @@ expect {
 		space: 12,
 		newline: 13,
 		scratch,
+		trap: 70,
+		cut: scratch + Strings.scratch_bytes,
 	})
 	end = scratch + Strings.scratch_bytes
 	inside = |value| value >= scratch.to_i32_wrap() and value < end.to_i32_wrap()

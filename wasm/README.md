@@ -332,8 +332,10 @@ places, which it clamps in units as JavaScript does: a string of only ASCII
 (its two counts the same) has a byte a unit, and any other is walked from
 its start a character at a time to each place's byte. A place between a
 surrogate pair's two units, which UTF-8 can't hold apart, isn't compiled
-yet: the routine traps (`unreachable`, under node a RuntimeError in
-`runtime.string_slice`).
+yet: the routine stops the run as a kava trap does, its message (Strings.roc's
+`cut_text`, held past the scratch string in the area) to stderr and exit 1
+(wasm/tests/traps/slice-inside-pair.kava; the string-slice-beside-pair port
+is its near miss).
 
 **An object's kind is its shape**: the keys its literal writes, in order,
 and what each holds (Objects.roc spells it as a text, so kinds compare by

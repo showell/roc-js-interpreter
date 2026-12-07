@@ -190,7 +190,9 @@ Printing :: [].{
 		remainder = calls.contains(own + Printing.remainder_routine)
 		booleans = calls.contains(own + Printing.print_boolean_routine)
 			or calls.contains(own + Printing.write_boolean_routine)
-		traps = calls.contains(own + Printing.trap_routine)
+		# A `slice` stops a cut inside a surrogate pair by the trap routine.
+		sliced = heap and calls.contains(first + Strings.slice_routine)
+		traps = calls.contains(own + Printing.trap_routine) or sliced
 		trap_numbers = numbers or traps
 		numbered_area = if trap_numbers {
 			small_area_bytes.concat(NumberText.table_bytes)
@@ -198,9 +200,13 @@ Printing :: [].{
 			small_area_bytes
 		}
 		# A module with a heap gets the free lists' table past the area, then the
-		# scratch string.
+		# scratch string, then `slice`'s stop (Strings.roc's `cut_text`).
 		area_bytes = if heap {
-			numbered_area.concat(List.repeat(0, Strings.free_lists_bytes + Strings.scratch_bytes))
+			numbered_area
+				.concat(List.repeat(0, Strings.free_lists_bytes + Strings.scratch_bytes))
+				.concat(Str.to_utf8(Strings.cut_text))
+				# Zeros to 8, so the heap after the area starts 8-aligned.
+				.concat(List.repeat(0, (8 - Strings.cut_text.count_utf8_bytes() % 8) % 8))
 		} else {
 			numbered_area
 		}
@@ -213,6 +219,8 @@ Printing :: [].{
 			space: area + space_offset,
 			newline: area + space_offset + 1,
 			scratch: area + numbered_area.len() + Strings.free_lists_bytes,
+			trap: own + Printing.trap_routine,
+			cut: area + numbered_area.len() + Strings.free_lists_bytes + Strings.scratch_bytes,
 		})
 		allocate = first + Strings.allocate_routine
 		free = if frees {
@@ -582,7 +590,7 @@ expect {
 }
 
 ## A module with a heap gets the free lists' table and the scratch string,
-## zeros, past the area.
+## zeros, past the area, then `slice`'s stop, padded with zeros to 8.
 expect {
 	made = Printing.runtime({
 		first: 10,
@@ -591,8 +599,12 @@ expect {
 		frees: True,
 		calls: [],
 	})
+	zeros = Strings.free_lists_bytes + Strings.scratch_bytes
 	table = made.area_bytes.drop_first(table_offset)
-	table.len() == Strings.free_lists_bytes + Strings.scratch_bytes and table.all(|byte| byte == 0)
+	cut = Str.to_utf8(Strings.cut_text)
+	blank = table.take_first(zeros).all(|byte| byte == 0)
+	stop = table.drop_first(zeros).take_first(cut.len()) == cut
+	blank and stop and made.area_bytes.len() % 8 == 0
 }
 
 ## Printing's own routines are `own_routines_count`.
