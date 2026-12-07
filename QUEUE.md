@@ -54,6 +54,8 @@ Ranked by the estimated gain on a KavaScript contestant. The estimates are read 
 | A signed 32-bit `idiv` where both ranges lie within the i32's and -2^31 by -1 is ruled out by them | none yet | not estimated | not built; wait for a contestant that divides signed values |
 | Plain-JavaScript twins of kava/tests/inline-past-conversions.kava and integer-narrow-divisions.kava in x86/tests/ | x86/programs.shale | none: coverage | not built; INLINED and VERSIONED would move |
 | Callees KnownFunctions doesn't know (remarked `callee-not-found`): programs with classes (x86/kernels/fields.js, method.js), heap_reset's `reset` and `take`, integer-select.kava's `stepped` | heap_reset, class programs | not estimated | not built |
+| `callee-not-found` also lands on top-level calls outside any loop (`console.log(run(2))`), beside `call-not-in-loop` for others: noisy remarks goldens, output unaffected (nibble-div's review) | remarks only | none | not built |
+| Typed divisions inside class methods get no `narrow-divide` remark (nibble-div's review, `C.m`) | remarks only | none | not built |
 | The ±2^53 range test after each i64 `+ - *` | fib, squares | 24 of fib's 95.5 instructions a limb | decision |
 
 **nibble's listing** (the gap against Roc at d8b70e0, 252.1 instructions a point against 92.6; ±25%). The copy chain at the division and the inlined step's result slot are merged (336a6e5, 24e90b5, ec670a3, in master c2d03af; nibble's `.js` at rung 1 went from 1,239 M to 1,108 M instructions against master's compiler, as ec670a3's message counts it). Neither is measured on the KavaScript port yet. What is left:
