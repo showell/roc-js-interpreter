@@ -84,6 +84,14 @@ KavaTypingArguments :: [].{
 		item : KavaTypes.Shape,
 	} -> KavaTypingSweep.Sweep
 	comparator_placed = |walk, { method, arguments, item }| match (method, arguments) {
+		("sort", [Single(Function(boxed))]) if !KavaTypingArguments.is_two_plain(boxed.unbox()) => {
+			# Its types go by position: a rest, a pattern, a default or another
+			# count would give its names values other than the two items.
+			definition = boxed.unbox()
+			plain = "a comparator takes exactly two plain parameters, the two items it compares"
+			fix = "write `(a, b) => ...`, and read the items' parts inside it"
+			KavaTypingSweep.with_refusal(walk, { at: definition.at, why: "${plain}: ${fix}" })
+		}
 		("sort", [Single(Function(boxed))]) => {
 			definition = boxed.unbox()
 			parameters = definition.parameters.map(
@@ -103,6 +111,10 @@ KavaTypingArguments :: [].{
 		}
 		_ => walk
 	}
+
+	## Whether a function takes exactly two parameters, each a plain name.
+	is_two_plain : Ast.FunctionDefinition -> Bool
+	is_two_plain = |definition| definition.binding == Plain and definition.parameters.len() == 2
 
 	## A typed array's callback, held (adversary passes 1 to 3). It is a
 	## function written at the call (an arrow or a `function` expression), so
