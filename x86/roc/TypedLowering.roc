@@ -72,6 +72,36 @@ TypedLowering :: [].{
 	conversion_routine : Str
 	conversion_routine = "runtime_kava_conversion_trap"
 
+	## Whether a division may be a 32-bit unsigned `div` (`div32_items`): the
+	## dividend in [0, 2^32) and the divisor in [1, 2^32). Unsigned, the
+	## quotient is the floor and the remainder has the dividend's sign, 0 or
+	## more, as `Math.floor(a / b)`, `divTrunc` and `a % b` want. A `div r32`
+	## takes about 4 ns on Skylake, against about 10 for `idiv r64`. It never
+	## faults: no divisor is 0 and the quotient fits 32 bits. Plain
+	## JavaScript's `%` and floor take it (OperatorLowering), and so do kava's
+	## `%`, `divTrunc` and `divFloor`, past the zero test (`nonzero_divisor`).
+	fits_div32 : { dividend : LoweringBasics.Kind, divisor : LoweringBasics.Kind } -> Bool
+	fits_div32 = |{ dividend, divisor }| {
+		most = 4294967295
+		match (dividend, divisor) {
+			(Integer(one), Integer(other)) =>
+				one.low >= 0 and one.high <= most and other.low >= 1 and other.high <= most
+			_ => False
+		}
+	}
+
+	## The `Integer` at `left` divided by the one at `right`, both fitting
+	## `fits_div32`: the quotient in `rax` and the remainder in `rdx`. Each
+	## operand is loaded whole, so its high half is 0 and its low half the
+	## value; `div ecx` reads `edx:eax` and `ecx`.
+	div32_items : { left : X86.Mem, right : X86.Mem } -> List(Assembly.Statement)
+	div32_items = |{ left, right }| [
+		Emit.load(Rax, left),
+		Emit.zero(Rdx),
+		Emit.load(Rcx, right),
+		Instruction(Div32(Rcx)),
+	]
+
 	## The names kava reserves for its conversions.
 	conversion_names : List(Str)
 	conversion_names = ["toI32", "toI64", "toNumber", "divTrunc", "divFloor", "wrapI32"]
@@ -1032,15 +1062,27 @@ TypedLowering :: [].{
 			Ok(product) => [Emit.load(Rax, LoweringBasics.slot_place(product.slot))]
 			Err(NotKept) => [Emit.load(Rax, left), Emit.load(Rcx, right)]
 		}
+		dividend_kind = LoweringBasics.kind_below(state, 1)
+		divisor_kind = LoweringBasics.kind_below(state, 0)
 		# A dividend that may be negative adds 1 to its magic quotient.
-		dividend_signed = match LoweringBasics.kind_below(state, 1) {
+		dividend_signed = match dividend_kind {
 			Integer({ low, high: _ }) => low < 0
 			_ => True
 		}
+		mask = remainder_mask(dividend_kind, divisor_kind)
+		narrow = TypedLowering.fits_div32(
+			{ dividend: dividend_kind, divisor: nonzero_divisor(divisor_kind) },
+		)
 		operated = match (kept, operator) {
 			(Ok(_), _) => []
 			(_, Add) => [Emit.plus(Rax, Rcx)]
 			(_, Subtract) => [Emit.minus(Rax, Rcx)]
+			# A dividend at least 0 by a constant power of two: its low bits.
+			(_, Remainder) if mask.is_ok() =>
+				match mask {
+					Ok(low_bits) => [Emit.bit_and_imm(Rax, low_bits)]
+					Err(NoMask) => []
+				}
 			# A constant divisor's remainder by the magic multiply
 			# (MagicDivision), the dividend's sign kept; 0 by a divisor of size 1.
 			(_, Remainder) if constant_by(LoweringBasics.kind_below(state, 0)).is_ok() =>
@@ -1057,6 +1099,12 @@ TypedLowering :: [].{
 							.append(Emit.mov(Rax, Rcx))
 					Err(NotConstant) => []
 				}
+			# Both within 32 bits, the dividend at least 0: a 32-bit `div`.
+			(_, Remainder) if narrow => [
+				Emit.zero(Rdx),
+				Instruction(Div32(Rcx)),
+				Emit.mov(Rax, Rdx),
+			]
 			# The remainder in `rdx`, the dividend sign-extended into it first.
 			(_, Remainder) => [
 				Instruction(Cqo),
@@ -1534,6 +1582,32 @@ trapped_remainder = |{ dividend, divisor, trap }| {
 	})
 }
 
+## The mask whose `and` is the remainder of a dividend at least 0 by a
+## constant power of two of at least 2, its size at most 2^31 so the mask is
+## an `and`'s immediate: the remainder of such a dividend is its low bits,
+## whatever the divisor's sign. Not for a dividend that may be negative,
+## whose remainder keeps its sign.
+remainder_mask : LoweringBasics.Kind, LoweringBasics.Kind -> Try(I64, [NoMask])
+remainder_mask = |dividend, divisor|
+	match (dividend, MagicDivision.constant_size(divisor)) {
+		(Integer({ low, high: _ }), Ok(size)) if low >= 0 and size >= 2 and size <= 2147483648 =>
+			if MagicDivision.is_power_of_two(size) {
+				Ok(size.to_i64_wrap() - 1)
+			} else {
+				Err(NoMask)
+			}
+		_ => Err(NoMask)
+	}
+
+## A divisor's kind past kava's zero test, which traps on 0 before the
+## divide: an `Integer` whose range starts at 0 starts at 1.
+nonzero_divisor : LoweringBasics.Kind -> LoweringBasics.Kind
+nonzero_divisor = |kind|
+	match kind {
+		Integer({ low: 0, high }) if high >= 1 => Integer({ low: 1, high })
+		_ => kind
+	}
+
 ## An `Integer` divisor that is a constant, not 0 (MagicDivision's
 ## `constant_size`): its size and whether it is negative.
 constant_by : LoweringBasics.Kind -> Try({ size : U64, negative : Bool }, [NotConstant])
@@ -1908,14 +1982,24 @@ integer_quotient_items = |
 		}
 		_ => Err(NotConstant)
 	}
+	# Both within 32 bits, the dividend at least 0: a 32-bit `div`.
+	narrow = TypedLowering.fits_div32(
+		{ dividend: Integer(range), divisor: nonzero_divisor(divisor_kind) },
+	)
 	divided = match magic {
 		Ok(made) => made
+		Err(NotConstant) if narrow => TypedLowering.div32_items({ left: dividend, right: divisor })
 		Err(NotConstant) => [
 			Emit.load(Rax, dividend),
 			Instruction(Cqo),
 			Emit.load(Rcx, divisor),
 			Instruction(Idiv(Rcx)),
 		]
+	}
+	# A dividend and a divisor at least 0 make a quotient at least 0.
+	least = match divisor_kind {
+		Integer({ low, high: _ }) if range.low >= 0 and low >= 0 => 0
+		_ => 0 - bound
 	}
 	# The remainder kept in the divisor's place for the `%` that shares this
 	# `idiv` (`shared_remainder`).
@@ -1967,7 +2051,7 @@ integer_quotient_items = |
 		),
 		LoweringBasics.with_top(
 			gone,
-			LoweringBasics.integer_within_type({ low: 0 - bound, high: bound }, trap.range),
+			LoweringBasics.integer_within_type({ low: least, high: bound }, trap.range),
 		),
 	)
 }

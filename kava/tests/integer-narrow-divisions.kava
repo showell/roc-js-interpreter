@@ -1,0 +1,65 @@
+// Typed division and remainder done narrow in js-x86 where the ranges prove
+// it safe (x86/roc/TypedLowering.roc, `fits_div32` and `remainder_mask`):
+// a dividend in [0, 2^32 - 1] by a divisor in [1, 2^32 - 1] (kava's zero
+// test before it rules 0 out) is a 32-bit `div`, and a dividend at least 0
+// by a constant power of two up to 2^31 is an `and`. Each case is on both
+// sides of its boundary: a dividend or a divisor that may be 2^32, or
+// negative, keeps the 64-bit `idiv` (and -2^31 by -1 can't fault there); a
+// dividend that may be negative keeps the magic multiply, its remainder
+// with the dividend's sign; 2^32 is past the `and`'s immediate. The last
+// line divides by 0 on the narrow way, which still traps.
+function narrowRem(a: i64, b: i64): i64 {
+  return a % b;
+}
+function narrowQuot(a: i64, b: i64): i64 {
+  return divTrunc(a, b);
+}
+function narrowFloor(a: i64, b: i64): i64 {
+  return divFloor(a, b);
+}
+function wideRem(a: i64, b: i64): i64 {
+  return a % b;
+}
+function wideQuot(a: i64, b: i64): i64 {
+  return divTrunc(a, b);
+}
+function signedRem(a: i64, b: i64): i64 {
+  return a % b;
+}
+function signedQuot(a: i64, b: i64): i64 {
+  return divTrunc(a, b);
+}
+function smallQuot(a: i32, b: i32): i32 {
+  return divTrunc(a, b);
+}
+
+// The quotient of two at least 0 is at least 0, so its `% 4` is an `and`.
+function quarters(n: i64): i64 {
+  let total: i64 = 0;
+  for (let i: i64 = 0; i < n; i++) total = total + (divTrunc(i, 3) % 4);
+  return total;
+}
+function masks(n: i64): string {
+  let s = "";
+  for (let i: i64 = 0; i < n; i++) {
+    s = s + (i % 4) + "," + (i % 2147483648) + "," + (i % -8) + "," + (i % 4294967296) + " ";
+  }
+  return s;
+}
+function signedMasks(a: i64): string {
+  return (a % 4) + "," + (a % -4) + "," + (a % 2147483648);
+}
+
+console.log(narrowRem(0, 1), narrowRem(7, 2), narrowRem(4294967295, 4294967295), narrowRem(4294967295, 4294967294), narrowRem(4294967294, 4294967295));
+console.log(narrowQuot(0, 1), narrowQuot(7, 2), narrowQuot(4294967295, 1), narrowQuot(4294967295, 4294967295), narrowQuot(4294967294, 4294967295));
+console.log(narrowFloor(0, 1), narrowFloor(7, 2), narrowFloor(4294967295, 2), narrowFloor(1, 4294967295));
+console.log(wideRem(4294967296, 4294967295), wideRem(9007199254740991, 4294967296), wideRem(5, 3));
+console.log(wideQuot(4294967296, 4294967295), wideQuot(9007199254740991, 4294967296), wideQuot(5, 3));
+console.log(signedRem(-7, 2), signedRem(7, -2), signedRem(-7, -2), signedRem(-2147483648, -1), signedRem(0, -3));
+console.log(signedQuot(-7, 2), signedQuot(7, -2), signedQuot(-7, -2), signedQuot(-2147483648, -1), signedQuot(0, -3));
+console.log(smallQuot(2147483647, 2), smallQuot(-2147483647, 2), smallQuot(0, 5));
+console.log(quarters(0), quarters(1), quarters(40));
+console.log(masks(3));
+console.log(masks(9));
+console.log(signedMasks(-5), signedMasks(5), signedMasks(-2147483649), signedMasks(0));
+console.log(narrowRem(9, 0));

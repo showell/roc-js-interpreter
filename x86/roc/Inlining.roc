@@ -320,7 +320,10 @@ code_inlined = |known, { code, index, trying }| {
 					Ok({ load, made, looped }) =>
 						if trying {
 							$seen = $seen.append(
-								seen(Callee(made), { outcome: Missed(ProgramHasTry), budget: NoBudget }),
+								seen(
+									Callee(made),
+									{ outcome: Missed(ProgramHasTry), budget: NoBudget },
+								),
 							)
 						} else {
 							# Outside a loop, only a constructor is inlined; any
@@ -574,7 +577,14 @@ site_at : LoweringBasics.Known,
 	index : U64,
 	call : U64,
 	count : U64,
-} -> Try(FoundSite, [Builtin, Unfound, Refused({ made : U64, outcome : InliningOutcome })])
+} -> Try(
+	FoundSite,
+	[
+		Builtin,
+		Unfound,
+		Refused({ made : U64, outcome : InliningOutcome }),
+	],
+)
 site_at = |known, { code, index, call, count }| {
 	# Walk back from the call until the run from here on leaves `count`
 	# values: the first such place is where the arguments start, since the
