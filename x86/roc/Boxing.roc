@@ -68,7 +68,7 @@ Boxing :: [].{
 	## `BooleanBytes`): the typed-array design's raw tag. Only code that knows
 	## the layout reads its items; every other routine that tests tags stops
 	## on it by name (x86/tag_dispatch.shale), but for `console.log`'s and
-	## `join`'s, which read a boxed copy (ByteArrays.roc).
+	## `join`'s, which read a boxed copy (RawArrays.roc).
 	raw_array_tag : I64
 	raw_array_tag = 0xFFFF
 

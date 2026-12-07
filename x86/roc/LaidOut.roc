@@ -1,7 +1,7 @@
 ## This module decides, before the lowering, whether a program lays its
 ## `boolean[]`s out as bytes (ItemLayouts' `Bytes`, the typed-array design's
-## slice B1): the decision's one home (design.md, A7: never a lowering's
-## refusal, never a second lowering).
+## slice B1): the decision's one home (x86/ARRAY_LAYOUTS.md, §2, A7:
+## never a lowering's refusal, never a second lowering).
 ##
 ## **THE RULE.** kava's types prove which values are `boolean[]`s
 ## (`LoweringBasics.ProvedKinds`, made with `boolean` on ItemLayouts'

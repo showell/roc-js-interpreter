@@ -53,6 +53,12 @@ What changed from fib_race.js: **N is its argument,** `fib_race N`, as fibonacci
 
 Its output is fib_race.js's under node, byte for byte, and so are the compiled executable's and the Roc twin's, at F(1,000) and F(100,000): in strip mode at both sizes, and in checked, counted and test modes at F(1,000) (at F(100,000) checked mode's run under node, with a trap test at every operation, passed five minutes on a loaded box and was stopped).
 
+## The wasm contestants (2026-12-07)
+
+As x86/squares.shale races them, `contestants=` names those that race, a comma list of `compiled`, `roc`, `roc-wasm` and `kava-wasm` (`compiled` and `roc` unless given, the pair x86/ladder.shale reads). `roc-wasm` is `fibonacci_race_wasm.roc`, built by Roc's release build for wasm32 (`--opt=speed --target=wasm32`) on the Roc wasm races' platform, `x86/roc_wasm_race_platform/`; `kava-wasm` is `fibonacci_bignum.kava` compiled by js-to-wasm. Both are WASI commands run by `node wasm/host.mjs <module> N` (x86/wasm_contestants.shale builds both), and each one's output is held to verify.js's as the others' are. The race itself is `FibonacciRace.roc`, a module both Roc apps import: `fibonacci_race.roc` reads N from its command line and echoes the lines, `fibonacci_race_wasm.roc` gets N from the host and answers the same lines as bytes. The native executable's machine code is the same since the split, instruction for instruction (only offsets into its read-only data moved).
+
+    shale x86/race.shale size=small contestants=compiled,roc,roc-wasm,kava-wasm runs=3
+
 ## History
 
 Fixes 1 to 19, each with its rule, its test and what it measured, and the race's older self-paced form, are this file as of commit 312a622 (`git show 312a622:x86/race/README.md`). Each fix's rule lives in the header of the module it names.
