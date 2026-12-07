@@ -467,8 +467,18 @@ opening_builtins = ["Number", "String", "Math"]
 ## them; or a function's, after code that may have changed both (pushed an
 ## object onto `process.argv`, set `Math.floor`), where the run reads
 ## neither. `Number` and `String` are constants whose call on a primitive
-## reads no property, so both runs may call them.
+## reads no property, so both runs may call them, and so are kava's
+## conversions (`opening_conversions`).
 OpeningCode : [ProgramCode, FunctionCode]
+
+## kava's conversions a code's opening run may call, each a name declared
+## nowhere (`MissingName`), as kava reserves it: given a primitive, each
+## answers a number or ends the program with kava's trap (in plain
+## JavaScript, the name's ReferenceError ends it before anything is set),
+## and runs none of the program's code. kava reserves its names, so no
+## program's own function is called by one.
+opening_conversions : List(Str)
+opening_conversions = ["toI32", "toI64", "toNumber"]
 
 ## The slots each way through the opening run has set, where two ways meet:
 ## those both set, each with the value the two make (`meeting_value`), so a
@@ -572,6 +582,8 @@ opening_step = |{ values, set, instruction, whose }| {
 		Binary(_, _) if is_primitive(top) and is_primitive(under) => primitive(2)
 		MissingName({ name, at: _ }) if name == "process" and whose == ProgramCode =>
 			Pushes({ drops: 0, seen: Process })
+		MissingName({ name, at: _ }) if opening_conversions.contains(name) =>
+			Pushes({ drops: 0, seen: Builtin(name) })
 		LoadBuiltin(place) =>
 			match Ast.global_names_of(Core).get(place) {
 				Ok(name) if name == "NaN" or name == "Infinity" => primitive(0)
@@ -594,7 +606,7 @@ opening_step = |{ values, set, instruction, whose }| {
 			}
 		Call({ count, written: _, at: _ }) =>
 			match values.drop_last(count).last() {
-				Ok(Builtin(name)) if name == "Number" or name == "String" =>
+				Ok(Builtin(name)) if name == "Number" or name == "String" or opening_conversions.contains(name) =>
 					if all_primitive(values.take_last(count)) {
 						primitive(count + 1)
 					} else {
@@ -643,8 +655,9 @@ opening_step = |{ values, set, instruction, whose }| {
 ## (`opening_step`). It takes literals; closures made and declarations set;
 ## a box or slot every way to the read has set already, read (an unready
 ## read, or one a way may have skipped, ends it); `Pop`; operators on
-## primitives; `Number(...)` and `String(...)` of primitives, `NaN` and
-## `Infinity`; in the program's own code only (`OpeningCode`),
+## primitives; `Number(...)` and `String(...)` of primitives, kava's
+## `toI32`, `toI64` and `toNumber` of primitives (`opening_conversions`),
+## `NaN` and `Infinity`; in the program's own code only (`OpeningCode`),
 ## `process.argv`, its `length` and its items at a literal place (strings or
 ## `undefined`), `Math.PI`, `Math.E` and `Math`'s functions of
 ## `opening_math_names` on primitives; and the forward jumps of `?:`, `&&`,
@@ -884,6 +897,25 @@ expect held_beneath("const x = String(process.argv);") == 0
 
 ## A call of the program's function after `&&` ends the run.
 expect held_beneath("const x = Number(process.argv[2]) && f();") == 0
+
+## kava's conversions of primitives keep the run going: the argv line of a
+## KavaScript race, above the constants.
+expect held_beneath(
+	"const n = process.argv.length > 2 ? toI32(Number(process.argv[2])) | 0 : toI32(300);",
+) == 1
+
+## `toI64` and `toNumber` of a literal keep it going.
+expect held_beneath("const x = toNumber(toI64(3));") == 1
+
+## A conversion of a call of the program's own function ends the run.
+expect held_beneath("const x = toI32(f());") == 0
+
+## A conversion of a function, an object whose `valueOf` may be the
+## program's, ends the run.
+expect held_beneath("const x = toI64(f);") == 0
+
+## A name declared nowhere that isn't a conversion ends the run.
+expect held_beneath("const x = toI16(3);") == 0
 
 ## The numbers `opening_numbers` finds in a code of `instructions` whose
 ## slot 0 is a box fresh at its entry, each number as its bits, for the
