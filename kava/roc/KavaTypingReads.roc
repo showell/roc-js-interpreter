@@ -164,6 +164,12 @@ KavaTypingReads :: [].{
 		}
 	}
 
+	## Whether typed code reads the global object, which names every builtin
+	## again.
+	is_global_read : KavaTypingSweep.Sweep, Str -> Bool
+	is_global_read = |walk, name|
+		(name == "globalThis" or name == "global") and KavaTypingSweep.is_typed_code(walk)
+
 	name_read : KavaTypingSweep.Sweep,
 	{
 		name : Str,
@@ -176,6 +182,14 @@ KavaTypingReads :: [].{
 			match slot {
 				# `Infinity` and `NaN` are numbers, as a literal with a fraction is.
 				Global(_) if name == "Infinity" or name == "NaN" => (walk, Plain(Number))
+				# The global object names every builtin again, past the rules that
+				# hold each one (a timer's among them), so typed code may not read it.
+				_ if KavaTypingReads.is_global_read(walk, name) => {
+					by_name = "call a builtin by its own name, where the rules hold it"
+					why = "`${name}` reaches every builtin by another name: ${by_name}"
+					refused = KavaTypingSweep.with_refusal(walk, { at, why })
+					(refused, KavaTypingShapes.unknown(name, Builtin))
+				}
 				Global(_) => (walk, KavaTypingShapes.unknown(name, Builtin))
 				_ => (walk, KavaTypingShapes.unknown(name, DeclaredNowhere))
 			}

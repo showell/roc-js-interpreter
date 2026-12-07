@@ -407,8 +407,8 @@ for (let round = 0; round < rounds; round++) {
 }
 
 // ── The finale: evening falls on the last day's city, in order ──
-// (Kava has no async, so the evening is a loop, not timers: the lines come
-// in the order node's timers printed them.)
+// (Timers run only in the playground, not in typed Kava, so the evening is
+// a loop: the lines come in the order node's timers printed them.)
 
 console.log(`${rounds} days in the city; the last waits for evening`);
 for (let hour = 19; hour <= 22; hour++) console.log(`${hour}:00, lights on in ${litIn(lastCity, hour)} homes`);

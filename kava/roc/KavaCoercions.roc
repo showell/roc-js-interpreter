@@ -198,10 +198,11 @@ KavaCoercions :: [].{
 	parameters = |builtin, count| {
 		named = KavaCoercions.builtin_text(builtin)
 		match KavaCoercions.signature(builtin) {
-			# Timers are async, and Kava has none (LANGUAGE.md, section 1).
+			# Timers run only in the playground; the compiled backends refuse
+			# them (the maintainer, 2026-12-07).
 			Err(Unlisted) if KavaCoercions.timers.contains(builtin) => {
 				in_order = "run the work in order (a loop) instead"
-				Err("`${named}`: Kava has no async: timers aren't in the language; ${in_order}")
+				Err("`${named}`: timers run only in the playground, not in typed Kava: ${in_order}")
 			}
 			Err(Unlisted) => {
 				instead = "write what it does with the built-ins it knows, or out of typed code"
