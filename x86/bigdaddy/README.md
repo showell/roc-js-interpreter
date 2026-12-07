@@ -173,3 +173,10 @@ Every refusal named its fix, and each fix was one line. The port stops at the cl
 29. (unclear, fixed) `sectorOf` can reach its end: a `switch` with a `default`, every case returning, does not; kava now knows it (KavaTypingSyntax.statement_ends), with switch-returns.kava and its near miss
 
 The next refusal, where this stopped: "`residents[stats.oldestAt].job` has no known type (it is a property, whose type isn't known)": `stats` is an object written with no type, so its `oldestAt` index is unknown. JS changed with the kava wherever the code changed (field reads, the census fields by index, the Map entries named whole); node's output and ledgers are unchanged.
+
+30. (unclear, fixed) `residents[stats.oldestAt].job` "is a property, whose type isn't known" -> kava now blames `stats`, an object written with no type, and asks for its record type -> `type Stats = { oldestAt: i32, anyDoctor: boolean, allAdults: boolean, perks: i32 }`
+31. `person.id` is i64, and `stats.oldestAt` is i32: write `toI32(person.id)` -> instead `oldestAt: i64`, an id's type
+32. `perksOf` has no result type, and `stats.perks` is i32 -> `function perksOf(sector: string): i32`, its `let perks: i32`
+33. `residents[stats.oldestAt]` is a Resident, and the object it goes in (`{ ...oldest, sector }`, console.log's) has no type -> the oldest's fields written one by one, as bigdaddy.roc's Fields are (JS too)
+
+**Stopped at a decision (2026-12-07):** "type: `sectors` is Map<string, i32>, and the object it goes in has no type, so untyped code could change it: write it with a type: `const written: <its type> = ...`" (the census's `console.log({ oldest, sectors, flags })`). The object can't be typed as written: `flags` mixes booleans and a number, and kava has no tuple type. The choices are the maintainer's.

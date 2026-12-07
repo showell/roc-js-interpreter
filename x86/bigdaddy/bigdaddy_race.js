@@ -166,9 +166,10 @@ function day(seed, talk) {
   for (const [sector, count] of sectors.entries()) add(checksum, sector, String(count));
   sums.push(checksum.sum);
   if (talk) {
+    const oldest = residents[stats.oldestAt];
     console.log(`census: ${residents.length} residents in ${byDistrict.size} districts, checksum ${checksum.sum}`);
     console.log({
-      oldest: { ...residents[stats.oldestAt], sector: sectorOf(residents[stats.oldestAt].job) },
+      oldest: { id: oldest.id, name: oldest.name, district: oldest.district, age: oldest.age, house: oldest.house, job: oldest.job, sector: sectorOf(oldest.job) },
       sectors,
       flags: [stats.anyDoctor, stats.allAdults, stats.perks],
     });

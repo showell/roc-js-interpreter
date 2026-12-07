@@ -90,6 +90,9 @@ const litIn = (residents, hour) => residents.filter((r) => 18 + (r.house % 6) <=
 // A district's people in the census and their ages summed.
 type DistrictCount = { people: i32, totalAge: i32 };
 
+// The census's running facts: the oldest by its place in `residents`.
+type Stats = { oldestAt: i64, anyDoctor: boolean, allAdults: boolean, perks: i32 };
+
 type Resident = { id: i64, name: string, district: string, age: i32, house: i32, job: string };
 
 // A day's checksums, a stage's each, and its residents.
@@ -146,8 +149,8 @@ function day(seed: i32, talk): Day {
   }
 
   // Health workers get both perks, teachers the second.
-  function perksOf(sector) {
-    let perks = 0;
+  function perksOf(sector: string): i32 {
+    let perks: i32 = 0;
     switch (sector) {
       case "health":
         perks += 2;
@@ -162,7 +165,7 @@ function day(seed: i32, talk): Day {
 
   const byDistrict: Map<string, DistrictCount> = new Map();
   // The oldest is kept by its place in `residents`, the first to begin with.
-  const stats = { oldestAt: 0, anyDoctor: false, allAdults: true, perks: 0 };
+  const stats: Stats = { oldestAt: 0, anyDoctor: false, allAdults: true, perks: 0 };
   for (const person of residents) {
     const district = person.district;
     const age = person.age;
@@ -181,9 +184,10 @@ function day(seed: i32, talk): Day {
   for (const [sector, count] of sectors.entries()) add(inout checksum, sector, String(count));
   sums.push(checksum.sum);
   if (talk) {
+    const oldest: Resident = residents[stats.oldestAt];
     console.log(`census: ${residents.length} residents in ${byDistrict.size} districts, checksum ${checksum.sum}`);
     console.log({
-      oldest: { ...residents[stats.oldestAt], sector: sectorOf(residents[stats.oldestAt].job) },
+      oldest: { id: oldest.id, name: oldest.name, district: oldest.district, age: oldest.age, house: oldest.house, job: oldest.job, sector: sectorOf(oldest.job) },
       sectors,
       flags: [stats.anyDoctor, stats.allAdults, stats.perks],
     });
