@@ -167,7 +167,11 @@ KavaTypingPatches :: [].{
 					# Its size is the whole call's, so a trap on its last argument
 					# that ends at the same byte closes first (an inner check's
 					# labels before the division's).
-					Close(closed.start, span(index, close_index).size, ", ${said("divTrunc", index)}"),
+					Close(
+						closed.start,
+						span(index, close_index).size,
+						", ${said("divTrunc", index)}",
+					),
 				]
 			}
 			Floored => {
@@ -179,7 +183,11 @@ KavaTypingPatches :: [].{
 						end: here.end,
 						text: "$kava_floor_div_${named}",
 					}),
-					Close(closed.start, span(index, close_index).size, ", ${said("divFloor", index)}"),
+					Close(
+						closed.start,
+						span(index, close_index).size,
+						", ${said("divFloor", index)}",
+					),
 				]
 			}
 			Wrapped => [

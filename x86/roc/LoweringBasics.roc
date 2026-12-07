@@ -910,7 +910,11 @@ LoweringBasics :: [].{
 			"the program"
 		} else {
 			match context.makers.get(context.index) {
-				Ok(maker) if maker.name == "" => "the function written at line ${maker.at.line.to_str()}, column ${maker.at.column.to_str()}"
+				Ok(maker) if maker.name == "" => {
+					line = maker.at.line.to_str()
+					column = maker.at.column.to_str()
+					"the function written at line ${line}, column ${column}"
+				}
 				Ok(maker) => "the function `${maker.name}`"
 				Err(_) => "a function made nowhere"
 			}
