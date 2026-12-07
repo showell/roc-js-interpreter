@@ -582,7 +582,13 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 			Ok({ kind: Array(_), .. }) if name == "push" => Ok(
 				LowerStack.push(low, { kind: ArrayPush, instructions: [] }),
 			)
+			Ok({ kind: Array(_), .. }) if name == "join" => Ok(
+				LowerStack.push(low, { kind: ArrayJoin, instructions: [] }),
+			)
 			Ok({ kind: Array(_), .. }) => Err("the method `${name}` of an array")
+			Ok({ kind: Text, .. }) if name == "slice" => Ok(
+				LowerStack.push(low, { kind: TextSlice, instructions: [] }),
+			)
 			# An instance's method, by its class's table: the instance stays under
 			# it, the call's receiver.
 			Ok({ kind: Object(shape), .. }) =>
@@ -619,6 +625,10 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 			LowerHeap.items_pushed(context, { low, count: site.count })
 		} else if LowerCalls.is_math_call(low, site.count) {
 			LowerCalls.math_lowered(low, { name, count: site.count })
+		} else if LowerCalls.is_called_kind(low, { count: site.count, kind: ArrayJoin }) {
+			LowerCalls.join_lowered(context, { low, count: site.count })
+		} else if LowerCalls.is_called_kind(low, { count: site.count, kind: TextSlice }) {
+			LowerCalls.slice_lowered(low, { count: site.count })
 		} else {
 			LowerCalls.log_values({ low, name, count: site.count })
 		}

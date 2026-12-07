@@ -93,10 +93,15 @@ Strings :: [].{
 	lists_reset_routine : U64
 	lists_reset_routine = 11
 
+	## `slice(s, start, end)`: JavaScript's `s.slice(start, end)`, `start` and
+	## `end` as `f64`s, `end` +Infinity for none (`slice_instructions`).
+	slice_routine : U64
+	slice_routine = 12
+
 	## How many routines `routines` gives; the arrays' (wasm/roc/Arrays.roc)
 	## follow them.
 	routines_count : U64
-	routines_count = 12
+	routines_count = 13
 
 	## The bytes of the free lists' table, which follows the runtime's area
 	## in a module with a heap: 33 `i32` heads, the list of class k at 4 * k
@@ -268,6 +273,11 @@ Strings :: [].{
 				signature: { parameters: [I32], results: [] },
 				locals: [I32, I32],
 				instructions: lists_reset_instructions(places.table),
+			},
+			{
+				signature: { parameters: [I64, F64, F64], results: [I64] },
+				locals: List.repeat(I32, 8).append(F64),
+				instructions: slice_instructions(allocate),
 			},
 		]
 	}
@@ -1030,6 +1040,184 @@ concat3_instructions = |allocate| {
 				I32Add,
 			],
 		),
+		boxed_instructions(made),
+	])
+}
+
+## `slice(s, start, end)`: each index made a place in 0 to s's UTF-16 units
+## as JavaScript's `slice` makes it (NaN 0, a fraction truncated, a negative
+## counted back from the end and held at 0, a place past the end held at
+## it; `end` +Infinity is the end), `end` raised to `start` when it is
+## before it, and the units between copied to a new string, sized to its
+## class (`block_size_instructions`). A string of only ASCII, whose counts
+## of bytes and units are the same, has a byte a unit; any other is walked
+## from its start, a character at a time, to the byte of each place. A place
+## between a surrogate pair's two units, which UTF-8 can't hold apart,
+## isn't compiled yet: the walk passes it, and the routine traps
+## (`unreachable`).
+slice_instructions : U64 -> List(Wasm.Instruction)
+slice_instructions = |allocate| {
+	start = 1
+	end = 2
+	text = 3
+	from = 4
+	to = 5
+	place = 6
+	seen = 7
+	from_byte = 8
+	count = 9
+	made = 10
+	units = 11
+	# The index in the `f64` local `index` made a place, an `i32` in `into`.
+	clamped = |index, into| [
+		LocalGet(index),
+		F64Trunc,
+		F64Const(0.0),
+		LocalGet(index),
+		LocalGet(index),
+		F64Eq,
+		Select,
+		LocalSet(index),
+		LocalGet(units),
+		LocalGet(index),
+		F64Add,
+		F64Const(0.0),
+		F64Max,
+		LocalGet(index),
+		LocalGet(units),
+		F64Min,
+		LocalGet(index),
+		F64Const(0.0),
+		F64Lt,
+		Select,
+		I32TruncF64U,
+		LocalSet(into),
+	]
+	# The walk on from byte `place`, `seen` units before it, a character at a
+	# time to the place in local `unit`: a lead byte's character is 1 unit, 2
+	# from 0xF0, and 1 byte, 2 from 0xC0, 3 from 0xE0, 4 from 0xF0. `count`
+	# holds the lead byte. Past the place, it was inside a pair: a trap.
+	walked = |unit| [
+		Block(Empty),
+		Loop(Empty),
+		LocalGet(seen),
+		LocalGet(unit),
+		I32GeU,
+		BrIf(1),
+		LocalGet(text),
+		LocalGet(place),
+		I32Add,
+		I32Load8U(text_byte),
+		LocalSet(count),
+		LocalGet(seen),
+		I32Const(1),
+		I32Add,
+		LocalGet(count),
+		I32Const(0xF0),
+		I32GeU,
+		I32Add,
+		LocalSet(seen),
+		LocalGet(place),
+		I32Const(1),
+		I32Add,
+		LocalGet(count),
+		I32Const(0xC0),
+		I32GeU,
+		I32Add,
+		LocalGet(count),
+		I32Const(0xE0),
+		I32GeU,
+		I32Add,
+		LocalGet(count),
+		I32Const(0xF0),
+		I32GeU,
+		I32Add,
+		LocalSet(place),
+		Br(0),
+		End,
+		End,
+		LocalGet(seen),
+		LocalGet(unit),
+		I32Ne,
+		If(Empty),
+		Unreachable,
+		End,
+	]
+	List.join([
+		[
+			LocalGet(0),
+			I32WrapI64,
+			LocalTee(text),
+			I64Load(units_word),
+			F64ConvertI64U,
+			LocalSet(units),
+		],
+		clamped(start, from),
+		clamped(end, to),
+		[
+			LocalGet(to),
+			LocalGet(from),
+			LocalGet(to),
+			LocalGet(from),
+			I32GtU,
+			Select,
+			LocalSet(to),
+		],
+		# ASCII: a byte a unit.
+		[
+			LocalGet(text),
+			I32Load(word),
+			LocalGet(text),
+			I64Load(units_word),
+			I32WrapI64,
+			I32Eq,
+			If(Empty),
+			LocalGet(from),
+			LocalSet(from_byte),
+			LocalGet(to),
+			LocalGet(from),
+			I32Sub,
+			LocalSet(count),
+			Else,
+		],
+		walked(from),
+		[LocalGet(place), LocalSet(from_byte)],
+		walked(to),
+		[
+			LocalGet(place),
+			LocalGet(from_byte),
+			I32Sub,
+			LocalSet(count),
+			End,
+		],
+		Strings.block_size_instructions([LocalGet(count)]),
+		[
+			Call(allocate),
+			LocalTee(made),
+			LocalGet(count),
+			I64ExtendI32U,
+			I64Store(length_word),
+		],
+		[
+			LocalGet(made),
+			LocalGet(to),
+			LocalGet(from),
+			I32Sub,
+			I64ExtendI32U,
+			I64Store(units_word),
+		],
+		[
+			LocalGet(made),
+			text_start,
+			I32Add,
+			LocalGet(text),
+			text_start,
+			I32Add,
+			LocalGet(from_byte),
+			I32Add,
+			LocalGet(count),
+			MemoryCopy,
+		],
 		boxed_instructions(made),
 	])
 }

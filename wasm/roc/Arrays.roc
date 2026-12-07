@@ -55,6 +55,7 @@
 ## it is a `push`). A trap ends the run with node's RuntimeError, never a
 ## wrong value.
 import Fields
+import StringLayout
 import Strings
 import Wasm
 
@@ -118,6 +119,11 @@ Arrays :: [].{
 	## loop's (LowerInstructions.roc's `presize_added`). Its length is left.
 	reserve_routine : U64
 	reserve_routine = 10
+
+	## `join(array, separator)`: the strings of an array of strings, the
+	## separator between each two, one new string, boxed (`joining_instructions`).
+	join_routine : U64
+	join_routine = 11
 
 	## Whether a module's growth routines free the block they leave
 	## (`Freeing`, with Strings.roc's `free`), or keep it (`Kept`): a module
@@ -237,7 +243,7 @@ Arrays :: [].{
 	## How many routines `routines` gives; the objects' (wasm/roc/Objects.roc)
 	## follow them.
 	routines_count : U64
-	routines_count = 11
+	routines_count = 12
 
 	## How far an item's index is shifted to its place in an array of these
 	## items: 0 for booleans, one byte an item; 3 for any other, 8 bytes.
@@ -448,8 +454,169 @@ Arrays :: [].{
 				locals: [I32, I32, I32, I32, I32, I32],
 				instructions: reserving_instructions({ allocate, free }),
 			},
+			{
+				signature: { parameters: [I64, I64], results: [I64] },
+				locals: List.repeat(I32, 10),
+				instructions: joining_instructions(allocate),
+			},
 		]
 	}
+}
+
+## `join(array, separator)` (`join_routine`), of an array of strings: a
+## first walk adds the items' counts of bytes and of UTF-16 units and the
+## separator's, once between each two items; one block of that many bytes,
+## sized to its class (Strings.roc's `block_size_instructions`), takes both
+## counts; a second walk copies each item's text in, the separator's before
+## each but the first. An empty array joins to the empty string.
+joining_instructions : U64 -> List(Wasm.Instruction)
+joining_instructions = |allocate| {
+	array = 0
+	separator = 1
+	items = 2
+	length = 3
+	gap = 4
+	bytes = 5
+	units = 6
+	at = 7
+	item = 8
+	made = 9
+	cursor = 10
+	written = 11
+	count_word = { align: 2, offset: StringLayout.bytes_offset }
+	units_word = { align: 3, offset: StringLayout.units_offset }
+	text = |local| [LocalGet(local), I32Const(StringLayout.text_offset.to_i32_wrap()), I32Add]
+	# The item at `at`'s address, unboxed, in `item`.
+	item_read = [
+		LocalGet(items),
+		LocalGet(at),
+		I32Const(value_shift),
+		I32Shl,
+		I32Add,
+		I64Load(Arrays.item_place),
+		I32WrapI64,
+		LocalSet(item),
+	]
+	# A loop over `at` from 0 to the length, `body` at each.
+	walk = |body|
+		List.join([
+			[
+				I32Const(0),
+				LocalSet(at),
+				Block(Empty),
+				Loop(Empty),
+				LocalGet(at),
+				LocalGet(length),
+				I32GeU,
+				BrIf(1),
+			],
+			item_read,
+			body,
+			[
+				LocalGet(at),
+				I32Const(1),
+				I32Add,
+				LocalSet(at),
+				Br(0),
+				End,
+				End,
+			],
+		])
+	# The text of the string at `from`'s address copied to the cursor, and the
+	# cursor past it, its count of bytes in `written`.
+	copied = |from| [
+		LocalGet(from),
+		I32Load(count_word),
+		LocalSet(written),
+		LocalGet(cursor),
+		LocalGet(from),
+		I32Const(StringLayout.text_offset.to_i32_wrap()),
+		I32Add,
+		LocalGet(written),
+		MemoryCopy,
+		LocalGet(cursor),
+		LocalGet(written),
+		I32Add,
+		LocalSet(cursor),
+	]
+	List.join([
+		[
+			LocalGet(array),
+			I32WrapI64,
+			LocalTee(written),
+			I32Load(Arrays.items_place),
+			LocalSet(items),
+			LocalGet(written),
+			I32Load({ align: 2, offset: 0 }),
+			LocalSet(length),
+			LocalGet(separator),
+			I32WrapI64,
+			LocalSet(gap),
+		],
+		# The separators' counts: length - 1 of each, none for no items.
+		[
+			LocalGet(length),
+			If(Empty),
+			LocalGet(length),
+			I32Const(1),
+			I32Sub,
+			LocalTee(at),
+			LocalGet(gap),
+			I32Load(count_word),
+			I32Mul,
+			LocalSet(bytes),
+			LocalGet(at),
+			LocalGet(gap),
+			I64Load(units_word),
+			I32WrapI64,
+			I32Mul,
+			LocalSet(units),
+			End,
+		],
+		walk(
+			[
+				LocalGet(bytes),
+				LocalGet(item),
+				I32Load(count_word),
+				I32Add,
+				LocalSet(bytes),
+				LocalGet(units),
+				LocalGet(item),
+				I64Load(units_word),
+				I32WrapI64,
+				I32Add,
+				LocalSet(units),
+			],
+		),
+		Strings.block_size_instructions([LocalGet(bytes)]),
+		[
+			Call(allocate),
+			LocalTee(made),
+			LocalGet(bytes),
+			I64ExtendI32U,
+			I64Store({ align: 3, offset: StringLayout.bytes_offset }),
+			LocalGet(made),
+			LocalGet(units),
+			I64ExtendI32U,
+			I64Store(units_word),
+		],
+		text(made),
+		[LocalSet(cursor)],
+		walk(
+			List.join([
+				[LocalGet(at), If(Empty)],
+				copied(gap),
+				[End],
+				copied(item),
+			]),
+		),
+		[
+			LocalGet(made),
+			I64ExtendI32U,
+			I64Const(Strings.tag_bits),
+			I64Or,
+		],
+	])
 }
 
 ## `reserve(array, count, shift)` (`reserve_routine`): when the length and

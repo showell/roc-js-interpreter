@@ -1360,14 +1360,14 @@ expect {
 	Lower.refusal_text(src) == "compiled"
 }
 
-## A program has the runtime's 37 routines after its codes (the strings'
-## 12, the arrays' 11, the objects' 2 and the printing's 12), a memory
+## A program has the runtime's 39 routines after its codes (the strings'
+## 13, the arrays' 12, the objects' 2 and the printing's 12), a memory
 ## exported, and a string's constants in a data segment from address 8.
 expect {
 	made = Lower.module_of("console.log(\"hi\");") ?? crash "a module"
 	data = made.data_segments.first() ?? crash "a data segment"
 	exported = made.exports.map(|each| each.name)
-	made.functions.len() == 38 and exported == ["main", "_start", "memory"] and data.offset == 8
+	made.functions.len() == 40 and exported == ["main", "_start", "memory"] and data.offset == 8
 }
 
 ## An object literal compiles, its fields read, written and stepped, and so
@@ -1512,7 +1512,7 @@ expect {
 
 ## The module for `console.log(-0)`: WASI's two imports, main as function
 ## 2, its body the constant, its negation set into depth 2's local and read
-## back for the runtime's print_number, function 3 + 25 + 1; one memory, and the
+## back for the runtime's print_number, function 3 + 27 + 1; one memory, and the
 ## runtime's area its one data segment.
 expect {
 	made = Lower.module_of("console.log(-0);") ?? crash "a module"
@@ -1522,7 +1522,7 @@ expect {
 		F64Neg,
 		LocalSet(6),
 		LocalGet(6),
-		Call(29),
+		Call(31),
 		Return,
 	]
 	held = {

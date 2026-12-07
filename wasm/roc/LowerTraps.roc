@@ -65,7 +65,8 @@ LowerTraps :: [].{
 	## a push. The value is on the stack already, so the test sees the length
 	## the value's walk left, as JavaScript's store does. A store `loop_hoisting`
 	## proved inside the array (`unchecked`) has none: that proof holds because
-	## no array shrinks here (every array method but `push` is refused,
+	## no array shrinks here (every array method but `push` and `join`, which
+	## only reads, is refused,
 	## `method_called`'s "the method `<name>` of an array", and kava refuses
 	## every `length` write). An index wasm holds as a double (a literal, an
 	## item read) is tested whole first, as a read's is.

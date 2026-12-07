@@ -37,6 +37,10 @@ LowerTypes :: [].{
 		Array(Fields.ArrayItem),
 		# An array's `push`, which a method lookup on it finds.
 		ArrayPush,
+		# An array's `join` and a string's `slice`, which a method lookup finds,
+		# the receiver under it: neither has a value at run time.
+		ArrayJoin,
+		TextSlice,
 		# A plain object (wasm/roc/Objects.roc), a NaN-boxed `i64`, by its shape:
 		# the keys its literal writes and what each holds.
 		Object(Fields.Shape),
@@ -507,6 +511,8 @@ LowerTypes :: [].{
 		Boolean => "a boolean"
 		Array(_) => "an array"
 		ArrayPush => "an array's `push`"
+		ArrayJoin => "an array's `join`"
+		TextSlice => "a string's `slice`"
 		Object(_) | Scalar(_) => "an object"
 		Function(_) => "a function"
 		Console => "console"

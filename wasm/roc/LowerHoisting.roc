@@ -197,7 +197,8 @@ region_deepened = |region_items| {
 ## entry, so with `0 <= x0`, `0 <= b` and `t <= a.length - b`, each index
 ## `b + x` lies in `0..<a.length`. No array shrinks (an array's length only
 ## grows, by a push), so the length at the entry bounds every pass's: every
-## array method but `push` is refused (`the method `<name>` of an array`),
+## array method but `push` and `join` (which reads its array alone) is
+## refused (`the method `<name>` of an array`),
 ## and kava refuses every `length` write. wasm/tests/refused/
 ## array-pop-proved-loop.js pins the refusal this rests on, and the
 ## array-span port holds a proved store to node; `store_guarded` (R1) leans on

@@ -5,6 +5,8 @@
 
 import js.Ast
 import Arguments
+import Arrays
+import Fields
 import Math
 import Printing
 import StringLayout
@@ -13,6 +15,7 @@ import LowerTypes
 import LowerStack
 import LowerTraps
 import LowerOperators
+import LowerHeap
 
 ## The lowering's types, each in its one home, LowerTypes.roc.
 Context : LowerTypes.Context
@@ -335,6 +338,76 @@ LowerCalls :: [].{
 		code = Math.instructions(name, { count, scratch: frame })?
 		rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(2) }
 		Ok(LowerStack.push(rest, { kind: Number, instructions: code }))
+	}
+
+	## Whether the kind under a call's `count` arguments is `kind`, a builtin
+	## method a lookup found (`ArrayJoin`, `TextSlice`).
+	is_called_kind : Low, { count : U64, kind : LowerTypes.Kind } -> Bool
+	is_called_kind = |low, { count, kind }| {
+		size = low.stack_entries.len()
+		if size < count + 2 {
+			return False
+		}
+		LowerTypes.item_at(low.stack_entries, size - 1 - count).kind == kind
+	}
+
+	## `a.join(separator)` of an array of strings and a string, Arrays.roc's
+	## `join`. With no separator (`","`), or of an array of anything but
+	## strings, it isn't compiled yet.
+	join_lowered : Context, { low : Low, count : U64 } -> Try(Low, Str)
+	join_lowered = |context, { low, count }| {
+		if count != 1 {
+			only = "only `join` of one separator, a string, is"
+			return Err("`join` of ${count.to_str()} arguments isn't compiled yet: ${only}")
+		}
+		size = low.stack_entries.len()
+		items = match LowerTypes.item_at(low.stack_entries, size - 3).kind {
+			Array(found) => found
+			_ => crash "LowerCalls.join_lowered: an array under its `join`"
+		}
+		field = LowerHeap.emitted_field(context, Fields.apply_hints(items, context.hints))
+		if field != Text {
+			said = LowerTypes.kind_said(LowerTypes.kind_of_field(field))
+			given = "an array whose items are each ${said}"
+			return Err("`join` of ${given} isn't compiled yet: only an array of strings joins")
+		}
+		taken = LowerStack.operands(low, 3)
+		separator = LowerTypes.item_at(taken.kinds, 2)
+		if separator != Text {
+			return Err("`join` of a separator that is ${LowerTypes.kind_said(separator)}")
+		}
+		joined = Call(low.routines + Strings.routines_count + Arrays.join_routine)
+		Ok(LowerStack.push(taken.low, { kind: Text, instructions: [joined] }))
+	}
+
+	## `s.slice(start)` and `s.slice(start, end)` of a string and numbers,
+	## Strings.roc's `slice`, each index a double (an `Integer` made one,
+	## exactly, as `number_at` makes it) and a missing end +Infinity, which
+	## `slice` holds at the end as JavaScript's `undefined` end is.
+	slice_lowered : Low, { count : U64 } -> Try(Low, Str)
+	slice_lowered = |low, { count }| {
+		if count != 1 and count != 2 {
+			only = "only `slice` of one or two numbers is"
+			return Err("`slice` of ${count.to_str()} arguments isn't compiled yet: ${only}")
+		}
+		size = low.stack_entries.len()
+		var $ready = low
+		for depth in (size - count)..<size {
+			$ready = LowerStack.number_at($ready, depth)
+		}
+		taken = LowerStack.operands($ready, count + 2)
+		for kind in taken.kinds.drop_first(2) {
+			if kind != Number {
+				return Err("`slice` of an index that is ${LowerTypes.kind_said(kind)}")
+			}
+		}
+		missing_end = if count == 1 {
+			[F64Const(1.0 / 0.0)]
+		} else {
+			[]
+		}
+		sliced = Call(low.routines + Strings.slice_routine)
+		Ok(LowerStack.push(taken.low, { kind: Text, instructions: missing_end.append(sliced) }))
 	}
 
 	## `console.log` of `count` numbers, strings and booleans: each but the

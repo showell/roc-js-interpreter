@@ -66,8 +66,8 @@ supervision.
   `false`. A string is an `i64` (below,
   "Values"): literals, `+` of two strings or of a string and a number,
   `+=` onto a variable holding strings, `===` and `!==`, `<`, `<=`, `>`
-  and `>=` by UTF-16's code units, a `switch` on strings, `.length`, a
-  string's test, template literals of numbers, booleans and strings, a
+  and `>=` by UTF-16's code units, a `switch` on strings, `.length`,
+  `slice` of one or two integers, a string's test, template literals of numbers, booleans and strings, a
   string passed to a function and returned, and console.log of strings
   mixed with numbers. The bytecode's stack is wasm's own inside a
   run of instructions, and locals, one a depth and a kind, across each
@@ -76,7 +76,7 @@ supervision.
   otherwise. A pass over each function first finds the kinds at each place,
   the variables certainly assigned and what each holds, so a read that may
   come before an assignment, a variable holding a number and a string,
-  a string's `slice`, `indexOf` and `charCodeAt`, `null`, an array of mixed kinds, a closure
+  a string's `indexOf` and `charCodeAt`, `null`, an array of mixed kinds, a closure
   over a variable that changes, a `try` and the rest are refused at compile
   time, naming the construct, its code and its instruction. **A top-level
   variable that functions read and nothing changes** (LowerTypes.roc's
@@ -90,7 +90,9 @@ supervision.
   one or two wasm instructions exact to JavaScript at every edge; its other
   methods are refused by name. **Arrays** (roc/Arrays.roc), of numbers or
   of any one kind of value (strings, booleans, arrays, objects of one
-  shape): literals, `a[i]` and `a[i] = x`, `.length`, `push`, `for ... of`,
+  shape): literals, `a[i]` and `a[i] = x`, `.length`, `push`, an array of
+  strings' `join` of a string (a number's `join`, and `join()`, not yet),
+  `for ... of`,
   a test and `===`; an array passes to a function and returns from one, and
   is a field of an object. An empty literal's items are what its pushes and
   stores put in, wherever they are, gathered beside the signatures. Items of
@@ -144,7 +146,8 @@ supervision.
   substitution and the piece after it, with no middle string), `equal`,
   `length`, `number_joined` (below, "Values"), `print` and `write`, which
   hand a string's bytes to
-  Printing.roc's `write_all`, and `compare`, the orderings' -1, 0 or 1.
+  Printing.roc's `write_all`, `compare`, the orderings' -1, 0 or 1, and
+  `slice`, a string's `slice` (below, "Values").
 - **[roc/StringLayout.roc](roc/StringLayout.roc)** is a string's layout
   in memory (the count of bytes, the count of UTF-16 units, the UTF-8
   bytes) and the counting of UTF-16 units from UTF-8, plain Roc that
@@ -183,7 +186,8 @@ supervision.
   that stride; the array itself is boxed with the tag 0xFFFB. Its routines are
   `new`, `item`, `store` and `push` (a full array copied to
   twice its room), and the values' `value_item`, `value_store` and
-  `value_push`. An index outside the array traps: node's `undefined` and
+  `value_push`, and `join`, an array of strings' `join` of a string
+  (one block of every item's bytes and the separators'). An index outside the array traps: node's `undefined` and
   holes have no place in an array whose items have one kind, so a run that
   would see one stops rather than print a wrong value.
 - **[roc/Objects.roc](roc/Objects.roc)** is the runtime's plain objects,
@@ -323,8 +327,13 @@ maker keeps the word true: a constant's is counted when the module is made
 (StringLayout.roc's `code_units`: each byte that starts a character, and
 one more for each that starts four, a surrogate pair), `+`, `+=` and a
 template literal add the two strings' counts, and a number's text, ASCII,
-counts its bytes. Anything that cuts a string (`slice`, refused for now)
-is to count the piece once, from its bytes, by the same function.
+counts its bytes. `slice` counts its piece as the difference of its two
+places, which it clamps in units as JavaScript does: a string of only ASCII
+(its two counts the same) has a byte a unit, and any other is walked from
+its start a character at a time to each place's byte. A place between a
+surrogate pair's two units, which UTF-8 can't hold apart, isn't compiled
+yet: the routine traps (`unreachable`, under node a RuntimeError in
+`runtime.string_slice`).
 
 **An object's kind is its shape**: the keys its literal writes, in order,
 and what each holds (Objects.roc spells it as a text, so kinds compare by
@@ -748,8 +757,8 @@ row: few rows alone would let a program through.
 | A parameter's kind left unsettled, mostly by a refused caller (`an object`, an index of a number) | 24 | (follows the others) |
 | `console.log` of an array (16) or an object (2) | 18 | yes |
 | Classes past fields and methods: `extends`, declared after the first call, a constructor doing more | 14 | yes |
-| String methods (`repeat`, `trim`, `split`, `replace`, ...) and `s[i]` | 14 | yes, 11 of them its own refusal tests |
-| Array methods (`map`, `filter`, `join`, `slice`, `pop`, `reduce`, `at`, ...) | 12 | yes |
+| String methods (`repeat`, `trim`, `split`, `replace`, ...) and `s[i]`; `slice` compiled since (2026-12-07) | 14 | yes, 11 of them its own refusal tests |
+| Array methods (`map`, `filter`, `join`, `slice`, `pop`, `reduce`, `at`, ...); an array of strings' `join` compiled since (2026-12-07) | 12 | yes |
 | String-keyed dictionaries: `o[k]`, a key added, `Object.keys` (bank's) | 6 | yes |
 | Bitwise operators (closed the same day: below) | 6 | yes, but 2 its own refusals |
 | `**` | 5 | yes, but 3 its own refusals |
