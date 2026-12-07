@@ -186,14 +186,10 @@ FrameValues :: [].{
 		var $named_else = Set.empty()
 		for statement in statements {
 			match statement {
-				JmpTo(_) | JccTo(_) => {}
-				_ =>
-					match Assembly.label_named(statement) {
-						Ok(label) => {
-							$named_else = $named_else.insert(label)
-						}
-						Err(NamesNone) => {}
-					}
+				CallTo(label) | LeaTo({ to: _, label }) | Distance(label) => {
+					$named_else = $named_else.insert(label)
+				}
+				_ => {}
 			}
 		}
 		named_else = $named_else

@@ -38,6 +38,16 @@
 ##    stores and loads around the spoiling statements it is live across
 ##    (2 moves each, at their depth).
 ##
+## **THE INVARIANT:** a load and every store that may reach it have one
+## home: all renamed to one register, or all left in the frame. Webs give
+## it by construction (a load joins every store reaching it), and a place
+## any load reads an unknown value of stays in the frame whole, since the
+## frame is where that value is. `colored` checks it on every compile and
+## stops the compile, not the program, when it breaks. (It broke once:
+## FrameValues read a slow way's `done` label as an entry from outside, so
+## the loads after it read "unknown" and kept the frame while the stores
+## before it moved to a register; a loop counter was never reloaded.)
+##
 ## The answer (`Answer`) is the register of each renamed move, the places
 ## to store before and load after each spoiling statement, and the
 ## registers used, which Registers saves and restores.
@@ -92,6 +102,9 @@ Webs :: [].{
 		}
 		parents = $parents
 		unknown_roots = $unknown_roots.map(|node| root_of(parents, node))
+		# A place any load reads an unknown value of stays in the frame, every
+		# web of it: the frame is where that value is.
+		unknown_places = moves.keep_if(|one| !one.stores and reaching_at(reaching, one.at, one.displacement, unknown).contains(unknown)).map(|one| one.displacement)
 		web_of = |one|
 			if one.stores {
 				root_of(parents, one.at)
@@ -164,6 +177,7 @@ Webs :: [].{
 							one.displacement < 0
 							and !barred.contains(one.displacement)
 							and !unknown_roots.contains(web)
+							and !unknown_places.contains(one.displacement)
 							and ((place_moves_of.get(one.displacement) ?? 0) >= 4 or one.loads.any(|load| in_innermost(load.at)))
 						carried_depth = innermost.fold(
 							Err(NotCarried),
@@ -247,6 +261,25 @@ Webs :: [].{
 				Err(_) => {}
 			}
 		}
+		renamed = $renamed
+		# THE INVARIANT, held at every compile: a load and every store
+		# reaching it are renamed to one register, or all left in the frame.
+		for one in moves {
+			if !one.stores {
+				home = renamed.get(one.at)
+				for store in reaching_at(reaching, one.at, one.displacement, unknown) {
+					store_home = if store == unknown { Err(Frame) } else { renamed.get(store) }
+					same_home = match (home, store_home) {
+						(Ok(left), Ok(right)) => X86.register_index(left) == X86.register_index(right)
+						(Err(_), Err(_)) => True
+						_ => False
+					}
+					if !same_home {
+						crash "Webs.colored: the load at ${one.at.to_str()} and a store reaching it (${store.to_str()}) have different homes"
+					}
+				}
+			}
+		}
 		var $around = Dict.empty()
 		for one in spoiling {
 			kept = chosen.keep_if(
@@ -265,7 +298,7 @@ Webs :: [].{
 			}
 		}
 		{
-			moves: $renamed,
+			moves: renamed,
 			around: $around,
 			registers: $registers,
 			colored: chosen.map(|pick| { displacement: pick.displacement, register: pick.register, weight: pick.weight, moves: pick.count }),
