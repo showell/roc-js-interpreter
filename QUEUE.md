@@ -127,7 +127,7 @@ Every removed check moves weight onto a proof. These keep the fast code honest.
 
 | decision | options | the lean, where one was given |
 |---|---|---|
-| The ±2^53 range test after i64 `+ - *` | keep it; hoist it with loop facts (fib's BASE bounds its limbs); make i64 a true int64 that traps on overflow (`jo`, as Roc does), which changes kava's meaning | none |
+| The ±2^53 range test after i64 `+ - *` | keep it; hoist it with loop facts (fib's BASE bounds its limbs); make i64 a true int64 that traps on overflow (`jo`, as Roc does), which changes kava's meaning | the maintainer's stance (2026-12-05): stay conservative and do what other languages do; change it only if it is a true blocker. It isn't one today: fib's port is within 1% of Roc with the test in place (2026-12-07) |
 | Division width | keep 64-bit division always (x86/INTEGERS.md); allow a 32-bit `div` and `and` for `%` where ranges prove them safe | none |
 | bank's port | `Map<string, Account>` as a kava type; or a port without it | none |
 | big daddy's port | build `try`/`throw`, closures and `??` in typed code; or partial typing (typed where it can be, plain elsewhere) | none |
