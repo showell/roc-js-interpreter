@@ -1,0 +1,123 @@
+# The compiler's queue
+
+The code here was written by AI coding agents (Claude), with human supervision.
+
+This page is the one list of compiler work that is pending: what each item is, its state, and where its detail lives. It was written on 2026-12-07, on the batch that holds the fib and nibble ports (ec670a3). Done work belongs in `git log`, so an item leaves this page in the commit that finishes it. Like every doc here it orients and drifts: the code and the tiers are what is true.
+
+## The goal
+
+**KavaScript contestants beat Roc on every x86 race, correctness is kept, and the wasm races don't regress.** Each race has a `.kava` contestant compiled by js-x86, racing a Roc release build, executable against executable, on a quiet box, and its verdict is recorded in x86/RACES.md the hour it is measured. A race is won when its KavaScript contestant beats Roc in such a verdict; it then stays on as a regression guard.
+
+**An item is done** when all four hold:
+
+1. It is merged to master as part of a batch: the lanes that have reported are stacked, one gate set runs on the stack, and master fast-forwards.
+2. It is measured on the KavaScript contestant it serves: first by instructions (x86/LADDER.md, rung 1), then in the next timed verdict.
+3. The verdict is recorded in x86/RACES.md.
+4. Whatever it designed or decided is in the repo's docs, in the place those docs already use.
+
+**States used below:** *not built*; *designed* (a design exists in a doc, nothing built); *on branch X* (built, not merged); *parked as X* (built in part and set aside, with the reason); *decision* (waits on the maintainer's call, options listed in the last section).
+
+## Where the races stand
+
+From x86/RACES.md, the verdict of 2026-12-06 (master d8b70e0). Only squares raced a KavaScript contestant; the others' rows are their plain-JavaScript contestants, which the KavaScript ports replace.
+
+| race | KavaScript contestant | compiled/Roc at the last verdict | what the port needs |
+|---|---|---|---|
+| squares | `x86/squares/squares.kava`, raced | 1.09 (kava-x86) | nothing: speed only |
+| fib | `x86/race/fib_race.kava`, in the batch | 0.59 (plain JS) | nothing: speed only; first KavaScript verdict pending |
+| nibble | `x86/nibble/nibble.kava`, in the batch | 1.23 (plain JS) | nothing: speed only; first KavaScript verdict pending |
+| bank | none | 0.67 (plain JS) | a typed class js-x86 compiles; `Map<string, Account>` (decision) |
+| rocco | a draft, uncommitted | 23.45 (plain JS) | item loans, part B (kava/LOANS.md) |
+| text | none | 18.06 (plain JS) | tagged unions; an item read of an array of arrays (the kerning table) |
+| big daddy | none | not raced against Roc yet | try/throw, closures, `??`, or partial typing (decision) |
+
+## Contestants: giving each race a KavaScript port
+
+- **rocco.** Needs item loans, `f(lent worlds[k])`. *Designed* in full (kava/LOANS.md). Part A, the new-value rule, is *on branch item-read* (f7cc741, 460d3cd, 55e5a81), with its two reviews' holes fixed; it was cut from 279a64f, so it needs a rebase over the kava reader's split (5601392 and after) and one more cold review before it merges. Part B (the loan itself) is *not built*; part C (no ownership words on numbers) is *not built*. Then the port: the types to use, its one disclosed risk and the frame's four steps are in x86/rocco/README.md, "A KavaScript port". A draft of the port exists, uncommitted.
+- **text.** Needs tagged unions (kava/LANGUAGE.md section 3, "Tagged unions": decided, not built in any backend) and an item read of an array of arrays for the kerning table (refused today; LANGUAGE.md section 3, "Index reads of arrays and records"; part B's loans cover an array of arrays only as a `lent` argument, not a number read out of one). *Needs a design.*
+- **bank.** Needs a typed class that js-x86 compiles (js-x86 refuses a class's declared field today: "a class's declared field isn't compiled yet") and `Map<string, Account>`. *Decision* on the Map; the class fields are *not built*.
+- **big daddy.** Needs `try`/`throw`, closures and `??` in typed code, or a rule for partial typing. *Decision.* Its Roc contestant came on 2026-12-06 (4cf380e), and it has never been raced against Roc.
+
+## Speed: making the contestants faster
+
+Ranked by the estimated gain on a KavaScript contestant. The estimates are read from instruction listings, not measured, unless the line says so; the savings overlap, so they don't add. "A point" is nibble's unit (its Roc build runs 92.6 instructions a point, counted at master d8b70e0); "a limb" is fib's `addInto`.
+
+**i64 lowering (fib, nibble, squares).** Fib's and nibble's ports ran 2.4 to 2.5 times the instructions of their `.js` (callgrind, 2026-12-06, before the batch), and every extra instruction came from how i64 is lowered.
+
+| item | serves | estimate | state |
+|---|---|---|---|
+| A branch-free select for an integer result (`s >= BASE ? 1 : 0`, fib's carry): the facts' fused list drops it for i64 | fib | likely fib's largest item in time; a data-dependent branch would explain time growing 4.6x where instructions grow 2.36x (inferred; the box has no counters) | not built |
+| The inliner sees past `divTrunc` in a call's argument, and a site whose callee it can't find gets a remark | nibble | about 20% of nibble's port (measured by hand: `op` on its own line) | not built |
+| i64[] items and loop indices kept as integers, not doubles | fib, nibble | 5 to 6 instructions a limb or a line | not built |
+| Proven ranges in `%` and `divTrunc` (`and 3`, a 32-bit `div`) | nibble | about 12 instructions a line, plus the 64-bit divide's latency | decision (x86/INTEGERS.md chose 64-bit division) |
+| The ±2^53 range test after each i64 `+ - *` | fib, squares | 24 of fib's 95.5 instructions a limb | decision |
+
+**nibble's listing** (the gap against Roc at d8b70e0, 252.1 instructions a point against 92.6; ±25%). The copy chain at the division and the inlined step's result slot are merged in the batch (336a6e5, 24e90b5, ec670a3; nibble's `.js` at rung 1 went from 1,239 M to 1,108 M instructions against master's compiler, as ec670a3's message counts it). Neither is measured on the KavaScript port yet. What is left:
+
+| item | estimate a point | state |
+|---|---|---|
+| Inline `f` into `main` (Inlining's leaf rule declines it, `callee-not-leaf`) | about 40 | not built |
+| Register homes for `program`, `op`, the walk's items and length | about 28 | parked as branch `parked/loop-homes-wip`: the slice made nibble 3.6% worse (127.0 M to 131.6 M, cachegrind, 30 rounds), not diagnosed |
+| Compare against an immediate, no copies (`mov rbx,2; mov rax,r11; cmp r11,rbx` to `cmp r11,2`) | about 18 | not built |
+| A setcc and movzx rule for a compare whose answer is a boolean value | not estimated | not built |
+| `places` items read as integers (no `cvttsd2si`) | 12 | not built; the i64[] item above covers the port |
+| `run === ACCEPTED` as an integer compare | about 8 | not built; inlining `f` subsumes it |
+| Jump threading and tail duplication (`op === 2` tested again) | 4 to 6 | not built |
+| `count` as an Integer | about 1.4 | not built |
+| A never-changed literal array carried through the inlined `f`, unrolled, divisions by powers of 4 made shifts | 50 to 70 more, under Roc | not built; large; last |
+
+The listing's estimate: with all but the last, about 100 to 110 instructions a point; with the last, about 40 to 60. In time, the loop-carried items (the run's trip through the frame, register homes) matter more than the call: the quiet-box time ratio was 1.23 where instructions were 2.74x, because Roc's 64-bit `div` sets its time.
+
+**Allocation (rocco, text).** x86/ALLOCATION.md has the design and the measurements. Lanes A to C are merged.
+
+| lane | what | estimate | state |
+|---|---|---|---|
+| D | Non-leaf inlining, callees first; the `Patterned(k)` arguments form first, so destructured callees are seen | up to about 9,000 of rocco's 9,490 allocations a round, about 19% of its instructions from allocation alone | designed (x86/ALLOCATION.md, "Lane D") |
+| E | A collection floor of 2 MiB in place of 8 MiB | rocco's last-level write misses 3.4x fewer for 10.9% more instructions (counted); time unclear | needs a quiet-box timing after D |
+| F | Merged sibling sites replaced as one set of slots (text's pen chain) | the pen chain is about 83% of text's allocations (inferred) | designed in outline |
+| G | Frame slots for `passed-down` sites lane C refuses | about 5% of rocco's instructions, if D leaves them | designed in outline |
+
+**Rocco beyond allocation.** Rocco's hand-inlined ceiling in plain JavaScript, every allocation gone and every call inlined, still runs 16.6 times Roc's instructions (counted, 2026-12-06): 47 M of its 48.8 M are program code, and where they go is not known. *Not analysed.* It decides how much D to G can win.
+
+## Correctness
+
+Every removed check moves weight onto a proof. These keep the fast code honest.
+
+- **A build mode that puts every removed check back and fails loudly if one fires.** *Not designed.*
+- **wasm's store tests its bounds twice** (wasm/roc/LowerHeap.roc, the store around lines 306 to 338), found by the bounds lane's review. *Not built.*
+- **A front-end test for Int32Items' fast copies,** which keep kava's bounds test in front (64cae5a). *Not built.*
+- **`is_known_array` in `is_moved` and `is_sum_moved`** (x86/roc/TypedLowering.roc) should become `is_in_line`, the allow-list 64cae5a made one home. *Not built.*
+- **A crash in the allocation facts should fall back** to the program as it was, as a refused inlining does. *Not built.*
+- **A refusal as a record** (`{code, at, why}`), so each code can fall back on its own rather than as text. *Not designed.*
+- **Counted mode's TypeError names `Symbol(kava site n)`** where it should name the method. *Not built.*
+- **Every refusal prints its kind** (kava's kinds: needs a fact, incomplete compiler, wrong code or claim): a sweep. *Decision* (kava/LOANS.md, open questions).
+- **for-of freezes its array** (item loans' A4): `for (const p of xs) { xs[0] = v; ... }` is accepted today. Its own lane; it unlocks a loop's item as a loan root. *Designed* (kava/LOANS.md, "A4").
+- **Bare reads of records of numbers need `lent`** (queens has 4 such reads). *Decision* (kava/LOANS.md, open question 3).
+- **A class field of record type can't be declared,** and its message's suggested fix doesn't compile. A plain bug. *Not built.*
+- **Escapes' summaries are a fixed point over the whole program**, every code each round, not callees first by recursive group (CLAUDE.md's first smell). Correct, but its cost grows with the program; look at it before lane D leans on it. *Not built.*
+
+## Tooling and races
+
+- **x86/one.shale ignores a test's `// arguments:` line** (its header says so): a test that reads argv runs with none. *Not built.*
+- **Whether the ports' `toI32(Number(process.argv[k]))` ends the run of constants.** 24b509d's allow-list names `Number(...)`, `process.argv` and `?:`, not `toI32`. The ports put the line below the constants (8305d81), so they don't depend on it; a port that didn't would. *Unchecked: one probe.*
+- **kava's identity check as a committed tool** (wasm has wasm/identity.shale; kava's is uncommitted). *Not built.*
+- **A committed `x86/grind_hot.shale`:** callgrind joined to objdump with js-x86's labels, which two gap analyses have now written for themselves. *Not built.*
+- **consumed_read's shape for a helper that returns `{reader, ...}` in a loop.** *Not built.*
+- **`examples.program`'s path runs 45 instructions a step against Roc's 26.** *Not analysed.*
+- **rocco and text read their sizes from the arguments,** as big daddy's `args` list does; today their sizes are `const`s, which favours js-x86. *Not built.*
+- **squares: a deeper analysis on a clean box** of the 9% left (kava-x86/roc 1.09; its three rounds ran 1.26, 0.99 and 1.17). *Not run.*
+- **rocco, part 2 of its gap analysis:** counts per frame step at 1 and 40 rounds per contestant, and Roc twins of the point loop and compose kernels (approved). Waits on the port.
+- **queens as a race,** later. *Not designed.*
+- **Branch `x86-views`** (2 commits, 2026-12-04): js-x86's `views` mode, every view of one lowering, so the gates lower each program fewer times. Unmerged: rebase and gate, or drop.
+
+## Decisions waiting on the maintainer
+
+| decision | options | the lean, where one was given |
+|---|---|---|
+| The ±2^53 range test after i64 `+ - *` | keep it; hoist it with loop facts (fib's BASE bounds its limbs); make i64 a true int64 that traps on overflow (`jo`, as Roc does), which changes kava's meaning | none |
+| Division width | keep 64-bit division always (x86/INTEGERS.md); allow a 32-bit `div` and `and` for `%` where ranges prove them safe | none |
+| bank's port | `Map<string, Account>` as a kava type; or a port without it | none |
+| big daddy's port | build `try`/`throw`, closures and `??` in typed code; or partial typing (typed where it can be, plain elsewhere) | none |
+| text's port | tagged unions' build order, and how an array of arrays is read | none |
+| Item loans' open questions (kava/LOANS.md) | records and arrays of numbers stay out of A1's T5; field loans with a Plain root come in; bare reads of records of numbers need `lent`; A4 its own lane; every refusal prints its kind | yes to each but the first, which stays out for now; none on kinds |
+| Branch `x86-views` | rebase and gate; drop | none |
