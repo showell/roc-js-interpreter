@@ -206,9 +206,18 @@ KavaReaderAnnotations :: [].{
 			}
 			$kind == Punct("=>")
 		}
+		# Only a `return` in the body's own braces counts: one deeper may be a
+		# nested function's, which the tokens can't tell apart, so it claims
+		# nothing.
 		var $at = reader.at + 1
+		var $depth = 1.U64
 		while $at < past {
-			if kind_at($at) == Name("return") {
+			$depth = match kind_at($at) {
+				Punct("{") => $depth + 1
+				Punct("}") => $depth.minus_saturated(1)
+				_ => $depth
+			}
+			if $depth == 1 and kind_at($at) == Name("return") {
 				after = $at + 1
 				returned = match kind_at(after) {
 					Name("function") => True
