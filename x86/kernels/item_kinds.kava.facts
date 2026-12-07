@@ -1,4 +1,4 @@
-rule any-items
+rule integer-items
 main 3
 statics 0,1,2
 escaped -
@@ -96,7 +96,7 @@ f3 at 13 slots=function:0,function:1,function:2 stack=console,log,function:0,arr
 f3 at 14 slots=function:0,function:1,function:2 stack=console,log,function:0,array,int[3..3]
 f3 at 15 slots=function:0,function:1,function:2 stack=console,log,int[-9007199254740991..9007199254740991]
 f3 at 16 slots=function:0,function:1,function:2 stack=console,log,int[-9007199254740991..9007199254740991],function:1
-f3 arrived 17 slots=function:0,function:1,function:2 stack=console,log,int[-9007199254740991..9007199254740991],function:1,number
+f3 arrived 17 slots=function:0,function:1,function:2 stack=console,log,int[-9007199254740991..9007199254740991],function:1,int[4..4]
 f3 at 17 slots=function:0,function:1,function:2 stack=console,log,number,function:1,number
 f3 at 18 slots=function:0,function:1,function:2 stack=console,log,number,function:1,array
 f3 at 19 slots=function:0,function:1,function:2 stack=console,log,number,function:1,array,object

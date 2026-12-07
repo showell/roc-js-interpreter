@@ -362,6 +362,7 @@ texts = [
 	("runtime_text_unknown_keys", "x86: the properties of a value of a tag it doesn't know\n"),
 	("runtime_text_unknown_tag", "x86: a value of a tag no routine knows\n"),
 	("runtime_text_bytes_outside", "x86: a boolean[] read or written outside its items\n"),
+	("runtime_text_words_outside", "x86: an i64[] read or written outside its items\n"),
 	(
 		"runtime_text_not_a_function",
 		Str.concat(
