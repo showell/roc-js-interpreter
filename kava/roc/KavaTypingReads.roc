@@ -60,10 +60,15 @@ KavaTypingReads :: [].{
 				walk,
 				KavaTypingShapes.unknown(text, IndexNotInteger(key_text, found)),
 			)
-			(Declared(Items(_)), _) => (
-				walk,
-				KavaTypingShapes.unknown(text, IndexUnknown(key_text)),
-			)
+			(Declared(Items(_)), _) =>
+				match key_known {
+					# The index is a property of an object written with no type: that is why.
+					Unknown({ subject, why: UntypedObjectLiteral }) => (
+						walk,
+						KavaTypingShapes.unknown(subject, UntypedObjectLiteral),
+					)
+					_ => (walk, KavaTypingShapes.unknown(text, IndexUnknown(key_text)))
+				}
 			_ => {
 				array = KavaTypingSyntax.text_of(KavaTypingSyntax.indexed_root(code))
 				(walk, KavaTypingShapes.unknown(text, ItemOfUntypedArray(array)))

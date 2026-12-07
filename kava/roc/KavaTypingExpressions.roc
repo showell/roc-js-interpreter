@@ -792,6 +792,12 @@ KavaTypingExpressions :: [].{
 								array = KavaTypingSyntax.text_of(object)
 								(after, KavaTypingShapes.unknown(array, IntegerLiteralsAlone))
 							}
+							# A property of an object written with no type, or of an item read
+							# at an index of no known type: that is why, not the property.
+							Unknown({ subject, why: UntypedObjectLiteral }) => (
+								after,
+								KavaTypingShapes.unknown(subject, UntypedObjectLiteral),
+							)
 							_ => (after, KavaTypingShapes.unknown(text, UntypedProperty))
 						}
 				}

@@ -314,6 +314,10 @@ KavaTypingReasons :: [].{
 					FitsNoType => "give ${place} a ${target} value on every way there"
 					ClosureMade(_) | ClosureUsed(_) => KavaTypingReasons.closure_fix
 					ParameterCalled(_) => KavaTypingReasons.passed_function_fix
+					UntypedObjectLiteral => Str.concat(
+						"give `${named}` a record type where it is written: ",
+						"`const ${named}: { <field>: <type>, ... } = { ... }`",
+					)
 					UnknownReceiver(receiver) => Str.concat(
 						"type `${receiver}` where it comes from, ",
 						"as `string`",
