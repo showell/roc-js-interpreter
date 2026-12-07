@@ -214,7 +214,6 @@ KavaTypingShapes :: [].{
 		"repeat" => Answers(Text)
 		"toString" => Answers(Text)
 		"indexOf" => Answers(Whole64)
-		"localeCompare" => Answers(Number)
 		"lastIndexOf" => Answers(Whole64)
 		"charCodeAt" => Answers(Number)
 		"startsWith" => Answers(Boolean)

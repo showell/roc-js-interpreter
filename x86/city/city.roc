@@ -218,7 +218,11 @@ merge_sort = |items|
 ## The homes whose lights are on at `hour`: each turns them on at an hour
 ## of its own, from 18:00 to 23:00.
 lit_in : List(Resident), U64 -> U64
-lit_in = |residents, hour| residents.fold(0, |lit, resident| if (18 + resident.house % 6 <= hour) lit + 1 else lit)
+lit_in = |residents, hour|
+	residents.fold(
+		0,
+		|lit, resident| if (18 + resident.house % 6 <= hour) lit + 1 else lit,
+	)
 
 ## The JS's `sectorOf`.
 sector_of : Str -> Str

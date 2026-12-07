@@ -39,8 +39,9 @@ KavaTypingArguments :: [].{
 					var $said = why
 					for (code, known) in operands {
 						match known {
-							Unknown({ why: BuiltinArithmetic(root), .. }) if root != "" => {
-								reason = KavaTypingReasons.reason_text(BuiltinArithmetic(root))
+							Unknown({ why: BuiltinArithmetic(Root(root)), .. }) => {
+								rooted = BuiltinArithmetic(Root(root))
+								reason = KavaTypingReasons.reason_text(rooted)
 								typed = KavaTypingReasons.typed_root_fix(root)
 								value = KavaTypingSyntax.text_of(code)
 								$said = "`${value}` has no proved type (it ${reason}): ${typed}"

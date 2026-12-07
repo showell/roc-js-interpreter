@@ -59,8 +59,8 @@ KavaTypingReasons :: [].{
 		MixesTypes => "mixes two types"
 		OwnBitwise => "is JavaScript's own bitwise arithmetic"
 		OwnArithmetic => "is JavaScript's own arithmetic"
-		BuiltinArithmetic("") => "is JavaScript's own arithmetic on a builtin's answer"
-		BuiltinArithmetic(root) => Str.concat(
+		BuiltinArithmetic(NoRoot) => "is JavaScript's own arithmetic on a builtin's answer"
+		BuiltinArithmetic(Root(root)) => Str.concat(
 			"is JavaScript's own arithmetic on a builtin's answer, ",
 			"and `${root}` is typed only by the value it starts with",
 		)
@@ -150,6 +150,13 @@ KavaTypingReasons :: [].{
 		"keep the closure's state in a record and pass it to named functions, as ",
 		"`type State = { n: i32 }` with `function step(inout state: State): i32`",
 	)
+
+	## Whether a place's type is a record.
+	is_record : KavaTypes.Shape -> Bool
+	is_record = |scalar| match scalar {
+		Record(_) => True
+		_ => False
+	}
 
 	## The fix of a builtin's answer on a local typed only by its first value.
 	typed_root_fix : Str -> Str
@@ -343,7 +350,12 @@ KavaTypingReasons :: [].{
 					FitsNoType => "give ${place} a ${target} value on every way there"
 					ClosureMade(_) | ClosureUsed(_) => KavaTypingReasons.closure_fix
 					ParameterCalled(_) => KavaTypingReasons.passed_function_fix
-					BuiltinArithmetic(root) if root != "" => KavaTypingReasons.typed_root_fix(root)
+					BuiltinArithmetic(Root(root)) => KavaTypingReasons.typed_root_fix(root)
+					# The place's own record type when the object goes there whole.
+					UntypedObjectLiteral if KavaTypingReasons.is_record(scalar) => {
+						written = "`const ${named}: ${target} = { ... }`"
+						"give `${named}` its record type where it is written: ${written}"
+					}
 					UntypedObjectLiteral => Str.concat(
 						"give `${named}` a record type where it is written: ",
 						"`const ${named}: { <field>: <type>, ... } = { ... }`",
@@ -354,8 +366,8 @@ KavaTypingReasons :: [].{
 					)
 					# A pattern's names take no type (section 2.16), so the fix is the read.
 					TakenApart => Str.concat(
-						"a pattern's names have no type: read it as a field ",
-						"of the typed value, `<value>.${named}`",
+						"a pattern's names have no type: read the part from the typed value ",
+						"itself, a field `<value>.${named}` or an item `<array>[i]`",
 					)
 					_ if convert != "" => Str.concat(
 						"convert it to its type where it comes from: `${convert}(...)` ",

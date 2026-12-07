@@ -160,7 +160,6 @@ KavaCoercions :: [].{
 		# Two strings only: a pattern or a replacer function is refused.
 		OfText("replaceAll") => Ok(KavaCoercions.taking([Text, Text]))
 		OfText("concat") => Ok(KavaCoercions.repeating(Text))
-		OfText("localeCompare") => Ok(KavaCoercions.taking([Text]))
 		OfText("trim") => Ok(KavaCoercions.taking([]))
 		OfText("trimStart") => Ok(KavaCoercions.taking([]))
 		OfText("trimEnd") => Ok(KavaCoercions.taking([]))
@@ -176,6 +175,18 @@ KavaCoercions :: [].{
 		OfMath(_) => Ok(KavaCoercions.repeating(Number))
 		_ => Err(Unlisted)
 	}
+
+	## Why typed code may not call a string's `localeCompare`: it orders by
+	## the locale's collation, node's ICU, which no compiled backend has.
+	locale_compare_why : Str
+	locale_compare_why = Str.join_with(
+		[
+			"`localeCompare` orders by the locale's collation, ",
+			"which the compiled backends don't have: ",
+			"compare the strings' code units, `a < b ? -1 : a > b ? 1 : 0`",
+		],
+		"",
+	)
 
 	## The timers, which typed code may not call: they are async.
 	timers : List(KavaCoercions.BuiltinCall)
@@ -203,6 +214,10 @@ KavaCoercions :: [].{
 			Err(Unlisted) if KavaCoercions.timers.contains(builtin) => {
 				in_order = "run the work in order (a loop) instead"
 				Err("`${named}`: timers run only in the playground, not in typed Kava: ${in_order}")
+			}
+			# The locale's collation is node's ICU, which no compiled backend has.
+			Err(Unlisted) if builtin == OfText("localeCompare") => {
+				Err(KavaCoercions.locale_compare_why)
 			}
 			Err(Unlisted) => {
 				instead = "write what it does with the built-ins it knows, or out of typed code"

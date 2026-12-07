@@ -53,8 +53,8 @@ KavaTypingTypes :: [].{
 		MixesTypes,
 		OwnBitwise,
 		OwnArithmetic,
-		# The local the builtin was called on, or "".
-		BuiltinArithmetic(Str),
+		# The local the builtin was called on, when it is one.
+		BuiltinArithmetic([Root(Str), NoRoot]),
 		OwnNumberConversion,
 		NoKnownType,
 		PropertyWritten,

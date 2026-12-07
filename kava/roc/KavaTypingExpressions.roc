@@ -1452,9 +1452,11 @@ KavaTypingExpressions :: [].{
 					# JavaScript's own arithmetic on a builtin's answer: no type. The
 					# local the builtin was called on, typed only by its first value,
 					# is why, so it is named.
-					root = match KavaTypingSyntax.method_receiver(left) {
-						Ok(name) => name
-						Err(NoReceiver) => KavaTypingSyntax.method_receiver(right) ?? ""
+					on_left = KavaTypingSyntax.method_receiver(left)
+					root = match (on_left, KavaTypingSyntax.method_receiver(right)) {
+						(Ok(name), _) => Root(name)
+						(_, Ok(name)) => Root(name)
+						_ => NoRoot
 					}
 					(given, KavaTypingShapes.unknown(text(), BuiltinArithmetic(root)))
 				} else if KavaTypingShapes.is_integer(scalar) {
@@ -2216,6 +2218,11 @@ KavaTypingExpressions :: [].{
 			Member(object, method, _) => {
 				(after, known) = KavaTypingExpressions.free_type(here, object)
 				passed = match known {
+					# Refused before its answer is judged: no backend has the collation.
+					Declared(Text) | Plain(Text) if method == "localeCompare" => {
+						why = KavaCoercions.locale_compare_why
+						KavaTypingSweep.with_refusal(after, { at, why })
+					}
 					Declared(Text) => KavaTypingExpressions.builtin_called(
 						after,
 						{
