@@ -1,0 +1,7 @@
+// refused: type: `text.indexOf(".") + 1` has no proved type (it is JavaScript's own arithmetic on a builtin's answer, and `text` is typed only by the value it starts with): type `text` where it is declared: `let text: <its type> = ...` (line 7, column 27)
+// A string local typed only by its `""`, whose `indexOf` is an index: the
+// local is why. The near miss types it, string-local-typed.kava.
+const SIZE: i32 = 2;
+let text = "";
+for (let i: i32 = 0; i < SIZE; i++) text += "a. b ";
+console.log(text.slice(0, text.indexOf(".") + 1));

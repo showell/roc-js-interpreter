@@ -39,6 +39,7 @@ KavaTypingFunctions :: [].{
 			bodies_met: 0,
 			literal_given: Dict.empty(),
 			literal_target: NoTarget,
+			closure_makers: Set.empty(),
 		}
 		KavaTypingFunctions.deferred_walked(KavaTypingStatements.block(walk, tree))
 	}

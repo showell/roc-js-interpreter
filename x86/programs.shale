@@ -94,14 +94,14 @@ const HEAP_WALK = "heapwalk"
 const TORTURE = "gcalways"
 -- The programs too big for it, which run with SAMPLED instead: a collection
 -- at each of join.js's 620,000 allocations, over a heap of 335 pages, takes
--- minutes, and so do big daddy's 1,124,000 at its small size (3 rounds took
+-- minutes, and so do city's 1,124,000 at its small size (3 rounds took
 -- 16.5 s; 30 take 0.3 s with gcsample, and collect 12 times).
 const SAMPLED = "gcsample"
 -- And each program compiled with its side exits taken often, held to node
 -- with HEAP_WALK; `flipped.count` counts those whose bytes differ.
 const FLIP = "guardsflip"
 const flipped = {count = 0}
-const TORTURE_SAMPLED = {"x86/tests/join.js", "x86/tests/lazy-sweep-churn.js", "x86/bigdaddy/bigdaddy_race.js"}
+const TORTURE_SAMPLED = {"x86/tests/join.js", "x86/tests/lazy-sweep-churn.js", "x86/city/city.js"}
 named_files(WHO, "TORTURE_SAMPLED", TORTURE_SAMPLED)
 -- The heapstat lines of four corpus programs that make garbage, and of one
 -- of x86/tests/ (by its name in its folder), held
@@ -122,12 +122,12 @@ local heap_paths = {} for n in keys(HEAP_HELD) do push(heap_paths, exists("js/te
 -- the copy sets. Each runs in well under a second compiled, all four tiers
 -- together, so they cost programs.shale little but their compiles (big
 -- daddy's, about 8 s, is most of it). Bank's is its least, CHECK_AT; big
--- daddy's is x86/bigdaddy.shale's SMALL_ROUNDS.
+-- daddy's is x86/city.shale's SMALL_ROUNDS.
 const RACES = {
   {path = "x86/race/fib_race.js", name = "N", value = "10000"},
   {path = "x86/bank/bank_race.js", name = "TRANSFERS", value = "100000"},
   {path = "x86/nibble/nibble.js", name = "ROUNDS", value = "20"},
-  {path = "x86/bigdaddy/bigdaddy_race.js", name = "ROUNDS", value = "30"},
+  {path = "x86/city/city.js", name = "ROUNDS", value = "30"},
 }
 local race_paths = {} for r in RACES do push(race_paths, r.path) end named_files(WHO, "RACES", race_paths)
 function js_files(dir)

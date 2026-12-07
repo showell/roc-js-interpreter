@@ -391,9 +391,22 @@ TypedLowering emits it, the one home of trap code.
   can't be 0. Under (B), it is one wherever kava traps it too, its answer
   0 where doubles give -0 (Lowering's `negated_integer`); an untrapped
   `-x` that may be 0, JavaScript's, stays a double.
+- **Narrow where ranges prove it** (decided 2026-12-07, superseding
+  "always 64-bit" below): past the zero test, a dividend proven in
+  [0, 2^32 - 1] by a divisor proven in [1, 2^32 - 1] is a 32-bit unsigned
+  `div` (TypedLowering's `fits_div32`, `nonzero_divisor`), which can't fault
+  there; a dividend proven at least 0 by a constant power of two up to
+  2^31 takes its remainder with an `and` (OperatorLowering's
+  `integer_remainder_items`, which `integer_arithmetic` already gave such a
+  `%`); and a quotient of a dividend and a divisor both proven at least 0 is
+  proven at least 0, so its `% 4` is an `and 3` (nibble's port). Each
+  division gets a remark, applied or missed with the range that refused
+  it (Remarks.roc's "DIVISIONS"). Anything else is the 64-bit
+  `idiv` or the magic multiply below. kava/tests/integer-narrow-divisions.kava
+  holds both sides of each boundary.
 - **`divTrunc` and `divFloor`.** The zero test comes first, with its own
-  message. Then `cqo; idiv r64`, always 64-bit, for i32 too: never
-  `div r32` or `fits_div32`. The review found that in 32 bits
+  message. Then `cqo; idiv r64`, 64-bit for i32 too, where the ranges
+  don't prove the narrow `div` above: never a signed `idiv r32`. The review found that in 32 bits
   `-2^31 % -1` and `-2^31 / -1` raise SIGFPE; in 64 bits they can't,
   since a dividend is never -2^63. For |a| < 2^53 the double quotient
   rounds to the same side of every whole number as the exact one, so the

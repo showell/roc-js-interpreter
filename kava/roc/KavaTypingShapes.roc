@@ -194,6 +194,7 @@ KavaTypingShapes :: [].{
 		Declared(shape) => Shaped(shape)
 		Plain(shape) => Shaped(shape)
 		Literal => Literal
+		Unknown({ why: IsFunction, .. }) => AFunction
 		_ => Unproved
 	}
 
@@ -205,6 +206,9 @@ KavaTypingShapes :: [].{
 		"toUpperCase" => Answers(Text)
 		"toLowerCase" => Answers(Text)
 		"trim" => Answers(Text)
+		"replaceAll" => Answers(Text)
+		# A fresh array of the pieces, which nothing else holds.
+		"split" => Answers(Items(Text))
 		"padStart" => Answers(Text)
 		"padEnd" => Answers(Text)
 		"repeat" => Answers(Text)

@@ -792,6 +792,17 @@ KavaTypingExpressions :: [].{
 								array = KavaTypingSyntax.text_of(object)
 								(after, KavaTypingShapes.unknown(array, IntegerLiteralsAlone))
 							}
+							# A property of an object written with no type, or of an item read
+							# at an index of no known type: that is why, not the property.
+							Unknown({ subject, why: UntypedObjectLiteral }) => (
+								after,
+								KavaTypingShapes.unknown(subject, UntypedObjectLiteral),
+							)
+							# A field of an item of an array with no type: the array is why.
+							Unknown({ why: ItemOfUntypedArray(array), .. }) => (
+								after,
+								KavaTypingShapes.unknown(text, FieldOfUntypedItem(array)),
+							)
 							_ => (after, KavaTypingShapes.unknown(text, UntypedProperty))
 						}
 				}
@@ -1438,8 +1449,16 @@ KavaTypingExpressions :: [].{
 					)
 					(KavaTypingSweep.with_refusal(given, { at: place(), why }), Declared(scalar))
 				} else if KavaTypingShapes.is_integer(scalar) and !declared {
-					# JavaScript's own arithmetic on a builtin's answer: no type.
-					(given, KavaTypingShapes.unknown(text(), BuiltinArithmetic))
+					# JavaScript's own arithmetic on a builtin's answer: no type. The
+					# local the builtin was called on, typed only by its first value,
+					# is why, so it is named.
+					on_left = KavaTypingSyntax.method_receiver(left)
+					root = match (on_left, KavaTypingSyntax.method_receiver(right)) {
+						(Ok(name), _) => Root(name)
+						(_, Ok(name)) => Root(name)
+						_ => NoRoot
+					}
+					(given, KavaTypingShapes.unknown(text(), BuiltinArithmetic(root)))
 				} else if KavaTypingShapes.is_integer(scalar) {
 					kind = if operator == Remainder {
 						Remainder
@@ -2117,16 +2136,33 @@ KavaTypingExpressions :: [].{
 				match KavaTypingSweep.variable_of(here, slot) {
 					Ok(variable) =>
 						match KavaTypingSweep.binding_of(here, variable) {
-							Callable(signature) => KavaTypingExpressions.direct_call(
-								here,
-								{ name, signature, arguments, at: name_at },
-							)
-							_ => {
+							Callable(signature) => {
+								(after, known) = KavaTypingExpressions.direct_call(
+									here,
+									{ name, signature, arguments, at: name_at },
+								)
+								if here.closure_makers.contains(variable) {
+									(after, KavaTypingShapes.unknown(text, ClosureMade(name)))
+								} else {
+									(after, known)
+								}
+							}
+							binding => {
+								# A function value called: a closure a local holds, or a
+								# function passed as a parameter, which no type names yet.
+								(place, why) = match binding {
+									Local(Unknown({ why: ClosureMade(maker), .. })) => (
+										FunctionValue(name),
+										ClosureUsed({ holder: name, maker }),
+									)
+									Parameter => (FunctionValue(name), ParameterCalled(name))
+									_ => (UntypedCode(name), NamedUntyped(name))
+								}
 								after = KavaTypingExpressions.untyped_reached(
 									KavaTypingExpressions.free_type(here, callee).0,
-									{ values: arguments, place: UntypedCode(name) },
+									{ values: arguments, place },
 								)
-								(after, KavaTypingShapes.unknown(text, NamedUntyped(name)))
+								(after, KavaTypingShapes.unknown(text, why))
 							}
 						}
 					Err(Unplaced) =>
@@ -2182,6 +2218,11 @@ KavaTypingExpressions :: [].{
 			Member(object, method, _) => {
 				(after, known) = KavaTypingExpressions.free_type(here, object)
 				passed = match known {
+					# Refused before its answer is judged: no backend has the collation.
+					Declared(Text) | Plain(Text) if method == "localeCompare" => {
+						why = KavaCoercions.locale_compare_why
+						KavaTypingSweep.with_refusal(after, { at, why })
+					}
 					Declared(Text) => KavaTypingExpressions.builtin_called(
 						after,
 						{
@@ -2279,7 +2320,19 @@ KavaTypingExpressions :: [].{
 						KavaTypingSweep.with_refusal(reached, { at, why })
 					}
 					_ => {
-						place = MethodOf(method)
+						# A local of no type is named, so the fix can say where to type it.
+						place = match object {
+							Name(receiver, slot, _) =>
+								match KavaTypingSweep.variable_of(after, slot) {
+									Ok(variable) =>
+										match KavaTypingSweep.binding_of(after, variable) {
+											Local(_) => MethodOfLocal(method, receiver)
+											_ => MethodOf(method)
+										}
+									Err(Unplaced) => MethodOf(method)
+								}
+							_ => MethodOf(method)
+						}
 						reached = KavaTypingExpressions.untyped_reached(
 							after,
 							{ values: arguments, place },
@@ -2316,7 +2369,24 @@ KavaTypingExpressions :: [].{
 				}
 				match (answer, known) {
 					(Answers(scalar), Declared(_)) => (passed, Declared(scalar))
+					# `split`'s pieces are a fresh array nothing else holds, so typed.
+					(Answers(Items(item)), _) => (passed, Declared(Items(item)))
 					(Answers(scalar), _) => (passed, Plain(scalar))
+					# A method of a closure's object, `checksum.value()`.
+					(_, Unknown({ why: ClosureMade(maker), .. })) => {
+						holder = KavaTypingSyntax.text_of(object)
+						(passed, KavaTypingShapes.unknown(text, ClosureUsed({ holder, maker })))
+					}
+					# A method of an object written with no type: the object is why.
+					(_, Unknown({ subject, why: UntypedObjectLiteral })) => (
+						passed,
+						KavaTypingShapes.unknown(subject, UntypedObjectLiteral),
+					)
+					# A string's method on a value of no known type: the value is why.
+					(_, Unknown(_)) if KavaTypingShapes.text_method(method) != Unlisted => {
+						receiver = KavaTypingSyntax.text_of(object)
+						(passed, KavaTypingShapes.unknown(text, UnknownReceiver(receiver)))
+					}
 					_ => (passed, KavaTypingShapes.unknown(text, UnlistedMethod(method)))
 				}
 			}
@@ -2385,7 +2455,22 @@ KavaTypingExpressions :: [].{
 		].contains(method) {
 			KavaTypingSweep.with_refusal(read, { at, why: handed })
 		} else if hands_over and method == "sort" and !arguments.is_empty() {
-			KavaTypingSweep.with_refusal(read, { at, why: handed })
+			# A comparator written at the call is typed by the items
+			# (`KavaTypingArguments.comparator_placed`), so its body is typed code;
+			# any other is code the rules don't see. The receiver is a typed
+			# array here, so no other value's `sort` meets this rule.
+			match arguments {
+				[Single(Function(_))] => read
+				_ => {
+					written = "`(a, b) => compare(a, b)`, where `a` and `b` take the items' type"
+					at_call = "write the comparator at the call, ${written}"
+					sorted = Str.concat(
+						"`${text}` hands the items of a ${array} to a comparator ",
+						"the rules don't see, which could change them: ${at_call}",
+					)
+					KavaTypingSweep.with_refusal(read, { at, why: sorted })
+				}
+			}
 		} else {
 			read
 		}

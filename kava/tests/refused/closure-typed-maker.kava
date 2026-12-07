@@ -1,0 +1,12 @@
+// refused: type: `makeRandom` has typed parameters and no result type: it returns a closure, a function value, and Kava has no function type yet: keep the closure's state in a record and pass it to named functions, as `type State = { n: i32 }` with `function step(inout state: State): i32` (line 4, column 1)
+// A typed function that returns a closure: its result would be a function,
+// which Kava can't type yet. The near miss is closure-state.kava.
+function makeRandom(seed: i32) {
+  let state: i32 = seed;
+  return (n: i32): i32 => {
+    state = (state * 75 + 74) % 65537;
+    return state % n;
+  };
+}
+
+console.log(makeRandom(2026)(10));

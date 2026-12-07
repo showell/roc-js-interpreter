@@ -1,1 +1,2 @@
 inlining code_1_10 11:38 direct inline-call:0 applied:within-share saved=0 budget=9/256 count=-
+inlining code_2_7 15:5 direct inline-call:1 declined:call-not-in-loop saved=0 budget=- count=-

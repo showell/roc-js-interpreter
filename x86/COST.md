@@ -35,7 +35,7 @@ llvm-mca only reads our disassembly.
 
 | part | for | what | deterministic because |
 |---|---|---|---|
-| the bytes | each race at its small size (collector.shale's sizes: fib N = 100,000, bank 2,000,000, nibble and big daddy 300 rounds), each driver | the executable's size, its static instruction count, and whether its bytes match the first driver's | the compiler is deterministic |
+| the bytes | each race at its small size (collector.shale's sizes: fib N = 100,000, bank 2,000,000, nibble and city 300 rounds), each driver | the executable's size, its static instruction count, and whether its bytes match the first driver's | the compiler is deterministic |
 | the places | a bytecode range of one function of one race, given per driver (`places=`) | the fast path of each bytecode instruction in the range, read by llvm-mca: instructions, micro-ops, block throughput, one pass's latency (two ways) | the same bytes give the same model |
 
 A place's **fast path** runs from its label to its first `jmp` or to the next
@@ -125,7 +125,7 @@ are the first's, byte for byte` and `twice: and each of the 5 x86.counts files
 is the first's, byte for byte`. Neither a hash over heap addresses nor a
 collection a timer schedules moved a count.
 
-**What the counts say at a glance.** Big daddy runs 90% of its instructions in
+**What the counts say at a glance.** Big daddy ran 90% of its instructions in
 the runtime: `runtime_collection_find_next` alone is 26%, and the text compare
 and the collector's sweep come next. SAT small runs a third of its instructions
 in the runtime, mostly the collections' search (`runtime_collection_find_*`,

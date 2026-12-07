@@ -250,11 +250,47 @@ KavaTypingSyntax :: [].{
 			tried_ends = KavaTypingSyntax.ends(tried.statements)
 			tried_ends and KavaTypingSyntax.ends(clause.body.statements)
 		}
+		# A `switch` with a `default` ends when its last case ends and no
+		# `break` leaves it: every case falls through to the last.
+		Switch(switch) => {
+			has_default = switch.cases.any(|each| each.test == Otherwise)
+			last_ends = match switch.cases.last() {
+				Ok(final_case) => KavaTypingSyntax.ends(final_case.statements)
+				Err(ListWasEmpty) => False
+			}
+			broken = switch.cases.any(|each| each.statements.any(KavaTypingSyntax.breaks_out))
+			has_default and last_ends and !broken
+		}
 		# A `break` to its label leaves it, and the code after it runs.
 		Labelled(label, body) => {
 			KavaTypingSyntax.statement_ends(body) and !KavaTypingSyntax.breaks_to(body, label)
 		}
 		_ => False
+	}
+
+	## Whether an unlabelled `break` in the statement leaves the `switch` or
+	## the loop around it. A loop or a `switch` inside has its own.
+	breaks_out : Ast.Statement -> Bool
+	breaks_out = |code| {
+		inside = |codes| codes.any(KavaTypingSyntax.breaks_out)
+		match code {
+			Break(Unlabelled) => True
+			If(_, yes, no) => KavaTypingSyntax.breaks_out(yes) or KavaTypingSyntax.breaks_out(no)
+			BlockStatement(inner) => inside(inner.statements)
+			Labelled(_, body) => KavaTypingSyntax.breaks_out(body)
+			Try({ block: tried, handler, finalizer }) => {
+				caught = match handler {
+					Caught(clause) => inside(clause.body.statements)
+					Uncaught => False
+				}
+				finally_breaks = match finalizer {
+					Finally(final_block) => inside(final_block.statements)
+					NoFinally => False
+				}
+				inside(tried.statements) or caught or finally_breaks
+			}
+			_ => False
+		}
 	}
 
 	## Whether a `break` inside the statement leaves the statement labelled
@@ -287,6 +323,67 @@ KavaTypingSyntax :: [].{
 			}
 			Switch(switch) => switch.cases.any(|each| inside(each.statements))
 			Labelled(_, body) => KavaTypingSyntax.breaks_to(body, label)
+			_ => False
+		}
+	}
+
+	## The name a method is called on, `text` of `text.indexOf(".")`.
+	method_receiver : Ast.Expression -> Try(Str, [NoReceiver])
+	method_receiver = |code| match code {
+		Call(callee, _, _) =>
+			match callee {
+				Member(object, _, _) =>
+					match object {
+						Name(name, _, _) => Ok(name)
+						_ => Err(NoReceiver)
+					}
+				_ => Err(NoReceiver)
+			}
+		_ => Err(NoReceiver)
+	}
+
+	## Whether a function's statements return a closure: a function, or an
+	## object holding one (`return { add(x) { ... }, value: () => sum }`).
+	## A function written inside is another function's code, and its
+	## `return`s are its own.
+	returns_closure : List(Ast.Statement) -> Bool
+	returns_closure = |codes| codes.any(KavaTypingSyntax.statement_returns_closure)
+
+	statement_returns_closure : Ast.Statement -> Bool
+	statement_returns_closure = |code| {
+		inside = |block| KavaTypingSyntax.returns_closure(block.statements)
+		match code {
+			Return(Function(_)) => True
+			Return(ObjectLit(parts)) => parts.any(
+				|part|
+					match part {
+						Field({ value: Function(_), .. }) => True
+						_ => False
+					},
+			)
+			If(_, yes, no) => {
+				yes_returns = KavaTypingSyntax.statement_returns_closure(yes)
+				yes_returns or KavaTypingSyntax.statement_returns_closure(no)
+			}
+			While(loop) => KavaTypingSyntax.statement_returns_closure(loop.body)
+			For(loop) => KavaTypingSyntax.statement_returns_closure(loop.body)
+			ForOf(loop) => KavaTypingSyntax.statement_returns_closure(loop.body)
+			BlockStatement(block) => inside(block)
+			Try({ block: tried, handler, finalizer }) => {
+				caught = match handler {
+					Caught(clause) => inside(clause.body)
+					Uncaught => False
+				}
+				finally_returns = match finalizer {
+					Finally(final_block) => inside(final_block)
+					NoFinally => False
+				}
+				inside(tried) or caught or finally_returns
+			}
+			Switch(switch) => switch.cases.any(
+				|each| KavaTypingSyntax.returns_closure(each.statements),
+			)
+			Labelled(_, body) => KavaTypingSyntax.statement_returns_closure(body)
 			_ => False
 		}
 	}

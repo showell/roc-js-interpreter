@@ -60,10 +60,15 @@ KavaTypingReads :: [].{
 				walk,
 				KavaTypingShapes.unknown(text, IndexNotInteger(key_text, found)),
 			)
-			(Declared(Items(_)), _) => (
-				walk,
-				KavaTypingShapes.unknown(text, IndexUnknown(key_text)),
-			)
+			(Declared(Items(_)), _) =>
+				match key_known {
+					# The index is a property of an object written with no type: that is why.
+					Unknown({ subject, why: UntypedObjectLiteral }) => (
+						walk,
+						KavaTypingShapes.unknown(subject, UntypedObjectLiteral),
+					)
+					_ => (walk, KavaTypingShapes.unknown(text, IndexUnknown(key_text)))
+				}
 			_ => {
 				array = KavaTypingSyntax.text_of(KavaTypingSyntax.indexed_root(code))
 				(walk, KavaTypingShapes.unknown(text, ItemOfUntypedArray(array)))
@@ -159,6 +164,12 @@ KavaTypingReads :: [].{
 		}
 	}
 
+	## Whether typed code reads the global object, which names every builtin
+	## again.
+	is_global_read : KavaTypingSweep.Sweep, Str -> Bool
+	is_global_read = |walk, name|
+		(name == "globalThis" or name == "global") and KavaTypingSweep.is_typed_code(walk)
+
 	name_read : KavaTypingSweep.Sweep,
 	{
 		name : Str,
@@ -171,6 +182,14 @@ KavaTypingReads :: [].{
 			match slot {
 				# `Infinity` and `NaN` are numbers, as a literal with a fraction is.
 				Global(_) if name == "Infinity" or name == "NaN" => (walk, Plain(Number))
+				# The global object names every builtin again, past the rules that
+				# hold each one (a timer's among them), so typed code may not read it.
+				_ if KavaTypingReads.is_global_read(walk, name) => {
+					by_name = "call a builtin by its own name, where the rules hold it"
+					why = "`${name}` reaches every builtin by another name: ${by_name}"
+					refused = KavaTypingSweep.with_refusal(walk, { at, why })
+					(refused, KavaTypingShapes.unknown(name, Builtin))
+				}
 				Global(_) => (walk, KavaTypingShapes.unknown(name, Builtin))
 				_ => (walk, KavaTypingShapes.unknown(name, DeclaredNowhere))
 			}
@@ -191,7 +210,10 @@ KavaTypingReads :: [].{
 						Callable(signature) =>
 							if KavaTypingSweep.has_typed_parameter(signature) {
 								by_name = "so it is called only by its name"
-								as_value = "it can't be taken as a value"
+								as_value = Str.concat(
+									"it can't be taken as a value, ",
+									"since Kava has no function type yet",
+								)
 								why = Str.concat(
 									"`${name}` has a typed parameter, ",
 									"${by_name}: ${as_value}: call `${name}(...)`",

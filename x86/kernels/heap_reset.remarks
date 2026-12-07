@@ -144,6 +144,8 @@ bounds code_4_55 119:5 direct in-range missed:receiver-not-numbers saved=3 budge
 bounds code_4_75 122:5 direct array-tag missed:receiver-not-array saved=5 budget=- count=-
 bounds code_4_75 122:5 direct whole applied:by-kind saved=4 budget=- count=-
 bounds code_4_75 122:5 direct in-range missed:receiver-not-numbers saved=3 budget=- count=-
+inlining code_4_83 124:8 direct inline-call:- missed:callee-not-found saved=0 budget=- count=-
+inlining code_4_103 129:21 direct inline-call:- missed:callee-not-found saved=0 budget=- count=-
 inlining code_4_106 130:23 direct inline-call:3 applied:within-share saved=0 budget=8/248 count=-
 bounds code_4_120 131:7 direct array-tag missed:receiver-not-array saved=5 budget=- count=-
 bounds code_4_120 131:7 direct whole missed:index-not-number saved=8 budget=- count=-
@@ -159,6 +161,7 @@ inlining code_4_186 135:25 direct inline-call:3 applied:within-share saved=0 bud
 bounds code_4_210 136:9 direct array-tag missed:receiver-not-array saved=5 budget=- count=-
 bounds code_4_210 136:9 direct whole missed:receiver-not-numbers saved=4 budget=- count=-
 bounds code_4_210 136:9 direct in-range missed:receiver-not-numbers saved=3 budget=- count=-
+inlining code_4_227 140:10 direct inline-call:- missed:callee-not-found saved=0 budget=- count=-
 bounds code_4_233 141:29 direct array-tag missed:receiver-not-array saved=5 budget=- count=-
 bounds code_4_233 141:29 direct whole applied:by-kind saved=4 budget=- count=-
 bounds code_4_233 141:29 direct in-range missed:receiver-not-numbers saved=3 budget=- count=-
@@ -168,3 +171,4 @@ bounds code_4_241 141:42 direct in-range missed:receiver-not-numbers saved=3 bud
 bounds code_4_248 141:69 direct array-tag missed:receiver-not-array saved=5 budget=- count=-
 bounds code_4_248 141:69 direct whole applied:by-kind saved=4 budget=- count=-
 bounds code_4_248 141:69 direct in-range missed:receiver-not-numbers saved=3 budget=- count=-
+inlining code_5_22 146:5 direct inline-call:- missed:callee-not-found saved=0 budget=- count=-

@@ -4,6 +4,7 @@
 import js.Ast
 import KavaOwnershipTypes
 import KavaOwnershipNames
+import KavaTypingSyntax
 
 KavaOwnershipHandlings :: [].{
 
@@ -139,7 +140,13 @@ KavaOwnershipHandlings :: [].{
 			}
 			(_, Ok(held)) if held.hold == InOut and hold != InOut => {
 				lends = "`${held.callee}` lends its parameter `${held.name}` for change"
-				Err("${lends}: write `inout ${written}`")
+				if KavaOwnershipHandlings.is_name(tree) {
+					Err("${lends}: write `inout ${written}`")
+				} else {
+					argument = KavaTypingSyntax.text_of(tree)
+					copied = "copy `${argument}` to a local, write `inout` before the local"
+					Err("${lends}, and `inout` lends only a variable: ${copied}, and store it back")
+				}
 			}
 			(Shared, Ok(held)) if held.hold == Owned and KavaOwnershipHandlings.is_name(tree) => {
 				takes = "`${held.callee}` takes its parameter `${held.name}`"

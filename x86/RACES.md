@@ -10,6 +10,16 @@ Each race has its own README, which says what it runs and how (x86/race for fib,
 
 **The method, for every row below:** the median of three runs, on a quiet box (a shared 2-core VM), each run timed from outside the program, from its start to its exit. Times are wall times. The box's load is its load average while the runs went.
 
+## 2026-12-07, 13:02 to 13:05, master 78068e90, load 0.92 to 1.30
+
+Nibble alone, after the inliner saw past `divTrunc` and typed divisions narrowed where ranges prove it (c8dc9e4c and after; the port ran 38% fewer instructions, 2.91 G to 1.80 G at 300 rounds, counted). Same method: pinned, health bounds held (steal at most 0.7%, others on core 1 at most 0.4%), a warm-up discarded, the median of 3.
+
+| race | KavaScript | Roc | against Roc | the three rounds |
+|---|---|---|---|---|
+| nibble, 21,000 rounds | 31.09 s | 18.21 s | 71% slower | 1.72, 1.66, 1.58 |
+
+From 52.90 s at 10:39 to 31.09 s, 1.70x faster.
+
 ## 2026-12-07, 10:39 to 10:51, master 9a72991, load 0.95 to 1.16
 
 The same three races, after the branch-free integer select merged (972dfef and after: `s >= BASE ? 1 : 0` and the like compile to a compare and `setcc`, or a `cmov` into an integer slot; fib's port ran 26.5% fewer instructions, 10.98 G to 8.07 G at N = 100,000, counted). Same method as the section below: pinned to core 1, health bounds held (steal at most 0.4%, others on core 1 at most 0.9%), a warm-up round discarded, the median of 3.

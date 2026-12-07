@@ -53,7 +53,7 @@ for (const v of all) {
 const pick = (i) => (i % 2 === 0 ? "pad" : new Loud(i));
 for (let i = 0; i < 4; i++) console.log(`[${pick(i).padEnd(6, "-")}]`);
 
-// The words of a newsletter, as the big-daddy race takes them apart.
+// The words of a newsletter, as the city race takes them apart.
 const words = "Hello, World. The city; writes in!".split(" ");
 const counts = new Map();
 for (const raw of words) {

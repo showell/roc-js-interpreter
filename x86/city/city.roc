@@ -1,4 +1,4 @@
-# The big-daddy race, x86/bigdaddy/bigdaddy_race.js, in Roc: a day in a
+# The city race, x86/city/city.js, in Roc: a day in a
 # little simulated city, its six stages and the evening's count, run ROUNDS
 # times, each day with the seed 2026 + its round. The same seeded source,
 # the same checksums, the same Maps and Sets (Dict and Set, both in the
@@ -8,8 +8,7 @@
 # --opt=speed for the race.
 #
 # Where the JS changes a value in place (a district's count, a corner's
-# streets), the port builds the new value and inserts it back; where it
-# throws and catches, the port gives back a `Try`. README.md's
+# streets), the port builds the new value and inserts it back. README.md's
 # "The Roc contestant" lists each difference the languages force.
 
 ## The census's word lists, the newsletter's sentences and the stages'
@@ -118,7 +117,7 @@ item_at : List(a), U64 -> a
 item_at = |items, index|
 	match items.get(index) {
 		Ok(item) => item
-		Err(OutOfBounds) => crash "bigdaddy: no item at ${index.to_str()}"
+		Err(OutOfBounds) => crash "city: no item at ${index.to_str()}"
 	}
 
 # What `entries` holds under `key`; the race reads only keys it has put.
@@ -126,7 +125,7 @@ value_at : Dict(Str, v), Str -> v
 value_at = |entries, key|
 	match entries.get(key) {
 		Ok(found) => found
-		Err(KeyNotFound) => crash "bigdaddy: ${key} read before it was put"
+		Err(KeyNotFound) => crash "city: ${key} read before it was put"
 	}
 
 flag_text : Bool -> Str
@@ -159,7 +158,7 @@ is_before = |{ left, right }| {
 			}
 			(Done, One(_)) => return True
 			(One(_), Done) | (Done, Done) => return False
-			(Skip(_), _) | (_, Skip(_)) => crash "bigdaddy: a string's bytes skipped one"
+			(Skip(_), _) | (_, Skip(_)) => crash "city: a string's bytes skipped one"
 		}
 	}
 }
@@ -189,22 +188,23 @@ district_then_age_order = |left, right|
 	}
 
 ## The JS's `mergeSort`: each half sorted, then merged, the left first on a
-## tie, and what is left of each half put after.
-merge_sort : List(a), (a, a -> [Before, Same, After]) -> List(a)
-merge_sort = |items, compare|
+## tie, and what is left of each half put after; the order is
+## `district_then_age_order`, called by name, as the JS calls its own.
+merge_sort : List(Resident) -> List(Resident)
+merge_sort = |items|
 	if items.len() <= 1 {
 		items
 	} else {
 		middle = items.len() // 2
-		left = merge_sort(items.take_first(middle), compare)
-		right = merge_sort(items.drop_first(middle), compare)
+		left = merge_sort(items.take_first(middle))
+		right = merge_sort(items.drop_first(middle))
 		var $merged = []
 		var $i = 0.U64
 		var $j = 0.U64
 		while $i < left.len() and $j < right.len() {
 			left_item = item_at(left, $i)
 			right_item = item_at(right, $j)
-			if compare(left_item, right_item) != After {
+			if district_then_age_order(left_item, right_item) != After {
 				$merged = $merged.append(left_item)
 				$i = $i + 1
 			} else {
@@ -218,7 +218,11 @@ merge_sort = |items, compare|
 ## The homes whose lights are on at `hour`: each turns them on at an hour
 ## of its own, from 18:00 to 23:00.
 lit_in : List(Resident), U64 -> U64
-lit_in = |residents, hour| residents.keep_if(|resident| 18 + resident.house % 6 <= hour).len()
+lit_in = |residents, hour|
+	residents.fold(
+		0,
+		|lit, resident| if (18 + resident.house % 6 <= hour) lit + 1 else lit,
+	)
 
 ## The JS's `sectorOf`.
 sector_of : Str -> Str
@@ -351,7 +355,7 @@ census_residents = |text| {
 				[name, district, age_text, house_text, job, ..] => {
 					{ name, district, age_text, house_text, job }
 				}
-				_ => crash "bigdaddy: a census line of fewer than four fields"
+				_ => crash "city: a census line of fewer than four fields"
 			}
 			resident = {
 				id,
@@ -367,50 +371,15 @@ census_residents = |text| {
 	$residents
 }
 
-## The JS's `lookUp`: a missing id reads `name` of null, a TypeError.
-looked_up : Dict(I64, Resident), I64 -> Try(Str, [TypeError(Str)])
-looked_up = |registry, id|
-	match registry.get(id) {
-		Ok(person) => Ok(person.name)
-		Err(KeyNotFound) => Err(TypeError("Cannot read properties of null (reading 'name')"))
-	}
+## The JS's `ageRefusal`: why no one can be `age`, or "" when someone can.
+age_refusal : U64 -> Str
+age_refusal = |age| if (age > 130) "no one is ${age.to_str()}" else ""
 
-## A resident in the registry is found by id.
-expect looked_up(
-	Dict.single(
-		0,
-		{
-			id: 0,
-			name: "ada wood",
-			district: "harbor",
-			age: 40,
-			house: 9,
-			job: "smith",
-		},
-	),
-	0,
-) == Ok("ada wood")
+## Someone can be 130.
+expect age_refusal(130) == ""
 
-## A missing id, such as -1, is node's TypeError.
-expect looked_up(
-	Dict.empty(),
-	-1,
-) == Err(TypeError("Cannot read properties of null (reading 'name')"))
-
-## The JS's `checkAge`: an age past 130 is a RangeError.
-checked_age : U64 -> Try(U64, [RangeError(Str)])
-checked_age = |age|
-	if age > 130 {
-		Err(RangeError("no one is ${age.to_str()}"))
-	} else {
-		Ok(age)
-	}
-
-## 130 is an age.
-expect checked_age(130) == Ok(130)
-
-## 187, the oldest's 87 and 100 more, is node's RangeError.
-expect checked_age(187) == Err(RangeError("no one is 187"))
+## No one is 187, the oldest's 87 and 100 more.
+expect age_refusal(187) == "no one is 187"
 
 ## A street's length, 1 to 5 blocks, with the source after it.
 street_length : RandomSource -> { random : RandomSource, length : U64 }
@@ -592,7 +561,7 @@ day = |{ seed, talk, size }| {
 	}
 	oldest = match $oldest {
 		Ok(person) => person
-		Err(Nobody) => crash "bigdaddy: a census with no one in it"
+		Err(Nobody) => crash "city: a census with no one in it"
 	}
 
 	for (district, { people, total_age }) in $by_district.to_list() {
@@ -633,40 +602,37 @@ day = |{ seed, talk, size }| {
 		$lines = $lines.append(shown_text(report))
 	}
 
-	# ── Stage 2: the clerk's office, where lookups can fail ──
+	# ── Stage 2: the clerk's office, where lookups can miss ──
 
 	registry = Dict.from_list(residents.map(|resident| (resident.id, resident)))
 	var $lookups = 0.U64
 	var $missing = 0.U64
-	var $last_message = ""
 	for id in [3, -1, residents.len().to_i64_wrap(), 7] {
-		match looked_up(registry, id) {
-			Ok(name) => {
-				$checksum = $checksum.add([name])
-			}
-			Err(TypeError(message)) => {
-				$missing = $missing + 1
-				$last_message = message
-			}
-		}
 		$lookups = $lookups + 1
+		if registry.contains(id) {
+			# The JS asks `has` before `get`, and so does the port.
+			name = match registry.get(id) {
+				Ok(person) => person.name
+				Err(KeyNotFound) => crash "city: resident ${id.to_str()} read after `contains`"
+			}
+			$checksum = $checksum.add([name])
+		} else {
+			$missing = $missing + 1
+		}
 	}
-	refused = match checked_age(oldest.age + 100) {
-		Ok(_) => ""
-		Err(RangeError(message)) => "RangeError: ${message}"
-	}
+	refused = age_refusal(oldest.age + 100)
 	$checksum = $checksum.add([$lookups.to_str(), $missing.to_str(), refused])
 	$sums = $sums.append($checksum.sum)
 	if talking {
 		lookups = "${$lookups.to_str()} lookups"
-		missing = "${$missing.to_str()} missing (\"${$last_message}\")"
+		missing = "${$missing.to_str()} missing"
 		sum = $checksum.sum.to_str()
 		$lines = $lines.append("clerk: ${lookups}, ${missing}, ${refused}, checksum ${sum}")
 	}
 
 	# ── Stage 3: the residents in order, by merge sort, checked by sort ──
 
-	ordered = merge_sort(residents, district_then_age_order)
+	ordered = merge_sort(residents)
 	expected = residents.sort_with(district_then_age_order)
 	var $agrees = True
 	for place in 0..<ordered.len() {
@@ -796,7 +762,7 @@ day = |{ seed, talk, size }| {
 			while $multiple <= limit {
 				$is_prime = match $is_prime.set($multiple, False) {
 					Ok(sieved) => sieved
-					Err(OutOfBounds) => crash "bigdaddy: a multiple past the sieve"
+					Err(OutOfBounds) => crash "city: a multiple past the sieve"
 				}
 				$multiple = $multiple + $prime
 			}
@@ -809,16 +775,22 @@ day = |{ seed, talk, size }| {
 			$prime_count = $prime_count + 1
 		}
 	}
-	lucky = residents.keep_if(|{ house, .. }| item_at($is_prime, house))
+	# The residents who live at a prime, counted, as the JS counts them.
+	var $lucky = 0.U64
+	for resident in residents {
+		if item_at($is_prime, resident.house) {
+			$lucky = $lucky + 1
+		}
+	}
 	largest = match $is_prime.find_last_index(|prime| prime) {
 		Ok(place) => place.to_str()
 		Err(NotFound) => "-1"
 	}
-	$checksum = $checksum.add([$prime_count.to_str(), lucky.len().to_str(), largest])
+	$checksum = $checksum.add([$prime_count.to_str(), $lucky.to_str(), largest])
 	$sums = $sums.append($checksum.sum)
 	if talking {
 		primes = "${$prime_count.to_str()} primes up to ${limit.to_str()}, the largest ${largest}"
-		lucky_text = "${lucky.len().to_str()} residents live at a prime"
+		lucky_text = "${$lucky.to_str()} residents live at a prime"
 		sum = $checksum.sum.to_str()
 		$lines = $lines.append("sieve: ${primes}; ${lucky_text}, checksum ${sum}")
 	}
@@ -862,7 +834,7 @@ day = |{ seed, talk, size }| {
 				After
 			},
 	)
-	longest = Set.from_list($counts.keys()).to_list().fold(
+	longest = $counts.keys().fold(
 		"",
 		|best, word| if (word.count_utf8_bytes() > best.count_utf8_bytes()) word else best,
 	)
@@ -905,9 +877,9 @@ size_given = |arguments, place|
 		Ok(word) =>
 			match U64.from_str(word) {
 				Ok(given) if given >= 1 => given
-				_ => crash "usage: bigdaddy ROUNDS SIZE, each at least 1"
+				_ => crash "usage: city ROUNDS SIZE, each at least 1"
 			}
-		Err(_) => crash "usage: bigdaddy ROUNDS SIZE, each at least 1"
+		Err(_) => crash "usage: city ROUNDS SIZE, each at least 1"
 	}
 
 # ROUNDS and SIZE come from the command line, as the JS reads them from
@@ -937,9 +909,7 @@ main! = |arguments| {
 	}
 
 	# ── The finale: evening falls on the last day's city ──
-	# The JS runs it on timers: a timeout cleared, which prints nothing, and
-	# an interval from 19:00 to 22:00 that ends by scheduling the report.
-	# Their callbacks run after the line below, in this order.
+	# A loop over the hours, then the report, as the JS's.
 
 	echo!("${rounds.to_str()} days in the city; the last waits for evening\n")
 	for hour in 19..<23 {

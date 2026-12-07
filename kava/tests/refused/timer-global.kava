@@ -1,0 +1,7 @@
+// refused: type: `globalThis` reaches every builtin by another name: call a builtin by its own name, where the rules hold it (line 6, column 1)
+// A timer reached through the global object: typed code may not read
+// `globalThis`, which names every builtin again past the rules that hold
+// each one. The near miss is timers-as-loop.kava.
+const xs: i32[] = [1];
+globalThis.setTimeout(() => { xs.push(2); }, 0);
+console.log(xs.length);

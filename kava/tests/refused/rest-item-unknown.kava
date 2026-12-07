@@ -1,4 +1,4 @@
-// refused: type: `first + rest.length` has no known type (`first` is a part of a typed value, taken apart), and `head`'s result is i64: convert it to its type where it comes from: `toI64(...)` of a number, or annotate its source as `i64` (line 7, column 10)
+// refused: type: `first + rest.length` has no known type (`first` is a part of a typed value, taken apart), and `head`'s result is i64: a pattern's names have no type: read the part from the typed value itself, a field `<value>.first` or an item `<array>[i]` (line 7, column 10)
 // A single item taken apart is `undefined` past the array's end, so it has
 // no type, though the rest beside it has: the near miss of
 // rest-copied.kava.

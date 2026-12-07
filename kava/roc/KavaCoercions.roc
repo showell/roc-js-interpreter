@@ -59,7 +59,7 @@ KavaCoercions :: [].{
 
 	## The evidence of what a value is: the type the rules proved of it, a
 	## whole number written bare, or nothing.
-	Evidence : [Shaped(KavaTypes.Shape), Literal, Unproved]
+	Evidence : [Shaped(KavaTypes.Shape), Literal, AFunction, Unproved]
 
 	## An operand: its value, and its text, made only for a refusal's words.
 	Operand : { evidence : KavaCoercions.Evidence, text : () -> Str }
@@ -157,8 +157,9 @@ KavaCoercions :: [].{
 		OfText("startsWith") => Ok(KavaCoercions.taking([Text, Index]))
 		OfText("endsWith") => Ok(KavaCoercions.taking([Text, Index]))
 		OfText("split") => Ok(KavaCoercions.taking([Text]))
+		# Two strings only: a pattern or a replacer function is refused.
+		OfText("replaceAll") => Ok(KavaCoercions.taking([Text, Text]))
 		OfText("concat") => Ok(KavaCoercions.repeating(Text))
-		OfText("localeCompare") => Ok(KavaCoercions.taking([Text]))
 		OfText("trim") => Ok(KavaCoercions.taking([]))
 		OfText("trimStart") => Ok(KavaCoercions.taking([]))
 		OfText("trimEnd") => Ok(KavaCoercions.taking([]))
@@ -175,6 +176,27 @@ KavaCoercions :: [].{
 		_ => Err(Unlisted)
 	}
 
+	## Why typed code may not call a string's `localeCompare`: it orders by
+	## the locale's collation, node's ICU, which no compiled backend has.
+	locale_compare_why : Str
+	locale_compare_why = Str.join_with(
+		[
+			"`localeCompare` orders by the locale's collation, ",
+			"which the compiled backends don't have: ",
+			"compare the strings' code units, `a < b ? -1 : a > b ? 1 : 0`",
+		],
+		"",
+	)
+
+	## The timers, which typed code may not call: they are async.
+	timers : List(KavaCoercions.BuiltinCall)
+	timers = [
+		OfGlobal("setTimeout"),
+		OfGlobal("setInterval"),
+		OfGlobal("clearTimeout"),
+		OfGlobal("clearInterval"),
+	]
+
 	taking : List(KavaCoercions.ArgumentRule) -> KavaCoercions.BuiltinSignature
 	taking = |fixed| { fixed, more: NoMore }
 
@@ -187,6 +209,16 @@ KavaCoercions :: [].{
 	parameters = |builtin, count| {
 		named = KavaCoercions.builtin_text(builtin)
 		match KavaCoercions.signature(builtin) {
+			# Timers run only in the playground; the compiled backends refuse
+			# them (the maintainer, 2026-12-07).
+			Err(Unlisted) if KavaCoercions.timers.contains(builtin) => {
+				in_order = "run the work in order (a loop) instead"
+				Err("`${named}`: timers run only in the playground, not in typed Kava: ${in_order}")
+			}
+			# The locale's collation is node's ICU, which no compiled backend has.
+			Err(Unlisted) if builtin == OfText("localeCompare") => {
+				Err(KavaCoercions.locale_compare_why)
+			}
 			Err(Unlisted) => {
 				instead = "write what it does with the built-ins it knows, or out of typed code"
 				Err("kava doesn't know `${named}`'s types yet: ${instead}")
@@ -252,6 +284,19 @@ KavaCoercions :: [].{
 			Ok({})
 		} else {
 			said = Str.join_with(operands.map(|operand| "`${(operand.text)()}`"), " and ")
+			# A side of no proved type is why, not the two kinds: name it.
+			unproved = operands.keep_if(|operand| operand.evidence == Unproved)
+			verb = match site {
+				Compared => "are compared"
+				_ => "are arithmetic's operands"
+			}
+			if !unproved.is_empty() {
+				named = Str.join_with(unproved.map(|operand| "`${(operand.text)()}`"), " and ")
+				owns = if (unproved.len() == 1) "has" else "have"
+				each = if (unproved.len() == 1) "it" else "each"
+				annotated = "annotate where ${each} comes from with its type"
+				return Err("${said} ${verb}, but ${named} ${owns} no proved type: ${annotated}")
+			}
 			Err(
 				match site {
 					Compared => Str.join_with(
@@ -386,6 +431,8 @@ KavaCoercions :: [].{
 		) => "but it is an array: write `.join(\",\")` of it, or the one item you mean"
 		(_, Shaped(Big)) => KavaCoercions.bigint_text
 		(_, Shaped(found)) => KavaCoercions.other_text(found)
+		(Argument(Text), AFunction) => "but it is a function: pass a string"
+		(_, AFunction) => "but it is a function: pass the value you mean"
 		_ => "but it has no proved type: annotate where it comes from with its type"
 	}
 }

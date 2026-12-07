@@ -139,7 +139,10 @@ KavaTypingDeclarations :: [].{
 									name: name,
 								}
 								callable = KavaTypingSweep.bound(
-									here,
+									KavaTypingSweep.with_closure_maker(
+										here,
+										{ variable, signature, definition },
+									),
 									{ variable, name, binding: Callable(signature) },
 								)
 								KavaTypingSweep.function(callable, definition)
@@ -270,7 +273,14 @@ KavaTypingDeclarations :: [].{
 	check_return = |walk, value| match walk.results.last() {
 		Ok({ role: Comparator, result: Typed(scalar), .. }) => {
 			(after, known) = KavaTypingExpressions.free_type(walk, value)
-			if KavaTypingReasons.is_fit(known, scalar) or known == Literal {
+			# `sort` reads only the answer's sign, and an integer's sign is the
+			# same as a number's however JavaScript rounds it.
+			is_integer = match known {
+				Declared(found) => KavaTypingShapes.is_integer(found)
+				Plain(found) => KavaTypingShapes.is_integer(found)
+				_ => False
+			}
+			if KavaTypingReasons.is_fit(known, scalar) or known == Literal or is_integer {
 				after
 			} else {
 				text = KavaTypingSyntax.text_of(value)

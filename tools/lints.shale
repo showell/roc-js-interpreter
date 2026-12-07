@@ -115,7 +115,7 @@ const HELD = {
   ["js/find_functions_and_parameters_that_dont_earn_their_keep/dead"] = 4,
   -- x86/roc/Hello.roc's, x86/race/fibonacci_race.roc's,
   -- x86/bank/bank_race.roc's, x86/nibble/nibble.roc's,
-  -- x86/bigdaddy/bigdaddy.roc's (one more with bigdaddy-roc),
+  -- x86/city/city.roc's (one more with city-roc),
   -- x86/rocco/rocco.roc's, x86/textrace/textrace.roc's,
   -- x86/squares/examples.roc's and x86/squares/race.roc's `main!` (one more
   -- since squares-reshape split squares.roc into the Squares module and

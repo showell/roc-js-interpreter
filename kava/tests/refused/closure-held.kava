@@ -1,0 +1,14 @@
+// refused: type: `random(10)` has no known type (it comes from `random`, a function value: `makeRandom` returns a closure, and Kava has no function type yet), and `drawn` is i32: keep the closure's state in a record and pass it to named functions, as `type State = { n: i32 }` with `function step(inout state: State): i32` (line 13, column 20)
+// A closure a const holds, called where typed code wants its answer. The
+// near miss is closure-state.kava.
+function makeRandom(seed) {
+  let state = seed;
+  return (n) => {
+    state = (state * 75 + 74) % 65537;
+    return state % n;
+  };
+}
+
+const random = makeRandom(2026);
+const drawn: i32 = random(10);
+console.log(drawn);

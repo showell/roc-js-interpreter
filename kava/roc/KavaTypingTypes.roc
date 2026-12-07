@@ -53,7 +53,8 @@ KavaTypingTypes :: [].{
 		MixesTypes,
 		OwnBitwise,
 		OwnArithmetic,
-		BuiltinArithmetic,
+		# The local the builtin was called on, when it is one.
+		BuiltinArithmetic([Root(Str), NoRoot]),
 		OwnNumberConversion,
 		NoKnownType,
 		PropertyWritten,
@@ -70,12 +71,18 @@ KavaTypingTypes :: [].{
 		# The `Math` method called on an i64.
 		MathOnI64(Str),
 		LoopHeadItem,
+		# A part of a row written in a loop's head and taken apart there.
+		LoopHeadRows,
 		UnknownItem,
+		# A typed Map's entry, in a loop's head, taken apart past `[key, value]`.
+		EntryTakenApart,
 		# The two values a local is given.
 		GivenBoth(KavaTypingTypes.Described, KavaTypingTypes.Described),
 		MadeUntyped([Map, Set]),
 		# The array an item is read of, as its root is written.
 		ItemOfUntypedArray(Str),
+		# A field read of such an item: the array, as its root is written.
+		FieldOfUntypedItem(Str),
 		# The key's text, and its type.
 		IndexNotInteger(Str, KavaTypes.Shape),
 		# The key's text.
@@ -92,6 +99,17 @@ KavaTypingTypes :: [].{
 		# The global or the method called.
 		NoKnownAnswer(Str),
 		UnlistedMethod(Str),
+		# A call of the function named, which returns a closure
+		# (`KavaTypingSyntax.returns_closure`).
+		ClosureMade(Str),
+		# A closure used (called, or its method called): the name that holds
+		# it, and the function that made it.
+		ClosureUsed({ holder : Str, maker : Str }),
+		# A call of the untyped parameter named: a function passed as a value.
+		ParameterCalled(Str),
+		# A string method with a known answer, called on the value written,
+		# which has no known type.
+		UnknownReceiver(Str),
 	]
 
 	## A value a local is given, as a reason names it.
@@ -123,6 +141,8 @@ KavaTypingTypes :: [].{
 		ItemOf(Str),
 		# The method called.
 		MethodOf(Str),
+		# The method called, and the local of no type it is called on.
+		MethodOfLocal(Str, Str),
 		# The untyped function called.
 		UntypedCode(Str),
 		GivenToUntyped,
@@ -141,6 +161,9 @@ KavaTypingTypes :: [].{
 		Accumulated,
 		# F23: a name the program declares where Resolve places nothing.
 		FreeName(Str),
+		# A function value called by the name that holds it: a parameter, or a
+		# local holding a closure.
+		FunctionValue(Str),
 		# The other side of `&&`, `||`, `??` or `?:`, and the operator, where
 		# the two agree on no type.
 		JoinedWith(

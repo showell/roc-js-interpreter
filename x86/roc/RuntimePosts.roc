@@ -1297,7 +1297,7 @@ seed = {
 	# its data wherever it drops its code, which a unit done once doesn't.
 	# So is a shared path's every unit (`shared_paths`), and the units of
 	# the string methods' dispatch and of `filter`, which a program calling
-	# a method of a value whose kind isn't known (big daddy) doesn't fit
+	# a method of a value whose kind isn't known (city) doesn't fit
 	# beside.
 	var $always = shared_paths
 	for at in 0..<pieces.len() {
