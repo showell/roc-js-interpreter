@@ -117,7 +117,7 @@ the flags.
 | fib 100,000 | 1,488 | 21 | 9,565,156,484 | 9,563,968,025 | 1,188,459 | 3,348,644,657 |
 | bank 2,000,000 | 1,943 | 37 | 2,796,465,425 | 2,071,898,105 | 724,567,320 | 782,206,512 |
 | nibble 300 | 1,377 | 31 | 2,099,668,243 | 2,099,666,405 | 1,838 | 945,880,196 |
-| city 300 | 4,032 | 57 | 6,917,983,458 | 689,041,464 | 6,228,941,994 | 2,008,241,218 |
+| big daddy 300 | 4,032 | 57 | 6,917,983,458 | 689,041,464 | 6,228,941,994 | 2,008,241,218 |
 | SAT small | 8,649 | 220 | 5,185,320,472 | 3,446,531,235 | 1,738,789,237 | 1,562,486,639 |
 
 **Deterministic:** the `twice=1` run printed `twice: the second pass's tables
@@ -125,7 +125,7 @@ are the first's, byte for byte` and `twice: and each of the 5 x86.counts files
 is the first's, byte for byte`. Neither a hash over heap addresses nor a
 collection a timer schedules moved a count.
 
-**What the counts say at a glance.** City runs 90% of its instructions in
+**What the counts say at a glance.** Big daddy ran 90% of its instructions in
 the runtime: `runtime_collection_find_next` alone is 26%, and the text compare
 and the collector's sweep come next. SAT small runs a third of its instructions
 in the runtime, mostly the collections' search (`runtime_collection_find_*`,

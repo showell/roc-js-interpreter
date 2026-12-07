@@ -41,12 +41,12 @@ The counts of 2026-11-29, 02:06 to 02:44, valgrind 3.22.0's cachegrind with `--c
 | bank, 2,000,000 transfers | 2,469,842,512 | 3,216,987,491 | 0.77 |
 | nibble, 300 rounds | 1,785,194,284 | 463,449,005 | 3.85 |
 | rocco, 40 rounds | 115,180,757 | 2,948,867 | 39.06 |
-| city, 300 rounds | not counted | no Roc contestant | |
+| big daddy, 300 rounds | not counted | no Roc contestant | |
 | text, 20 rounds (its rung-1 size; 300 not reached) | 1,699,362,722 | 120,533,550 | 14.10 |
 
 D1 miss rates (cachegrind's simulated first-level data cache), compiled / Roc: fib 0.7% / 0.8%; bank 2.6% / 0.5%; nibble 0.0% / 0.0%; rocco 3.3% / 3.2%. The last-level data miss rates are all 0.0% but rocco's (1.5% / 0.2%).
 
-Rocco's Roc row is 2.9 M instructions for 40 rounds, 39 times fewer than ours, and its output matched node's. It holds up: counted again on 2026-11-29 (the same `--opt=speed` build, 63 nodes and 1,000 points), Roc runs 449,690 instructions for 1 round, 2,948,873 for 40 and 26,016,768 for 400, so about 64,000 a round (64 per point turned and moved) on a start of about 386,000, exactly linear in rounds. At the race's 60,000 rounds that is about 3.85 G instructions in its 1.23 s, near one instruction a cycle, so the count fits Roc's wall time. The 39x here is above the 24.6x of wall time, most likely because our compiled program runs more instructions per cycle (its 30.21 s for 60,000 rounds would be near 5.8 G instructions a second if its 40-round rate held, which hasn't been counted); Roc's count is not short. City was not counted: the node run counted before it (then a contestant) ran past 9 minutes of wall under valgrind, and its compiled executable and text's 300 rounds were not reached. Text was counted at 20 rounds instead (03:35 to 03:42), labelled in its row; its D1 miss rates are 2.6% / 0.0%.
+Rocco's Roc row is 2.9 M instructions for 40 rounds, 39 times fewer than ours, and its output matched node's. It holds up: counted again on 2026-11-29 (the same `--opt=speed` build, 63 nodes and 1,000 points), Roc runs 449,690 instructions for 1 round, 2,948,873 for 40 and 26,016,768 for 400, so about 64,000 a round (64 per point turned and moved) on a start of about 386,000, exactly linear in rounds. At the race's 60,000 rounds that is about 3.85 G instructions in its 1.23 s, near one instruction a cycle, so the count fits Roc's wall time. The 39x here is above the 24.6x of wall time, most likely because our compiled program runs more instructions per cycle (its 30.21 s for 60,000 rounds would be near 5.8 G instructions a second if its 40-round rate held, which hasn't been counted); Roc's count is not short. Big daddy was not counted: the node run counted before it (then a contestant) ran past 9 minutes of wall under valgrind, and its compiled executable and text's 300 rounds were not reached. Text was counted at 20 rounds instead (03:35 to 03:42), labelled in its row; its D1 miss rates are 2.6% / 0.0%.
 
 **Under valgrind**, in CPU time: ours took 1.4 to 15 s (fib's 7.0 G instructions in 31 s of wall on a quieter box) and Roc's up to 27 s; nothing took more than 30 s of CPU. A niced run's wall time was 3 to 10 times its CPU time on the loaded box, which is why each run is held to COUNT_CPU_MS of CPU (5 minutes) and only to 30 minutes of wall. That CPU bound is weaker than it looks: `run`'s `cpu_ms` for a valgrind run reads low against its wall time even on a quiet box (25 s of CPU in 246 s of wall at a load near 2.8, a JIT's run, counted then), so a run's CPU under valgrind is not yet measured well; the 30-minute wall timeout is the bound that holds.
 
@@ -146,13 +146,13 @@ Each race's budget is about 1.5 times the CPU time of the lane's dev js-x86 comp
 | fib | 449, 403, 405 ms | 405 ms | 600 ms |
 | bank | 927, 999, 992 ms | 992 ms | 1,500 ms |
 | nibble | 428, 373, 444 ms | 428 ms | 650 ms |
-| city | 7,555, 8,324, 7,638 ms | 7,638 ms | 11,500 ms |
+| big daddy | 7,555, 8,324, 7,638 ms | 7,638 ms | 11,500 ms |
 | rocco | 5,216, 5,031, 5,132 ms | 5,132 ms | 7,700 ms |
 | text | 8,555, 8,107, 7,251 ms | 8,107 ms | 12,000 ms |
 
 rocco's three were measured later, on 2026-11-29 at 00:02, on the rocco-race lane after its merge of master, under one slot, at a load of 0.24 to 0.41.
 
-The text race's were measured on 2026-11-29 at 00:16, under one slot at a load of 1.35. Its compile is the slowest of any race but city's for a 390-line program; about 3 s of it is the font's kerning-pairs literal (x86/textrace/README.md).
+The text race's were measured on 2026-11-29 at 00:16, under one slot at a load of 1.35. Its compile is the slowest of any race but big daddy's for a 390-line program; about 3 s of it is the font's kerning-pairs literal (x86/textrace/README.md).
 
 A new race comes with its own measured budget; without one, rung 1 stops naming it.
 
