@@ -134,6 +134,21 @@ that may pass int64 keeps its `jo` in line. Its decision reads only facts
 the same at every instruction of the chain, so either every test moves
 or none does. Tests: kava/tests/corner-chain, corner-kept (the shapes and
 facts it refuses) and the trap-corner-* programs.
+**i64 items and loop indices (lane i64-items, 2026-12-07).** An `i64[]`
+is stored as boxed values (ItemLayouts' `laid_out_items` is `boolean`
+alone), so each item is a double's bits: a read takes one `cvttsd2si` and
+a store one `cvtsi2sd`, and only a `Words64` layout (the typed-array
+design) removes them; that is a decision, not built. What was a round
+trip is gone in one place: a loop whose one call is a conversion kava
+reserves (`divTrunc`, `toI64`) is now planned (LoopInvariants'
+`is_conversion_call`), so a walk around one is counted and its place is
+an `Integer` counter, where the in-line walk step kept it in a frame slot
+as a double (`cvttsd2si` and `cvtsi2sd` a step). nibble's
+`for (const place of places)` is one: rung 1, 300 rounds, 1,803,857,878
+to 1,405,534,678 instructions (-22.1%). kava/tests/conversion-walks.kava
+(its facts held by x86/remarks.shale: the two walks planned, the near
+misses not), trap-walk-conversion.kava and x86/tests/conversion-named.js
+(a program's own `divTrunc`, no conversion) hold it.
 
 ## 0. What is there already
 

@@ -47,7 +47,10 @@
 -- kava proves of them (Lowering.roc's `proved_after`), a boolean[]'s a
 -- boolean, beside an untyped parameter's read, which stays a value.
 -- integer-try.kava holds a `try`, so none of its typed slots or
--- parameters is an Integer (x86/INTEGERS.md, §2).
+-- parameters is an Integer (x86/INTEGERS.md, §2). conversion-walks.kava
+-- holds the loop plans of walks whose one call is a kava conversion
+-- (LoopInvariants.roc's `is_conversion_call`) beside the near misses that
+-- stay unplanned.
 
 use("./executables.shale")
 
@@ -74,7 +77,7 @@ const KAVA = {
 named_files(WHO, "KAVA", keys(KAVA))
 
 -- The KavaScript kernels whose facts are held, each beside its golden.
-const KAVA_FACTS = {"x86/kernels/item_kinds.kava", "x86/kernels/sum_i32.kava", "kava/tests/integer-try.kava"}
+const KAVA_FACTS = {"x86/kernels/item_kinds.kava", "x86/kernels/sum_i32.kava", "kava/tests/integer-try.kava", "kava/tests/conversion-walks.kava"}
 named_files(WHO, "KAVA_FACTS", KAVA_FACTS)
 
 -- `made`'s text held to `golden` (or written to it, with `freeze`): a line

@@ -1,7 +1,10 @@
 division code_0_6 - direct narrow-divide missed:dividend-signed saved=0 budget=- count=-
-division code_1_13 - direct narrow-divide missed:divisor-signed saved=0 budget=- count=-
-division code_1_15 - direct narrow-divide missed:dividend-signed saved=0 budget=- count=-
-inlining code_1_16 18:41 direct inline-call:0 applied:within-share saved=0 budget=16/256 count=-
+bounds code_1_14 18:14 direct array-tag applied:by-kind saved=5 budget=- count=-
+bounds code_1_14 18:14 direct whole applied:by-kind saved=4 budget=- count=-
+bounds code_1_14 18:14 direct in-range applied:by-proof saved=3 budget=- count=-
+division code_1_22 - direct narrow-divide missed:divisor-signed saved=0 budget=- count=-
+division code_1_24 - direct narrow-divide missed:dividend-signed saved=0 budget=- count=-
+inlining code_1_25 18:41 direct inline-call:0 applied:within-share saved=0 budget=16/256 count=-
 division code_2_13 - direct narrow-divide applied:and-mask saved=0 budget=- count=-
 inlining code_2_14 24:46 direct inline-call:0 applied:within-share saved=0 budget=16/256 count=-
 inlining code_4_9 34:57 direct inline-call:3 applied:within-share saved=0 budget=1/256 count=-

@@ -1,0 +1,4 @@
+3
+9
+kava: i64 division by zero: `divTrunc` (trap-walk-conversion.kava, line 7, column 21)
+[exit 1]
