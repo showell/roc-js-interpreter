@@ -1,0 +1,41 @@
+-- js/playground.shale: the playground's programs, the ones a user can pick
+-- on the page, in the page's order. One home: js/build.shale writes the
+-- page's js_samples.js from it, and run_playground_gates.shale reads it and
+-- cross-checks it against a list of its own (see that script's
+-- `reconcile_programs`).
+--
+-- The page opens on the featured samples (the KavaScript samples, then
+-- three console samples taken from the corpus), then the canvas samples in
+-- js/canvas/ and the console samples in js/console/, each folder in its
+-- files' order, each titled by its first line, `// <title>`.
+
+const PLAYGROUND_FEATURED = {
+  {title = "KavaScript: types, a contract and a cost claim", file = "js/web/kavascript.kava"},
+  {title = "KavaScript: own, lent and inout", file = "js/web/ownership.kava"},
+  {title = "all features", file = "js/tests/54-big-daddy.js"},
+  {title = "garbage collection", file = "js/tests/55-garbage.js"},
+  {title = "classes", file = "js/tests/61-classes-tour.js"},
+}
+
+-- The samples of one folder, `{title, file}` each, in their files' order,
+-- each titled by its first line, `// <title>`; `who` names the caller in a
+-- stop.
+function playground_folder(who, folder)
+  local items = {}
+  for f in glob(folder .. "/*.js") do
+    local first = lines(read(f))[1]
+    if not starts_with(first, "// ") then fail(who .. ": " .. f .. " has no first line `// <title>`") end
+    push(items, {title = sub(first, 4, #first), file = f})
+  end
+  return items
+end
+
+-- Every playground program, `{title, file, kind}`, in the page's order;
+-- `kind` is "featured", "canvas" or "console".
+function playground_programs(who)
+  local all = {}
+  for s in PLAYGROUND_FEATURED do push(all, {title = s.title, file = s.file, kind = "featured"}) end
+  for s in playground_folder(who, "js/canvas") do push(all, {title = s.title, file = s.file, kind = "canvas"}) end
+  for s in playground_folder(who, "js/console") do push(all, {title = s.title, file = s.file, kind = "console"}) end
+  return all
+end

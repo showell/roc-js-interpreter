@@ -1,0 +1,130 @@
+-- budget: steps=400000000
+-- run_playground_gates.shale: every playground program (the ones a user can
+-- pick on the page) run on a compiled target and held to node, quickly. From
+-- the repository's root:
+--
+--   shale run_playground_gates.shale              # x86, the default
+--   shale run_playground_gates.shale target=x86
+--   shale run_playground_gates.shale target=wasm  # not built yet: says so
+--
+-- **TWO LISTS, CROSS-CHECKED.** The page's own list comes from
+-- js/playground.shale, the one home js/build.shale writes the page from.
+-- PROGRAMS below is a second list, written by hand: one record a program,
+-- saying whether each target runs it, why not when it doesn't, and the
+-- refusal a program written to be refused must give. Before anything runs,
+-- `reconcile_programs` holds the two lists to the same programs and stops
+-- the whole run when they differ, so a sample added, renamed or dropped
+-- can't slip past the gate unseen.
+--
+-- On x86, a `.js` program goes through x86/one.shale (vm=false): the
+-- executable, plain, under gcalways and in guardsflip mode, each held to
+-- node, whose timers run on node_clock.cjs's virtual clock. A `.kava`
+-- program is compiled by js-x86's kava mode and held to node running its
+-- strip build. A program with `refuses` must be refused by js-x86 with that
+-- text. Nothing is ever allowed to fail by count: a program a target doesn't
+-- run is named here, with the reason.
+
+use("./x86/executables.shale")
+use("./js/playground.shale")
+
+const WHO = "run_playground_gates.shale"
+const NO_CANVAS = "a canvas sample: the compiled targets have no canvas library until a Kava stub module exists (queue)"
+
+-- Every playground program, by hand. `x86` and `wasm`: whether that target
+-- runs it; `why`: the reason when one doesn't; `refuses`: the refusal a
+-- program written to be refused must give.
+const PROGRAMS = {
+  {program = "js/web/kavascript.kava", x86 = true, wasm = true},
+  {program = "js/web/ownership.kava", x86 = true, wasm = true},
+  {program = "js/tests/54-big-daddy.js", x86 = true, wasm = true},
+  {program = "js/tests/55-garbage.js", x86 = false, wasm = true, why = "it never triggers x86's collector (0 collections in 9,073 allocations), so on x86 it shows nothing it means to"},
+  {program = "js/tests/61-classes-tour.js", x86 = true, wasm = true},
+  {program = "js/canvas/1-bouncing-ball.js", x86 = false, wasm = false, why = NO_CANVAS},
+  {program = "js/canvas/2-turtle-spiral.js", x86 = false, wasm = false, why = NO_CANVAS},
+  {program = "js/canvas/3-clock.js", x86 = false, wasm = false, why = NO_CANVAS .. "; it also uses timers"},
+  {program = "js/canvas/4-starfield.js", x86 = false, wasm = false, why = NO_CANVAS},
+  {program = "js/canvas/5-fractal-tree.js", x86 = false, wasm = false, why = NO_CANVAS .. "; x86 also refuses its Math.sin"},
+  {program = "js/canvas/6-arrow-keys.js", x86 = false, wasm = false, why = NO_CANVAS},
+  {program = "js/canvas/7-click-dots.js", x86 = false, wasm = false, why = NO_CANVAS},
+  {program = "js/canvas/8-countdown.js", x86 = false, wasm = false, why = NO_CANVAS .. "; it also uses timers"},
+  {program = "js/canvas/9-garbage-heard.js", x86 = false, wasm = false, why = NO_CANVAS},
+  {program = "js/console/1-closures.js", x86 = true, wasm = true},
+  {program = "js/console/2-fibonacci.js", x86 = true, wasm = true},
+  {program = "js/console/3-word-count.js", x86 = true, wasm = true},
+  {program = "js/console/4-quicksort.js", x86 = true, wasm = true},
+  {program = "js/console/5-timers.js", x86 = true, wasm = false, why = "timers: x86 runs them until they leave the compiled backends (queue); wasm has none"},
+  {program = "js/console/6-maps-patterns-and-errors.js", x86 = true, wasm = true},
+  {program = "js/console/7-outside-the-subset.js", x86 = true, wasm = true, refuses = "unsupported: getters, setters and async methods (line 4, column 3)"},
+}
+
+-- The page's list and PROGRAMS hold the same programs, or the run stops.
+function reconcile_programs()
+  local page = {}
+  for p in playground_programs(WHO) do page[p.file] = true end
+  local mine = {}
+  for p in PROGRAMS do
+    if has_key(mine, p.program) then fail(WHO .. ": PROGRAMS names " .. p.program .. " twice") end
+    mine[p.program] = true
+    if (p.x86 == false or p.wasm == false) and get(p, "why", "") == "" then fail(WHO .. ": " .. p.program .. " isn't run on every target but gives no `why`") end
+  end
+  local missing = {}
+  local extra = {}
+  for f in sort(keys(page)) do if not has_key(mine, f) then push(missing, f) end end
+  for f in sort(keys(mine)) do if not has_key(page, f) then push(extra, f) end end
+  if #missing > 0 or #extra > 0 then
+    local said = WHO .. ": YOU UPDATED THE PLAYGROUND'S SAMPLES WITHOUT FIXING THE GATE: see reconcile_programs."
+    if #missing > 0 then said = said .. "\n  on the page but not in PROGRAMS: " .. join(missing, ", ") end
+    if #extra > 0 then said = said .. "\n  in PROGRAMS but not on the page: " .. join(extra, ", ") end
+    fail(said)
+  end
+end
+
+-- One program on x86: "PASS ...", or a stop's reason as "FAIL ...".
+function on_x86(exe, p)
+  local f = p.program
+  if has_key(p, "refuses") then
+    local made = driver_run(exe, read(f))
+    if made.code ~= 0 and contains(made.out, p.refuses) then return "PASS " .. f .. ": refused as it must be" end
+    return "FAIL " .. f .. ": wanted the refusal `" .. p.refuses .. "`, got exit " .. made.code .. ": " .. trim(sub(made.out, 1, 300))
+  end
+  if ends_with(f, ".kava") then
+    local made = driver_run(exe, kava_text(read(f), basename(f)))
+    if made.code ~= 0 then return "FAIL " .. f .. ": js-x86 refused it: " .. trim(sub(made.out, 1, 300)) end
+    local path = executables_dir() .. "/playground-" .. basename(f)
+    made_executable(WHO, made, path)
+    local ran = executable_run(path)
+    local strip = "build:scratch/playground-gates/" .. basename(f) .. ".js"
+    must(run({"shale", "kava/kava.shale", "file=" .. f, "mode=strip", "out=" .. strip}, {timeout_ms = 60000, tail = 5}))
+    local node = run({"node", real(strip)}, {timeout_ms = 60000, whole = 200000, want = "oracle: node runs a playground Kava sample's strip build"})
+    if ran.code == node.code and ran.out == node.out then return "PASS " .. f .. ": the same as node" end
+    return "FAIL " .. f .. ": exit " .. ran.code .. " against node's " .. node.code .. ", or another output"
+  end
+  local r = run({"shale", "x86/one.shale", "program=" .. f, "vm=false"}, {timeout_ms = 300000, tail = 12, want = "gate: a playground program held to node on x86"})
+  if r.code == 0 then return "PASS " .. f .. ": every run as held" end
+  return "FAIL " .. f .. ": " .. trim(r.out)
+end
+
+function main()
+  local target = arg("target", "x86")
+  if target ~= "x86" and target ~= "wasm" then fail(WHO .. ": target=" .. target .. ": x86 or wasm") end
+  reconcile_programs()
+  if target == "wasm" then fail(WHO .. ": target=wasm isn't built yet (queue): x86 is the axis done first") end
+  local exe = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
+  local passed = 0
+  local exempt = 0
+  local failed = 0
+  for p in PROGRAMS do
+    if p.x86 then
+      local said = on_x86(exe, p)
+      print(said)
+      if starts_with(said, "PASS") then passed = passed + 1 else failed = failed + 1 end
+    else
+      print("EXEMPT " .. p.program .. ": " .. p.why)
+      exempt = exempt + 1
+    end
+  end
+  print(WHO .. ": x86: " .. passed .. " passed, " .. exempt .. " exempt by name, " .. failed .. " failed")
+  if failed > 0 then fail(WHO .. ": " .. failed .. " failed") end
+end
+
+main()
