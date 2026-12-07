@@ -366,15 +366,6 @@ census_residents = |text| {
 	$residents
 }
 
-## The resident the registry holds under `id`; the clerk reads only ids it
-## has asked the registry for.
-registered : Dict(I64, Resident), I64 -> Resident
-registered = |registry, id|
-	match registry.get(id) {
-		Ok(person) => person
-		Err(KeyNotFound) => crash "bigdaddy: resident ${id.to_str()} read before it was asked for"
-	}
-
 ## The JS's `ageRefusal`: why no one can be `age`, or "" when someone can.
 age_refusal : U64 -> Str
 age_refusal = |age| if (age > 130) "no one is ${age.to_str()}" else ""
@@ -614,7 +605,12 @@ day = |{ seed, talk, size }| {
 	for id in [3, -1, residents.len().to_i64_wrap(), 7] {
 		$lookups = $lookups + 1
 		if registry.contains(id) {
-			$checksum = $checksum.add([registered(registry, id).name])
+			# The JS asks `has` before `get`, and so does the port.
+			name = match registry.get(id) {
+				Ok(person) => person.name
+				Err(KeyNotFound) => crash "bigdaddy: resident ${id.to_str()} read after `contains`"
+			}
+			$checksum = $checksum.add([name])
 		} else {
 			$missing = $missing + 1
 		}
