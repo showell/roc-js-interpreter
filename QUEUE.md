@@ -25,7 +25,7 @@ From x86/RACES.md: squares, fib and nibble from the KavaScript verdict of 2026-1
 |---|---|---|---|
 | squares | `x86/squares/squares.kava` | 11% slower (5.45 s against 4.91 s) | nothing: speed only |
 | fib | `x86/race/fib_race.kava` | 1% slower (49.13 s against 48.69 s, 2026-12-07 after the integer select; its plain JS was 41% faster than Roc) | nothing: speed only |
-| nibble | `x86/nibble/nibble.kava` | 2.94x slower (51.71 s against 17.59 s; its plain JS was 23% slower) | nothing: speed only |
+| nibble | `x86/nibble/nibble.kava` | 71% slower (31.09 s against 18.21 s, 2026-12-07 after the divTrunc inliner and narrow divides; its plain JS was 23% slower) | nothing: speed only |
 | bank | kava/tests/bank/map.kava (checks under kava, held to bank_race.js) | 0.67 (plain JS) | a typed class js-x86 compiles; `Map<string, Account>` in js-x86 (decided 2026-12-07: the port races with the Map, as Roc's Dict) |
 | rocco | a draft, parked as `parked/rocco-kava-draft` | 23.45 (plain JS) | item loans, part B (kava/LOANS.md) |
 | text | none | 18.06 (plain JS) | tagged unions; an item read of an array of arrays (the kerning table) |
@@ -47,9 +47,15 @@ Ranked by the estimated gain on a KavaScript contestant. The estimates are read 
 | item | serves | estimate | state |
 |---|---|---|---|
 | A branch-free select for an integer result (`s >= BASE ? 1 : 0`, fib's carry): the facts' fused list drops it for i64 | fib | likely fib's largest item in time; a data-dependent branch would explain time growing 4.6x where instructions grow 2.36x (inferred; the box has no counters) | not built |
-| The inliner sees past `divTrunc` in a call's argument, and a site whose callee it can't find gets a remark | nibble | about 20% of nibble's port (measured by hand: `op` on its own line) | not built |
+| The inliner sees past `divTrunc` in a call's argument, and a site whose callee it can't find gets a remark | nibble | about 20% of nibble's port (measured by hand: `op` on its own line) | built (lane nibble-div): `step` inlined; a call of no arguments found too; with the item below, nibble 300 counted 2,912,438,285 to 1,803,857,885 instructions |
 | i64[] items and loop indices kept as integers, not doubles | fib, nibble | 5 to 6 instructions a limb or a line | not built |
-| Proven ranges in `%` and `divTrunc` (`and 3`, a 32-bit `div`) | nibble | about 12 instructions a line, plus the 64-bit divide's latency | not built; DECIDED 2026-12-07: narrow divides where ranges prove them safe (a 32-bit `div`, `and` for `%` of a non-negative by a power of 2), each refused case with a remark; x86/INTEGERS.md to say so when built |
+| Proven ranges in `%` and `divTrunc` (`and 3`, a 32-bit `div`) | nibble | about 12 instructions a line, plus the 64-bit divide's latency | not built; DECIDED 2026-12-07: narrow divides where ranges prove them safe (a 32-bit `div`, `and` for `%` of a non-negative by a power of 2), each refused case with a remark; built (lane nibble-div): Lowering's `division_remarks`, x86/INTEGERS.md §3 |
+| `divTrunc` by a constant power of two of a dividend at least 0 as a `shr` (today the magic multiply) | nibble (`divTrunc(bits, 4096)`) | about 4 instructions a point | not built |
+| A signed 32-bit `idiv` where both ranges lie within the i32's and -2^31 by -1 is ruled out by them | none yet | not estimated | not built; wait for a contestant that divides signed values |
+| Plain-JavaScript twins of kava/tests/inline-past-conversions.kava and integer-narrow-divisions.kava in x86/tests/ | x86/programs.shale | none: coverage | not built; INLINED and VERSIONED would move |
+| Callees KnownFunctions doesn't know (remarked `callee-not-found`): programs with classes (x86/kernels/fields.js, method.js), heap_reset's `reset` and `take`, integer-select.kava's `stepped` | heap_reset, class programs | not estimated | not built |
+| `callee-not-found` also lands on top-level calls outside any loop (`console.log(run(2))`), beside `call-not-in-loop` for others: noisy remarks goldens, output unaffected (nibble-div's review) | remarks only | none | not built |
+| Typed divisions inside class methods get no `narrow-divide` remark (nibble-div's review, `C.m`) | remarks only | none | not built |
 | The ±2^53 range test after each i64 `+ - *` | fib, squares | 24 of fib's 95.5 instructions a limb | decision |
 
 **nibble's listing** (the gap against Roc at d8b70e0, 252.1 instructions a point against 92.6; ±25%). The copy chain at the division and the inlined step's result slot are merged (336a6e5, 24e90b5, ec670a3, in master c2d03af; nibble's `.js` at rung 1 went from 1,239 M to 1,108 M instructions against master's compiler, as ec670a3's message counts it). Neither is measured on the KavaScript port yet. What is left:

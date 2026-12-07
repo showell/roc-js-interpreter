@@ -122,6 +122,7 @@ import KnownFunctions
 import LaidOut
 import LoopInvariants
 import LoweringBasics
+import MagicDivision
 import FieldSlots
 import Intermediate
 import HeapElementKinds
@@ -3082,12 +3083,12 @@ code_walk = |
 						integer_literal(site, pushing)
 					}
 				if !$fused_at.contains(at) and !skipped.contains(at) {
-					$remarks = $remarks.concat(
-						select_remarks(
-							site,
-							{ instruction, joined, joined_at, state: valued.state },
-						),
+					selects = select_remarks(
+						site,
+						{ instruction, joined, joined_at, state: valued.state },
 					)
+					divisions = division_remarks(site, { instruction, state: valued.state })
+					$remarks = [$remarks, selects, divisions].join()
 				}
 				lowered_base =
 					if $fused_at.contains(at) {
@@ -4615,6 +4616,126 @@ integer_select = |site, { joined_at, state }| {
 			})
 		}
 		_ => Err(Missed(ArmNotInteger))
+	}
+}
+
+## The remark of a typed integer's division at `site` (Remarks.roc's
+## "DIVISIONS"), in a program with kava's traps and no `try`: one for a `%`
+## of two `Integer`s, and for a `divTrunc` or `divFloor` call of two, but a
+## `%` that takes a `divTrunc`'s remainder and a `divTrunc` by a constant
+## (the magic multiply), which divide by nothing.
+division_remarks : LoweringBasics.Site,
+{
+	instruction : Bytecode.Op,
+	state : LoweringBasics.State,
+} -> List(Remarks.Remark)
+division_remarks = |site, { instruction, state }| {
+	if site.context.traps.is_empty() or site.context.trying {
+		return []
+	}
+	remark = |made| [
+		{
+			place: {
+				function: site.context.index,
+				at: Instruction(site.at),
+				source: Unknown,
+				inlined: Direct,
+			},
+			act: Division({ outcome: made }),
+			saved: 0,
+			budget: NoBudget,
+			count: Uncounted,
+		},
+	]
+	outcome = match instruction {
+		Binary(Remainder, _) => {
+			left = LoweringBasics.kind_below(state, 1)
+			right = LoweringBasics.kind_below(state, 0)
+			shared = TypedLowering.shared_remainder(site, { at: site.at, left, right }).is_ok()
+			if shared {
+				Err(NoRemark)
+			} else {
+				remainder_outcome(left, right)
+			}
+		}
+		Call({ count, written: _, at: _ }) if count == 2 =>
+			match LoweringBasics.kind_below(state, 2) {
+				Conversion({ name, at: _ }) if name == "divTrunc" or name == "divFloor" => {
+					left = LoweringBasics.kind_below(state, 1)
+					right = LoweringBasics.kind_below(state, 0)
+					shared =
+						name == "divTrunc"
+							and TypedLowering.shared_remainder(
+								site,
+								{ at: site.at + 4, left, right },
+							).is_ok()
+					by_constant = MagicDivision.constant_size(right).is_ok()
+					if name == "divTrunc" and !shared and by_constant {
+						Err(NoRemark)
+					} else {
+						narrow_outcome(left, right)
+					}
+				}
+				_ => Err(NoRemark)
+			}
+		_ => Err(NoRemark)
+	}
+	match outcome {
+		Ok(made) => remark(made)
+		Err(NoRemark) => []
+	}
+}
+
+## A division remark's outcome.
+DivisionOutcome : Remarks.Outcome(
+	Remarks.DivisionApplied,
+	Remarks.DivisionDeclined,
+	Remarks.DivisionMissed,
+)
+
+## The outcome of `%` of two `Integer`s: by a constant (not 1), an `and`
+## where the dividend is at least 0 and the divisor a power of two up to
+## 2^31 (OperatorLowering's `integer_remainder_items`), else what kept the
+## magic multiply; by any other divisor, `narrow_outcome`'s.
+remainder_outcome : LoweringBasics.Kind, LoweringBasics.Kind -> Try(DivisionOutcome, [NoRemark])
+remainder_outcome = |dividend, divisor|
+	match (dividend, MagicDivision.constant_size(divisor)) {
+		(Integer(_), Ok(1)) => Err(NoRemark)
+		(Integer({ low, high: _ }), Ok(size)) =>
+			if low < 0 {
+				Ok(Missed(DividendSigned))
+			} else if !MagicDivision.is_power_of_two(size) {
+				Ok(Missed(NotPowerOfTwo))
+			} else if size > 2147483648 {
+				Ok(Missed(MaskPastImmediate))
+			} else {
+				Ok(Applied(Mask))
+			}
+		_ => narrow_outcome(dividend, divisor)
+	}
+
+## The outcome of a divide of two `Integer`s past kava's zero test: a
+## 32-bit `div` where both ranges fit one (TypedLowering's `fits_div32`,
+## the divisor's 0 ruled out), else the first range that doesn't. A
+## divisor that can only be 0 always traps and gets none.
+narrow_outcome : LoweringBasics.Kind, LoweringBasics.Kind -> Try(DivisionOutcome, [NoRemark])
+narrow_outcome = |dividend, divisor| {
+	most = 4294967295
+	match (dividend, divisor) {
+		(Integer(_), Integer({ low: 0, high: 0 })) => Err(NoRemark)
+		(Integer(one), Integer(other)) =>
+			if one.low < 0 {
+				Ok(Missed(DividendSigned))
+			} else if one.high > most {
+				Ok(Missed(DividendPast32Bits))
+			} else if other.low < 0 {
+				Ok(Missed(DivisorSigned))
+			} else if other.high > most {
+				Ok(Missed(DivisorPast32Bits))
+			} else {
+				Ok(Applied(Div32))
+			}
+		_ => Err(NoRemark)
 	}
 }
 

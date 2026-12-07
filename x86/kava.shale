@@ -73,6 +73,7 @@ const CHECKED = {
   ["kava/tests/holes-q02_chain_get_trap.kava"] = true,
   ["kava/tests/index-sums.kava"] = true,
   ["kava/tests/integer-compound.kava"] = true,
+  ["kava/tests/integer-narrow-divisions.kava"] = true,
   ["kava/tests/integer-constant-divisions.kava"] = true,
   ["kava/tests/integer-divisions.kava"] = true,
   ["kava/tests/integer-kinds.kava"] = true,

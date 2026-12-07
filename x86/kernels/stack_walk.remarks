@@ -104,3 +104,4 @@ bounds code_6_253 123:16 direct in-range missed:receiver-not-numbers saved=3 bud
 bounds code_6_261 123:29 direct array-tag missed:receiver-not-array saved=5 budget=- count=-
 bounds code_6_261 123:29 direct whole missed:index-not-number saved=8 budget=- count=-
 bounds code_6_261 123:29 direct in-range missed:receiver-not-numbers saved=3 budget=- count=-
+inlining code_7_21 129:5 direct inline-call:6 declined:call-not-in-loop saved=0 budget=- count=-

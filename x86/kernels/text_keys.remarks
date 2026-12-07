@@ -13,3 +13,4 @@ bounds code_0_68 18:52 direct in-range missed:receiver-not-numbers saved=3 budge
 bounds code_0_69 18:46 direct array-tag missed:kinds-untested saved=0 budget=- count=-
 bounds code_0_69 18:46 direct whole missed:kinds-untested saved=0 budget=- count=-
 bounds code_0_69 18:46 direct in-range missed:kinds-untested saved=0 budget=- count=-
+inlining code_1_7 22:5 direct inline-call:0 declined:call-not-in-loop saved=0 budget=- count=-

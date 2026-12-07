@@ -669,7 +669,7 @@ OperatorLowering :: [].{
 	## call's four places taken. A divisor whose range is one value is a
 	## constant: 1 gives the dividend, a power of two an arithmetic shift
 	## (which rounds down), any other the magic multiply. Any other divisor
-	## takes a 32-bit `div` when both ranges fit one (`fits_div32`), else an
+	## takes a 32-bit `div` when both ranges fit one (TypedLowering's `fits_div32`), else an
 	## `idiv`. Both round toward 0, so a dividend that may be negative takes 1
 	## from the quotient where the remainder is negative.
 	integer_floor_items : LoweringBasics.Site,
@@ -726,8 +726,8 @@ OperatorLowering :: [].{
 					.concat(rounded)
 					.append(Emit.store(receiver, Rdx))
 			}
-			Err(Unknown) if fits_div32({ dividend, divisor }) =>
-				div32_items({ left, right }).append(Emit.store(receiver, Rax))
+			Err(Unknown) if TypedLowering.fits_div32({ dividend, divisor }) =>
+				TypedLowering.div32_items({ left, right }).append(Emit.store(receiver, Rax))
 			Err(Unknown) => {
 				rounded =
 					if signed {
@@ -1978,7 +1978,7 @@ constant_remainder_items = |site, { kind, left, divisor, slow_items }| {
 ## remainder at `left`. A divisor whose range is one value is a constant of
 ## that size (`n % -d` is `n % d`): 1 gives 0, a power of two up to 2^31 an
 ## `and`, any other the magic multiply. Any other divisor takes a 32-bit
-## `div` when both ranges fit one (`fits_div32`), else an `idiv`, whose
+## `div` when both ranges fit one (TypedLowering's `fits_div32`), else an `idiv`, whose
 ## remainder has the dividend's sign, as `%`'s has.
 integer_remainder_items : {
 	left : X86.Mem,
@@ -1998,8 +1998,8 @@ integer_remainder_items = |{ left, right, dividend, divisor }|
 			[Emit.load(Rcx, left)]
 				.concat(MagicDivision.magic_remainder_items({ divisor: size, signed: False }))
 				.append(Emit.store(left, Rcx))
-		Err(Unknown) if fits_div32({ dividend, divisor }) =>
-			div32_items({ left, right }).append(Emit.store(left, Rdx))
+		Err(Unknown) if TypedLowering.fits_div32({ dividend, divisor }) =>
+			TypedLowering.div32_items({ left, right }).append(Emit.store(left, Rdx))
 		Err(Unknown) => [
 			Emit.load(Rax, left),
 			Instruction(Cqo),
@@ -2008,33 +2008,6 @@ integer_remainder_items = |{ left, right, dividend, divisor }|
 			Emit.store(left, Rdx),
 		]
 	}
-
-## Whether a division may be a 32-bit unsigned `div` (`div32_items`): the
-## dividend in [0, 2^32) and the divisor in [1, 2^32). Unsigned, the
-## quotient is the floor and the remainder has the dividend's sign, 0 or
-## more, as `Math.floor(a / b)` and `a % b` want. A `div r32` takes about 4
-## ns on Skylake, against about 10 for `idiv r64`.
-fits_div32 : { dividend : LoweringBasics.Kind, divisor : LoweringBasics.Kind } -> Bool
-fits_div32 = |{ dividend, divisor }| {
-	most = 4294967295
-	match (dividend, divisor) {
-		(Integer(one), Integer(other)) =>
-			one.low >= 0 and one.high <= most and other.low >= 1 and other.high <= most
-		_ => False
-	}
-}
-
-## The `Integer` at `left` divided by the one at `right`, both fitting
-## `fits_div32`: the quotient in `rax` and the remainder in `rdx`. Each
-## operand is loaded whole, so its high half is 0 and its low half the
-## value; `div ecx` reads `edx:eax` and `ecx`.
-div32_items : { left : X86.Mem, right : X86.Mem } -> List(Assembly.Statement)
-div32_items = |{ left, right }| [
-	Emit.load(Rax, left),
-	Emit.zero(Rdx),
-	Emit.load(Rcx, right),
-	Instruction(Div32(Rcx)),
-]
 
 ## Whether `fits_div32` takes a dividend from `low` to `high` and a divisor
 ## from `least` to `most`, for the expects.
@@ -2045,7 +2018,10 @@ fits_ranges : {
 	most : I64,
 } -> Bool
 fits_ranges = |{ low, high, least, most }|
-	fits_div32({ dividend: Integer({ low, high }), divisor: Integer({ low: least, high: most }) })
+	TypedLowering.fits_div32({
+		dividend: Integer({ low, high }),
+		divisor: Integer({ low: least, high: most }),
+	})
 
 ## A dividend and a divisor both at their tops, 2^32 - 1, fit the 32-bit
 ## divide.

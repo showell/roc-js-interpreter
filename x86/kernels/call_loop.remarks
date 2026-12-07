@@ -1,1 +1,2 @@
 inlining code_1_11 14:39 direct inline-call:0 declined:callee-not-leaf saved=0 budget=- count=-
+inlining code_2_7 18:5 direct inline-call:1 declined:call-not-in-loop saved=0 budget=- count=-
