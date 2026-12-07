@@ -1,0 +1,2 @@
+select code_0_12 - direct integer-select applied:cmov saved=2 budget=- count=-
+inlining code_1_8 16:18 direct inline-call:0 declined:call-not-in-loop saved=0 budget=- count=-

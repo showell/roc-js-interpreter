@@ -30,7 +30,7 @@ const WHO = "x86/kernels.shale"
 const DIR = "x86/kernels"
 const WANT_KERNEL = "x86: a kernel's Roc twin, built by the release build, run to check it"
 
-const KERNELS = {"sum_array", "dot", "fibonacci_remainder", "call", "call_loop", "fields", "push", "map_get", "concat", "walk", "threaded", "method", "text_keys", "list_moves", "stack_walk", "heap_reset", "append_read", "sum_i32"}
+const KERNELS = {"sum_array", "dot", "fibonacci_remainder", "call", "call_loop", "fields", "push", "map_get", "concat", "walk", "threaded", "method", "text_keys", "list_moves", "stack_walk", "heap_reset", "append_read", "sum_i32", "select"}
 const SIZES = {
   sum_array = {"SIZE", "ROUNDS"},
   dot = {"SIZE", "ROUNDS"},
@@ -50,6 +50,7 @@ const SIZES = {
   heap_reset = {},
   append_read = {"SIZE"},
   sum_i32 = {"N"},
+  select = {"N"},
 }
 -- The kernels with no Roc twin, held to node alone: list_moves, stack_walk
 -- and heap_reset stand in for the retired SAT race's four kernels as tests
