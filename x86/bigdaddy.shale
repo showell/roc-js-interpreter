@@ -34,14 +34,15 @@ const ROC_RACE = "x86/bigdaddy/bigdaddy.roc"
 const WANT_ROC_RACE = "x86: bigdaddy.roc's release executable, a contestant"
 const SMALL_ROUNDS = 30
 const TIMEOUT_MS = 600000
--- node's last two lines for a round count, computed once with node: the
+-- node's last two lines for a round count, computed once with node (last
+-- 2026-12-07, when the clerk's stage lost its exceptions): the
 -- full size (the file's own), the old goal of 10,000, the old full size of
 -- 300, and the small size.
 const LEDGERS = {
-  ["15000"] = "ledgers: census 568254, clerk 408173, sort 554935, streets 502006, sieve 334552, words 429962, evening 799757\nmidnight: { rounds: 15000, size: 10, done: true, combined: 310330 }\n",
-  ["10000"] = "ledgers: census 505960, clerk 448521, sort 365457, streets 935522, sieve 312944, words 789686, evening 46800\nmidnight: { rounds: 10000, size: 10, done: true, combined: 695533 }\n",
-  ["300"] = "ledgers: census 117396, clerk 893323, sort 316308, streets 416717, sieve 139383, words 248644, evening 735174\nmidnight: { rounds: 300, size: 10, done: true, combined: 606997 }\n",
-  ["30"] = "ledgers: census 399094, clerk 620346, sort 800951, streets 942957, sieve 783853, words 921042, evening 553857\nmidnight: { rounds: 30, size: 10, done: true, combined: 358237 }\n",
+  ["15000"] = "ledgers: census 568254, clerk 726802, sort 597916, streets 12738, sieve 13389, words 888572, evening 362017\nmidnight: { rounds: 15000, size: 10, done: true, combined: 413058 }\n",
+  ["10000"] = "ledgers: census 505960, clerk 188178, sort 31265, streets 28829, sieve 425194, words 278864, evening 404563\nmidnight: { rounds: 10000, size: 10, done: true, combined: 149915 }\n",
+  ["300"] = "ledgers: census 117396, clerk 545929, sort 162484, streets 125442, sieve 557112, words 838830, evening 578938\nmidnight: { rounds: 300, size: 10, done: true, combined: 19391 }\n",
+  ["30"] = "ledgers: census 399094, clerk 267770, sort 733348, streets 24181, sieve 603488, words 268923, evening 169948\nmidnight: { rounds: 30, size: 10, done: true, combined: 270312 }\n",
 }
 
 -- A contestant's run, pinned to core 1 (`warm`: a warm-up run, discarded,

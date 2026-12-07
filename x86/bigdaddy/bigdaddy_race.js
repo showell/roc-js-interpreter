@@ -176,43 +176,27 @@ function day(seed, talk) {
     });
   }
 
-  // ── Stage 2: the clerk's office, where lookups can fail ──
+  // ── Stage 2: the clerk's office, where lookups can miss ──
 
   const registry = new Map(residents.map((r) => [r.id, r]));
 
-  function lookUp(id) {
-    const person = registry.get(id) ?? null;
-    return person.name;
-  }
-
-  function checkAge(age) {
-    if (age < 0 || age > 130) throw new RangeError(`no one is ${age}`);
-    return age;
+  // Why no one can be `age`, or "" when someone can.
+  function ageRefusal(age) {
+    if (age < 0 || age > 130) return `no one is ${age}`;
+    return "";
   }
 
   let lookups = 0;
   let missing = 0;
-  let lastMessage = "";
   for (const id of [3, -1, residents.length, 7]) {
-    try {
-      checksum.add(lookUp(id));
-    } catch (e) {
-      if (e.name !== "TypeError") throw e;
-      missing++;
-      lastMessage = e.message;
-    } finally {
-      lookups++;
-    }
+    lookups++;
+    if (registry.has(id)) checksum.add(registry.get(id).name);
+    else missing++;
   }
-  let refused = "";
-  try {
-    checkAge(stats.oldest.age + 100);
-  } catch ({ name, message }) {
-    refused = `${name}: ${message}`;
-  }
+  const refused = ageRefusal(stats.oldest.age + 100);
   checksum.add(lookups, missing, refused);
   sums.push(checksum.value());
-  if (talk) console.log(`clerk: ${lookups} lookups, ${missing} missing ("${lastMessage}"), ${refused}, checksum ${checksum.value()}`);
+  if (talk) console.log(`clerk: ${lookups} lookups, ${missing} missing, ${refused}, checksum ${checksum.value()}`);
 
   // ── Stage 3: the residents in order, by merge sort, checked by sort ──
 

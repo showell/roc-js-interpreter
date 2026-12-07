@@ -8,8 +8,7 @@
 # --opt=speed for the race.
 #
 # Where the JS changes a value in place (a district's count, a corner's
-# streets), the port builds the new value and inserts it back; where it
-# throws and catches, the port gives back a `Try`. README.md's
+# streets), the port builds the new value and inserts it back. README.md's
 # "The Roc contestant" lists each difference the languages force.
 
 ## The census's word lists, the newsletter's sentences and the stages'
@@ -367,50 +366,24 @@ census_residents = |text| {
 	$residents
 }
 
-## The JS's `lookUp`: a missing id reads `name` of null, a TypeError.
-looked_up : Dict(I64, Resident), I64 -> Try(Str, [TypeError(Str)])
-looked_up = |registry, id|
+## The resident the registry holds under `id`; the clerk reads only ids it
+## has asked the registry for.
+registered : Dict(I64, Resident), I64 -> Resident
+registered = |registry, id|
 	match registry.get(id) {
-		Ok(person) => Ok(person.name)
-		Err(KeyNotFound) => Err(TypeError("Cannot read properties of null (reading 'name')"))
+		Ok(person) => person
+		Err(KeyNotFound) => crash "bigdaddy: resident ${id.to_str()} read before it was asked for"
 	}
 
-## A resident in the registry is found by id.
-expect looked_up(
-	Dict.single(
-		0,
-		{
-			id: 0,
-			name: "ada wood",
-			district: "harbor",
-			age: 40,
-			house: 9,
-			job: "smith",
-		},
-	),
-	0,
-) == Ok("ada wood")
+## The JS's `ageRefusal`: why no one can be `age`, or "" when someone can.
+age_refusal : U64 -> Str
+age_refusal = |age| if (age > 130) "no one is ${age.to_str()}" else ""
 
-## A missing id, such as -1, is node's TypeError.
-expect looked_up(
-	Dict.empty(),
-	-1,
-) == Err(TypeError("Cannot read properties of null (reading 'name')"))
+## Someone can be 130.
+expect age_refusal(130) == ""
 
-## The JS's `checkAge`: an age past 130 is a RangeError.
-checked_age : U64 -> Try(U64, [RangeError(Str)])
-checked_age = |age|
-	if age > 130 {
-		Err(RangeError("no one is ${age.to_str()}"))
-	} else {
-		Ok(age)
-	}
-
-## 130 is an age.
-expect checked_age(130) == Ok(130)
-
-## 187, the oldest's 87 and 100 more, is node's RangeError.
-expect checked_age(187) == Err(RangeError("no one is 187"))
+## No one is 187, the oldest's 87 and 100 more.
+expect age_refusal(187) == "no one is 187"
 
 ## A street's length, 1 to 5 blocks, with the source after it.
 street_length : RandomSource -> { random : RandomSource, length : U64 }
@@ -633,33 +606,25 @@ day = |{ seed, talk, size }| {
 		$lines = $lines.append(shown_text(report))
 	}
 
-	# ── Stage 2: the clerk's office, where lookups can fail ──
+	# ── Stage 2: the clerk's office, where lookups can miss ──
 
 	registry = Dict.from_list(residents.map(|resident| (resident.id, resident)))
 	var $lookups = 0.U64
 	var $missing = 0.U64
-	var $last_message = ""
 	for id in [3, -1, residents.len().to_i64_wrap(), 7] {
-		match looked_up(registry, id) {
-			Ok(name) => {
-				$checksum = $checksum.add([name])
-			}
-			Err(TypeError(message)) => {
-				$missing = $missing + 1
-				$last_message = message
-			}
-		}
 		$lookups = $lookups + 1
+		if registry.contains(id) {
+			$checksum = $checksum.add([registered(registry, id).name])
+		} else {
+			$missing = $missing + 1
+		}
 	}
-	refused = match checked_age(oldest.age + 100) {
-		Ok(_) => ""
-		Err(RangeError(message)) => "RangeError: ${message}"
-	}
+	refused = age_refusal(oldest.age + 100)
 	$checksum = $checksum.add([$lookups.to_str(), $missing.to_str(), refused])
 	$sums = $sums.append($checksum.sum)
 	if talking {
 		lookups = "${$lookups.to_str()} lookups"
-		missing = "${$missing.to_str()} missing (\"${$last_message}\")"
+		missing = "${$missing.to_str()} missing"
 		sum = $checksum.sum.to_str()
 		$lines = $lines.append("clerk: ${lookups}, ${missing}, ${refused}, checksum ${sum}")
 	}
