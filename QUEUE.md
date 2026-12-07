@@ -49,7 +49,7 @@ Ranked by the estimated gain on a KavaScript contestant. The estimates are read 
 | A branch-free select for an integer result (`s >= BASE ? 1 : 0`, fib's carry): the facts' fused list drops it for i64 | fib | likely fib's largest item in time; a data-dependent branch would explain time growing 4.6x where instructions grow 2.36x (inferred; the box has no counters) | not built |
 | The inliner sees past `divTrunc` in a call's argument, and a site whose callee it can't find gets a remark | nibble | about 20% of nibble's port (measured by hand: `op` on its own line) | not built |
 | i64[] items and loop indices kept as integers, not doubles | fib, nibble | 5 to 6 instructions a limb or a line | not built |
-| Proven ranges in `%` and `divTrunc` (`and 3`, a 32-bit `div`) | nibble | about 12 instructions a line, plus the 64-bit divide's latency | decision (x86/INTEGERS.md chose 64-bit division) |
+| Proven ranges in `%` and `divTrunc` (`and 3`, a 32-bit `div`) | nibble | about 12 instructions a line, plus the 64-bit divide's latency | not built; DECIDED 2026-12-07: narrow divides where ranges prove them safe (a 32-bit `div`, `and` for `%` of a non-negative by a power of 2), each refused case with a remark; x86/INTEGERS.md to say so when built |
 | The ±2^53 range test after each i64 `+ - *` | fib, squares | 24 of fib's 95.5 instructions a limb | decision |
 
 **nibble's listing** (the gap against Roc at d8b70e0, 252.1 instructions a point against 92.6; ±25%). The copy chain at the division and the inlined step's result slot are merged (336a6e5, 24e90b5, ec670a3, in master c2d03af; nibble's `.js` at rung 1 went from 1,239 M to 1,108 M instructions against master's compiler, as ec670a3's message counts it). Neither is measured on the KavaScript port yet. What is left:
@@ -128,7 +128,6 @@ Every removed check moves weight onto a proof. These keep the fast code honest.
 | decision | options | the lean, where one was given |
 |---|---|---|
 | The ±2^53 range test after i64 `+ - *` | keep it; hoist it with loop facts (fib's BASE bounds its limbs); make i64 a true int64 that traps on overflow (`jo`, as Roc does), which changes kava's meaning | the maintainer's stance (2026-12-05): stay conservative and do what other languages do; change it only if it is a true blocker. It isn't one today: fib's port is within 1% of Roc with the test in place (2026-12-07) |
-| Division width | keep 64-bit division always (x86/INTEGERS.md); allow a 32-bit `div` and `and` for `%` where ranges prove them safe | none |
 | bank's port | `Map<string, Account>` as a kava type; or a port without it | none |
 | big daddy's port | build `try`/`throw`, closures and `??` in typed code; or partial typing (typed where it can be, plain elsewhere) | none |
 | text's port | tagged unions' build order, and how an array of arrays is read | none |
