@@ -41,12 +41,12 @@ The counts of 2026-11-29, 02:06 to 02:44, valgrind 3.22.0's cachegrind with `--c
 | bank, 2,000,000 transfers | 2,469,842,512 | 3,216,987,491 | 0.77 |
 | nibble, 300 rounds | 1,785,194,284 | 463,449,005 | 3.85 |
 | rocco, 40 rounds | 115,180,757 | 2,948,867 | 39.06 |
-| big daddy, 300 rounds | not counted | no Roc contestant | |
+| city, 300 rounds | not counted | no Roc contestant | |
 | text, 20 rounds (its rung-1 size; 300 not reached) | 1,699,362,722 | 120,533,550 | 14.10 |
 
 D1 miss rates (cachegrind's simulated first-level data cache), compiled / Roc: fib 0.7% / 0.8%; bank 2.6% / 0.5%; nibble 0.0% / 0.0%; rocco 3.3% / 3.2%. The last-level data miss rates are all 0.0% but rocco's (1.5% / 0.2%).
 
-Rocco's Roc row is 2.9 M instructions for 40 rounds, 39 times fewer than ours, and its output matched node's. It holds up: counted again on 2026-11-29 (the same `--opt=speed` build, 63 nodes and 1,000 points), Roc runs 449,690 instructions for 1 round, 2,948,873 for 40 and 26,016,768 for 400, so about 64,000 a round (64 per point turned and moved) on a start of about 386,000, exactly linear in rounds. At the race's 60,000 rounds that is about 3.85 G instructions in its 1.23 s, near one instruction a cycle, so the count fits Roc's wall time. The 39x here is above the 24.6x of wall time, most likely because our compiled program runs more instructions per cycle (its 30.21 s for 60,000 rounds would be near 5.8 G instructions a second if its 40-round rate held, which hasn't been counted); Roc's count is not short. Big daddy was not counted: the node run counted before it (then a contestant) ran past 9 minutes of wall under valgrind, and its compiled executable and text's 300 rounds were not reached. Text was counted at 20 rounds instead (03:35 to 03:42), labelled in its row; its D1 miss rates are 2.6% / 0.0%.
+Rocco's Roc row is 2.9 M instructions for 40 rounds, 39 times fewer than ours, and its output matched node's. It holds up: counted again on 2026-11-29 (the same `--opt=speed` build, 63 nodes and 1,000 points), Roc runs 449,690 instructions for 1 round, 2,948,873 for 40 and 26,016,768 for 400, so about 64,000 a round (64 per point turned and moved) on a start of about 386,000, exactly linear in rounds. At the race's 60,000 rounds that is about 3.85 G instructions in its 1.23 s, near one instruction a cycle, so the count fits Roc's wall time. The 39x here is above the 24.6x of wall time, most likely because our compiled program runs more instructions per cycle (its 30.21 s for 60,000 rounds would be near 5.8 G instructions a second if its 40-round rate held, which hasn't been counted); Roc's count is not short. City was not counted: the node run counted before it (then a contestant) ran past 9 minutes of wall under valgrind, and its compiled executable and text's 300 rounds were not reached. Text was counted at 20 rounds instead (03:35 to 03:42), labelled in its row; its D1 miss rates are 2.6% / 0.0%.
 
 **Under valgrind**, in CPU time: ours took 1.4 to 15 s (fib's 7.0 G instructions in 31 s of wall on a quieter box) and Roc's up to 27 s; nothing took more than 30 s of CPU. A niced run's wall time was 3 to 10 times its CPU time on the loaded box, which is why each run is held to COUNT_CPU_MS of CPU (5 minutes) and only to 30 minutes of wall. That CPU bound is weaker than it looks: `run`'s `cpu_ms` for a valgrind run reads low against its wall time even on a quiet box (25 s of CPU in 246 s of wall at a load near 2.8, a JIT's run, counted then), so a run's CPU under valgrind is not yet measured well; the 30-minute wall timeout is the bound that holds.
 
@@ -65,7 +65,7 @@ valgrind counts every iteration of a `rep movsb` as an instruction, and cost.sha
 
 Rung 2 asks whether the lane moved against master at a middle size, where the box's noise is smaller than a change worth having, and where both stand against Roc there. (It asked whether the compiled program beat node once node was warm, until node left the benchmarks on 2026-12-06; x86/RACES.md.) The middle size is chosen per race so that start-up is a small part of the run: the smallest size at which this tree's compiled program's time per unit of work (a round, a transfer, a limb) is within 5% of its time per unit at full size. A race where that size is too large takes 10% and says so. `x86/ladder.shale rung=2 calibrate=1` measures the size: the compiled program at full size, then at 0.5%, 1%, 2%, 5% and 10% of it, each output held to node's, the oracle's, run once untimed. Each race's size is in the script's RUNG2 table, the measurement behind it in the race's README; text's 300 was calibrated on node, before 2026-12-06. `calibrate=1 hold=1` writes the size it chose into RUNG2 itself; the README is still by hand.
 
-node runs the race once first, untimed, the oracle every output is held to. Then the rung runs master's executable, the lane's and the race's Roc contestant (big daddy has none) in turn, never at once: a warm-up round of one run each, discarded ("Repeats and spread", below), then five rounds (`runs=`, RUNG2_RUNS), interleaved (master lane roc master lane roc ...), so the box's drift lands on all alike. Every run is pinned to core 1, as rung 3's are (below), and its box's health is held ("The box's health", below). It reports the warm-up's times, each contestant's CPU time, median, min and spread, the lane against master and against Roc and master against Roc on the CPU medians, the wall medians, the worst of the box's health over the runs with the retries the guard made, and the race's manifest:
+node runs the race once first, untimed, the oracle every output is held to. Then the rung runs master's executable, the lane's and the race's Roc contestant (city has none) in turn, never at once: a warm-up round of one run each, discarded ("Repeats and spread", below), then five rounds (`runs=`, RUNG2_RUNS), interleaved (master lane roc master lane roc ...), so the box's drift lands on all alike. Every run is pinned to core 1, as rung 3's are (below), and its box's health is held ("The box's health", below). It reports the warm-up's times, each contestant's CPU time, median, min and spread, the lane against master and against Roc and master against Roc on the CPU medians, the wall medians, the worst of the box's health over the runs with the retries the guard made, and the race's manifest:
 
     fib 100000, 5 rounds of master, lane, roc, interleaved, each pinned to core 1, after a warm-up round; every output node's, the oracle's, run once untimed
       warm-up, discarded: master ... (cpu ..., peak ...); warm-up, discarded: lane ...; warm-up, discarded: roc ...
@@ -125,13 +125,13 @@ x86/ladder.shale's MANIFESTS names each race's contestants: the Roc of roc-versi
 | fib | F(100,000) | to be measured | F(740,000) | the `addInto` loop's instructions a limb (`loop=1`) |
 | bank | 2,000,000 transfers | to be measured | 110,000,000 transfers | the runtime's share, where the Map's hashing is |
 | nibble | 300 rounds | to be measured | 21,000 rounds | the per-function split (`x86/study.shale race=nibble`) |
-| big daddy | 300 rounds | to be measured | 15,000 rounds | collections, pages and allocations (`x86/collector.shale`) |
+| city | 300 rounds | to be measured | 15,000 rounds | collections, pages and allocations (`x86/collector.shale`) |
 | rocco | 40 rounds | to be measured | 60,000 rounds | the per-function split (cost.shale's `.count.json`) |
 | text | 20 rounds | 300 rounds (calibrated 2026-11-29) | 3,000 rounds | the per-function split (cost.shale's `.count.json`) |
 
-The script reports fib's loop and big daddy's `heapstat` lines.
+The script reports fib's loop and city's `heapstat` lines.
 
-**The contestants are KavaScript** (2026-12-06): a race's compiled contestant is its program in typed KavaScript, a `.kava` beside its `.js`, compiled by js-x86's kava mode, since the language we are building is KavaScript and the plain JavaScript is only where we keep its semantics. So far fib (`x86/race/fib_race.kava`) and nibble (`x86/nibble/nibble.kava`) are wired: RACES names the `.kava`, each takes its size as an argument (`args`), as its Roc twin does, so no contestant is compiled knowing the size, and node, the oracle, runs the port's strip mode. Their plain `.js` stay gate programs, held to node by x86/programs.shale, and are no contestant. Rocco, text, bank and big daddy still race their `.js`: their ports wait on what kava refuses or js-x86 doesn't compile yet (each race's README says what). Rung 1 still compares master's js-x86 with the lane's, both compiling the `.kava`; RACES.md's rows before this date timed the `.js`, so a row after it starts a new series.
+**The contestants are KavaScript** (2026-12-06): a race's compiled contestant is its program in typed KavaScript, a `.kava` beside its `.js`, compiled by js-x86's kava mode, since the language we are building is KavaScript and the plain JavaScript is only where we keep its semantics. So far fib (`x86/race/fib_race.kava`) and nibble (`x86/nibble/nibble.kava`) are wired: RACES names the `.kava`, each takes its size as an argument (`args`), as its Roc twin does, so no contestant is compiled knowing the size, and node, the oracle, runs the port's strip mode. Their plain `.js` stay gate programs, held to node by x86/programs.shale, and are no contestant. Rocco, text, bank and city still race their `.js`: their ports wait on what kava refuses or js-x86 doesn't compile yet (each race's README says what). Rung 1 still compares master's js-x86 with the lane's, both compiling the `.kava`; RACES.md's rows before this date timed the `.js`, so a row after it starts a new series.
 
 TODO: the per-function split for nibble, since x86/study.shale reads only the first driver's executable, with this tree's labels.
 
@@ -146,13 +146,13 @@ Each race's budget is about 1.5 times the CPU time of the lane's dev js-x86 comp
 | fib | 449, 403, 405 ms | 405 ms | 600 ms |
 | bank | 927, 999, 992 ms | 992 ms | 1,500 ms |
 | nibble | 428, 373, 444 ms | 428 ms | 650 ms |
-| big daddy | 7,555, 8,324, 7,638 ms | 7,638 ms | 11,500 ms |
+| city | 7,555, 8,324, 7,638 ms | 7,638 ms | 11,500 ms |
 | rocco | 5,216, 5,031, 5,132 ms | 5,132 ms | 7,700 ms |
 | text | 8,555, 8,107, 7,251 ms | 8,107 ms | 12,000 ms |
 
 rocco's three were measured later, on 2026-11-29 at 00:02, on the rocco-race lane after its merge of master, under one slot, at a load of 0.24 to 0.41.
 
-The text race's were measured on 2026-11-29 at 00:16, under one slot at a load of 1.35. Its compile is the slowest of any race but big daddy's for a 390-line program; about 3 s of it is the font's kerning-pairs literal (x86/textrace/README.md).
+The text race's were measured on 2026-11-29 at 00:16, under one slot at a load of 1.35. Its compile is the slowest of any race but city's for a 390-line program; about 3 s of it is the font's kerning-pairs literal (x86/textrace/README.md).
 
 A new race comes with its own measured budget; without one, rung 1 stops naming it.
 

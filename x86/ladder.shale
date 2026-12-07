@@ -26,7 +26,7 @@
 -- runtime, the predicted cycles, each change in percent, and the three
 -- functions whose instructions moved most. fib's line adds the hottest
 -- loop's instructions a trip (cost.shale's `loop=1`, the `addInto` loop),
--- and big daddy's each executable's `heapstat` line (x86/collector.shale's
+-- and city's each executable's `heapstat` line (x86/collector.shale's
 -- reading: blocks, pages at most, collections). The counts are exact, so
 -- the box's load moves none of it. Each line ends with the executables'
 -- sizes in bytes (reported, not held) and this tree's compile of the race,
@@ -56,7 +56,7 @@
 --
 -- **Rung 3** runs each race's own script at full size, `runs=3`, one after
 -- another (x86/race.shale, bank.shale, nibble.shale,
--- bigdaddy.shale, rocco.shale, textrace.shale), with the load before and after each. Each script pins
+-- city.shale, rocco.shale, textrace.shale), with the load before and after each. Each script pins
 -- every contestant to core 1 and reports its wall time, CPU time and peak
 -- memory (x86/executables.shale's `pinned_run`); the rung writes the
 -- section RACES.md would get, with a table for each of the three, as a draft under
@@ -96,7 +96,7 @@ const RACES = {
   fib = {path = "x86/race/fib_race.kava", line = "N", rung1 = "100000", script = "x86/race.shale", grows = "square", label = "fib F(%s)", compile_budget_ms = 600, args = {"N"}},
   bank = {path = "x86/bank/bank_race.js", line = "TRANSFERS", rung1 = "2000000", script = "x86/bank.shale", grows = "line", label = "bank, %s transfers", compile_budget_ms = 1500},
   nibble = {path = "x86/nibble/nibble.kava", line = "ROUNDS", rung1 = "300", script = "x86/nibble.shale", grows = "line", label = "nibble, %s rounds", compile_budget_ms = 650, args = {"ROUNDS"}},
-  bigdaddy = {path = "x86/bigdaddy/bigdaddy_race.js", line = "ROUNDS", rung1 = "300", script = "x86/bigdaddy.shale", grows = "line", label = "big daddy, %s rounds", compile_budget_ms = 11500, args = {"ROUNDS", "SIZE"}},
+  city = {path = "x86/city/city.js", line = "ROUNDS", rung1 = "300", script = "x86/city.shale", grows = "line", label = "city, %s rounds", compile_budget_ms = 11500, args = {"ROUNDS", "SIZE"}},
   rocco = {path = "x86/rocco/rocco.js", line = "ROUNDS", rung1 = "40", script = "x86/rocco.shale", grows = "line", label = "rocco, %s rounds", compile_budget_ms = 7700},
   textrace = {path = "x86/textrace/textrace.js", line = "ROUNDS", rung1 = "20", script = "x86/textrace.shale", grows = "line", label = "text, %s rounds", compile_budget_ms = 12000},
 }
@@ -106,12 +106,12 @@ local race_paths = {} for k in keys(RACES) do push(race_paths, RACES[k].path) pu
 -- the race at its rung-1 size, in CPU time: about 1.5 times the median of
 -- three compiles measured on 2026-11-28 under one slot of the heavy lock
 -- (x86/LADDER.md, "Compile-time budgets", has the measurements).
-const ORDER = {"fib", "bank", "nibble", "bigdaddy", "rocco", "textrace"}
+const ORDER = {"fib", "bank", "nibble", "city", "rocco", "textrace"}
 
 -- Each race's rung-2 size, once `calibrate=1` has measured it (and the
 -- race's README says so); "" until then. `calibrate=1 hold=1` writes the
 -- size it chose here. textrace's 300 is its calibration of 2026-11-29.
-const RUNG2 = {fib = "", bank = "", nibble = "", bigdaddy = "", rocco = "", textrace = "300"}
+const RUNG2 = {fib = "", bank = "", nibble = "", city = "", rocco = "", textrace = "300"}
 
 -- Runs of each contestant a timing takes, unless `runs=` says otherwise.
 const RUNG2_RUNS = 5
@@ -119,10 +119,10 @@ const RUNG3_RUNS = 3
 
 -- One run of every contestant of the race at full size, in wall seconds,
 -- for rung 3's estimate up front: the compiled and Roc times of
--- x86/RACES.md's latest rows (fib, bank, nibble and big daddy 2026-11-28
+-- x86/RACES.md's latest rows (fib, bank, nibble and city 2026-11-28
 -- 20:45; rocco 2026-11-29 00:50; text 2026-11-29 01:35), node's left out
 -- since it left the races (2026-12-06).
-const ROUND_S = {fib = 80, bank = 44, nibble = 46, bigdaddy = 34, rocco = 31, textrace = 46}
+const ROUND_S = {fib = 80, bank = 44, nibble = 46, city = 34, rocco = 31, textrace = 46}
 
 -- What each race's contestants are (x86/timing_rules.shale, "The
 -- manifest"): the Roc of roc-version and which Roc builds the race's .roc
@@ -136,7 +136,7 @@ const MANIFESTS = {
   fib = {roc = "0.1.0_RC1", roc_app = "x86/race/fibonacci_race.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
   bank = {roc = "0.1.0_RC1", roc_app = "x86/bank/bank_race.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
   nibble = {roc = "0.1.0_RC1", roc_app = "x86/nibble/nibble.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
-  bigdaddy = {roc = "0.1.0_RC1", roc_app = "x86/bigdaddy/bigdaddy.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
+  city = {roc = "0.1.0_RC1", roc_app = "x86/city/city.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
   rocco = {roc = "0.1.0_RC1", roc_app = "x86/rocco/rocco.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
   textrace = {roc = "0.1.0_RC1", roc_app = "x86/textrace/textrace.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
 }
@@ -210,7 +210,7 @@ function race_names(named)
   if named == "all" then return ORDER end
   local out = {}
   for name in split(named, ",") do
-    if not has_key(RACES, name) then fail(WHO .. ": no race named " .. name .. ": fib, bank, nibble, bigdaddy, rocco, textrace or all") end
+    if not has_key(RACES, name) then fail(WHO .. ": no race named " .. name .. ": fib, bank, nibble, city, rocco, textrace or all") end
     push(out, name)
   end
   return out
@@ -373,7 +373,7 @@ function rung1(name, d)
     "moved most: " .. moved_most(m.functions, l.functions),
   }
   if has_key(m, "loop") and has_key(l, "loop") then push(parts, "hottest loop a trip " .. m.loop.loop_per_trip .. " -> " .. l.loop.loop_per_trip) end
-  if name == "bigdaddy" then push(parts, "heapstat master `" .. heapstat(dir .. "/bigdaddy-1") .. "`, lane `" .. heapstat(dir .. "/bigdaddy-2") .. "`") end
+  if name == "city" then push(parts, "heapstat master `" .. heapstat(dir .. "/city-1") .. "`, lane `" .. heapstat(dir .. "/city-2") .. "`") end
   push(parts, s.text)
   print(tag .. ": " .. join(parts, "; "))
   return s.over
@@ -460,7 +460,7 @@ const ROC_RUN = {
   fib = {exe = "fib-race-roc", consts = {}},
   bank = {exe = "bank-race-roc", consts = {}},
   nibble = {exe = "nibble-roc", consts = {}},
-  bigdaddy = {exe = "bigdaddy-roc"},
+  city = {exe = "city-roc"},
   rocco = {exe = "rocco-roc", consts = {"NODES", "POINTS"}},
   textrace = {exe = "textrace-roc", consts = {"WIDTHS"}},
 }

@@ -2,7 +2,7 @@
 
 The code here was written by AI coding agents (Claude), with human supervision.
 
-The compiled programs' garbage collector: conservative roots and a non-moving mark-sweep, a header word on every heap block, size-class pages, and a GC-torture tier in the gate. It was accepted on 2026-11-26 and built in three lanes on 2026-11-27 ("Lane 1, as built", "Lane 2, as built" and "Lane 3", below); "Cheaper allocation" and "Lazy sweep, as built" came after. It was needed because big daddy allocates megabytes of garbage a simulated day and node's collector is part of what that race measures.
+The compiled programs' garbage collector: conservative roots and a non-moving mark-sweep, a header word on every heap block, size-class pages, and a GC-torture tier in the gate. It was accepted on 2026-11-26 and built in three lanes on 2026-11-27 ("Lane 1, as built", "Lane 2, as built" and "Lane 3", below); "Cheaper allocation" and "Lazy sweep, as built" came after. It was needed because city allocates megabytes of garbage a simulated day and node's collector is part of what that race measures.
 
 ## What the compiled program looks like to a collector
 
@@ -33,7 +33,7 @@ This is the Boehm-style shape, chosen because it's the one where a mistake in ro
 
 **4. Collect when the heap has doubled since the last live size.** It's stop-the-world, with no write barriers, since nothing is incremental or generational.
 
-**How it is checked:** every program still matches node through the whole gate; the torture tier (`gcalways`, below) collects at every allocation over x86/tests and the corpus; and big daddy runs at full size.
+**How it is checked:** every program still matches node through the whole gate; the torture tier (`gcalways`, below) collects at every allocation over x86/tests and the corpus; and city runs at full size.
 
 **Heap.roc is split (2026-12-06).** The records below name `roc/Heap.roc` as it was when each was written; its parts are now modules (HeapKinds, HeapState, HeapCollector, HeapSweep and the rest), which Heap.roc's header indexes.
 
@@ -45,19 +45,19 @@ This is the Boehm-style shape, chosen because it's the one where a mistake in ro
 - **The pages:** `r15` now holds the heap's state, not its next free byte: the next free page, the first page, the walk's mode and counts, each size class's next block and block size, and a page table of one byte a page (0 not taken, 3 to 14 a page of blocks of `2 << n` bytes, 0x80 a large block's first page, 0x81 each page after it). Pages are 64 KiB from the first multiple of 64 KiB past the state. Blocks are 16 to 32768 bytes, powers of two, header included; a bigger block takes whole pages. A small block is a bump through its class's page; the class takes the next free page when its next block lies at a page's start.
 - **The interior pointer:** `runtime_block_start` (`HeapPages.block_start`): page = (address - first page) >> 16; a small page's block size `s` comes from its class, and the header is at `address & -s`; a large block's later page walks the table back to its first. It answers 0 for an address below the first page or past the next free one, or in a block not taken yet (header 0). It changes `rax`, `rcx` and `rdx`.
 - **The walk:** `runtime_heap_walk`, run at the exit and at a stop when the executable's first argument is `heapwalk` (`heapstat` writes its counts too). Each header must hold a kind's code and a size its block's class was chosen for, and `block_start` of the block's first and last bytes must give the block back; past a page's first free block (which must be its class's next) every header must be 0; a large block's later pages must be marked 0x81. x86/programs.shale and x86/fib.shale run every executable with `heapwalk`; x86/tests/heap-large-blocks.js puts large blocks between small pages. Planted once each and seen red: an iterator allocated with 0 bytes and written with 32 (x86/programs.shale failed, 57-map-set-churn stopping with the walk's line), a block size doubled in `block_start` (fib.js, 48-map-set and 55-garbage each stopped), and a large block's later pages marked as first pages (heap-large-blocks.js stopped).
-- **The heap is 2 GiB, not 1:** headers and the classes' rounding take about 1.35 times the bytes asked on big daddy (4 to 8 bytes of header on an average block of about 61), and its 300 rounds ask 900 MB, past what 1 GiB holds. The mapping reserves nothing, so only touched pages are memory.
+- **The heap is 2 GiB, not 1:** headers and the classes' rounding take about 1.35 times the bytes asked on city (4 to 8 bytes of header on an average block of about 61), and its 300 rounds ask 900 MB, past what 1 GiB holds. The mapping reserves nothing, so only touched pages are memory.
 
-**What it cost** (each the median of 7 runs, before and after alternated, niced, the executables of master 5ef49e2 and of this lane, load 0.5 to 1.0; the executable's bytes are the same from the driver's dev and release builds; big daddy's second line is 9 more runs of it alone). Bytes asked are what the bump allocator took before, exactly (it took each ask rounded to 8); after, the blocks hold them with their headers, and the pages are what is touched at most:
+**What it cost** (each the median of 7 runs, before and after alternated, niced, the executables of master 5ef49e2 and of this lane, load 0.5 to 1.0; the executable's bytes are the same from the driver's dev and release builds; city's second line is 9 more runs of it alone). Bytes asked are what the bump allocator took before, exactly (it took each ask rounded to 8); after, the blocks hold them with their headers, and the pages are what is touched at most:
 
 | race | before: wall, CPU | after: wall, CPU | bytes asked (before's heap) | after: blocks, bytes in blocks, pages |
 |---|---|---|---|---|
 | fib, N = 100,000 | 1,053 ms, 1,045 ms | 973 ms, 959 ms | 345,296 | 6,451 blocks, 665,616 bytes, 20 pages (1.3 MB) |
 | bank, 2,000,000 transfers | 439 ms, 420 ms | 448 ms, 442 ms | 982,880 | 2,265 blocks, 1,130,496 bytes, 24 pages (1.6 MB) |
 | nibble, 300 rounds | 494 ms, 489 ms | 467 ms, 462 ms | 416 | 17 blocks, 720 bytes, 4 pages |
-| big daddy, 300 rounds | 1,819 ms, 1,807 ms | 2,048 ms, 1,909 ms | 900,584,144 | 14,707,232 blocks, 1,215,044,400 bytes, 18,546 pages (1.2 GB) |
-| big daddy again | 1,795 ms, 1,782 ms | 2,036 ms, 2,027 ms | | |
+| city, 300 rounds | 1,819 ms, 1,807 ms | 2,048 ms, 1,909 ms | 900,584,144 | 14,707,232 blocks, 1,215,044,400 bytes, 18,546 pages (1.2 GB) |
+| city again | 1,795 ms, 1,782 ms | 2,036 ms, 2,027 ms | | |
 
-fib, bank and nibble are within the box's noise (their runs spread by 20% and more). Big daddy, which allocates 14.7 million blocks, is about 6 to 14% slower: the allocator's fast path is 25 instructions with its kind's entry where the bump was 7 (it keeps `rcx` and `rdx`, takes the class by `bsr`, writes the header), and it touches 1.35 times the memory.
+fib, bank and nibble are within the box's noise (their runs spread by 20% and more). City, which allocates 14.7 million blocks, is about 6 to 14% slower: the allocator's fast path is 25 instructions with its kind's entry where the bump was 7 (it keeps `rcx` and `rdx`, takes the class by `bsr`, writes the header), and it touches 1.35 times the memory.
 
 ## Lane 2, as built (2026-11-27)
 
@@ -86,19 +86,19 @@ fib, bank and nibble are within the box's noise (their runs spread by 20% and mo
 | fib again (9 runs) | 1,088 ms, 980 ms | 1,132 ms, 1,108 ms | |
 | bank, 2,000,000 transfers | 2,825 ms, 488 ms | 4,802 ms, 531 ms | 2,265 blocks, 24 pages, 0 collections |
 | nibble, 300 rounds | 1,241 ms, 511 ms | 1,063 ms, 505 ms | 17 blocks, 4 pages, 0 collections |
-| big daddy, 300 rounds | 2,227 ms, 2,119 ms | 1,873 ms, 1,669 ms | 86,459 blocks taken at the exit, 135 pages at most (8.8 MB, was 18,546 pages, 1.2 GB), 149 collections |
+| city, 300 rounds | 2,227 ms, 2,119 ms | 1,873 ms, 1,669 ms | 86,459 blocks taken at the exit, 135 pages at most (8.8 MB, was 18,546 pages, 1.2 GB), 149 collections |
 
-Fib, bank and nibble never reach the threshold, so they pay only the allocator's longer path (the bytes counted, the free list tested), a few instructions on their few thousand allocations; fib's 10% of CPU is more than that can explain and is likely the box's noise. Big daddy is about 20% faster in CPU: its heap stays within 135 pages instead of touching 1.2 GB.
+Fib, bank and nibble never reach the threshold, so they pay only the allocator's longer path (the bytes counted, the free list tested), a few instructions on their few thousand allocations; fib's 10% of CPU is more than that can explain and is likely the box's noise. City is about 20% faster in CPU: its heap stays within 135 pages instead of touching 1.2 GB.
 
-**Big daddy past 300 rounds** (this lane's executables, niced, the box loaded): 1,000 rounds 7.2 s wall, 5.5 s CPU, 499 collections; 3,000 rounds 25.5 s wall, 15.9 s CPU, 1,499 collections; 10,000 rounds, the race's full size, 58.9 s wall, 47.5 s CPU, 4,999 collections, its ledgers node's (LEDGERS["10000"]). Each held at most 135 pages (8.8 MB): about 5.5 ms of CPU a round at every size, so the collector's cost doesn't grow with the run.
+**City past 300 rounds** (this lane's executables, niced, the box loaded): 1,000 rounds 7.2 s wall, 5.5 s CPU, 499 collections; 3,000 rounds 25.5 s wall, 15.9 s CPU, 1,499 collections; 10,000 rounds, the race's full size, 58.9 s wall, 47.5 s CPU, 4,999 collections, its ledgers node's (LEDGERS["10000"]). Each held at most 135 pages (8.8 MB): about 5.5 ms of CPU a round at every size, so the collector's cost doesn't grow with the run.
 
-**For lane 3:** the floor (8 MiB) sets big daddy's pace, one collection about every two rounds while its live heap is about 5 MB; the doubling rule alone would collect more often. A collection's sweep visits every block of every page, so its cost follows the heap's pages, not the live bytes; a page's free blocks could be swept lazily, at its allocation. Pages wholly free are kept, not given back to the kernel (`madvise`); the peak is small enough now that it hasn't mattered. Runs of free pages coalesce only at a sweep.
+**For lane 3:** the floor (8 MiB) sets city's pace, one collection about every two rounds while its live heap is about 5 MB; the doubling rule alone would collect more often. A collection's sweep visits every block of every page, so its cost follows the heap's pages, not the live bytes; a page's free blocks could be swept lazily, at its allocation. Pages wholly free are kept, not given back to the kernel (`madvise`); the peak is small enough now that it hasn't mattered. Runs of free pages coalesce only at a sweep.
 
 ## Lane 3: the trigger, the register roots, the sampled torture and the counts (2026-11-27)
 
 `shale x86/collector.shale` is the measurement, re-runnable: each race compiled by one or more drivers (`drivers=label:path,...` on stdin, js-x86 executables; this tree's own unset), run niced and alternated under `/usr/bin/time`, the medians of wall time, CPU time and peak resident memory, node beside them with `node=1`, and each executable's `heapstat` line. The figures below are preliminary: two other lanes were running, and the load was 1.9 to 3.0.
 
-**The trigger.** The threshold is `max(growth × live, floor)` (`HeapCollector.roc`'s `growth` and `least_threshold`). Six settings, each its own driver, big daddy run by each in turn. At 300 rounds, 5 runs each (load 2.6 to 3.0):
+**The trigger.** The threshold is `max(growth × live, floor)` (`HeapCollector.roc`'s `growth` and `least_threshold`). Six settings, each its own driver, city run by each in turn. At 300 rounds, 5 runs each (load 2.6 to 3.0):
 
 | floor, growth | wall | CPU | peak RSS | collections | pages at most |
 |---|---|---|---|---|---|
@@ -122,10 +122,10 @@ At 10,000 rounds, the full size, 3 runs each (load 3.0 to 1.9; the wall times sp
 | 64 MiB, 2x | 50.2 s | 48.5 s | 67.6 MB | 606 | 1,032 |
 | node | 24.3 s | 21.6 s | 109.7 MB | | |
 
-- **CPU doesn't follow the floor.** From 2 to 64 MiB the CPU stays within 48.5 to 52.3 s, a spread of 8% with no order to it, while the collections fall 37-fold and the peak grows 20-fold. A collection's cost is its sweep, which visits every page, and its mark, which visits what is live; big daddy's live heap is under 2.7 MiB at every collection (8 MiB at 3x collects exactly as 8 MiB at 2x, so 3 × live never passed 8 MiB), so the mark is small, and the pages swept come to about the same in all: fewer collections each sweep proportionally more pages (149 × 135 is 20,115 and 18 × 1,031 is 18,558 at 300 rounds).
-- **The growth never binds on big daddy:** 3x and 4x collect as 2x with the same floor.
-- **The choice: keep 8 MiB and 2x.** A bigger floor buys nothing measurable and doubles the peak each step; a smaller one saves 4 to 5 MB at two to four times the collections, and each collection's fixed costs (the stack's scan, every page swept) grow with a program's stack and heap, which big daddy's are too small to show. At 8 MiB big daddy peaks at 8.8 MB, about a twelfth of node's 109.7 MB at the same size. The doubling stays the design's rule; `growth` is now a named constant beside the floor.
-- **Later, unmeasured:** a lazy sweep (a page's free blocks found when its class next needs one; built 2026-11-28, "Lazy sweep, as built" below) and giving wholly free runs of pages back to the kernel (`madvise`). The peak RSS is already small, and the CPU shows no cost of the sweep that the floor moves, so neither is worth its code yet. Where the compiled day's 5 ms goes against node's 2.2 ms is the race's question (`x86/bigdaddy/README.md`): the collector's share is not separated from the program's here.
+- **CPU doesn't follow the floor.** From 2 to 64 MiB the CPU stays within 48.5 to 52.3 s, a spread of 8% with no order to it, while the collections fall 37-fold and the peak grows 20-fold. A collection's cost is its sweep, which visits every page, and its mark, which visits what is live; city's live heap is under 2.7 MiB at every collection (8 MiB at 3x collects exactly as 8 MiB at 2x, so 3 × live never passed 8 MiB), so the mark is small, and the pages swept come to about the same in all: fewer collections each sweep proportionally more pages (149 × 135 is 20,115 and 18 × 1,031 is 18,558 at 300 rounds).
+- **The growth never binds on city:** 3x and 4x collect as 2x with the same floor.
+- **The choice: keep 8 MiB and 2x.** A bigger floor buys nothing measurable and doubles the peak each step; a smaller one saves 4 to 5 MB at two to four times the collections, and each collection's fixed costs (the stack's scan, every page swept) grow with a program's stack and heap, which city's are too small to show. At 8 MiB city peaks at 8.8 MB, about a twelfth of node's 109.7 MB at the same size. The doubling stays the design's rule; `growth` is now a named constant beside the floor.
+- **Later, unmeasured:** a lazy sweep (a page's free blocks found when its class next needs one; built 2026-11-28, "Lazy sweep, as built" below) and giving wholly free runs of pages back to the kernel (`madvise`). The peak RSS is already small, and the CPU shows no cost of the sweep that the floor moves, so neither is worth its code yet. Where the compiled day's 5 ms goes against node's 2.2 ms is the race's question (`x86/city/README.md`): the collector's share is not separated from the program's here.
 
 **A register-only root: no program reaches one, and the plants say why.** Lane 2 left every register out of the scan and nothing failed. The reason is three rules, each of which keeps a copy of every live block on the stack at every allocation:
 
@@ -147,14 +147,14 @@ So the collector's pushed `r11` is a root that holds a live block, and the tortu
 
 | program | compiled: allocations, collections, live blocks at the exit | js-vm: cells, live at the end, collections |
 |---|---|---|
-| big daddy, 30 rounds | 1,470,541, 14, 1,029 | 2,118, 330, 252 |
+| city, 30 rounds | 1,470,541, 14, 1,029 | 2,118, 330, 252 |
 | 33-string-append | 96, 0, 13 | 61, 52, 0 |
 | 55-garbage | 9,077, 0, 74 | 1,099, 115, 25 |
 | 57-map-set-churn | 50,646, 0, 51 | 158, 74, 0 |
 | 60-many-instances | 14,160, 0, 191 | 1,024, 149, 7 |
 
 The two count different things, so neither number checks the other directly; each is plausible for its representation:
-- **A VM cell is an object, an instance, an array, a function, its environment, a captured variable's box, a Map, a Set, an iterator, an error, or one of the builtins** (`js/roc/Heap.roc`'s `Cell`); a string is a Roc value inside one, never a cell. A compiled block is any of the 13 kinds (15 since milestone 6; `HeapKinds.kinds` lists them), strings first: every string made (each `String(n)`, each concatenation, each character) is a block, an array that grows is a record and then a list of items, an object a record, its entries and, from 8 keys, its table. So the compiled program allocates many more: big daddy's census writes and parses 200 lines of text a day.
+- **A VM cell is an object, an instance, an array, a function, its environment, a captured variable's box, a Map, a Set, an iterator, an error, or one of the builtins** (`js/roc/Heap.roc`'s `Cell`); a string is a Roc value inside one, never a cell. A compiled block is any of the 13 kinds (15 since milestone 6; `HeapKinds.kinds` lists them), strings first: every string made (each `String(n)`, each concatenation, each character) is a block, an array that grows is a record and then a list of items, an object a record, its entries and, from 8 keys, its table. So the compiled program allocates many more: city's census writes and parses 200 lines of text a day.
 - **The VM's heap holds its library and every function made:** each builtin function and namespace (`Math`, `String.fromCharCode`) is a cell, and a function made is a `Fun` cell and an `Environment` cell. The compiled program's builtins are code, and a function known before the run sits in the read-only segment, no block. So 33-string-append, a few strings, keeps 52 cells live and 13 blocks.
 - **The VM's live count is exact; the compiled one is conservative,** every word of the stack that looks like a block's address counted. Both include what the program's globals still reach.
 - **The collections differ by the triggers:** the VM collects at twice what it kept and at least 1,024 cells (`Machine.roc`'s `is_collection_due`), so a program of a few thousand cells collects a few times; the compiled program first collects past 8 MiB, which these four corpus programs never take.
@@ -163,7 +163,7 @@ Both are stable: each compiled line came out the same in 5 runs, the heap's addr
 
 ## Cheaper allocation (2026-11-28)
 
-Item 3 of x86/bigdaddy/README.md's ranked next work: two general rules, neither shaped to a race.
+Item 3 of x86/city/README.md's ranked next work: two general rules, neither shaped to a race.
 
 - **The one-byte strings are made once.** The 256 strings of one byte lie in the read-only segment, each its length (1) in 8 bytes, its byte padded to 8 and its hash's word, 24 bytes apart (`RuntimeBuilders.one_byte_texts`, laid down by RuntimeTexts; 6,144 bytes). An index or `charAt` of a string, a walk of its characters (`runtime_items_of`: `for ... of`, a spread, `Array.from`), a split piece of one byte (and one of none, which is the empty literal), a slice or `substring` of one byte, a number of one digit and `String.fromCharCode` of one code answer one of them, and allocate nothing. `runtime_concat` answers a string and the empty string with the string itself, since a string never changes once made. The collector needs no change: a static string is outside the heap, as every literal is, so `HeapPages.block_start` finds no block for it, and nothing marks or frees it. Equality and Map, Set and object keys compare a string's bytes, so the table's string, a literal and a built string of the same byte are the same key (x86/tests/one-byte-strings.js).
 - **An allocation whose size is known is in line** (`Heap.allocate_known_items`). The size class and the header are chosen when the runtime is built; the code in line adds the class's block size to the bytes in use and compares it with the threshold, pops the class's free list or bumps its page (a next block at a page's start, low 16 bits 0, means full or none), then writes the header and the count of allocations, as the shared path does, changing `rax` and `rdi` alone. Past the threshold, on a full page, or for a block past a page of blocks, it calls the shared path, which counts the block from the start, so the counts, the trigger, the free lists and the pages are kept exactly. The torture tier needs nothing: its threshold is 0, so every allocation takes the shared path and collects. Used by `runtime_new_array` (and its Int32 and Numbers twins) for at most 4 items, `runtime_new_object` and `runtime_new_cell`.
@@ -175,16 +175,16 @@ Item 3 of x86/bigdaddy/README.md's ranked next work: two general rules, neither 
 | fib 100,000 | 9,415,873,498 | 9,415,728,206 | 245,889 | 130,983 | 3,348,651,132 | 3,348,617,166 |
 | bank 2,000,000 | 2,760,324,551 | 2,760,319,429 | 86,982 | 78,241 | 770,806,566 | 770,805,550 |
 | nibble 300 | 1,984,730,118 | 1,984,730,119 | 798 | 747 | 895,982,651 | 895,982,652 |
-| big daddy 300 | 4,085,933,251 | 3,873,443,548 | 569,726,016 | 418,723,214 | 1,186,109,055 | 1,142,105,776 |
+| city 300 | 4,085,933,251 | 3,873,443,548 | 569,726,016 | 418,723,214 | 1,186,109,055 | 1,142,105,776 |
 | SAT small | 2,723,707,216 | 2,719,317,407 | 40,443,665 | 37,398,155 | 823,841,432 | 822,929,487 |
 
-Big daddy runs 5.2% fewer instructions, 26% fewer in the allocator, and the model predicts 3.7% fewer cycles. The shared path ran about 14.7 million times before and 5.8 million after (its `runtime_allocate_kind` block, 21 instructions); string blocks fell from about 5.5 million to 4.5 million. The sweep (`runtime_gc_sweep_*`) is now the runtime's biggest cost there.
+City runs 5.2% fewer instructions, 26% fewer in the allocator, and the model predicts 3.7% fewer cycles. The shared path ran about 14.7 million times before and 5.8 million after (its `runtime_allocate_kind` block, 21 instructions); string blocks fell from about 5.5 million to 4.5 million. The sweep (`runtime_gc_sweep_*`) is now the runtime's biggest cost there.
 
-**The bytes:** every executable carries the table and the longer routines, 3,037 bytes more: fib 31,328 to 34,365, bank 44,956 to 47,993, nibble 30,094 to 33,131, big daddy 91,226 to 94,263, SAT small 247,938 to 250,975.
+**The bytes:** every executable carries the table and the longer routines, 3,037 bytes more: fib 31,328 to 34,365, bank 44,956 to 47,993, nibble 30,094 to 33,131, city 91,226 to 94,263, SAT small 247,938 to 250,975.
 
 ## Lazy sweep, as built (2026-11-28)
 
-Item 2 of x86/bigdaddy/README.md's ranked next work. `roc/Heap.roc` holds all of it; its header says the rules. The trigger, the headers, the classes, the runs of free pages, the conservative roots and the in-line fast path keep their rules; what changes is when a block is swept and when it is zeroed.
+Item 2 of x86/city/README.md's ranked next work. `roc/Heap.roc` holds all of it; its header says the rules. The trigger, the headers, the classes, the runs of free pages, the conservative roots and the in-line fast path keep their rules; what changes is when a block is swept and when it is zeroed.
 
 - **The mark counts.** Each block marked adds 1 to its page's count, 8 bytes a page in the heap's state after the page table (`count_entry`). `HeapPages.block_start` now leaves the header's page number in `rcx`, so the count is three instructions.
 - **The collection sweeps no block.** After the mark, `runtime_gc_sweep` drops every class's free list and bump page and reads the pages by their counts alone. A page of blocks whose count is 0 becomes a free page as it is, unzeroed. A page with a block marked keeps its count and is left to be swept. A large block is kept with its mark cleared, or its pages are freed, as before. The bytes live are each kept page's count times its block size plus the large blocks' pages: the same number the old sweep found, so the threshold, the collections and the bytes in use are unchanged.
@@ -203,18 +203,18 @@ Item 2 of x86/bigdaddy/README.md's ranked next work. `roc/Heap.roc` holds all of
 | fib 100,000 | 9,415,728,206 | 9,415,908,023 | 0 | 0 | 130,983 | 310,726 | 3,348,617,166 | 3,348,672,104 |
 | bank 2,000,000 | 2,760,319,429 | 2,760,723,892 | 0 | 0 | 78,241 | 482,630 | 770,805,550 | 770,940,897 |
 | nibble 300 | 1,984,730,119 | 1,984,761,189 | 0 | 0 | 747 | 31,743 | 895,982,652 | 895,990,433 |
-| big daddy 300 | 3,873,443,548 | 3,508,060,752 | 721,287,595 | 62,347,398 | 418,723,214 | 710,658,125 | 1,142,105,776 | 1,076,359,997 |
+| city 300 | 3,873,443,548 | 3,508,060,752 | 721,287,595 | 62,347,398 | 418,723,214 | 710,658,125 | 1,142,105,776 | 1,076,359,997 |
 | SAT small | 2,719,317,407 | 2,715,687,136 | 20,507,377 | 4,886,807 | 37,398,155 | 48,532,796 | 822,929,487 | 823,183,592 |
 
-- **Big daddy** runs 9.4% fewer instructions, and the model predicts 5.8% fewer cycles. The sweep falls from 721 million instructions (18.6% of the run) to 62 million: `runtime_gc_sweep_zero` alone was 447 million. The allocator gains 292 million. 166 million of it is the shared path's zero loop (`runtime_allocate_zero`), 60 million is the in-line paths' stores (`runtime_new_array_alloc_header` 53 to 113 million), and 35 million is the page's clear. Zeroing is now proportional to the bytes asked and paid only for blocks handed out, where before it was proportional to the block size and paid for every block that died.
+- **City** runs 9.4% fewer instructions, and the model predicts 5.8% fewer cycles. The sweep falls from 721 million instructions (18.6% of the run) to 62 million: `runtime_gc_sweep_zero` alone was 447 million. The allocator gains 292 million. 166 million of it is the shared path's zero loop (`runtime_allocate_zero`), 60 million is the in-line paths' stores (`runtime_new_array_alloc_header` 53 to 113 million), and 35 million is the page's clear. Zeroing is now proportional to the bytes asked and paid only for blocks handed out, where before it was proportional to the block size and paid for every block that died.
 - **The SAT race** runs 3.6 million fewer instructions, and the model predicts 0.03% more cycles. These are the same within the model.
 - **Fib, bank and nibble** never collect. They pay the zeroing of what they allocate (a bump page was already 0) and the page's clear: fib 180 thousand instructions more of 9.4 billion, bank 404 thousand, and nibble 31 thousand, most of that the clear of its 16-byte page.
 
-**The bytes:** every executable is 559 bytes bigger, from the new routines and the in-line zero stores. fib goes from 34,365 to 34,924 bytes, bank from 47,993 to 48,552, nibble from 33,131 to 33,690, big daddy from 94,263 to 94,822, and SAT small from 250,975 to 251,534.
+**The bytes:** every executable is 559 bytes bigger, from the new routines and the in-line zero stores. fib goes from 34,365 to 34,924 bytes, bank from 47,993 to 48,552, nibble from 33,131 to 33,690, city from 94,263 to 94,822, and SAT small from 250,975 to 251,534.
 
-**Heapstat** (`shale x86/collector.shale races=bigdaddy rounds=300,15000 runs=1`, both drivers):
+**Heapstat** (`shale x86/collector.shale races=city rounds=300,15000 runs=1`, both drivers):
 
-| big daddy | allocations | collections | pages at most | peak RSS | live at the exit |
+| city | allocations | collections | pages at most | peak RSS | live at the exit |
 |---|---|---|---|---|---|
 | 300, master | 13,692,536 | 149 | 135 | 8.8 MB | 1,034 blocks, 61,048 bytes asked, 103,264 in blocks, 14 pages |
 | 300, lane | 13,692,536 | 149 | 135 | 8.8 MB | 1,034 blocks, 61,048 bytes asked, 103,264 in blocks, 13 pages |

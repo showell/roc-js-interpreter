@@ -732,7 +732,7 @@ header says how):
 
 A one-time audit ran every JavaScript program the repository held through
 js-to-wasm: x86/tests/ (108) and x86/tests/refused/ (56), js/tests/ (64),
-and the races and benches (bank, bigdaddy, textrace, fib_race, carries
+and the races and benches (bank, city, textrace, fib_race, carries
 and x86/bench's four), 238 in all. 23 compiled; of those 20 printed node's
 lines, two stopped at the trap of a read past an array's end (above,
 Arrays.roc) and one overflowed the stack, as node does, with another

@@ -18,7 +18,7 @@
 --   shale x86/profile.shale race=fib size=200000
 --   shale x86/profile.shale race=bank size=10000000
 --   shale x86/profile.shale race=nibble size=1000
---   shale x86/profile.shale race=bigdaddy size=300
+--   shale x86/profile.shale race=city size=300
 --   shale x86/profile.shale race=heapkinds size=40000   # x86/specialization/'s two kernels
 --   shale x86/profile.shale race=localkinds size=40000
 
@@ -33,10 +33,10 @@ function race_of(name)
   if name == "fib" then return {path = "x86/race/fib_race.js", line = "N", size = "200000"} end
   if name == "bank" then return {path = "x86/bank/bank_race.js", line = "TRANSFERS", size = "10000000"} end
   if name == "nibble" then return {path = "x86/nibble/nibble.js", line = "ROUNDS", size = "1000"} end
-  if name == "bigdaddy" then return {path = "x86/bigdaddy/bigdaddy_race.js", line = "ROUNDS", size = "300"} end
+  if name == "city" then return {path = "x86/city/city.js", line = "ROUNDS", size = "300"} end
   if name == "heapkinds" then return {path = "x86/specialization/heap_kinds.js", line = "REPS", size = "4000"} end
   if name == "localkinds" then return {path = "x86/specialization/local_kinds.js", line = "REPS", size = "4000"} end
-  fail(WHO .. ": race= is fib, bank, nibble, bigdaddy, heapkinds or localkinds, not " .. name)
+  fail(WHO .. ": race= is fib, bank, nibble, city, heapkinds or localkinds, not " .. name)
 end
 
 -- `text` with its line `const NAME = <old>;` set to `value`.

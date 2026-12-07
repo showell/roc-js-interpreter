@@ -4,7 +4,7 @@ The code here was written by AI coding agents (Claude), with human supervision.
 
 This is allocation's design as it stands on 2026-12-07: what the measurements say the cost is, the lanes built (A to C), and the lanes left (D to G), ranked by those measurements. The design was made on 2026-12-06 in four steps (a measurement, a design written without reading the compiler, an adversarial review, and a comparison with what js-x86 already does), all against master d60743f. Like every doc here it orients and drifts: the code and the tiers are what is true. x86/COLLECTOR.md is the collector's own design, which none of this changes.
 
-**Units.** Every number names its race and size: rocco at 40 rounds, text at 20 rounds, big daddy at 300 rounds, js-x86's dev build at d60743f, Roc RC1 `--opt=speed`. Each is marked *counted* (js-x86's counted mode, heapstat, or cachegrind's counts), *timed* (CPU time, noisy), *inferred* (read from code, facts or counts by an argument beside it) or *assumed*. "A round" is a whole run's count divided by its rounds, setup included.
+**Units.** Every number names its race and size: rocco at 40 rounds, text at 20 rounds, city at 300 rounds, js-x86's dev build at d60743f, Roc RC1 `--opt=speed`. Each is marked *counted* (js-x86's counted mode, heapstat, or cachegrind's counts), *timed* (CPU time, noisy), *inferred* (read from code, facts or counts by an argument beside it) or *assumed*. "A round" is a whole run's count divided by its rounds, setup included.
 
 ## What allocation costs
 
@@ -72,7 +72,7 @@ An object literal whose every use is a field read or write of a key it wrote, a 
 
 **Why it is next.** Rocco's `returned` sites (vec3Add 3,312 a round, vec3Cross 2,313, vec3Scale 2,313, quatMul 125, quatBetween 63; counted) are returned because the inliner takes only leaves (no call, no loop), or a constructor of one straight run. Inline a small callee whose own calls were already inlined (vec3Add into quatRotate into frame), and those literals become sites of the caller, where lane C replaces them. Estimate: up to about 9,000 of rocco's 9,490 allocations a round, about 0.49 M of its 2.52 M instructions from allocation and collection alone (about 19%), plus the calls' pushes, frames and saves and the field traffic (assumed; ceiling (a) bounds it). Not leaves today, so never inlined: rocco's quatRotate, poseCompose, quatBetween, vec3Normalize and frame; text's penByte, penStart, penWidth and fit.
 
-**Risks and the races that expose them:** code size and compile time (the compile-scaling tier, and an I-cache-sensitive race such as big daddy); the frame-depth rule (an inlined body takes no frame, so node's `RangeError` depth must stay unchanged: plant it); and Escapes' summaries, which are a fixed point over the whole program each round, not callees first by recursive group (correct, but its cost grows with the program; look at it before D leans on it harder). Tests: the inlining remarks' goldens (x86/kernels), the corpus, `gcalways`, a recursion-depth plant.
+**Risks and the races that expose them:** code size and compile time (the compile-scaling tier, and an I-cache-sensitive race such as city); the frame-depth rule (an inlined body takes no frame, so node's `RangeError` depth must stay unchanged: plant it); and Escapes' summaries, which are a fixed point over the whole program each round, not callees first by recursive group (correct, but its cost grows with the program; look at it before D leans on it harder). Tests: the inlining remarks' goldens (x86/kernels), the corpus, `gcalways`, a recursion-depth plant.
 
 ### First: destructured parameters without `runtime_pack` (the `Patterned` form)
 
@@ -104,14 +104,14 @@ The floor is one constant (HeapCollector.roc, "The threshold's floor", 8 MiB; th
 |---|---|---|---|
 | rocco 40 rounds | 5 | 25 | 58 |
 | text 20 rounds | 72 | 297 | 613 |
-| big daddy 300 rounds | 130 | 596 | 1,474 |
+| city 300 rounds | 130 | 596 | 1,474 |
 
 | rocco, 40 rounds (cachegrind, counted) | 8 MiB | 2 MiB | 1 MiB |
 |---|---|---|---|
 | instructions | 100.9 M | 111.9 M (+10.9%) | 130.1 M (+28.9%) |
 | last-level write misses | 663,272 | 196,099 | 23,945 |
 
-CPU (timed, 3 runs each, pinned, niced, floors alternated, on a box running another gate; ms min / median / max): rocco 20 / 16 / 19 medians at 8 / 2 / 1 MiB; text 284 / 243 / 291; big daddy 655 / 616 / 715. Big daddy at 1 MiB is slower outside the spread, so 1 MiB is ruled out. 2 MiB is the only candidate, and its timings are within noise. **What it needs:** CPU medians on a quiet box at 8 and 2 MiB, text's and big daddy's cache counts, big daddy at 300 and 10,000 rounds; and it runs after lanes C and D, which shrink the allocation rate the floor acts on. COLLECTOR.md's lane 3 measured big daddy flat from 2 to 64 MiB, so expect single digits.
+CPU (timed, 3 runs each, pinned, niced, floors alternated, on a box running another gate; ms min / median / max): rocco 20 / 16 / 19 medians at 8 / 2 / 1 MiB; text 284 / 243 / 291; city 655 / 616 / 715. City at 1 MiB is slower outside the spread, so 1 MiB is ruled out. 2 MiB is the only candidate, and its timings are within noise. **What it needs:** CPU medians on a quiet box at 8 and 2 MiB, text's and city's cache counts, city at 300 and 10,000 rounds; and it runs after lanes C and D, which shrink the allocation rate the floor acts on. COLLECTOR.md's lane 3 measured city flat from 2 to 64 MiB, so expect single digits.
 
 ## Lane F: merged sibling sites (designed in outline)
 
@@ -119,7 +119,7 @@ Escapes knows the list of sites a place may hold, but only a Bool, `merged`, lea
 
 ## Lane G: frame slots for `passed-down` sites (designed in outline)
 
-For a site lane C refuses that never outlives its frame (rocco's `u` and `t` in `quatRotate`, 2,250 a round, if D doesn't already make them local), keep the heap layout but put the record in a frame slot of the frame that makes it. Escapes already proves that nothing stores the value and nothing returns it past the frame; what is new is the slot's lifetime: one slot a site, refused when the literal is made again while its last value is reachable (wasm's `scalar_made` rule). The collector scans the stack, so a slot's pointers are roots, and a stack address is never marked or freed; the heap walk's pointer check is the plant that holds "no heap record points into the stack". Estimate: about 120,000 instructions a round on rocco (about 5%), if D leaves them. The races that expose its cost: fib's and big daddy's recursion (frames grow 112 bytes a slot).
+For a site lane C refuses that never outlives its frame (rocco's `u` and `t` in `quatRotate`, 2,250 a round, if D doesn't already make them local), keep the heap layout but put the record in a frame slot of the frame that makes it. Escapes already proves that nothing stores the value and nothing returns it past the frame; what is new is the slot's lifetime: one slot a site, refused when the literal is made again while its last value is reachable (wasm's `scalar_made` rule). The collector scans the stack, so a slot's pointers are roots, and a stack address is never marked or freed; the heap walk's pointer check is the plant that holds "no heap record points into the stack". Estimate: about 120,000 instructions a round on rocco (about 5%), if D leaves them. The races that expose its cost: fib's and city's recursion (frames grow 112 bytes a slot).
 
 ## Later
 

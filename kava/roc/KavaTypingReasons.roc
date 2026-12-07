@@ -132,7 +132,7 @@ KavaTypingReasons :: [].{
 	passed_function_why : Str
 	passed_function_why = "a function passed as a value, and ${KavaTypingReasons.no_function_type}"
 
-	## The fix of a closure over state, as the big-daddy port made it.
+	## The fix of a closure over state, as the city port made it.
 	closure_fix : Str
 	closure_fix = Str.concat(
 		"keep the closure's state in a record and pass it to named functions, as ",

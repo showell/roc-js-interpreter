@@ -50,7 +50,7 @@ const WANT_EXE = "x86: a race executable, run to time it"
 const TIMEOUT_MS = 1800000
 const JS_X86_APP = "x86/roc/JsToX86.roc"
 
--- Each race: its JavaScript, its Roc port (none for big daddy), the Roc
+-- Each race: its JavaScript, its Roc port (none for city), the Roc
 -- executable's name, and the size its timed run takes (the race scripts'
 -- small sizes: about a second each). The Roc executable takes the size as
 -- its argument; js-x86's is compiled from a copy of the JavaScript with its
@@ -59,7 +59,7 @@ const RACES = {
   {name = "fib", js = "x86/race/fib_race.js", roc = "x86/race/fibonacci_race.roc", exe = "fib-race-roc", knob = "N", arg = "100000"},
   {name = "bank", js = "x86/bank/bank_race.js", roc = "x86/bank/bank_race.roc", exe = "bank-race-roc", knob = "TRANSFERS", arg = "2000000"},
   {name = "nibble", js = "x86/nibble/nibble.js", roc = "x86/nibble/nibble.roc", exe = "nibble-roc", knob = "ROUNDS", arg = "300"},
-  {name = "bigdaddy", js = "x86/bigdaddy/bigdaddy_race.js", roc = "", exe = "", knob = "ROUNDS", arg = "30"},
+  {name = "city", js = "x86/city/city.js", roc = "", exe = "", knob = "ROUNDS", arg = "30"},
 }
 local race_paths = {} for r in RACES do push(race_paths, r.js) if r.roc ~= "" then push(race_paths, r.roc) end end named_files(WHO, "RACES", race_paths)
 

@@ -3,11 +3,11 @@
 -- the repository's root:
 --
 --   shale x86/collector.shale                      # the four races, this tree's js-x86, 7 runs each
---   shale x86/collector.shale races=fib,bank,nibble,bigdaddy runs=5
---   shale x86/collector.shale races=bigdaddy rounds=300,10000 runs=3 node=1
+--   shale x86/collector.shale races=fib,bank,nibble,city runs=5
+--   shale x86/collector.shale races=city rounds=300,10000 runs=3 node=1
 --
 -- Each race (fib at N = 100,000, bank at 2,000,000 transfers, nibble and
--- big daddy at `rounds=` rounds, 300 unset) is compiled by each driver and
+-- city at `rounds=` rounds, 300 unset) is compiled by each driver and
 -- run `runs=` times, the contestants alternated, niced, one at a time, under
 -- /usr/bin/time for the peak resident memory. Every contestant's output must
 -- be the first's. The table gives each one's medians of wall time, CPU time
@@ -21,7 +21,7 @@
 -- (a js-x86 executable each, as tools/roc_build.shale's cache holds them),
 -- so two trees, or two settings of the collector (x86/roc/HeapCollector.roc
 -- and x86/roc/HeapState.roc), are compared run for
--- run. Long runs (big daddy at 10,000 rounds takes about a minute a run)
+-- run. Long runs (city at 10,000 rounds takes about a minute a run)
 -- are for a background launch.
 --
 --   shale x86/collector.shale counts=1
@@ -38,10 +38,10 @@ use("./executables.shale")
 const WHO = "x86/collector.shale"
 const WANT_TIME = "measure: /usr/bin/time, for a contestant's peak resident memory"
 const TIMEOUT_MS = 600000
--- The programs counted both ways: big daddy at 30 rounds, then four of the
+-- The programs counted both ways: city at 30 rounds, then four of the
 -- corpus that make garbage.
-const COUNTED = {"bigdaddy-30", "js/tests/33-string-append.js", "js/tests/55-garbage.js", "js/tests/57-map-set-churn.js", "js/tests/60-many-instances.js"}
-local counted_paths = {} for c in COUNTED do if c ~= "bigdaddy-30" then push(counted_paths, c) end end named_files(WHO, "COUNTED", counted_paths)
+const COUNTED = {"city-30", "js/tests/33-string-append.js", "js/tests/55-garbage.js", "js/tests/57-map-set-churn.js", "js/tests/60-many-instances.js"}
+local counted_paths = {} for c in COUNTED do if c ~= "city-30" then push(counted_paths, c) end end named_files(WHO, "COUNTED", counted_paths)
 const WANT_VM = "js-vm: the interpreter's own collector's counts, beside the compiled program's"
 
 function set_const(text, name, n)
@@ -59,15 +59,15 @@ function races(names, rounds)
   }
   local out = {}
   for name in split(names, ",") do
-    if name == "bigdaddy" then
+    if name == "city" then
       for r in split(rounds, ",") do
-        push(out, {name = name, size = r, text = set_const(read("x86/bigdaddy/bigdaddy_race.js"), "ROUNDS", tonumber(r))})
+        push(out, {name = name, size = r, text = set_const(read("x86/city/city.js"), "ROUNDS", tonumber(r))})
       end
     elseif has_key(fixed, name) then
       local f = fixed[name]
       push(out, {name = name, size = "" .. f.n, text = set_const(read(f.path), f.name, f.n)})
     else
-      fail(WHO .. ": no race named " .. name .. ": fib, bank, nibble or bigdaddy")
+      fail(WHO .. ": no race named " .. name .. ": fib, bank, nibble or city")
     end
   end
   return out
@@ -117,7 +117,7 @@ end
 function main()
   local runs = arg("runs", 7)
   local with_node = arg("node", false)
-  local list = races(arg("races", "fib,bank,nibble,bigdaddy"), arg("rounds", "300"))
+  local list = races(arg("races", "fib,bank,nibble,city"), arg("rounds", "300"))
   local ds = drivers(arg("drivers", ""))
   local dir = executables_dir() .. "/collector"
   mkdir(dir)
@@ -170,7 +170,7 @@ function counts_main()
   mkdir(dir)
   for name in COUNTED do
     local text = ""
-    if name == "bigdaddy-30" then text = set_const(read("x86/bigdaddy/bigdaddy_race.js"), "ROUNDS", 30) else text = read(name) end
+    if name == "city-30" then text = set_const(read("x86/city/city.js"), "ROUNDS", 30) else text = read(name) end
     local path = dir .. "/counted-" .. basename(name)
     written_executable(WHO, exe, text, path)
     yield()

@@ -25,7 +25,7 @@
 --
 -- Three parts:
 --   - **The bytes.** Each race (fib at N = 100,000, bank at 2,000,000
---     transfers, nibble and big daddy at 300 rounds: x86/collector.shale's
+--     transfers, nibble and city at 300 rounds: x86/collector.shale's
 --     sizes) compiled by each driver:
 --     the executable's size, its code's static instruction count (objdump),
 --     and whether its bytes are the first driver's. Two drivers that write
@@ -125,7 +125,7 @@ function races(names)
     fib = {path = "x86/race/fib_race.kava", line = "N", value = "100000"},
     bank = {path = "x86/bank/bank_race.js", line = "TRANSFERS", value = "2000000"},
     nibble = {path = "x86/nibble/nibble.kava", line = "ROUNDS", value = "300"},
-    bigdaddy = {path = "x86/bigdaddy/bigdaddy_race.js", line = "ROUNDS", value = "300"},
+    city = {path = "x86/city/city.js", line = "ROUNDS", value = "300"},
     rocco = {path = "x86/rocco/rocco.js", line = "ROUNDS", value = "40"},
     textrace = {path = "x86/textrace/textrace.js", line = "ROUNDS", value = "20"},
   }
@@ -140,7 +140,7 @@ function races(names)
       local file = basename(name)
       push(out, {name = sub(file, 1, #file - 5) .. ".kava", size = "", text = kava_text(read(name))})
     else
-      if not has_key(fixed, name) then fail(WHO .. ": no race named " .. name .. ": fib, bank, nibble, bigdaddy, rocco, textrace or a .js or .kava file's path") end
+      if not has_key(fixed, name) then fail(WHO .. ": no race named " .. name .. ": fib, bank, nibble, city, rocco, textrace or a .js or .kava file's path") end
       local f = fixed[name]
       local text = set_const(read(f.path), f.line, f.value)
       -- A race whose contestant is KavaScript (2026-12-06) is compiled as
@@ -1250,7 +1250,7 @@ function main()
     value_entry_proof(d, arg("mcpu", "cascadelake"))
     return nil
   end
-  local named = arg("races", "fib,bank,nibble,bigdaddy")
+  local named = arg("races", "fib,bank,nibble,city")
   local list = races(named)
   local ds = drivers(arg("drivers", ""))
   local places = places_of(arg("places", ""))

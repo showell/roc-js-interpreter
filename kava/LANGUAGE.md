@@ -429,7 +429,7 @@ function(own Account, i32): Account cost constant
 
 Closures capture by value. A closure may read a captured variable, and reassigning one is refused. Today an untyped closure may reassign what it captures, as JavaScript allows.
 
-Until function types land, typed code that meets a function value is refused, and the refusal says so and gives the fix: a closure a function returns, used by its method or its call (`refused/closure-returned.kava`, `refused/closure-held.kava`), a function passed as an argument and called by its parameter (`refused/closure-passed.kava`), and a typed function that returns a closure (`refused/closure-typed-maker.kava`). The fix keeps the closure's state in a record and passes it to named functions (`kava/tests/closure-state.kava`, the near miss), as the big-daddy port did (x86/bigdaddy/README.md, "Porting by refusal").
+Until function types land, typed code that meets a function value is refused, and the refusal says so and gives the fix: a closure a function returns, used by its method or its call (`refused/closure-returned.kava`, `refused/closure-held.kava`), a function passed as an argument and called by its parameter (`refused/closure-passed.kava`), and a typed function that returns a closure (`refused/closure-typed-maker.kava`). The fix keeps the closure's state in a record and passes it to named functions (`kava/tests/closure-state.kava`, the near miss), as the city port did (x86/city/README.md, "Porting by refusal").
 
 ### Maps' `take`
 

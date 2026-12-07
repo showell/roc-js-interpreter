@@ -1,4 +1,4 @@
-# The big-daddy race, x86/bigdaddy/bigdaddy_race.js, in Roc: a day in a
+# The city race, x86/city/city.js, in Roc: a day in a
 # little simulated city, its six stages and the evening's count, run ROUNDS
 # times, each day with the seed 2026 + its round. The same seeded source,
 # the same checksums, the same Maps and Sets (Dict and Set, both in the
@@ -117,7 +117,7 @@ item_at : List(a), U64 -> a
 item_at = |items, index|
 	match items.get(index) {
 		Ok(item) => item
-		Err(OutOfBounds) => crash "bigdaddy: no item at ${index.to_str()}"
+		Err(OutOfBounds) => crash "city: no item at ${index.to_str()}"
 	}
 
 # What `entries` holds under `key`; the race reads only keys it has put.
@@ -125,7 +125,7 @@ value_at : Dict(Str, v), Str -> v
 value_at = |entries, key|
 	match entries.get(key) {
 		Ok(found) => found
-		Err(KeyNotFound) => crash "bigdaddy: ${key} read before it was put"
+		Err(KeyNotFound) => crash "city: ${key} read before it was put"
 	}
 
 flag_text : Bool -> Str
@@ -158,7 +158,7 @@ is_before = |{ left, right }| {
 			}
 			(Done, One(_)) => return True
 			(One(_), Done) | (Done, Done) => return False
-			(Skip(_), _) | (_, Skip(_)) => crash "bigdaddy: a string's bytes skipped one"
+			(Skip(_), _) | (_, Skip(_)) => crash "city: a string's bytes skipped one"
 		}
 	}
 }
@@ -351,7 +351,7 @@ census_residents = |text| {
 				[name, district, age_text, house_text, job, ..] => {
 					{ name, district, age_text, house_text, job }
 				}
-				_ => crash "bigdaddy: a census line of fewer than four fields"
+				_ => crash "city: a census line of fewer than four fields"
 			}
 			resident = {
 				id,
@@ -557,7 +557,7 @@ day = |{ seed, talk, size }| {
 	}
 	oldest = match $oldest {
 		Ok(person) => person
-		Err(Nobody) => crash "bigdaddy: a census with no one in it"
+		Err(Nobody) => crash "city: a census with no one in it"
 	}
 
 	for (district, { people, total_age }) in $by_district.to_list() {
@@ -609,7 +609,7 @@ day = |{ seed, talk, size }| {
 			# The JS asks `has` before `get`, and so does the port.
 			name = match registry.get(id) {
 				Ok(person) => person.name
-				Err(KeyNotFound) => crash "bigdaddy: resident ${id.to_str()} read after `contains`"
+				Err(KeyNotFound) => crash "city: resident ${id.to_str()} read after `contains`"
 			}
 			$checksum = $checksum.add([name])
 		} else {
@@ -758,7 +758,7 @@ day = |{ seed, talk, size }| {
 			while $multiple <= limit {
 				$is_prime = match $is_prime.set($multiple, False) {
 					Ok(sieved) => sieved
-					Err(OutOfBounds) => crash "bigdaddy: a multiple past the sieve"
+					Err(OutOfBounds) => crash "city: a multiple past the sieve"
 				}
 				$multiple = $multiple + $prime
 			}
@@ -867,9 +867,9 @@ size_given = |arguments, place|
 		Ok(word) =>
 			match U64.from_str(word) {
 				Ok(given) if given >= 1 => given
-				_ => crash "usage: bigdaddy ROUNDS SIZE, each at least 1"
+				_ => crash "usage: city ROUNDS SIZE, each at least 1"
 			}
-		Err(_) => crash "usage: bigdaddy ROUNDS SIZE, each at least 1"
+		Err(_) => crash "usage: city ROUNDS SIZE, each at least 1"
 	}
 
 # ROUNDS and SIZE come from the command line, as the JS reads them from

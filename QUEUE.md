@@ -29,14 +29,14 @@ From x86/RACES.md: squares, fib and nibble from the KavaScript verdict of 2026-1
 | bank | kava/tests/bank/map.kava (checks under kava, held to bank_race.js) | 0.67 (plain JS) | a typed class js-x86 compiles; `Map<string, Account>` in js-x86 (decided 2026-12-07: the port races with the Map, as Roc's Dict) |
 | rocco | a draft, parked as `parked/rocco-kava-draft` | 23.45 (plain JS) | item loans, part B (kava/LOANS.md) |
 | text | none | 18.06 (plain JS) | tagged unions; an item read of an array of arrays (the kerning table) |
-| big daddy | none yet | not raced against Roc yet | a partly typed port now (decided 2026-12-07); the full port after tagged unions and function types |
+| city | none yet | not raced against Roc yet | the full typed port, by refusal, under way (2026-12-07; x86/city/README.md, "Porting by refusal") |
 
 ## Contestants: giving each race a KavaScript port
 
 - **rocco.** Needs item loans, `f(lent worlds[k])`. *Designed* in full (kava/LOANS.md). Part A, the new-value rule, is *on branch item-read* (f7cc741, 460d3cd, 55e5a81), with its two reviews' holes fixed; it was cut from 279a64f, so it needs a rebase over the kava reader's split (5601392 and after) and one more cold review before it merges. Part B (the loan itself) is *not built*; part C (no ownership words on numbers) is *not built*. Then the port: the types to use, its one disclosed risk and the frame's four steps are in x86/rocco/README.md, "A KavaScript port". A draft of the port is parked as `parked/rocco-kava-draft`.
-- **text.** Needs tagged unions (kava/LANGUAGE.md section 3, "Tagged unions": decided, not built in any backend) and an item read of an array of arrays for the kerning table (refused today; LANGUAGE.md section 3, "Index reads of arrays and records"; part B's loans cover an array of arrays only as a `lent` argument, not a number read out of one), and types on destructured parameters (refused until enforced, section 2.16). *Order decided* 2026-12-07: item loans part B (rocco) first, then tagged unions (text, and big daddy's full port); the kerning read gets its design with the tagged-unions lane.
+- **text.** Needs tagged unions (kava/LANGUAGE.md section 3, "Tagged unions": decided, not built in any backend) and an item read of an array of arrays for the kerning table (refused today; LANGUAGE.md section 3, "Index reads of arrays and records"; part B's loans cover an array of arrays only as a `lent` argument, not a number read out of one), and types on destructured parameters (refused until enforced, section 2.16). *Order decided* 2026-12-07: item loans part B (rocco) first, then tagged unions (text, and city's full port); the kerning read gets its design with the tagged-unions lane.
 - **bank.** Needs a typed class that js-x86 compiles (js-x86 refuses a class's declared field today: "a class's declared field isn't compiled yet") and `Map<string, Account>`. The port exists (kava/tests/bank/map.kava). *Decided* 2026-12-07: it races with the Map, the same shape as bank_race.roc's `Dict(Str, Account)`. js-x86's class fields and Map are *not built*.
-- **big daddy.** *Decided* 2026-12-07: a partly typed `.kava` contestant now, typing the helpers that use none of the dynamic corners (`parseNumber`, `byDistrictThenAge`, the stages' arithmetic) and leaving the rest plain JavaScript, labelled "partly typed" in x86/RACES.md and the race's README. The full port follows tagged unions (errors as Results) and function types. *Not built.* Its Roc contestant came on 2026-12-06 (4cf380e), and it has never been raced against Roc.
+- **city** (big daddy until 2026-12-07). The full typed port is under way, driven by kava's refusals (x86/city/README.md, "Porting by refusal"): the closures over state became records and named functions, the exceptions and the `null`s are gone, and the census's printed object is formatted by hand until typed Kava's `print_line(s: string)` lands (a lane of its own).
 
 ## Speed: making the contestants faster
 
@@ -118,7 +118,7 @@ Every removed check moves weight onto a proof. These keep the fast code honest.
 - **`Int32Array` as a heap kind's name** (x86/roc/HeapKinds.roc) collides with JavaScript's typed array. Low. *Not built.*
 - **consumed_read's shape for a helper that returns `{reader, ...}` in a loop.** *Not built.*
 - **`examples.program`'s path runs 45 instructions a step against Roc's 26.** *Not analysed.*
-- **rocco and text read their sizes from the arguments,** as big daddy's `args` list does; today their sizes are `const`s, which favours js-x86. *Not built.*
+- **rocco and text read their sizes from the arguments,** as city's `args` list does; today their sizes are `const`s, which favours js-x86. *Not built.*
 - **squares: a deeper analysis on a clean box** of the 11% left (5.45 s against 4.91 s on 2026-12-07; rounds 1.12, 1.11, 1.10). *Not run.*
 - **rocco, part 2 of its gap analysis:** counts per frame step at 1 and 40 rounds per contestant, and Roc twins of the point loop and compose kernels (approved). Waits on the port.
 - **queens as a race,** later. *Not designed.*

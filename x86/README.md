@@ -19,7 +19,7 @@ This folder is the start of an ahead-of-time compiler for the JavaScript subset 
 
 **Tiny kernels against Roc:** x86/kernels/README.md: small loops, each written in JS and in Roc, read against Roc's release build, and the code-generation gaps still open.
 
-**The races' latest verdicts** (the fib, bank, nibble, big daddy, build and collector races, each against node and Roc, and the retired SAT race's rows as history) are in x86/RACES.md, each with its date, its commit, the box's load and the method.
+**The races' latest verdicts** (the fib, bank, nibble, city, build and collector races, each against node and Roc, and the retired SAT race's rows as history) are in x86/RACES.md, each with its date, its commit, the box's load and the method.
 
 ## The pieces
 

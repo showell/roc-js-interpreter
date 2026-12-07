@@ -123,8 +123,8 @@ function the_manifest(t)
   local moved = "const ROC_RACE = \"x86/race/other.roc\"\n  local roc_exe = built_roc(WHO, ROC_RACE, \"x\", \"speed\")\n"
   check(t, find(roc_build_mismatch("fib", m, "x86/race.shale", moved), "has no `const ROC_RACE = \"x86/race/fibonacci_race.roc\"`") ~= nil, "a script racing another .roc is refused")
   local none = {roc = "0.1.0_RC1", roc_app = "", wasm = "", starts = {compiled = 1}, layer = "x"}
-  check(t, roc_build_mismatch("bigdaddy", none, "x86/bigdaddy.shale", "no roc here\n") == "", "a race with no Roc contestant and no ROC_RACE matches")
-  check(t, roc_build_mismatch("bigdaddy", none, "x86/bigdaddy.shale", good) ~= "", "a race with no Roc in its manifest but a ROC_RACE is refused")
+  check(t, roc_build_mismatch("city", none, "x86/city.shale", "no roc here\n") == "", "a race with no Roc contestant and no ROC_RACE matches")
+  check(t, roc_build_mismatch("city", none, "x86/city.shale", good) ~= "", "a race with no Roc in its manifest but a ROC_RACE is refused")
   check(t, manifest_text(m) == "Roc 0.1.0_RC1 (roc-version), which builds x86/race/fibonacci_race.roc (release, the prelude's built_roc); no wasm engine; process starts a run: compiled 1, roc 1; timed: the compiled program at run time, not js-x86 at compile time", "the manifest's text: " .. manifest_text(m))
   return nil
 end
