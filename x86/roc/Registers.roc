@@ -92,6 +92,7 @@
 import Assembly
 import FrameValues
 import InstructionTable
+import Moves
 import Runtime
 import Webs
 import RuntimeBuilders
@@ -192,6 +193,8 @@ Registers :: [].{
 			depths: loop_depths(statements),
 			innermost,
 			free,
+			extra: extra_registers,
+			busy: Moves.registers_busy(statements),
 			barred: $barred,
 			spoils,
 		})
@@ -385,6 +388,12 @@ loop_depths = |statements| {
 ## The registers a function's places may be kept in.
 spare_registers : List(X86.Register)
 spare_registers = [R9, R10, R11, Rbx]
+
+## The registers the lowering uses for its own work, `rsi` for a stop's
+## text and a call's argument, `rdi` for an untagged address: Webs may keep
+## a value in one only where the lowering leaves it free.
+extra_registers : List(X86.Register)
+extra_registers = [Rsi, Rdi]
 
 ## Whether a register is one of the spare ones.
 is_spare : X86.Register -> Bool

@@ -66,6 +66,8 @@ Webs :: [].{
 		depths : List(U64),
 		innermost : List({ head : U64, back : U64 }),
 		free : List(X86.Register),
+		extra : List(X86.Register),
+		busy : List(U32),
 		barred : Set(I32),
 		spoils : List(List(X86.Register)),
 	}
@@ -83,7 +85,7 @@ Webs :: [].{
 	## The answer for one function's prepared facts, by the four steps above.
 	colored : Webs.Prepared -> Webs.Answer
 	colored = |prepared| {
-		{ statements, live, reaching, depths, innermost, free, barred, spoils } = prepared
+		{ statements, live, reaching, depths, innermost, free, extra, busy, barred, spoils } = prepared
 		unknown = FrameValues.unknown_store(statements)
 		moves = place_moves(statements)
 		# 1. Webs: each load joins the stores reaching it.
@@ -296,14 +298,31 @@ Webs :: [].{
 						sum
 					},
 			)
+		# An extra register is precolored: the lowering writes and reads it
+		# itself, so a web may take one only where it is free all along the
+		# web's life (`busy`, Moves' walk of the statements as written).
+		bit_of = |register| U32.shl_wrap(1, X86.register_index(register))
+		free_along = |web, register| {
+			stores = (webs.get(web) ?? crash "Webs.colored: a web").stores
+			busy
+				.map_with_index(|bits, at| { bits, at })
+				.all(|one| U32.bitwise_and(one.bits, bit_of(register)) == 0 or !(live_after(web, one.at) or stores.contains(one.at)))
+		}
 		var $chosen = []
 		for one in ranked {
 			if one.weight > spill_cost(one.web) {
 				var $given = []
-				for register in free {
+				# The extra registers cost their save and restore on every call of
+				# the function; static depth can't count calls, so only a web a
+				# loop inside a loop moves takes one.
+				extra_worth = one.deepest >= 2
+
+				candidates = free.concat(if extra_worth { extra } else { [] })
+				for register in candidates {
 					if $given.is_empty() {
 						holders = $chosen.keep_if(|pick| X86.register_index(pick.register) == X86.register_index(register))
-						if holders.all(|pick| !interferes(pick.web, one.web)) {
+						precolored = extra.any(|other| X86.register_index(other) == X86.register_index(register))
+						if holders.all(|pick| !interferes(pick.web, one.web)) and (!precolored or free_along(one.web, register)) {
 							$given = [register]
 						}
 					}
@@ -607,6 +626,8 @@ promoted_body = |body| {
 		depths: depths_of(framed, loops),
 		innermost: loops,
 		free: [R9, R10, R11, Rbx],
+		extra: [],
+		busy: List.repeat(0, framed.len()),
 		barred: Set.empty(),
 		spoils: framed.map(
 			|statement|

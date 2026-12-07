@@ -186,6 +186,48 @@ Moves :: [].{
 	stores_nothing = |instruction|
 		!reads_every_register(instruction) and !InstructionTable.operands_of(instruction).stores
 
+	## **REGISTERS BUSY**, a prepared fact for Webs: before each statement's
+	## place, the general registers it writes or that are read after it
+	## before being written (by the walk `dead_dropped` makes, labels
+	## settled), as bits. A call, data or any instruction Moves reads as
+	## reading every register makes every register busy, but a `ret`, which
+	## reads only the answer: a register the function uses besides it is
+	## restored before the `ret` (Registers).
+	registers_busy : List(Assembly.Statement) -> List(U32)
+	registers_busy = |statements| {
+		named = Assembly.named_labels(statements)
+		labels = settled_labels(statements, { named, beside: alone, walk: 0 })
+		var $busy = []
+		var $read = every_unit
+		var $at = statements.len()
+		while $at > 0 {
+			$at = $at - 1
+			statement = statements.get($at) ?? crash "Moves.registers_busy: a statement"
+			after = $read
+			written = match statement {
+				Instruction(instruction) =>
+					match register_accesses(instruction) {
+						Ok({ reads: _, writes }) => writes
+						Err(Opaque) => every_unit
+					}
+				Mark(_) | SlowMark(_) => 0
+				LeaTo({ to, label: _ }) => general_unit(to)
+				JmpTo(_) | JccTo(_) => 0
+				_ => every_unit
+			}
+			$busy = $busy.append(both(after, written))
+			$read = match statement {
+				Mark(_) | SlowMark(_) => $read
+				# A `ret` reads the answer in rax and what the function restores
+				# before it; every other register it leaves to the caller.
+				Instruction(Ret) => both(general_unit(Rax), frame_units)
+				Instruction(instruction) => read_before(instruction, $read)
+				_ => read_before_flow(statement, { after: $read, labels })
+			}
+		}
+		reverse_busy($busy)
+	}
+
 	## A general register's bit in an `Access`.
 	register_bit : X86.Register -> U32
 	register_bit = |register| general_unit(register)
@@ -2033,4 +2075,16 @@ expect {
 		and trims_to(both_ways, both_ways)
 		and trims_to(past_named, past_named)
 		and trims_to(call_between, call_between)
+}
+
+## The busy sets, found last first, in running order.
+reverse_busy : List(U32) -> List(U32)
+reverse_busy = |backward| {
+	var $out = List.with_capacity(backward.len())
+	var $at = backward.len()
+	while $at > 0 {
+		$at = $at - 1
+		$out = $out.append(backward.get($at) ?? crash "Moves.reverse_busy")
+	}
+	$out
 }
