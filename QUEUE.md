@@ -95,7 +95,7 @@ Every removed check moves weight onto a proof. These keep the fast code honest.
 - **A crash in the allocation facts should fall back** to the program as it was, as a refused inlining does. *Not built.*
 - **A refusal as a record** (`{code, at, why}`), so each code can fall back on its own rather than as text. *Not designed.*
 - **Counted mode's TypeError names `Symbol(kava site n)`** where it should name the method. *Not built.*
-- **Every refusal prints its kind** (kava's kinds: needs a fact, incomplete compiler, wrong code or claim): a sweep. *Decision* (kava/LOANS.md, open questions).
+- **Every refusal prints its kind** (kava's kinds: needs a fact, incomplete compiler, wrong code or claim), each message starting with it. *Decided* 2026-12-07: one sweep lane, a test holding each kind. *Not built.*
 - **for-of freezes its array** (item loans' A4): `for (const p of xs) { xs[0] = v; ... }` is accepted today. Its own lane (decided 2026-12-07); it unlocks a loop's item as a loan root. *Designed* (kava/LOANS.md, "A4").
 - **Bare reads of records of numbers need `lent` or a copy** (queens has 4 such reads). *Decided* 2026-12-07, a later lane; *not built*.
 - **A class field of record type can't be declared,** and its message's suggested fix doesn't compile. A plain bug. *Not built.*
@@ -128,5 +128,4 @@ Every removed check moves weight onto a proof. These keep the fast code honest.
 | decision | options | the lean, where one was given |
 |---|---|---|
 | The ±2^53 range test after i64 `+ - *` | keep it; hoist it with loop facts (fib's BASE bounds its limbs); make i64 a true int64 that traps on overflow (`jo`, as Roc does), which changes kava's meaning | the maintainer's stance (2026-12-05): stay conservative and do what other languages do; change it only if it is a true blocker. It isn't one today: fib's port is within 1% of Roc with the test in place (2026-12-07) |
-| Every refusal prints its kind (kava/LOANS.md, open question 5; LOANS.md's questions 1 to 4 were decided on 2026-12-07 as the design leaned) | a sweep so each refusal says which kind it is (needs a fact, incomplete compiler, wrong code or claim); or leave messages as they are | none |
 | wasm's `i32[]` at the page's boundary | cross it as an `Int32Array`; keep today's form | none |
