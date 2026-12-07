@@ -59,7 +59,7 @@ KavaCoercions :: [].{
 
 	## The evidence of what a value is: the type the rules proved of it, a
 	## whole number written bare, or nothing.
-	Evidence : [Shaped(KavaTypes.Shape), Literal, Unproved]
+	Evidence : [Shaped(KavaTypes.Shape), Literal, AFunction, Unproved]
 
 	## An operand: its value, and its text, made only for a refusal's words.
 	Operand : { evidence : KavaCoercions.Evidence, text : () -> Str }
@@ -416,6 +416,8 @@ KavaCoercions :: [].{
 		) => "but it is an array: write `.join(\",\")` of it, or the one item you mean"
 		(_, Shaped(Big)) => KavaCoercions.bigint_text
 		(_, Shaped(found)) => KavaCoercions.other_text(found)
+		(Argument(Text), AFunction) => "but it is a function: pass a string"
+		(_, AFunction) => "but it is a function: pass the value you mean"
 		_ => "but it has no proved type: annotate where it comes from with its type"
 	}
 }

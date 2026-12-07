@@ -194,6 +194,7 @@ KavaTypingShapes :: [].{
 		Declared(shape) => Shaped(shape)
 		Plain(shape) => Shaped(shape)
 		Literal => Literal
+		Unknown({ why: IsFunction, .. }) => AFunction
 		_ => Unproved
 	}
 
