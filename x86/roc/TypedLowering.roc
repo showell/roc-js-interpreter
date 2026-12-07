@@ -1400,8 +1400,8 @@ kept_product = |site, { state, operator, answer }| {
 ## Whether the range test of the operation at the site moves to the item
 ## read its answer indexes (`index_sums_of`), whose cold way tests it
 ## (`moved_tests_items`):
-## - a sum among `sums`, the array known (`Array(Boxed)`, so the read's
-##   cold way is the trap's throw, `indexed_throw_items`);
+## - a sum among `sums`, the array known (`is_known_array`, any layout, so
+##   the read's cold way is the trap's throw, `indexed_throw_items`);
 ## - a kept product among `products`, the array known, and the value added
 ##   to it an `Integer` no less than 2^32 + 1 - 2^53: a product past 2^53
 ##   makes the sum at least 2^32 + 1, or (the other way, the value below
@@ -1461,8 +1461,8 @@ is_moved = |site, { state, operator, answer, kept }| {
 
 ## Whether the range test of the `+` or `-` at the site, of two `Integer`s
 ## (`state` before it), moves to the item read its answer indexes: a sum
-## among `sums`, of an i64, the array known (`Array(Boxed)`, so the read's
-## cold way is the trap's throw, `indexed_throw_items`).
+## among `sums`, of an i64, the array known (`is_known_array`, any layout,
+## so the read's cold way is the trap's throw, `indexed_throw_items`).
 is_sum_moved : LoweringBasics.Site,
 {
 	state : LoweringBasics.State,

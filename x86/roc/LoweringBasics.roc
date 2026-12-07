@@ -469,7 +469,7 @@ LoweringBasics :: [].{
 
 	## The layout of an array whose items are laid out raw (any layout but
 	## `Boxed`, x86/ARRAY_LAYOUTS.md), or `NotRaw` for any other kind: which
-	## of RawArrays' `layout_code` makes, reads, stores and grows its items.
+	## of RawArrays' `lowering_of` makes, reads, stores and grows its items.
 	raw_layout : LoweringBasics.Kind -> Try(ItemLayouts.ItemLayout, [NotRaw])
 	raw_layout = |kind|
 		match kind {
@@ -477,10 +477,6 @@ LoweringBasics :: [].{
 			Array(layout) => Ok(layout)
 			_ => Err(NotRaw)
 		}
-
-	## Whether a kind is an array whose items are laid out raw (`raw_layout`).
-	is_raw : LoweringBasics.Kind -> Bool
-	is_raw = |kind| LoweringBasics.raw_layout(kind).is_ok()
 
 	## A call of a function by its code, with its arguments' kinds.
 	CallKinds : { code : U64, kinds : List(LoweringBasics.Kind) }

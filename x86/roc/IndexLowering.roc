@@ -595,9 +595,9 @@ IndexLowering :: [].{
 		}
 	}
 
-	## `receiver[index]` of an array laid out raw, by its layout's `code`
-	## (RawArrays' `layout_code`), as `used` says: its item made a value of
-	## its kind (`code.valued`: a `boolean[]`'s byte made `false` or `true`)
+	## `receiver[index]` of an array laid out raw, by its layout's `lowering`
+	## (RawArrays' `lowering_of`), as `used` says: its item made a value of
+	## its kind (`valued`: a `boolean[]`'s byte made `false` or `true`)
 	## in the receiver's place (`Valued`); or, for a `boolean[]` read for the
 	## `JumpIfFalse` after it (`JumpIfZero(target)`, the typed-array design's
 	## slice B2), the byte tested where it lies and the jump taken when it is
@@ -615,7 +615,7 @@ IndexLowering :: [].{
 	## clear, PF the byte's.
 	raw_read_items : LoweringBasics.Site,
 	{
-		code : RawArrays.LayoutCode,
+		lowering : RawArrays.RawLowering,
 		kinds : (LoweringBasics.Kind, LoweringBasics.Kind),
 		receiver : X86.Mem,
 		index : X86.Mem,
@@ -634,21 +634,24 @@ IndexLowering :: [].{
 			hoisted: read.hoisted,
 			label: way.slow,
 		}
-		byte_used =
+		layout = read.lowering.layout
+		item_used =
 			match read.used {
-				Valued => (read.code.valued)(read.code.indexed_place).append(
+				Valued => (read.lowering.valued)(RawArrays.indexed_place(layout)).append(
 					Emit.store(read.receiver, Rax),
 				)
-				JumpIfZero(target) => [
-					Instruction(CmpByteMemImm({ left: byte_place, value: 0 })),
+				# A byte's test, which no other layout has.
+				JumpIfZero(target) if layout == Bytes => [
+					Instruction(CmpByteMemImm({ left: RawArrays.indexed_place(layout), value: 0 })),
 					Emit.jcc(E, target),
 				]
+				JumpIfZero(_) => crash "IndexLowering.raw_read_items: a fused test of no byte"
 			}
 		match item_address_items(addressing) {
 			Ok(addressed) =>
 				[
 					addressed,
-					byte_used,
+					item_used,
 					[Emit.jmp(way.done), Emit.slow_mark(way)],
 					read.slow_items,
 					[Emit.mark(way.done)],
@@ -779,32 +782,30 @@ IndexLowering :: [].{
 			(Array(Boxed), Ok(facts)) => [Emit.load(Rdi, facts.record)]
 			_ => []
 		}
-		match item_address_items({
+		addressed = item_address_items({
 			kinds,
 			receiver,
 			index,
 			checks,
 			hoisted,
 			label: slow_label,
-		}) {
+		})
+		match (addressed, RawArrays.of_kind(kinds.0)) {
 			# An array laid out raw: the value's bits made its item's and
-			# stored by its layout's code (a `boolean[]`'s byte, the low bit of
-			# `false`'s or `true`'s bits), with no element kind to keep.
-			Ok(addressed) if LoweringBasics.is_raw(kinds.0) => {
-				layout = LoweringBasics.raw_layout(kinds.0) ?? crash "IndexLowering: a raw store"
-				code = RawArrays.layout_code(layout)
+			# stored by its layout's lowering (a `boolean[]`'s byte, the low bit
+			# of `false`'s or `true`'s bits), with no element kind to keep.
+			(Ok(found), Ok(lowering)) =>
 				[
-					addressed,
+					found,
 					[Emit.load(Rax, value_place)],
-					(code.prepared)(Rax),
-					(code.stored)(code.indexed_place),
+					(lowering.prepared)(Rax),
+					(lowering.stored)(RawArrays.indexed_place(lowering.layout)),
 					[Emit.jmp(done_label), Emit.slow_mark(way)],
 					slow_items,
 					[Emit.mark(done_label)],
 				].join()
-			}
-			Ok(addressed) =>
-				addressed
+			(Ok(found), Err(NotRaw)) =>
+				found
 					.concat(record)
 					.concat([Emit.load(Rax, value_place), Emit.store(item_place, Rax)])
 					.concat(
@@ -817,7 +818,7 @@ IndexLowering :: [].{
 					.concat([Emit.jmp(done_label), Emit.slow_mark(way)])
 					.concat(slow_items)
 					.append(Emit.mark(done_label))
-			Err(Untested) => slow_items
+			(Err(Untested), _) => slow_items
 		}
 	}
 }
@@ -885,15 +886,6 @@ numbers_on_top = |state| {
 ## The item `rcx` of the items whose address is in `r8`.
 item_place : X86.Mem
 item_place = RuntimeBuilders.listed_item(Rcx)
-
-## The byte `rcx` of a `boolean[]`'s items (ItemLayouts' `Bytes`), whose
-## address is in `r8`.
-byte_place : X86.Mem
-byte_place = Emit.mem_index({
-	base: R8,
-	index: Rcx,
-	displacement: 0,
-})
 
 ## The statements that leave the items' address in `r8` and the index in
 ## `rcx`, for `item_place`, or jump to `label` when the receiver is no array

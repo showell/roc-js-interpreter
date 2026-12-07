@@ -61,7 +61,7 @@ Inspect :: [].{
 				# (RawArrays' header), the depth in `rsi` kept.
 				Emit.mark("runtime_inspect_bytes"),
 				Emit.save(Rsi),
-				Emit.call(RawArrays.layout_code(Bytes).boxed),
+				Emit.call(RawArrays.lowering_of(Bytes).boxed_label),
 				Emit.restore(Rsi),
 				Emit.mov(Rdi, Rax),
 				Emit.jmp("runtime_inspect_array"),

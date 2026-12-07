@@ -10,9 +10,9 @@ Like every doc here it orients and drifts: the code and the tiers are what
 is true.
 
 **Status.** B1 and B2 are built (`boolean[]` as bytes, its read and jump
-fused). W0, the refactor that makes a layout one table entry, is built for
-groups A, B and C (§3); D and E wait for W1a. W1a (fib's `i64[]`), W1b (`for ... of`, nibble), W2 (printing and
-`join`) and W3 (the rest) follow. The decisions below are Steve's
+fused). W0, the refactor that makes a layout one entry, is built for
+groups A to C (§3); D and E wait for W1a. W1a (fib's `i64[]`), W1b
+(`for ... of`, nibble), W2 (printing and `join`) and W3 (the rest) follow. The decisions below are Steve's
 (2026-12-07): D1 to D10 at their leans, and D11, W0 first.
 
 ## 1. The layouts and their one home
@@ -93,19 +93,19 @@ W2, with `IterStart` from W1b.
 
 ## 3. The lowering's sites, grouped
 
-A layout touches about 20 sites of the lowering. W0 groups them by the
-question each asks, so a new layout is entries, not edits. Lines are
-master b0f47f9c's.
+A layout touches about 20 sites of the lowering and the runtime. W0 groups
+them by the question each asks, so a new layout is an entry, not an edit
+at each site. Sites are named by function, not line.
 
 | Group | Question | Sites | Answered by |
 |---|---|---|---|
-| A (10) | is this a known array's record? | IndexLowering 233, 247, 484, 514, 523, 956, 1015; LoopInvariants 327; Lowering 5530; TypedLowering 2283 | the pattern `Array(_)` |
-| B (6 arms) | what code makes, reads, stores, grows or copies an item? | Lowering 6558/6752 (`MakeArray`), 7078 (`GetIndex`), 7109 (`SetIndex`); IndexLowering 791 (the item store); BuiltinLowering 440 (`push`), 428 (`join`'s copy) | `RawArrays.layout_code(layout)`, behind `LoweringBasics.raw_layout(kind)` |
-| C (2) | which methods a raw array takes | BuiltinLowering 444, Lowering 7911 | `raw_layout`, left as they are |
-| none (1) | a byte tested where it lies | Lowering 4449 | bytes only: a boolean's question |
-| D (4) | the runtime's raw kinds | HeapBlockCheck 90, Inspect 57/64, RuntimeCode 50 | `HeapKinds.raw_records` |
-| E (5) | LaidOut's "the layout's array" | LaidOut 65, 114, 171, 333, 354 | the rule's layout parameter |
-| F (3) | walks | Lowering 6220, 7259, 7402 | W1b, through `layout_code`'s load |
+| A (10) | is this a known array's record? | IndexLowering's `access_of` (read and write), `is_length_known`, the length's hoisted and tested arms, `item_address_items` and `fates_of`; LoopInvariants' `is_array_kind`; Lowering's `takes_integer_index`; TypedLowering's `is_known_array` | the pattern `Array(_)` (W0) |
+| B (6) | what code makes, reads, stores, grows or copies an item? | Lowering's `raw_made`, `raw_read`, `raw_written` (dispatched ahead of every other arm of `plain_instruction_items`); IndexLowering's `raw_read_items` and `item_write_items`; BuiltinLowering's `raw_push_items` and `join`'s copy | `RawArrays.of_kind(kind)` and `lowering_of(layout)` (`RawLowering`); places by ItemLayouts' `shift`; the runtime's routines by one generator each over `raw_layouts` (W0) |
+| C (2) | which methods a raw array takes | BuiltinLowering's `raw_method_items`; Lowering's method lookup (`takes_raw_method`) | `RawLowering`'s `methods` (W0) |
+| none (1) | a byte tested where it lies | Lowering's fused `GetIndex` and `JumpIfFalse`; `raw_read_items`' `JumpIfZero`, which stops on any layout but `Bytes` | bytes only: a boolean's question |
+| D (7) | the runtime's raw kinds | HeapBlockCheck's `items_checked_kinds_items` (the bytes' check) and its `LengthAndCapacityBytes` arm; HeapChecks' `LengthAndCapacityBytes`; HeapKinds' `BooleanBytes` entry and its `allowed_kinds`; Inspect's raw arm; RawArrays' `made` allocation | `HeapKinds.raw_records` (W1a) |
+| E (5) | LaidOut's "the layout's array" | LaidOut's `decision_of`, `has_bytes`, `first_miss`, `call_miss`, `typed_parameters` | the rule's layout parameter (W1a) |
+| F (3) | walks | Lowering's `is_walked_array`, `IterStart` and `IterNext` arms | W1b, through `RawLowering`'s `valued` |
 
 Sites that mean boxed items stay `Array(Boxed)` on purpose: the element
 kind's upkeep (IndexLowering's `record`), Versioning 481, Lowering 3727,
@@ -119,8 +119,8 @@ Each: x86/kava.shale's corpus and transcripts, the new tests under
 
 | Slice | What | Held by | Moves |
 |---|---|---|---|
-| **W0** | groups A to E with `Bytes` the one entry; ByteArrays.roc becomes RawArrays.roc | every executable and remarks golden byte-identical to master's | nothing |
-| **W1a** | `Whole64` on `laid_out_items`; `layout_code`, `raw_records` and HeapKinds entries for `Words64`; the heap walk's word check; Inspect's per-kind compare; the fixes of §2; a wasm expect that wasm reads no `proved.kinds` (D8) | words-i64, words-swap; near misses: printed, field, a call through a variable, spreads, a zero-argument rest call, a captured parameter, a `try` | fib's `addInto` about 54 to 45-46 fast-path instructions a limb (read from a listing) |
+| **W0** | groups A to C with `Bytes` the one entry; ByteArrays.roc becomes RawArrays.roc, its routines one generator each | every executable and remarks golden byte-identical to master's | nothing |
+| **W1a** | `Whole64` on `laid_out_items`; groups D and E; `Words64`'s entries in `raw_layouts` (push without join), `raw_records` and HeapKinds; the heap walk's word check; Inspect's per-kind compare; the fixes of §2; a wasm expect that wasm reads no `proved.kinds` (D8) | words-i64, words-swap; near misses: printed, field, a call through a variable, spreads, a zero-argument rest call, a captured parameter, a `try` | fib's `addInto` about 54 to 45-46 fast-path instructions a limb (read from a listing) |
 | **W1b** | `IterStart` on Words64's list; the walk sites | words-for-of; `bytes-booleans.kava`'s `sizes` becomes words; near miss: a walk over an `i64[][]` | nibble about 2 instructions a line (unverified after the i64-items lane's inlining) |
 | **W2** | printing and `join` of words | words-printed; near miss: an `i64[][]` printed | none |
 | **W3** | `pop`, `===`, then twins in their site's layout | one kept test and a near miss each | none |

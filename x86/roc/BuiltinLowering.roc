@@ -422,36 +422,39 @@ BuiltinLowering :: [].{
 		argument = |at| LoweringBasics.stack_place(site.code, base + at)
 		after = |kind| LoweringBasics.with_top(LoweringBasics.without_top(state, count + 2), kind)
 		receiver_kind = LoweringBasics.kind_below(state, count + 1)
-		# An array laid out raw, by its layout's code (RawArrays' `layout_code`).
-		raw = LoweringBasics.raw_layout(receiver_kind).map_ok(RawArrays.layout_code)
+		# An array laid out raw, by its layout's lowering (RawArrays').
+		raw = RawArrays.of_kind(receiver_kind)
 		# A join of an array laid out raw reads its boxed copy, put in the
 		# receiver's place (RawArrays' header).
 		copied =
 			match raw {
-				Ok(code) => [
+				Ok(lowering) => [
 					Emit.load(Rdi, receiver),
-					Emit.call(code.boxed),
+					Emit.call(lowering.boxed_label),
 					Emit.store(receiver, Rax),
 				]
 				Err(NotRaw) => []
 			}
-		raw_code = |_| raw ?? crash "BuiltinLowering: a raw array's layout"
+		# Any method of an array laid out raw but its layout's `join`, which
+		# the arm below takes of the copy (LaidOut.roc lets only its layout's
+		# methods reach it): a push of one item when its layout takes `push`
+		# (`raw_push_items`), else refused.
+		match raw {
+			Ok(lowering) if !(name == "join" and lowering.methods.contains("join")) =>
+				return if name == "push" and count == 1 and lowering.methods.contains("push") {
+					items = |_| raw_push_items(site, { lowering, receiver, pushed: argument(0) })
+					Ok(
+						LoweringBasics.falling(
+							LoweringBasics.site_items(site, items),
+							after(Number),
+						),
+					)
+				} else {
+					LoweringBasics.refusal(site, "the method `${name}` of ${lowering.refusal_name}")
+				}
+			_ => {}
+		}
 		match (name, count) {
-			# An array laid out raw (LaidOut.roc lets only these reach it): a
-			# push of one item, and a join, of its boxed copy.
-			("push", 1) if raw.is_ok() => {
-				items = |_| raw_push_items(
-					site,
-					{
-						code: raw_code({}),
-						receiver,
-						pushed: argument(0),
-					},
-				)
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, items), after(Number)))
-			}
-			(_, _) if raw.is_ok() and name != "join" =>
-				LoweringBasics.refusal(site, "the method `${name}` of ${raw_code({}).phrase}")
 			("take", 1) => {
 				taking = { state, receiver, argument: argument(0) }
 				BuiltinLowering.take_items(site, taking)
@@ -1465,20 +1468,20 @@ string_method_kind = |name|
 		_ => String
 	}
 
-## `a.push(x)` of an array laid out raw, by its layout's `code`: the item
+## `a.push(x)` of an array laid out raw, by its layout's `lowering`: the item
 ## stored in line when the length is below the capacity, else the layout's
-## `pushed`, which grows the items first; the answer is the new length as a
+## `pushed_label`, which grows the items first; the answer is the new length as a
 ## double, made only when it is read (`LoweringBasics.is_answer_dropped`).
 ## A loop that pushes keeps no array's facts (LoopInvariants'
 ## `keeps_facts_of`), so none is loaded again after the call.
 raw_push_items :
 	LoweringBasics.Site,
 	{
-		code : RawArrays.LayoutCode,
+		lowering : RawArrays.RawLowering,
 		receiver : X86.Mem,
 		pushed : X86.Mem,
 	} -> List(Assembly.Statement)
-raw_push_items = |site, { code, receiver, pushed }| {
+raw_push_items = |site, { lowering, receiver, pushed }| {
 	way = LoweringBasics.slow_way(site, "push")
 	answered =
 		if LoweringBasics.is_answer_dropped(site) {
@@ -1499,9 +1502,9 @@ raw_push_items = |site, { code, receiver, pushed }| {
 			Emit.jcc(Ae, way.slow),
 			Emit.load(Rax, pushed),
 		],
-		(code.prepared)(Rax),
+		(lowering.prepared)(Rax),
 		[Emit.load(R8, Emit.mem(Rdi, 16))],
-		(code.stored)(code.indexed_place),
+		(lowering.stored)(RawArrays.indexed_place(lowering.layout)),
 		[Emit.plus_imm(Rcx, 1), Emit.store(length_place, Rcx)],
 	].join()
 	grown = [
@@ -1510,8 +1513,8 @@ raw_push_items = |site, { code, receiver, pushed }| {
 			Emit.slow_mark(way),
 			Emit.load(Rsi, pushed),
 		],
-		(code.prepared)(Rsi),
-		[Emit.call(code.pushed), Emit.mov(Rcx, Rax)],
+		(lowering.prepared)(Rsi),
+		[Emit.call(lowering.pushed_label), Emit.mov(Rcx, Rax)],
 	].join()
 	[
 		[Emit.load(Rdi, receiver)],
