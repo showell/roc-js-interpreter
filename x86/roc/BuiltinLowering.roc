@@ -16,11 +16,11 @@ import js.Ast
 import js.ValueRules
 import Assembly
 import Boxing
-import ByteArrays
 import Emit
 import HeapElementKinds
 import LoweringBasics
 import NumberReading
+import RawArrays
 import Runtime
 import RuntimeBuilders
 import StringMethods
@@ -422,30 +422,39 @@ BuiltinLowering :: [].{
 		argument = |at| LoweringBasics.stack_place(site.code, base + at)
 		after = |kind| LoweringBasics.with_top(LoweringBasics.without_top(state, count + 2), kind)
 		receiver_kind = LoweringBasics.kind_below(state, count + 1)
-		# A join of a `boolean[]` laid out as bytes reads its boxed copy, put
-		# in the receiver's place (ByteArrays' header).
+		# An array laid out raw, by its layout's lowering (RawArrays').
+		raw = RawArrays.of_kind(receiver_kind)
+		# A join of an array laid out raw reads its boxed copy, put in the
+		# receiver's place (RawArrays' header).
 		copied =
-			if receiver_kind == Array(Bytes) {
-				[
+			match raw {
+				Ok(lowering) => [
 					Emit.load(Rdi, receiver),
-					Emit.call(ByteArrays.boxed),
+					Emit.call(lowering.boxed_label),
 					Emit.store(receiver, Rax),
 				]
-			} else {
-				[]
+				Err(NotRaw) => []
 			}
+		# Any method of an array laid out raw but its layout's `join`, which
+		# the arm below takes of the copy (LaidOut.roc lets only its layout's
+		# methods reach it): a push of one item when its layout takes `push`
+		# (`raw_push_items`), else refused.
+		match raw {
+			Ok(lowering) if !(name == "join" and lowering.methods.contains("join")) =>
+				return if name == "push" and count == 1 and lowering.methods.contains("push") {
+					items = |_| raw_push_items(site, { lowering, receiver, pushed: argument(0) })
+					Ok(
+						LoweringBasics.falling(
+							LoweringBasics.site_items(site, items),
+							after(Number),
+						),
+					)
+				} else {
+					LoweringBasics.refusal(site, "the method `${name}` of ${lowering.refusal_name}")
+				}
+			_ => {}
+		}
 		match (name, count) {
-			# A `boolean[]` laid out as bytes (LaidOut.roc lets only these
-			# reach it): a push of one item, and a join, of its boxed copy.
-			("push", 1) if receiver_kind == Array(Bytes) => {
-				items = |_| byte_push_items(site, { receiver, pushed: argument(0) })
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, items), after(Number)))
-			}
-			(_, _) if receiver_kind == Array(Bytes) and name != "join" =>
-				LoweringBasics.refusal(
-					site,
-					"the method `${name}` of a boolean[] laid out as bytes",
-				)
 			("take", 1) => {
 				taking = { state, receiver, argument: argument(0) }
 				BuiltinLowering.take_items(site, taking)
@@ -1459,15 +1468,20 @@ string_method_kind = |name|
 		_ => String
 	}
 
-## `a.push(x)` of a `boolean[]` laid out as bytes: the item's byte stored
-## in line when the length is below the capacity, else `runtime_push_byte`,
-## which grows the items first; the answer is the new length as a double,
-## made only when it is read (`LoweringBasics.is_answer_dropped`).
+## `a.push(x)` of an array laid out raw, by its layout's `lowering`: the item
+## stored in line when the length is below the capacity, else the layout's
+## `pushed_label`, which grows the items first; the answer is the new length as a
+## double, made only when it is read (`LoweringBasics.is_answer_dropped`).
 ## A loop that pushes keeps no array's facts (LoopInvariants'
 ## `keeps_facts_of`), so none is loaded again after the call.
-byte_push_items :
-	LoweringBasics.Site, { receiver : X86.Mem, pushed : X86.Mem } -> List(Assembly.Statement)
-byte_push_items = |site, { receiver, pushed }| {
+raw_push_items :
+	LoweringBasics.Site,
+	{
+		lowering : RawArrays.RawLowering,
+		receiver : X86.Mem,
+		pushed : X86.Mem,
+	} -> List(Assembly.Statement)
+raw_push_items = |site, { lowering, receiver, pushed }| {
 	way = LoweringBasics.slow_way(site, "push")
 	answered =
 		if LoweringBasics.is_answer_dropped(site) {
@@ -1480,31 +1494,28 @@ byte_push_items = |site, { receiver, pushed }| {
 			]
 		}
 	length_place = Emit.mem(Rdi, 0)
-	byte_place = Emit.mem_index({
-		base: R8,
-		index: Rcx,
-		displacement: 0,
-	})
 	in_line = [
-		Emit.load(Rcx, length_place),
-		Emit.load(R8, Emit.mem(Rdi, 8)),
-		Emit.cmp(Rcx, R8),
-		Emit.jcc(Ae, way.slow),
-		Emit.load(Rax, pushed),
-		Emit.bit_and_imm(Rax, 1),
-		Emit.load(R8, Emit.mem(Rdi, 16)),
-		Emit.byte_store(byte_place, Al),
-		Emit.plus_imm(Rcx, 1),
-		Emit.store(length_place, Rcx),
-	]
+		[
+			Emit.load(Rcx, length_place),
+			Emit.load(R8, Emit.mem(Rdi, 8)),
+			Emit.cmp(Rcx, R8),
+			Emit.jcc(Ae, way.slow),
+			Emit.load(Rax, pushed),
+		],
+		(lowering.prepared)(Rax),
+		[Emit.load(R8, Emit.mem(Rdi, 16))],
+		(lowering.stored)(RawArrays.indexed_place(lowering.layout)),
+		[Emit.plus_imm(Rcx, 1), Emit.store(length_place, Rcx)],
+	].join()
 	grown = [
-		Emit.jmp(way.done),
-		Emit.slow_mark(way),
-		Emit.load(Rsi, pushed),
-		Emit.bit_and_imm(Rsi, 1),
-		Emit.call(ByteArrays.pushed),
-		Emit.mov(Rcx, Rax),
-	]
+		[
+			Emit.jmp(way.done),
+			Emit.slow_mark(way),
+			Emit.load(Rsi, pushed),
+		],
+		(lowering.prepared)(Rsi),
+		[Emit.call(lowering.pushed_label), Emit.mov(Rcx, Rax)],
+	].join()
 	[
 		[Emit.load(Rdi, receiver)],
 		RuntimeBuilders.unboxed_items(Rdi),
