@@ -188,22 +188,23 @@ district_then_age_order = |left, right|
 	}
 
 ## The JS's `mergeSort`: each half sorted, then merged, the left first on a
-## tie, and what is left of each half put after.
-merge_sort : List(a), (a, a -> [Before, Same, After]) -> List(a)
-merge_sort = |items, compare|
+## tie, and what is left of each half put after; the order is
+## `district_then_age_order`, called by name, as the JS calls its own.
+merge_sort : List(Resident) -> List(Resident)
+merge_sort = |items|
 	if items.len() <= 1 {
 		items
 	} else {
 		middle = items.len() // 2
-		left = merge_sort(items.take_first(middle), compare)
-		right = merge_sort(items.drop_first(middle), compare)
+		left = merge_sort(items.take_first(middle))
+		right = merge_sort(items.drop_first(middle))
 		var $merged = []
 		var $i = 0.U64
 		var $j = 0.U64
 		while $i < left.len() and $j < right.len() {
 			left_item = item_at(left, $i)
 			right_item = item_at(right, $j)
-			if compare(left_item, right_item) != After {
+			if district_then_age_order(left_item, right_item) != After {
 				$merged = $merged.append(left_item)
 				$i = $i + 1
 			} else {
@@ -627,7 +628,7 @@ day = |{ seed, talk, size }| {
 
 	# ── Stage 3: the residents in order, by merge sort, checked by sort ──
 
-	ordered = merge_sort(residents, district_then_age_order)
+	ordered = merge_sort(residents)
 	expected = residents.sort_with(district_then_age_order)
 	var $agrees = True
 	for place in 0..<ordered.len() {

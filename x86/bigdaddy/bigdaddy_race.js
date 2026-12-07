@@ -18,26 +18,20 @@ const size = process.argv.length > 3 ? Number(process.argv[3]) | 0 : SIZE;
 
 // ── Two tools every stage uses: a seeded random source and a checksum ──
 
-// The same seed gives the same city on every run, in every engine.
-function makeRandom(seed) {
-  let state = seed;
-  return (n) => {
-    state = (state * 75 + 74) % 65537;
-    return state % n;
-  };
+// The same seed gives the same city on every run, in every engine. A
+// source is a record, `{ state }`, its state the number it last made, and
+// `draw` the next number below `n`.
+function draw(random, n) {
+  random.state = (random.state * 75 + 74) % 65537;
+  return random.state % n;
 }
 
-// A running hash of everything a stage adds to it, kept in a closure.
-function makeChecksum(seed = 7) {
-  let sum = seed;
-  return {
-    add(...values) {
-      for (const value of values) {
-        for (const ch of String(value)) sum = (sum * 31 + ch.charCodeAt(0)) % 1000003;
-      }
-    },
-    value: () => sum,
-  };
+// A running hash of every text a stage adds to it: a record, `{ sum }`,
+// seeded with 7, and `add` its texts' characters, in order.
+function add(checksum, ...values) {
+  for (const value of values) {
+    for (const ch of value) checksum.sum = (checksum.sum * 31 + ch.charCodeAt(0)) % 1000003;
+  }
 }
 
 const FIRST = ["ada", "bo", "cy", "dee", "eli", "fay", "gus", "hal", "ivy", "jo"];
@@ -64,16 +58,16 @@ function byDistrictThenAge(a, b) {
   return a.id - b.id;
 }
 
-function mergeSort(items, compare) {
+function mergeSort(items) {
   if (items.length <= 1) return items;
   const middle = Math.floor(items.length / 2);
-  const left = mergeSort(items.slice(0, middle), compare);
-  const right = mergeSort(items.slice(middle), compare);
+  const left = mergeSort(items.slice(0, middle));
+  const right = mergeSort(items.slice(middle));
   const merged = [];
   let i = 0;
   let j = 0;
   while (i < left.length && j < right.length) {
-    if (compare(left[i], right[j]) <= 0) merged.push(left[i++]);
+    if (byDistrictThenAge(left[i], right[j]) <= 0) merged.push(left[i++]);
     else merged.push(right[j++]);
   }
   return [...merged, ...left.slice(i), ...right.slice(j)];
@@ -87,19 +81,19 @@ const litIn = (residents, hour) => residents.filter((r) => 18 + (r.house % 6) <=
 // timers after the last day. When `talk` is true it prints what
 // 54-big-daddy.js prints.
 function day(seed, talk) {
-  const random = makeRandom(seed);
-  const checksum = makeChecksum();
+  const random = { state: seed };
+  const checksum = { sum: 7 };
   const sums = [];
 
   // ── Stage 1: the census, written as text and read back ──
 
   let censusText = "";
   for (let i = 0; i < size * 20; i++) {
-    const name = `${FIRST[random(FIRST.length)]} ${LAST[random(LAST.length)]}`;
-    const district = DISTRICTS[random(DISTRICTS.length)];
-    const job = JOBS[random(JOBS.length)];
+    const name = `${FIRST[draw(random, FIRST.length)]} ${LAST[draw(random, LAST.length)]}`;
+    const district = DISTRICTS[draw(random, DISTRICTS.length)];
+    const job = JOBS[draw(random, JOBS.length)];
     // A resident with no job leaves the last field out.
-    const fields = [name, district, 18 + random(70), 1 + random(size * 300)];
+    const fields = [name, district, 18 + draw(random, 70), 1 + draw(random, size * 300)];
     if (job !== "none") fields.push(job);
     censusText += `  ${fields.join(" ; ")}\n`;
   }
@@ -164,11 +158,11 @@ function day(seed, talk) {
     stats.perks += perksOf(sectorOf(rest.job));
   }
 
-  for (const [district, { people, totalAge }] of byDistrict) checksum.add(district, people, totalAge);
-  for (const [sector, count] of sectors.entries()) checksum.add(sector, count);
-  sums.push(checksum.value());
+  for (const [district, { people, totalAge }] of byDistrict) add(checksum, district, String(people), String(totalAge));
+  for (const [sector, count] of sectors.entries()) add(checksum, sector, String(count));
+  sums.push(checksum.sum);
   if (talk) {
-    console.log(`census: ${residents.length} residents in ${byDistrict.size} districts, checksum ${checksum.value()}`);
+    console.log(`census: ${residents.length} residents in ${byDistrict.size} districts, checksum ${checksum.sum}`);
     console.log({
       oldest: { ...stats.oldest, sector: sectorOf(stats.oldest.job) },
       sectors,
@@ -190,25 +184,25 @@ function day(seed, talk) {
   let missing = 0;
   for (const id of [3, -1, residents.length, 7]) {
     lookups++;
-    if (registry.has(id)) checksum.add(registry.get(id).name);
+    if (registry.has(id)) add(checksum, registry.get(id).name);
     else missing++;
   }
   const refused = ageRefusal(stats.oldest.age + 100);
-  checksum.add(lookups, missing, refused);
-  sums.push(checksum.value());
-  if (talk) console.log(`clerk: ${lookups} lookups, ${missing} missing, ${refused}, checksum ${checksum.value()}`);
+  add(checksum, String(lookups), String(missing), refused);
+  sums.push(checksum.sum);
+  if (talk) console.log(`clerk: ${lookups} lookups, ${missing} missing, ${refused}, checksum ${checksum.sum}`);
 
   // ── Stage 3: the residents in order, by merge sort, checked by sort ──
 
-  const ordered = mergeSort(residents, byDistrictThenAge);
-  const expected = [...residents].sort(byDistrictThenAge);
+  const ordered = mergeSort(residents);
+  const expected = [...residents].sort((a, b) => byDistrictThenAge(a, b));
   const agrees = ordered.every((r, k) => r === expected[k]);
-  for (const [k, r] of ordered.entries()) if (k % 25 === 0) checksum.add(r.id);
+  for (const [k, r] of ordered.entries()) if (k % 25 === 0) add(checksum, String(r.id));
   const eldest = DISTRICTS.map((d) => ordered.find((r) => r.district === d)?.name ?? "nobody");
-  checksum.add(agrees);
-  sums.push(checksum.value());
+  add(checksum, String(agrees));
+  sums.push(checksum.sum);
   if (talk) {
-    console.log(`sort: ${ordered.length} sorted, agrees with sort: ${agrees}, checksum ${checksum.value()}`);
+    console.log(`sort: ${ordered.length} sorted, agrees with sort: ${agrees}, checksum ${checksum.sum}`);
     console.log("eldest by district:", eldest);
   }
 
@@ -220,7 +214,7 @@ function day(seed, talk) {
   const closed = new Set();
   for (let y = 0; y < WIDTH; y++) {
     for (let x = 0; x < WIDTH; x++) {
-      if ((x + y) % 2 === 1 && random(9) === 0) closed.add(corner(x, y));
+      if ((x + y) % 2 === 1 && draw(random, 9) === 0) closed.add(corner(x, y));
     }
   }
   closed.delete(corner(0, 0));
@@ -235,8 +229,8 @@ function day(seed, talk) {
 
   for (let y = 0; y < WIDTH; y++) {
     for (let x = 0; x < WIDTH; x++) {
-      if (x + 1 < WIDTH) connect(corner(x, y), corner(x + 1, y), 1 + random(5));
-      if (y + 1 < WIDTH) connect(corner(x, y), corner(x, y + 1), 1 + random(5));
+      if (x + 1 < WIDTH) connect(corner(x, y), corner(x + 1, y), 1 + draw(random, 5));
+      if (y + 1 < WIDTH) connect(corner(x, y), corner(x, y + 1), 1 + draw(random, 5));
     }
   }
 
@@ -288,12 +282,12 @@ function day(seed, talk) {
   let totalDistance = 0;
   for (const d of distance.values()) totalDistance += d;
   const straight = Math.sqrt((WIDTH - 1) ** 2 * 2);
-  checksum.add(distance.size, totalDistance, walk.length, firstClosed);
-  sums.push(checksum.value());
+  add(checksum, String(distance.size), String(totalDistance), String(walk.length), firstClosed);
+  sums.push(checksum.sum);
   if (talk) {
     console.log(`streets: ${WIDTH}x${WIDTH} corners, ${closed.size} closed (first ${firstClosed}), ${distance.size} reachable`);
     console.log(`  the far corner is ${distance.get(far) ?? "unreachable"} blocks away, ${Math.round(straight * 100)} hundredths as the crow flies, ${walk.length} corners on the way`);
-    console.log(`  checksum ${checksum.value()}`);
+    console.log(`  checksum ${checksum.sum}`);
   }
 
   // ── Stage 5: which house numbers are prime, by the sieve of Eratosthenes ──
@@ -308,15 +302,15 @@ function day(seed, talk) {
   for (let n = 0; n <= LIMIT; n++) if (isPrime[n]) primeCount++;
   const lucky = residents.filter(({ house }) => isPrime[house]);
   const largest = isPrime.lastIndexOf(true);
-  checksum.add(primeCount, lucky.length, largest);
-  sums.push(checksum.value());
-  if (talk) console.log(`sieve: ${primeCount} primes up to ${LIMIT}, the largest ${largest}; ${lucky.length} residents live at a prime, checksum ${checksum.value()}`);
+  add(checksum, String(primeCount), String(lucky.length), String(largest));
+  sums.push(checksum.sum);
+  if (talk) console.log(`sieve: ${primeCount} primes up to ${LIMIT}, the largest ${largest}; ${lucky.length} residents live at a prime, checksum ${checksum.sum}`);
 
   // ── Stage 6: the newsletter, and its words counted ──
 
   let newsletter = "";
   for (let issue = 1; issue <= size * 4; issue++) {
-    const { name, district } = residents[random(residents.length)];
+    const { name, district } = residents[draw(random, residents.length)];
     newsletter += `${NEWS[issue % NEWS.length]} ${name.toUpperCase()} of ${district} writes in. `;
   }
 
@@ -329,30 +323,30 @@ function day(seed, talk) {
   }
   const ranked = [...counts].sort(([a, m], [b, n]) => n - m || (a < b ? -1 : 1));
   const longest = [...new Set(counts.keys())].reduce((best, w) => (w.length > best.length ? w : best), "");
-  for (const [word, n] of ranked.slice(0, 10)) checksum.add(word, n);
-  checksum.add(longest);
-  sums.push(checksum.value());
+  for (const [word, n] of ranked.slice(0, 10)) add(checksum, word, String(n));
+  add(checksum, longest);
+  sums.push(checksum.sum);
   if (talk) {
-    console.log(`words: ${counts.size} distinct, the longest "${longest}", checksum ${checksum.value()}`);
+    console.log(`words: ${counts.size} distinct, the longest "${longest}", checksum ${checksum.sum}`);
     console.log("most used:", ranked.slice(0, 4));
     console.log(`${"headline:".padEnd(12)}${newsletter.slice(0, newsletter.indexOf(".") + 1)}`);
   }
 
   // ── The evening's count: the lights on at each hour, 19:00 to 22:00 ──
 
-  for (let hour = 19; hour <= 22; hour++) checksum.add(hour, litIn(residents, hour));
-  sums.push(checksum.value());
+  for (let hour = 19; hour <= 22; hour++) add(checksum, String(hour), String(litIn(residents, hour)));
+  sums.push(checksum.sum);
 
   return { sums, residents };
 }
 
 // ── The days, each stage's checksum kept in a ledger of its own ──
 
-const ledgers = STAGES.map(() => makeChecksum());
+const ledgers = STAGES.map(() => ({ sum: 7 }));
 let lastCity = [];
 for (let round = 0; round < rounds; round++) {
   const { sums, residents } = day(2026 + round, round === 0);
-  for (const [k, sum] of sums.entries()) ledgers[k].add(sum);
+  for (const [k, sum] of sums.entries()) add(ledgers[k], String(sum));
   lastCity = residents;
 }
 
@@ -368,10 +362,10 @@ const clock = setInterval(() => {
   if (hour === 22) {
     clearInterval(clock);
     setTimeout(() => {
-      const combined = makeChecksum();
-      for (const ledger of ledgers) combined.add(ledger.value());
-      const report = { rounds, size, done: typeof combined.value === "function", combined: combined.value() };
-      console.log("ledgers:", STAGES.map((stage, k) => `${stage} ${ledgers[k].value()}`).join(", "));
+      const combined = { sum: 7 };
+      for (const ledger of ledgers) add(combined, String(ledger.sum));
+      const report = { rounds, size, done: typeof combined.sum === "number", combined: combined.sum };
+      console.log("ledgers:", STAGES.map((stage, k) => `${stage} ${ledgers[k].sum}`).join(", "));
       console.log("midnight:", report);
     }, 0);
   }
