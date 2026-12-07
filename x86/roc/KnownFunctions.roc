@@ -441,7 +441,15 @@ is_written_where_captured = |known, { made, capture }| {
 ## code has touched yet; a builtin the run may call or read from (`Number`,
 ## `String`, `Math`); a function of `Math` looked up; or anything else,
 ## which no instruction of the run takes.
-Opening : [Literal(F64), Primitive, Process, Arguments, Builtin(Str), MathFunction(Str), Other]
+Opening : [
+	Literal(F64),
+	Primitive,
+	Process,
+	Arguments,
+	Builtin(Str),
+	MathFunction(Str),
+	Other,
+]
 
 ## The builtins a code's opening run may call or read from: each, given
 ## primitives, runs none of the program's code.
@@ -450,8 +458,8 @@ opening_builtins = ["Number", "String", "Math"]
 
 ## The functions of `Math` a code's opening run may call: each, given
 ## primitives, answers a number and runs none of the program's code.
-opening_math : List(Str)
-opening_math = ["floor", "ceil", "round", "trunc", "abs", "sign", "sqrt", "max", "min", "pow"]
+opening_math_names : List(Str)
+opening_math_names = ["floor", "ceil", "round", "trunc", "abs", "sign", "sqrt", "max", "min", "pow"]
 
 ## Whether a value of the opening run is a primitive, which `Number`, an
 ## operator or a key converts without running code (no `valueOf`, no
@@ -463,28 +471,18 @@ is_primitive = |seen|
 		_ => False
 	}
 
-## Two ways' values where they meet: the same, or two primitives, or
-## anything else. Two literals are the same number only bit for bit, so 0
-## and -0 meet as a primitive.
-met : Opening, Opening -> Opening
-met = |one, other|
+## The value two ways' values make where they meet: the same, or two
+## primitives, or anything else. Two literals are the same number only bit
+## for bit, so 0 and -0 meet as a primitive.
+meeting_value : Opening, Opening -> Opening
+meeting_value = |one, other|
 	match (one, other) {
-		(Literal(a), Literal(b)) if a.to_bits() == b.to_bits() => one
+		(Literal(left), Literal(right)) if left.to_bits() == right.to_bits() => one
 		(Process, Process) | (Arguments, Arguments) => one
-		(Builtin(a), Builtin(b)) if a == b => one
-		(MathFunction(a), MathFunction(b)) if a == b => one
+		(Builtin(one_name), Builtin(other_name)) if one_name == other_name => one
+		(MathFunction(one_name), MathFunction(other_name)) if one_name == other_name => one
 		_ if is_primitive(one) and is_primitive(other) => Primitive
 		_ => Other
-	}
-
-## The stacks two ways bring where they meet, or `Unmet` when their depths
-## differ.
-met_stacks : List(Opening), List(Opening) -> Try(List(Opening), [Unmet])
-met_stacks = |one, other|
-	if one.len() != other.len() {
-		Err(Unmet)
-	} else {
-		Ok(one.map2(other, met))
 	}
 
 ## What one instruction of a code's opening run does (`opening_numbers`):
@@ -495,7 +493,13 @@ OpeningStep : [
 	Pushes({ drops : U64, seen : Opening }),
 	Drops(U64),
 	Sets({ slot : U64, boxed : Bool }),
-	Jumps({ distance : U64, drops : U64, falls : Bool }),
+	Jumps(
+		{
+			distance : U64,
+			drops : U64,
+			falls : Bool,
+		},
+	),
 	Ends,
 ]
 
@@ -514,10 +518,14 @@ all_primitive = |given| given.all(is_primitive)
 
 ## One instruction of the opening run, read against the values on the stack
 ## and the slots set: the allow-list `opening_numbers` names.
-opening_step : List(Opening), Dict(U64, Opening), Bytecode.Op -> OpeningStep
-opening_step = |stack, set, instruction| {
-	top = stack.last() ?? Other
-	under = stack.drop_last(1).last() ?? Other
+opening_step : {
+	values : List(Opening),
+	set : Dict(U64, Opening),
+	instruction : Bytecode.Op,
+} -> OpeningStep
+opening_step = |{ values, set, instruction }| {
+	top = values.last() ?? Other
+	under = values.drop_last(1).last() ?? Other
 	primitive = |drops| Pushes({ drops, seen: Primitive })
 	match instruction {
 		PushNumber(number) => Pushes({ drops: 0, seen: Literal(number) })
@@ -534,7 +542,8 @@ opening_step = |stack, set, instruction| {
 		LoadBuiltin(place) =>
 			match Ast.global_names_of(Core).get(place) {
 				Ok(name) if name == "NaN" or name == "Infinity" => primitive(0)
-				Ok(name) if opening_builtins.contains(name) => Pushes({ drops: 0, seen: Builtin(name) })
+				Ok(name) if opening_builtins.contains(name) =>
+					Pushes({ drops: 0, seen: Builtin(name) })
 				_ => Ends
 			}
 		GetProperty(key, _) =>
@@ -550,22 +559,31 @@ opening_step = |stack, set, instruction| {
 				_ => Ends
 			}
 		Call({ count, written: _, at: _ }) =>
-			match stack.drop_last(count).last() {
-				Ok(Builtin(name)) if (name == "Number" or name == "String") and all_primitive(stack.take_last(count)) =>
-					primitive(count + 1)
+			match values.drop_last(count).last() {
+				Ok(Builtin(name)) if name == "Number" or name == "String" =>
+					if all_primitive(values.take_last(count)) {
+						primitive(count + 1)
+					} else {
+						Ends
+					}
 				_ => Ends
 			}
 		MethodLookup(name, _) =>
 			match top {
-				Builtin(owner) if owner == "Math" and opening_math.contains(name) =>
+				Builtin(owner) if owner == "Math" and opening_math_names.contains(name) =>
 					Pushes({ drops: 0, seen: MathFunction(name) })
 				_ => Ends
 			}
 		CallMethod({ name, site }) => {
-			called = stack.drop_last(site.count)
+			called = values.drop_last(site.count)
+			given = values.take_last(site.count)
 			match (called.drop_last(1).last(), called.last()) {
-				(Ok(Builtin(owner)), Ok(MathFunction(looked))) if owner == "Math" and looked == name and all_primitive(stack.take_last(site.count)) =>
-					primitive(site.count + 2)
+				(Ok(Builtin("Math")), Ok(MathFunction(looked))) if looked == name =>
+					if all_primitive(given) {
+						primitive(site.count + 2)
+					} else {
+						Ends
+					}
 				_ => Ends
 			}
 		}
@@ -593,7 +611,7 @@ opening_step = |stack, set, instruction| {
 ## `Pop`; operators on primitives; `process.argv`, its `length` and its
 ## items at a literal place (strings or `undefined`); `Number(...)` and
 ## `String(...)` of primitives, `NaN`, `Infinity`, `Math.PI`, `Math.E`, and
-## `Math`'s functions of `opening_math` on primitives; and the forward jumps
+## `Math`'s functions of `opening_math_names` on primitives; and the forward jumps
 ## of `?:`, `&&` and `||`. A box counts only where no jump of the run is
 ## still waiting to land, so no way skips its set. Anything else ends the
 ## run: a builtin's argument that may be an object ends it before the call.
@@ -613,13 +631,10 @@ opening_numbers = |code| {
 			if target == at {
 				match $here {
 					Ok(before) =>
-						match met_stacks(before, brought) {
-							Ok(both) => {
-								$here = Ok(both)
-							}
-							Err(Unmet) => {
-								$here = Err(Unmet)
-							}
+						if before.len() == brought.len() {
+							$here = Ok(before.map2(brought, meeting_value))
+						} else {
+							$here = Err(Unmet)
 						}
 					Err(Unreached) => {
 						$here = Ok(brought)
@@ -631,7 +646,7 @@ opening_numbers = |code| {
 		$waiting = $waiting.drop_if(|(target, _)| target == at)
 		match ($here, code.ops.get(at)) {
 			(Ok(stack), Ok(instruction)) =>
-				match opening_step(stack, $set, instruction) {
+				match opening_step({ values: stack, set: $set, instruction }) {
 					Pushes({ drops, seen }) => {
 						$stack = stack.drop_last(drops).append(seen)
 						$live = True
@@ -793,13 +808,23 @@ expect {
 
 ## Each near miss beside its twin: a call of a builtin on a primitive keeps
 ## the run going, and the same call that may run the program's code ends it.
+## `Number` of a text keeps the run going.
 expect held_beneath("const x = Number(\"12\");") == 1
+## A call of the program's own function ends the run.
 expect held_beneath("function g() { return 1; } const x = g();") == 0
+## `Number` of a function, whose `valueOf` may be the program's, ends the run.
 expect held_beneath("const x = Number(f);") == 0
+## `Math`'s functions of numbers keep the run going.
 expect held_beneath("const x = Math.floor(2.5) + Math.max(1, 2);") == 1
+## `Math.floor` of a function ends the run.
 expect held_beneath("const x = Math.floor(f);") == 0
+## The arguments' length and an `||` keep the run going.
 expect held_beneath("const x = process.argv.length || 4;") == 1
+## A property of the program's own value, a getter's way, ends the run.
 expect held_beneath("const x = f.length;") == 0
+## `String` of an argument, a text or `undefined`, keeps the run going.
 expect held_beneath("const x = String(process.argv[2]);") == 1
+## `String` of the arguments' array, an object, ends the run.
 expect held_beneath("const x = String(process.argv);") == 0
+## A call of the program's function after `&&` ends the run.
 expect held_beneath("const x = Number(process.argv[2]) && f();") == 0
