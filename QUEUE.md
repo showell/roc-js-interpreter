@@ -26,7 +26,7 @@ From x86/RACES.md: squares, fib and nibble from the KavaScript verdict of 2026-1
 | squares | `x86/squares/squares.kava` | 11% slower (5.45 s against 4.91 s) | nothing: speed only |
 | fib | `x86/race/fib_race.kava` | 1% slower (49.13 s against 48.69 s, 2026-12-07 after the integer select; its plain JS was 41% faster than Roc) | nothing: speed only |
 | nibble | `x86/nibble/nibble.kava` | 2.94x slower (51.71 s against 17.59 s; its plain JS was 23% slower) | nothing: speed only |
-| bank | none | 0.67 (plain JS) | a typed class js-x86 compiles; `Map<string, Account>` (decision) |
+| bank | kava/tests/bank/map.kava (checks under kava, held to bank_race.js) | 0.67 (plain JS) | a typed class js-x86 compiles; `Map<string, Account>` in js-x86 (decided 2026-12-07: the port races with the Map, as Roc's Dict) |
 | rocco | a draft, parked as `parked/rocco-kava-draft` | 23.45 (plain JS) | item loans, part B (kava/LOANS.md) |
 | text | none | 18.06 (plain JS) | tagged unions; an item read of an array of arrays (the kerning table) |
 | big daddy | none | not raced against Roc yet | try/throw, closures, `??`, or partial typing (decision) |
@@ -35,7 +35,7 @@ From x86/RACES.md: squares, fib and nibble from the KavaScript verdict of 2026-1
 
 - **rocco.** Needs item loans, `f(lent worlds[k])`. *Designed* in full (kava/LOANS.md). Part A, the new-value rule, is *on branch item-read* (f7cc741, 460d3cd, 55e5a81), with its two reviews' holes fixed; it was cut from 279a64f, so it needs a rebase over the kava reader's split (5601392 and after) and one more cold review before it merges. Part B (the loan itself) is *not built*; part C (no ownership words on numbers) is *not built*. Then the port: the types to use, its one disclosed risk and the frame's four steps are in x86/rocco/README.md, "A KavaScript port". A draft of the port is parked as `parked/rocco-kava-draft`.
 - **text.** Needs tagged unions (kava/LANGUAGE.md section 3, "Tagged unions": decided, not built in any backend) and an item read of an array of arrays for the kerning table (refused today; LANGUAGE.md section 3, "Index reads of arrays and records"; part B's loans cover an array of arrays only as a `lent` argument, not a number read out of one). *Needs a design.*
-- **bank.** Needs a typed class that js-x86 compiles (js-x86 refuses a class's declared field today: "a class's declared field isn't compiled yet") and `Map<string, Account>`. *Decision* on the Map; the class fields are *not built*.
+- **bank.** Needs a typed class that js-x86 compiles (js-x86 refuses a class's declared field today: "a class's declared field isn't compiled yet") and `Map<string, Account>`. The port exists (kava/tests/bank/map.kava). *Decided* 2026-12-07: it races with the Map, the same shape as bank_race.roc's `Dict(Str, Account)`. js-x86's class fields and Map are *not built*.
 - **big daddy.** Needs `try`/`throw`, closures and `??` in typed code, or a rule for partial typing. *Decision.* Its Roc contestant came on 2026-12-06 (4cf380e), and it has never been raced against Roc.
 
 ## Speed: making the contestants faster
@@ -128,7 +128,6 @@ Every removed check moves weight onto a proof. These keep the fast code honest.
 | decision | options | the lean, where one was given |
 |---|---|---|
 | The ±2^53 range test after i64 `+ - *` | keep it; hoist it with loop facts (fib's BASE bounds its limbs); make i64 a true int64 that traps on overflow (`jo`, as Roc does), which changes kava's meaning | the maintainer's stance (2026-12-05): stay conservative and do what other languages do; change it only if it is a true blocker. It isn't one today: fib's port is within 1% of Roc with the test in place (2026-12-07) |
-| bank's port | `Map<string, Account>` as a kava type; or a port without it | none |
 | big daddy's port | build `try`/`throw`, closures and `??` in typed code; or partial typing (typed where it can be, plain elsewhere) | none |
 | text's port | tagged unions' build order, and how an array of arrays is read | none |
 | Item loans' open questions (kava/LOANS.md) | records and arrays of numbers stay out of A1's T5; field loans with a Plain root come in; bare reads of records of numbers need `lent`; A4 its own lane; every refusal prints its kind | yes to each but the first, which stays out for now; none on kinds |

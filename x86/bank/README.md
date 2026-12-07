@@ -65,6 +65,6 @@ The race's first numbers and where the compiled program lost its time, measured 
 The races' compiled contestants are moving to typed KavaScript (x86/LADDER.md, "Each race's rungs"). kava's own port of this race, kava/tests/bank/map.kava, checks under kava and is held to bank_race.js by kava/bank.shale. Two things stop it from racing:
 
 - **js-x86 doesn't compile a typed class yet.** A typed class declares its fields (`balance: i64 = 0;`), and js-x86's kava mode refuses map.kava at its first one: ``js-x86: kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles``.
-- **The dictionary would change.** bank_race.js keeps its accounts in a plain object keyed by name. A typed `Account` can't be stored in an untyped object, so the typed port keys them in a `Map<string, Account>`, as bank_race.roc keys them in a `Dict(Str, Account)`. That is a change of data structure, so it waits for a decision.
+- **The dictionary would change.** bank_race.js keeps its accounts in a plain object keyed by name. A typed `Account` can't be stored in an untyped object, so the typed port keys them in a `Map<string, Account>`, as bank_race.roc keys them in a `Dict(Str, Account)`. That is a change of data structure; it was decided on 2026-12-07: the port races with the Map, the same shape as Roc's Dict.
 
 Until both are settled, bank_race.js stays the contestant.
