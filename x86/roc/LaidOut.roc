@@ -1,91 +1,95 @@
-## This module decides, before the lowering, whether a program lays its
-## `boolean[]`s out as bytes (ItemLayouts' `Bytes`, the typed-array design's
-## slice B1): the decision's one home (x86/ARRAY_LAYOUTS.md, §2, A7:
-## never a lowering's refusal, never a second lowering).
+## This module decides, before the lowering, which of a program's typed
+## arrays keep their layout (ItemLayouts' `laid_out_items`: a `boolean[]` as
+## bytes, slice B1; an `i64[]` as words, slice W1a): the decision's one home
+## (x86/ARRAY_LAYOUTS.md, §2, A7: never a lowering's refusal, never a second
+## lowering). Each layout is decided on its own (D2), from one walk.
 ##
-## **THE RULE.** kava's types prove which values are `boolean[]`s
-## (`LoweringBasics.ProvedKinds`, made with `boolean` on ItemLayouts'
-## `laid_out_items`, so they say `Array(Bytes)`). A program keeps them bytes
-## only when every place such a value can reach handles bytes, so no code
-## that reads it as another layout ever meets one. Each code is walked
+## **THE RULE.** kava's types prove which values are a layout's arrays
+## (`LoweringBasics.ProvedKinds`, made with each type on `laid_out_items`,
+## so they say `Array(Bytes)` or `Array(Words64)`). A program keeps a layout
+## only when every place such a value can reach handles it, so no code that
+## reads it as another layout ever meets one. Each code is walked once
 ## (Escapes' `sources_of`, every slot and stack place by union), following
-## the values of the **sources**: each instruction kava proves gives a
-## `boolean[]`, and each parameter its signature types one. Then:
+## the values of the **sources**: each instruction kava proves gives a laid
+## out array, each tagged with its layout, and each parameter its signature
+## types one. Then, for each layout:
 ##
 ## - **a source is a maker or a call of program code**: a literal
 ##   (`MakeArray`, at its `[`), or a direct call of a code the walk knows,
 ##   whose returns are checked in turn. Any other (an item or a field read,
-##   a captured variable, a method's answer) is a place a `boolean[]` was
-##   stored, which this slice doesn't allow;
+##   a walked item, a captured variable, a method's answer) is a place such
+##   an array was stored, which these slices don't allow;
 ## - **a value that may be a source is read only by an allowed instruction**
 ##   (`is_allowed`): moved (a slot, a drop, a return), read or written at an
-##   index, its `length`, its `push` and `join`, printed by the global
-##   `console`'s `log` (LoopInvariants' `is_builtin_call`),
-##   or passed to a code whose parameter there is a `boolean[]`. Anything
-##   else, a store into an object, an array or a cell, a spread, a `for ...
-##   of`, any other method, `===`, an untyped parameter, is off the list;
+##   index, its `length`, the methods its layout takes (RawArrays'
+##   `methods`), printed by the global `console`'s `log` where its layout
+##   prints (`prints`), or passed to a code whose parameter there is typed
+##   so. Anything else, a store into an object, an array or a cell, a
+##   spread, a `for ... of`, any other method, `===`, an untyped parameter,
+##   is off the list;
 ## - **a value that may be a source or another value** (two ways met) is
 ##   read by nothing but a move;
-## - **a code that takes or gives a `boolean[]` is called directly only**:
+## - **a code that takes or gives such an array is called directly only**:
 ##   its function value goes nowhere but a call's callee, slots and the box
-##   that holds it for good, each call passes a source at each `boolean[]`
-##   parameter, and each call of one that returns a source is proved to give
-##   a `boolean[]` itself;
-## - **every code's walk settles** (no `try`).
+##   that holds it for good, each call passes a source at each typed
+##   parameter, and a call is proved to give such an array exactly where its
+##   callee returns one;
+## - **every code's walk settles** (no `try`: `ProgramHasTry`).
 ##
-## Any miss keeps every `boolean[]` of the program boxed, as before slice
-## B1, byte for byte: the proved `Array(Bytes)` kinds are made
-## `Array(Boxed)`, and the miss is the program's remark (Remarks' "LAYOUT").
-## A program with no `boolean[]` is untouched.
+## A miss keeps every array of that layout boxed, as before its slice, byte
+## for byte: the proved `Array(layout)` kinds are made `Array(Boxed)`, and
+## the miss is the program's remark (Remarks' "LAYOUT"). A layout no value of
+## the program has is untouched.
 import js.Bytecode
 import Escapes
+import ItemLayouts
 import KnownFunctions
 import LoopInvariants
 import LoweringBasics
+import RawArrays
 import Remarks
 
 LaidOut :: [].{
 
-	## The decision: the proved kinds the lowering reads, and, when the
-	## program keeps its `boolean[]`s boxed, the remark that says where and
-	## why.
-	Decision : { proved : LoweringBasics.Proved, boxed_by : Try(Remarks.Remark, [LaidOut]) }
+	## The decision: the proved kinds the lowering reads, and, for each
+	## layout the program keeps boxed, the remark that says where and why.
+	Decision : { proved : LoweringBasics.Proved, boxed_by : List(Remarks.Remark) }
 
 	## `proved` as the lowering reads it, by the module's rule.
 	decision_of : Bytecode.Program, LoweringBasics.Proved -> LaidOut.Decision
 	decision_of = |program, proved| {
-		if !has_bytes(proved) {
-			return { proved, boxed_by: Err(LaidOut) }
+		present = laid_layouts.keep_if(|layout| has_layout(proved, layout))
+		if present.is_empty() {
+			return { proved, boxed_by: [] }
 		}
-		miss = match first_miss(program, proved) {
-			Ok(found) => found
-			Err(NoMiss) => return { proved, boxed_by: Err(LaidOut) }
+		misses = layout_misses(program, { proved, layouts: present })
+		if misses.is_empty() {
+			return { proved, boxed_by: [] }
 		}
-		unbytes = |_, kind|
-			if kind == Array(Bytes) {
-				Array(Boxed)
-			} else {
-				kind
+		missed = misses.map(|miss| miss.layout)
+		unlaid = |_, kind|
+			match kind {
+				Array(layout) if missed.contains(layout) => Array(Boxed)
+				_ => kind
 			}
 		kinds = proved.kinds
 		boxed_kinds = {
-			operations: kinds.operations.map(unbytes),
-			bindings: kinds.bindings.map(unbytes),
-			cells: kinds.cells.map(unbytes),
+			operations: kinds.operations.map(unlaid),
+			bindings: kinds.bindings.map(unlaid),
+			cells: kinds.cells.map(unlaid),
 		}
 		boxed_signature = |signature| {
 			..signature,
-			parameters: signature.parameters.map(|p| { ..p, kind: unbytes({}, p.kind) }),
+			parameters: signature.parameters.map(|p| { ..p, kind: unlaid({}, p.kind) }),
 		}
-		place = {
-			function: miss.function,
-			at: miss.at,
-			source: Unknown,
-			inlined: Direct,
-		}
-		boxed_by = {
-			place,
-			act: Layout({ outcome: Missed(miss.why) }),
+		remark = |miss| {
+			place: {
+				function: miss.function,
+				at: miss.at,
+				source: Unknown,
+				inlined: Direct,
+			},
+			act: Layout({ layout: miss.layout, outcome: Missed(miss.why) }),
 			saved: 0,
 			budget: NoBudget,
 			count: Uncounted,
@@ -96,27 +100,36 @@ LaidOut :: [].{
 				kinds: boxed_kinds,
 				signatures: proved.signatures.map(boxed_signature),
 			},
-			boxed_by: Ok(boxed_by),
+			boxed_by: misses.map(remark),
 		}
 	}
 }
 
-## Where the rule missed, and why.
+## Where the rule missed for a layout, and why.
 Miss : {
+	layout : ItemLayouts.ItemLayout,
 	function : U64,
 	at : [Instruction(U64), Function],
 	why : Remarks.LayoutMissed,
 }
 
-## Whether kava proves any value a `boolean[]` laid out as bytes.
-has_bytes : LoweringBasics.Proved -> Bool
-has_bytes = |proved| {
-	is_bytes = |kind| kind == Array(Bytes)
+## The layouts a typed array may be laid out in (ItemLayouts'
+## `laid_out_items`, each by its layout), in their order there.
+laid_layouts : List(ItemLayouts.ItemLayout)
+laid_layouts =
+	ItemLayouts.laid_out_items
+		.map(ItemLayouts.stored_layout)
+		.drop_if(|layout| layout == Boxed)
+
+## Whether kava proves any value an array laid out as `layout`.
+has_layout : LoweringBasics.Proved, ItemLayouts.ItemLayout -> Bool
+has_layout = |proved, layout| {
+	is_laid = |kind| kind == Array(layout)
 	kinds = proved.kinds
-	kinds.operations.to_list().any(|(_, kind)| is_bytes(kind))
-		or kinds.bindings.to_list().any(|(_, kind)| is_bytes(kind))
-		or kinds.cells.to_list().any(|(_, kind)| is_bytes(kind))
-		or proved.signatures.any(|signature| signature.parameters.any(|p| is_bytes(p.kind)))
+	kinds.operations.to_list().any(|(_, kind)| is_laid(kind))
+		or kinds.bindings.to_list().any(|(_, kind)| is_laid(kind))
+		or kinds.cells.to_list().any(|(_, kind)| is_laid(kind))
+		or proved.signatures.any(|signature| signature.parameters.any(|p| is_laid(p.kind)))
 }
 
 ## The kind kava proves an instruction gives, as Lowering's `proved_after`
@@ -142,101 +155,187 @@ proved_given = |proved, { instruction, walked_items }| {
 	}
 }
 
-## One code's walk, with the parameters its signature types `boolean[]`
-## and where its jumps land (LoopInvariants' `landings`).
+## One code's walk, seen for one layout: the sites of its sources of that
+## layout, the parameters its signature types an array of it, and where its
+## jumps land (LoopInvariants' `landings`).
 WalkedCode : {
 	index : U64,
 	code : Bytecode.Code,
 	walked : Dict(U64, List(Escapes.StackSource)),
+	own_sites : List(U64),
 	typed : List(Bool),
 	landed : List(Bool),
 }
 
-## The first place the rule misses at, or none (the module's header).
-first_miss : Bytecode.Program, LoweringBasics.Proved -> Try(Miss, [NoMiss])
-first_miss = |program, proved| {
+## One code's walk, every layout's sources tagged by their layout.
+TaggedWalk : {
+	index : U64,
+	code : Bytecode.Code,
+	walked : Dict(U64, List(Escapes.StackSource)),
+	sites : List({ at : U64, layout : ItemLayouts.ItemLayout }),
+	landed : List(Bool),
+}
+
+## What the rule is asked of a program: kava's proofs, and the layouts its
+## values have.
+LayoutsAsked : { proved : LoweringBasics.Proved, layouts : List(ItemLayouts.ItemLayout) }
+
+## The first place the rule misses at for each of `layouts` that misses, in
+## `layouts`' order (the module's header): one walk of each code, its sources
+## tagged by layout, then each layout's rule over it.
+layout_misses : Bytecode.Program, LayoutsAsked -> List(Miss)
+layout_misses = |program, { proved, layouts }| {
 	makers = match KnownFunctions.makers_of(program) {
 		Ok(found) => found
-		Err(_) => return Ok({
-			function: 0,
-			at: Function,
-			why: FunctionsUnknown,
-		})
+		Err(_) => return layouts.map(
+			|layout| {
+				layout,
+				function: 0,
+				at: Function,
+				why: FunctionsUnknown,
+			},
+		)
 	}
 	known = {
 		program,
 		makers,
 		statics: KnownFunctions.statics_of(program, makers),
 	}
-	typed = typed_parameters(program, proved)
+	var $early = []
 	var $walks = []
 	for index in 0..<program.codes.len() {
-		code = program.codes.get(index) ?? crash "LaidOut.first_miss: a code"
-		var $sources = []
+		code = program.codes.get(index) ?? crash "LaidOut.layout_misses: a code"
+		var $sites = []
 		walked_items = LoweringBasics.proved_items(proved.kinds, code)
 		for at in 0..<code.ops.len() {
-			instruction = code.ops.get(at) ?? crash "LaidOut.first_miss: an instruction"
-			if proved_given(proved, { instruction, walked_items }) == Ok(Array(Bytes)) {
-				match instruction {
-					MakeArray(_) | Call(_) => {
-						$sources = $sources.append(at)
+			instruction = code.ops.get(at) ?? crash "LaidOut.layout_misses: an instruction"
+			match proved_given(proved, { instruction, walked_items }) {
+				Ok(Array(layout)) if layouts.contains(layout) =>
+					match instruction {
+						MakeArray(_) | Call(_) => {
+							$sites = $sites.append({ at, layout })
+						}
+						_ => {
+							$early = $early.append({
+								layout,
+								function: index,
+								at: Instruction(at),
+								why: MadeElsewhere,
+							})
+						}
 					}
-					_ => return Ok({
-						function: index,
-						at: Instruction(at),
-						why: MadeElsewhere,
-					})
-				}
+				_ => {}
 			}
 		}
-		walked = match Escapes.sources_of(known, { index, sites: $sources }) {
-			Ok(states) => states
-			Err(Unknown) => return Ok({
-				function: index,
-				at: Function,
-				why: WalkUnfollowed,
-			})
-		}
-		$walks = $walks.append({
-			index,
-			code,
-			walked,
-			typed: typed.get(index) ?? [],
-			landed: LoopInvariants.landings(code.ops),
-		})
-	}
-	walks = $walks
-	returners = walks.keep_if(gives_source).map(|walk| walk.index)
-	for walk in walks {
-		for (at, sources) in walk.walked.to_list() {
-			context = {
-				walk,
-				at,
-				sources,
-				typed,
-				returners,
-				known,
-				proved,
-			}
-			match place_miss(context) {
-				Ok(why) => return Ok({
-					function: walk.index,
-					at: Instruction(at),
-					why,
+		sites = $sites
+		match Escapes.sources_of(known, { index, sites: sites.map(|site| site.at) }) {
+			Ok(walked) => {
+				$walks = $walks.append({
+					index,
+					code,
+					walked,
+					sites,
+					landed: LoopInvariants.landings(code.ops),
 				})
-				Err(NoMiss) => {}
+			}
+			Err(Unknown) => {
+				why = if code.ops.any(is_try) {
+					ProgramHasTry
+				} else {
+					WalkUnfollowed
+				}
+				$early = $early.concat(
+					layouts.map(
+						|layout| {
+							layout,
+							function: index,
+							at: Function,
+							why,
+						},
+					),
+				)
 			}
 		}
 	}
-	Err(NoMiss)
+	early = $early
+	walks = $walks
+	typed_kinds = LoweringBasics.typed_parameters_of(program, proved.signatures)
+	var $misses = []
+	for layout in layouts {
+		match early.find_first(|miss| miss.layout == layout) {
+			Ok(miss) => {
+				$misses = $misses.append(miss)
+			}
+			Err(_) => {
+				typed = typed_kinds.map(|kinds| kinds.map(|kind| kind == Array(layout)))
+				seen = walks.map(
+					|walk| {
+						index: walk.index,
+						code: walk.code,
+						walked: walk.walked,
+						own_sites: walk.sites
+							.keep_if(|site| site.layout == layout)
+							.map(|site| site.at),
+						typed: typed.get(walk.index) ?? [],
+						landed: walk.landed,
+					},
+				)
+				# The first reached place the rule misses at, code by code.
+				returners = seen.keep_if(gives_source).map(|walk| walk.index)
+				var $missed = []
+				for walk in seen {
+					for (at, sources) in walk.walked.to_list() {
+						if $missed.is_empty() {
+							context = {
+								walk,
+								at,
+								sources,
+								layout,
+								typed,
+								returners,
+								known,
+								proved,
+							}
+							match place_miss(context) {
+								Ok(why) => {
+									$missed = [
+										{
+											layout,
+											function: walk.index,
+											at: Instruction(at),
+											why,
+										},
+									]
+								}
+								Err(NoMiss) => {}
+							}
+						}
+					}
+				}
+				$misses = $misses.concat($missed)
+			}
+		}
+	}
+	$misses
 }
 
-## Whether a source may be a `boolean[]` the rule follows in `walk`.
+## Whether an instruction enters, leaves or rethrows from a `try`, which no
+## walk follows (Escapes' `sources_of`).
+is_try : Bytecode.Op -> Bool
+is_try = |instruction|
+	match instruction {
+		EnterTry(_) | LeaveTry | Rethrow => True
+		_ => False
+	}
+
+## Whether a source may be an array of the layout the rule follows in
+## `walk`.
 is_source : WalkedCode, Escapes.StackSource -> Bool
 is_source = |walk, source|
-	!source.sites.is_empty() or source.parameters.any(|p| walk.typed.get(p) ?? False)
+	source.sites.any(|site| walk.own_sites.contains(site))
+		or source.parameters.any(|p| walk.typed.get(p) ?? False)
 
-## Whether a code returns a `boolean[]` the rule follows.
+## Whether a code returns an array of the layout the rule follows.
 gives_source : WalkedCode -> Bool
 gives_source = |walk|
 	walk.walked.to_list().any(
@@ -252,6 +351,7 @@ PlaceContext : {
 	walk : WalkedCode,
 	at : U64,
 	sources : List(Escapes.StackSource),
+	layout : ItemLayouts.ItemLayout,
 	typed : List(List(Bool)),
 	returners : List(U64),
 	known : LoweringBasics.Known,
@@ -265,6 +365,7 @@ place_miss = |context| {
 		walk,
 		at,
 		sources,
+		layout,
 		typed,
 		returners,
 		known,
@@ -286,7 +387,14 @@ place_miss = |context| {
 			if source.unknown and !is_move(instruction) {
 				return Ok(MayBeOtherValue)
 			}
-			if !is_allowed({ walk, at, down, sources, typed }) {
+			if !is_allowed({
+				walk,
+				at,
+				down,
+				sources,
+				layout,
+				typed,
+			}) {
 				return Ok(ReadOffList)
 			}
 		}
@@ -306,17 +414,19 @@ place_miss = |context| {
 	}
 }
 
-## A call the rule checks, and which codes take or give a `boolean[]`.
+## A call the rule checks, and which codes take or give an array of the
+## layout.
 CallChecked : { call : Bytecode.CallSite, is_carrying : U64 -> Bool }
 
-## Why a direct call of a code that takes or gives a `boolean[]` misses:
-## an argument at a `boolean[]` parameter that may be another value, or an
-## answer kava doesn't prove a `boolean[]`.
+## Why a direct call of a code that takes or gives an array of the layout
+## misses: an argument at a typed parameter that may be another value, or
+## an answer kava proves one where the callee gives none, or the reverse.
 call_miss : PlaceContext, CallChecked -> Try(Remarks.LayoutMissed, [NoMiss])
 call_miss = |context, { call, is_carrying }| {
 	{
 		walk,
 		sources,
+		layout,
 		typed,
 		returners,
 		proved,
@@ -325,9 +435,10 @@ call_miss = |context, { call, is_carrying }| {
 	} = context
 	depth = sources.len()
 	callee_source = sources.get(depth - 1 - call.count) ?? crash "LaidOut.call_miss: a callee"
-	# A call kava proves gives a `boolean[]` is a source (`first_miss`), so
-	# its callee must be a code the walk knows returns one.
-	gives_array = proved.kinds.operations.get({ node: Call, at: call.at }) == Ok(Array(Bytes))
+	# A call kava proves gives an array of the layout is a source
+	# (`layout_misses`), so its callee must be a code the walk knows returns
+	# one.
+	gives_array = proved.kinds.operations.get({ node: Call, at: call.at }) == Ok(Array(layout))
 	callee = match callee_source.function {
 		Ok(code) if is_carrying(code) => code
 		_ if gives_array => return Ok(AnswerUnproved)
@@ -341,23 +452,14 @@ call_miss = |context, { call, is_carrying }| {
 			return Ok(ArgumentUnproved)
 		}
 	}
-	# A code that returns a `boolean[]` is called where kava proves the
-	# answer one, and only there.
+	# A code that returns an array of the layout is called where kava
+	# proves the answer one, and only there.
 	if returners.contains(callee) != gives_array {
 		Ok(AnswerUnproved)
 	} else {
 		Err(NoMiss)
 	}
 }
-
-## Each code's parameters, whether each is a `boolean[]` its signature
-## proves, as the lowering types them (LoweringBasics' `typed_parameters_of`,
-## the one home): a rest parameter, a destructured one or a method's is
-## none, so no call is trusted to pass one.
-typed_parameters : Bytecode.Program, LoweringBasics.Proved -> List(List(Bool))
-typed_parameters = |program, proved|
-	LoweringBasics.typed_parameters_of(program, proved.signatures)
-		.map(|kinds| kinds.map(|kind| kind == Array(Bytes)))
 
 ## How many of the stack's top places an instruction reads, as the walk
 ## lays its moves out (Escapes' `step_of`): what it takes, and what it
@@ -420,39 +522,53 @@ is_held = |known, { index, instruction, callee }| {
 }
 
 ## **THE ALLOW-LIST.** Whether the instruction at `at` in `walk`'s code may
-## read a `boolean[]` laid out as bytes at the place `down` from the stack's
-## top (0 the top).
+## read an array laid out as `layout` at the place `down` from the stack's
+## top (0 the top): the methods it takes, and `console.log` where it prints,
+## by its layout's lowering (RawArrays').
 is_allowed : {
 	walk : WalkedCode,
 	at : U64,
 	down : U64,
 	sources : List(Escapes.StackSource),
+	layout : ItemLayouts.ItemLayout,
 	typed : List(List(Bool)),
 } -> Bool
-is_allowed = |{ walk, at, down, sources, typed }| {
+is_allowed = |
+	{
+		walk,
+		at,
+		down,
+		sources,
+		layout,
+		typed,
+	},
+| {
 	instruction = walk.code.ops.get(at) ?? crash "LaidOut.is_allowed: a reached place"
+	lowering = RawArrays.lowering_of(layout)
+	takes = |name| lowering.methods.contains(name)
 	match instruction {
 		Pop | SetLocal(_) | Return => True
 		GetIndex(_) => down == 1
 		SetIndex(_) => down == 2
 		GetProperty("length", _) => True
-		MethodLookup("push", _) | MethodLookup("join", _) => True
-		CallMethod({ name: "push", site }) => site.count == 1 and down == 2
-		CallMethod({ name: "join", site }) => down == site.count + 1
+		MethodLookup(name, _) if name == "push" or name == "join" => takes(name)
+		CallMethod({ name: "push", site }) => takes("push") and site.count == 1 and down == 2
+		CallMethod({ name: "join", site }) => takes("join") and down == site.count + 1
 		# `console.log`'s arguments, above its receiver and the method: a
 		# call of the global `console`'s `log` alone (Inspect's writer reads
-		# bytes), found as the lowering finds it; any other `log` is a
-		# method of the program's own.
+		# the layout's boxed copy), found as the lowering finds it; any other
+		# `log` is a method of the program's own.
 		CallMethod({ name: _, site }) if down < site.count =>
-			LoopInvariants.is_builtin_call(
-				walk.code.ops,
-				{
-					at,
-					landed: walk.landed,
-					owner: "console",
-					names: ["log"],
-				},
-			)
+			lowering.prints
+				and LoopInvariants.is_builtin_call(
+					walk.code.ops,
+					{
+						at,
+						landed: walk.landed,
+						owner: "console",
+						names: ["log"],
+					},
+				)
 		Call(call) if down < call.count => {
 			parameter = call.count - 1 - down
 			match sources.get(sources.len() - 1 - call.count) {

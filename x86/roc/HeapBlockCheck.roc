@@ -1,6 +1,6 @@
 ## This module holds the heap walk's check of one block: its header, each
 ## of its kind's pointer words, an Int32 or a Numbers array's items, and a
-## `boolean[]`'s bytes (BooleanBytes), each 0 or 1.
+## raw array's items by its layout (HeapKinds' `raw_records`).
 import Assembly
 import Boxing
 import Emit
@@ -9,6 +9,7 @@ import HeapElementKinds
 import HeapKinds
 import HeapPages
 import HeapState
+import ItemLayouts
 
 HeapBlockCheck :: [].{
 
@@ -53,20 +54,8 @@ HeapBlockCheck :: [].{
 			Emit.jmp("runtime_heap_block_item"),
 			Emit.mark("runtime_heap_block_checked"),
 			Emit.ret,
-			# A `boolean[]`'s items, each one byte, 0 or 1.
-			Emit.mark("runtime_heap_block_bytes"),
-			Emit.load(Rcx, Emit.mem(R9, 8)),
-			Emit.load(Rdi, Emit.mem(R9, 24)),
-			Emit.mark("runtime_heap_block_byte"),
-			Emit.test(Rcx, Rcx),
-			Emit.jcc(E, "runtime_heap_block_checked"),
-			Emit.byte_load(Rdx, Emit.mem(Rdi, 0)),
-			Emit.cmp_imm(Rdx, 1),
-			Emit.jcc(A, HeapChecks.bad("item_kind")),
-			Emit.plus_imm(Rdi, 1),
-			Emit.minus_imm(Rcx, 1),
-			Emit.jmp("runtime_heap_block_byte"),
 		],
+		HeapKinds.raw_records.map(raw_items_check_items).join(),
 	].join()
 }
 
@@ -85,11 +74,17 @@ items_checked = |element|
 items_checked_kinds_items : List(Assembly.Statement)
 items_checked_kinds_items = {
 	codes = HeapElementKinds.element_kinds.keep_if(items_checked).map(HeapElementKinds.element_code)
-	# A `boolean[]`'s record has its bytes checked (`runtime_heap_block_bytes`).
-	var $out = [
-		Emit.cmp_imm(Rax, HeapKinds.kind_code(BooleanBytes)),
-		Emit.jcc(E, "runtime_heap_block_bytes"),
-	]
+	# A raw record has its items checked by its layout's rule
+	# (`raw_items_check_items`).
+	var $out =
+		HeapKinds.raw_records
+			.map(
+				|raw| [
+					Emit.cmp_imm(Rax, HeapKinds.kind_code(raw.record)),
+					Emit.jcc(E, raw_check_label(raw.record)),
+				],
+			)
+			.join()
 	for code in codes.drop_last(1) {
 		$out = $out.concat([Emit.cmp_imm(Rax, code), Emit.jcc(E, "runtime_heap_block_items")])
 	}
@@ -277,4 +272,56 @@ counted_check_items = |kind, { at, item_shift }| {
 		Emit.cmp(Rax, Rcx),
 		Emit.jcc(A, failed("length")),
 	]
+}
+
+## The label of a raw record's items check.
+raw_check_label : HeapKinds.BlockKind -> Str
+raw_check_label = |record| "runtime_heap_block_${HeapKinds.kind_word(record)}"
+
+## A raw record's items, each below its length, checked by its layout's
+## rule: a byte is 0 or 1 (`Bytes`), a word an int64 within ±(2^53 - 1)
+## (`Words64`, kava's i64). The record's length is at `r9 + 8`
+## and its items' address at `r9 + 24` (`r9` its header).
+raw_items_check_items : {
+	layout : ItemLayouts.ItemLayout,
+	record : HeapKinds.BlockKind,
+} -> List(Assembly.Statement)
+raw_items_check_items = |{ layout, record }| {
+	label = raw_check_label(record)
+	item = "${label}_item"
+	checked =
+		match layout {
+			Bytes => [
+				Emit.byte_load(Rdx, Emit.mem(Rdi, 0)),
+				Emit.cmp_imm(Rdx, 1),
+				Emit.jcc(A, HeapChecks.bad("item_kind")),
+			]
+			# Within ±(2^53 - 1) exactly when the word plus 2^53 - 1, unsigned, is
+			# at most 2^54 - 2.
+			Words64 => [
+				Emit.load(Rdx, Emit.mem(Rdi, 0)),
+				Emit.imm(Rsi, 9007199254740991),
+				Emit.plus(Rdx, Rsi),
+				Emit.imm(Rsi, 18014398509481982),
+				Emit.cmp(Rdx, Rsi),
+				Emit.jcc(A, HeapChecks.bad("item_kind")),
+			]
+			Words32 | Doubles | Boxed => crash "HeapBlockCheck: no items check for this layout"
+		}
+	[
+		[
+			Emit.mark(label),
+			Emit.load(Rcx, Emit.mem(R9, 8)),
+			Emit.load(Rdi, Emit.mem(R9, 24)),
+			Emit.mark(item),
+			Emit.test(Rcx, Rcx),
+			Emit.jcc(E, "runtime_heap_block_checked"),
+		],
+		checked,
+		[
+			Emit.plus_imm(Rdi, ItemLayouts.stride(layout).to_i64_wrap()),
+			Emit.minus_imm(Rcx, 1),
+			Emit.jmp(item),
+		],
+	].join()
 }

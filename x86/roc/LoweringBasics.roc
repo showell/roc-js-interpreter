@@ -2004,10 +2004,11 @@ expect {
 }
 
 ## A kava array's kind takes the layout its item type is stored in: bytes
-## for a `boolean[]` (LaidOut.roc may keep a program's boxed), boxed values
-## for every other type today.
+## for a `boolean[]`, words for an `i64[]` (LaidOut.roc may keep a
+## program's boxed), boxed values for every other type today.
 expect {
 	kava_kind(Array(Boolean)) == Array(Bytes)
+		and kava_kind(Array(Whole64)) == Array(Words64)
 		and kava_kind(Array(Number)) == Array(Boxed)
 		and kava_kind(Array(Array)) == Array(Boxed)
 }

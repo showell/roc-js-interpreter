@@ -291,11 +291,7 @@ limited_lowering = |compiled, { flip, limits, proved }| {
 	# Whether the program's `boolean[]`s are laid out as bytes, decided once,
 	# before any lowering (LaidOut.roc), its remark joining the lowering's.
 	decision = LaidOut.decision_of(compiled, proved)
-	laid = |tried|
-		match decision.boxed_by {
-			Ok(remark) => { ..tried, remarks: tried.remarks.append(remark) }
-			Err(LaidOut) => tried
-		}
+	laid = |tried| { ..tried, remarks: tried.remarks.concat(decision.boxed_by) }
 	laid_lowering(compiled, { flip, limits, proved: decision.proved }).map_ok(laid)
 }
 
@@ -5703,6 +5699,17 @@ integers_kept = |site, { instruction, state, demoted, joined }| {
 			keeping(2, [takes, takes])
 		}
 		CallMethod(
+			{
+				name: "push",
+				site: {
+					count: 1,
+					written: _,
+					at: _,
+				},
+			},
+		) if depth >= 3 and RawArrays.holds_integers(below(2)) =>
+			keeping(3, [False, False, True])
+		CallMethod(
 			{ name: _, site: { count, written: _, at: _ } },
 		) if count == 1 and depth >= 3 and BuiltinLowering.keeps_integer(below(1)) =>
 			keeping(3, [False, False, True])
@@ -5728,7 +5735,17 @@ integers_kept = |site, { instruction, state, demoted, joined }| {
 				],
 			)
 		GetIndex(_) if depth >= 2 => keeping(2, [False, takes_integer_index(below(1))])
-		SetIndex(_) if depth >= 3 => keeping(3, [False, takes_integer_index(below(2)), False])
+		# An array whose items are `Integer`s (RawArrays' `holds_integers`)
+		# takes an `Integer` value as it is.
+		SetIndex(_) if depth >= 3 =>
+			keeping(
+				3,
+				[
+					False,
+					takes_integer_index(below(2)),
+					RawArrays.holds_integers(below(2)),
+				],
+			)
 		GetProperty(_, _) | MethodLookup(_, _) => keeping(1, [False])
 		_ => List.repeat(False, depth)
 	}
@@ -6307,7 +6324,10 @@ raw_made = |site, { lowering, state, count }| {
 			$made = [
 				$made,
 				[loaded],
-				(lowering.prepared)(Rax),
+				(lowering.prepared)({
+					register: Rax,
+					kind: LoweringBasics.kind_below(state, count - 1 - item),
+				}),
 				(lowering.stored)(RawArrays.literal_place(lowering.layout, item)),
 			].join()
 		}
@@ -6365,7 +6385,7 @@ raw_written = |site, { lowering, instruction, state, checked }| {
 	value = LoweringBasics.kind_below(state, 0)
 	stored_at_end = [
 		[Emit.load(Rdi, top_place(2)), Emit.load(Rsi, top_place(0))],
-		(lowering.prepared)(Rsi),
+		(lowering.prepared)({ register: Rsi, kind: value }),
 		[Emit.load(Rdx, top_place(1)), Emit.call(lowering.stored_at_end_label)],
 	].join()
 	# Where kava traps the store, its test runs first on the slow way
@@ -6389,6 +6409,7 @@ raw_written = |site, { lowering, instruction, state, checked }| {
 						receiver: top_place(2),
 						index: top_place(1),
 						value_place: top_place(0),
+						value_kind: value,
 						stored: NotNumber,
 						hoisted: hoisted_receiver(site, { state, down: 2 }),
 						checks: access.checks,
@@ -7216,6 +7237,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 											receiver: top_place(2),
 											index: top_place(1),
 											value_place: top_place(0),
+											value_kind: value,
 											stored: item_stored({ array: written, stored: value }),
 											hoisted: hoisted_receiver(site, { state, down: 2 }),
 											checks: access.checks,

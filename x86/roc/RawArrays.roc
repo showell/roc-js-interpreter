@@ -25,6 +25,7 @@ import Emit
 import Heap
 import HeapKinds
 import ItemLayouts
+import kava.KavaTypes
 import LoweringBasics
 import Runtime
 import RuntimeBuilders
@@ -48,8 +49,11 @@ RawArrays :: [].{
 	## - `item_kind`, the kind of an item read (`valued`);
 	## - `refusal_name`, the array's words in a refusal's text;
 	## - `methods`, the methods the lowering takes on such an array;
-	## - `prepared`: the statements that make a value's bits, in a register,
-	##   its item's (a boolean's low bit);
+	## - `prints`, whether `console.log` writes one (its boxed copy);
+	## - `prepared`: the statements that make the bits of a value of a kind,
+	##   in a register, its item's (a boolean's low bit; an i64's integer,
+	##   made from a double's bits unless the kind is an `Integer`, exact,
+	##   since kava proved it an i64);
 	## - `stored`: the statements that store the item in `rax`, made by
 	##   `prepared`, at a place;
 	## - `valued`: the statements that load the item at a place into `rax` as
@@ -64,7 +68,11 @@ RawArrays :: [].{
 		item_kind : LoweringBasics.Kind,
 		refusal_name : Str,
 		methods : List(Str),
-		prepared : X86.Register -> List(Assembly.Statement),
+		prints : Bool,
+		prepared : {
+			register : X86.Register,
+			kind : LoweringBasics.Kind,
+		} -> List(Assembly.Statement),
 		stored : X86.Mem -> List(Assembly.Statement),
 		valued : X86.Mem -> List(Assembly.Statement),
 	}
@@ -87,6 +95,7 @@ RawArrays :: [].{
 			item_kind: raw.item_kind,
 			refusal_name: raw.refusal_name,
 			methods: raw.methods,
+			prints: raw.prints,
 			prepared: raw.prepared,
 			stored: raw.stored,
 			valued: raw.valued,
@@ -97,6 +106,15 @@ RawArrays :: [].{
 	## kind (LoweringBasics' `raw_layout`).
 	of_kind : LoweringBasics.Kind -> Try(RawArrays.RawLowering, [NotRaw])
 	of_kind = |kind| LoweringBasics.raw_layout(kind).map_ok(RawArrays.lowering_of)
+
+	## Whether a kind is an array laid out raw whose items are `Integer`s, so
+	## a store or a push takes an `Integer` value as it is.
+	holds_integers : LoweringBasics.Kind -> Bool
+	holds_integers = |kind|
+		match RawArrays.of_kind(kind) {
+			Ok(lowering) => LoweringBasics.is_integer(lowering.item_kind)
+			Err(NotRaw) => False
+		}
 
 	## The item `rcx` of the items, laid out as `layout` says, whose address
 	## is in `r8`.
@@ -116,7 +134,8 @@ RawArrays :: [].{
 
 ## One raw layout's facts, from which its lowering and its routines are
 ## made: its layout, its words in labels (an item's, `one`; the items',
-## `many`), its record's kind, the least room its record holds, in bytes,
+## `many`), the least room its record holds, in bytes (its record's kind
+## is HeapKinds' `raw_records`'),
 ## what the lowering knows (`RawLowering`'s fields of the same names), and
 ## how the boxed copy makes an item's value (`copied_setup_items` once, then
 ## `copied` for each item into a register, from a place, reading what the
@@ -125,12 +144,12 @@ RawLayout : {
 	layout : ItemLayouts.ItemLayout,
 	one : Str,
 	many : Str,
-	record : HeapKinds.BlockKind,
 	least_room : I64,
 	item_kind : LoweringBasics.Kind,
 	refusal_name : Str,
 	methods : List(Str),
-	prepared : X86.Register -> List(Assembly.Statement),
+	prints : Bool,
+	prepared : { register : X86.Register, kind : LoweringBasics.Kind } -> List(Assembly.Statement),
 	stored : X86.Mem -> List(Assembly.Statement),
 	valued : X86.Mem -> List(Assembly.Statement),
 	copied_setup_items : List(Assembly.Statement),
@@ -139,19 +158,19 @@ RawLayout : {
 
 ## **EVERY RAW LAYOUT, ONE ENTRY EACH.** A `boolean[]`'s bytes: an item is
 ## a value's low bit (`false` is ..02 and `true` ..03), and a value is the
-## byte added to `false`'s bits.
+## byte added to `false`'s bits. An `i64[]`'s words (slice W1a).
 raw_layouts : List(RawLayout)
 raw_layouts = [
 	{
 		layout: Bytes,
 		one: "byte",
 		many: "bytes",
-		record: BooleanBytes,
 		least_room: 8,
 		item_kind: Boolean,
 		refusal_name: "a boolean[] laid out as bytes",
 		methods: ["push", "join"],
-		prepared: |register| [Emit.bit_and_imm(register, 1)],
+		prints: True,
+		prepared: |{ register, kind: _ }| [Emit.bit_and_imm(register, 1)],
 		stored: |place| [Emit.byte_store(place, Al)],
 		valued: |place| [
 			Emit.byte_load(Rax, place),
@@ -160,6 +179,33 @@ raw_layouts = [
 		],
 		copied_setup_items: [Emit.imm(Rdi, Boxing.false_bits)],
 		copied: |to, place| [Emit.byte_load(to, place), Emit.plus(to, Rdi)],
+	},
+	# An `i64[]`'s words: an item is an int64 within ±(2^53 - 1), a value
+	# its `Integer` (the lowering converts where a value's bits are a
+	# double's), and the boxed copy's value its double.
+	{
+		layout: Words64,
+		one: "word",
+		many: "words",
+		least_room: 32,
+		item_kind: Integer(KavaTypes.integer_range(Whole64)),
+		refusal_name: "an i64[] laid out as words",
+		methods: ["push"],
+		prints: False,
+		prepared: |{ register, kind }|
+			if LoweringBasics.is_integer(kind) {
+				[]
+			} else {
+				[Emit.to_xmm(Xmm0, register), Instruction(Cvttsd2si({ to: register, from: Xmm0 }))]
+			},
+		stored: |place| [Emit.store(place, Rax)],
+		valued: |place| [Emit.load(Rax, place)],
+		copied_setup_items: [],
+		copied: |to, place| [
+			Emit.load(to, place),
+			Instruction(Cvtsi2sd({ to: Xmm0, from: to })),
+			Instruction(MovqFromXmm({ to, from: Xmm0 })),
+		],
 	},
 ]
 
@@ -229,6 +275,12 @@ made_statements : RawLayout -> List(Assembly.Statement)
 made_statements = |raw| {
 	label = routine_label(raw, Made)
 	sized = "${label}_sized"
+	# The layout's record kind (HeapKinds' `raw_records`, its one home).
+	record =
+		match HeapKinds.raw_records.find_first(|entry| entry.layout == raw.layout) {
+			Ok(entry) => entry.record
+			Err(_) => crash "RawArrays: no raw record for this layout"
+		}
 	[
 		[
 			Emit.mark(label),
@@ -250,7 +302,7 @@ made_statements = |raw| {
 			Emit.mark(sized),
 			Emit.save(Rcx),
 			Emit.lea(Rdi, Emit.mem(Rcx, 24)),
-			Emit.call(Heap.allocate(raw.record)),
+			Emit.call(Heap.allocate(record)),
 			Emit.restore(Rcx),
 			Emit.restore(Rdx),
 		],

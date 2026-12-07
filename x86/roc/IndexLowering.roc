@@ -748,13 +748,15 @@ IndexLowering :: [].{
 	## receiver is an array and the index a whole number below its length,
 	## else `slow_items`, the routine's call (an append among what it does).
 	## The array's element kind is kept true of the item by what it is known
-	## to be (`stored`, `HeapElementKinds.kind_kept_items`).
+	## to be (`stored`, `HeapElementKinds.kind_kept_items`); an array laid
+	## out raw makes the value of kind `value_kind` its item.
 	item_write_items : LoweringBasics.Site,
 	{
 		kinds : (LoweringBasics.Kind, LoweringBasics.Kind),
 		receiver : X86.Mem,
 		index : X86.Mem,
 		value_place : X86.Mem,
+		value_kind : LoweringBasics.Kind,
 		stored : HeapElementKinds.ItemStored,
 		checks : IndexLowering.Checks,
 		hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
@@ -767,6 +769,7 @@ IndexLowering :: [].{
 			receiver,
 			index,
 			value_place,
+			value_kind,
 			stored,
 			checks,
 			hoisted,
@@ -798,7 +801,7 @@ IndexLowering :: [].{
 				[
 					found,
 					[Emit.load(Rax, value_place)],
-					(lowering.prepared)(Rax),
+					(lowering.prepared)({ register: Rax, kind: value_kind }),
 					(lowering.stored)(RawArrays.indexed_place(lowering.layout)),
 					[Emit.jmp(done_label), Emit.slow_mark(way)],
 					slow_items,

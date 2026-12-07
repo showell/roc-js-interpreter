@@ -15,6 +15,7 @@ import Assembly
 import Boxing
 import Emit
 import Heap
+import HeapKinds
 import RawArrays
 import Runtime
 import RuntimeBuilders
@@ -55,16 +56,11 @@ Inspect :: [].{
 				Emit.cmp_imm(Rcx, Boxing.collection_tag),
 				Emit.jcc(E, "runtime_inspect_collection"),
 				Emit.cmp_imm(Rcx, Boxing.raw_array_tag),
-				Emit.jcc(E, "runtime_inspect_bytes"),
+				Emit.jcc(E, "runtime_inspect_raw"),
 				Emit.jmp("runtime_text_of"),
-				# A `boolean[]` laid out as bytes is written as its boxed copy
-				# (RawArrays' header), the depth in `rsi` kept.
-				Emit.mark("runtime_inspect_bytes"),
-				Emit.save(Rsi),
-				Emit.call(RawArrays.lowering_of(Bytes).boxed_label),
-				Emit.restore(Rsi),
-				Emit.mov(Rdi, Rax),
-				Emit.jmp("runtime_inspect_array"),
+			])
+			.concat(raw_dispatch_items)
+			.concat([
 				Emit.mark("runtime_inspect_number"),
 				Emit.mov(Rax, Rdi),
 				Emit.jmp(Runtime.number_text),
@@ -1385,4 +1381,41 @@ columns_items = {
 		Emit.jmp("runtime_inspect_lines"),
 	]
 	[counted, measured, row_measured, cells, done].join()
+}
+
+## `runtime_inspect_raw`: an array laid out raw (the tag `Boxing.raw_array_tag`
+## the layouts share, x86/ARRAY_LAYOUTS.md's D1), told apart by its record's
+## header kind (HeapKinds' `raw_records`) and written as its layout's boxed
+## copy is (RawArrays' `boxed_label`), the depth in `rsi` kept; a header no
+## raw layout has stops.
+raw_dispatch_items : List(Assembly.Statement)
+raw_dispatch_items = {
+	label = |raw| "runtime_inspect_raw_${HeapKinds.kind_word(raw.record)}"
+	tested =
+		HeapKinds.raw_records
+			.map(
+				|raw| [Emit.cmp_imm(Rcx, HeapKinds.kind_code(raw.record)), Emit.jcc(E, label(raw))],
+			)
+			.join()
+	copied =
+		HeapKinds.raw_records
+			.map(
+				|raw| [
+					Emit.mark(label(raw)),
+					Emit.save(Rsi),
+					Emit.call(RawArrays.lowering_of(raw.layout).boxed_label),
+					Emit.restore(Rsi),
+					Emit.mov(Rdi, Rax),
+					Emit.jmp("runtime_inspect_array"),
+				],
+			)
+			.join()
+	[
+		[Emit.mark("runtime_inspect_raw"), Emit.mov(Rax, Rdi)],
+		RuntimeBuilders.unboxed_items(Rax),
+		[Emit.load(Rcx, Emit.mem(Rax, -8)), Emit.shr(Rcx, HeapKinds.kind_shift)],
+		tested,
+		[Emit.jmp(Runtime.unknown_tag_stop)],
+		copied,
+	].join()
 }
