@@ -319,7 +319,8 @@ KavaTypingReasons :: [].{
 						[
 							"write the rows as records of a type before the loop, ",
 							"and read their fields: ",
-							"`const rows: { <field>: <type>, ... }[] = [...]; for (const row of rows)`",
+							"`const rows: { <field>: <type>, ... }[] = [...]; ",
+							"for (const row of rows)`",
 						],
 						"",
 					)

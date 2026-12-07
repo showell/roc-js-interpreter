@@ -1,4 +1,4 @@
-// refused: type: `v` and `i` are arithmetic's operands, but arithmetic takes two numbers or two bigints: convert a side where it comes from (`toNumber(...)`, `Number(s)` of a string), or annotate it with its type (line 5, column 19)
+// refused: type: `v` and `i` are arithmetic's operands, but `v` and `i` have no proved type: annotate where each comes from with its type (line 5, column 19)
 function g(): i64 {
   const xs: i64[] = [1];
   xs.forEach(((v, i) => {

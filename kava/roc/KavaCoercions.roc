@@ -157,6 +157,8 @@ KavaCoercions :: [].{
 		OfText("startsWith") => Ok(KavaCoercions.taking([Text, Index]))
 		OfText("endsWith") => Ok(KavaCoercions.taking([Text, Index]))
 		OfText("split") => Ok(KavaCoercions.taking([Text]))
+		# Two strings only: a pattern or a replacer function is refused.
+		OfText("replaceAll") => Ok(KavaCoercions.taking([Text, Text]))
 		OfText("concat") => Ok(KavaCoercions.repeating(Text))
 		OfText("localeCompare") => Ok(KavaCoercions.taking([Text]))
 		OfText("trim") => Ok(KavaCoercions.taking([]))
@@ -252,6 +254,19 @@ KavaCoercions :: [].{
 			Ok({})
 		} else {
 			said = Str.join_with(operands.map(|operand| "`${(operand.text)()}`"), " and ")
+			# A side of no proved type is why, not the two kinds: name it.
+			unproved = operands.keep_if(|operand| operand.evidence == Unproved)
+			verb = match site {
+				Compared => "are compared"
+				_ => "are arithmetic's operands"
+			}
+			if !unproved.is_empty() {
+				named = Str.join_with(unproved.map(|operand| "`${(operand.text)()}`"), " and ")
+				owns = if (unproved.len() == 1) "has" else "have"
+				each = if (unproved.len() == 1) "it" else "each"
+				annotated = "annotate where ${each} comes from with its type"
+				return Err("${said} ${verb}, but ${named} ${owns} no proved type: ${annotated}")
+			}
 			Err(
 				match site {
 					Compared => Str.join_with(
