@@ -400,6 +400,10 @@ KavaTypingReasons :: [].{
 		PropertyOf(written) => "`${written}` is a property of a value with no known type"
 		ItemOf(written) => "`${written}` is an item of a value with no known type"
 		MethodOf(method) => "`${method}` is a method of a value with no known type"
+		MethodOfLocal(method, receiver) => Str.concat(
+			"`${method}` is a method of `${receiver}`, ",
+			"which has no type",
+		)
 		UntypedCode(name) => "`${name}` is untyped code"
 		GivenToUntyped => "what it is given to is untyped code"
 		ParameterOf(name, parameter) => "`${name}`'s parameter `${parameter}` is untyped"

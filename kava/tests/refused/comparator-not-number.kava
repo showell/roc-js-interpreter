@@ -1,0 +1,12 @@
+// refused: type: a comparator answers a number, which `sort` orders by, and `nameOf(a)` isn't one: write `(a, b) => a - b`, or `a < b ? -1 : 1` (line 11, column 23)
+// A comparator's answer must be a number: the near miss of
+// comparator-integer.kava.
+type Person = { id: i64, name: string };
+
+function nameOf(a: Person): string {
+  return a.name;
+}
+
+const people: Person[] = [{ id: 2, name: "bo" }, { id: 1, name: "ada" }];
+people.sort((a, b) => nameOf(a));
+console.log(people.length);

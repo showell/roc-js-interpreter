@@ -2302,7 +2302,19 @@ KavaTypingExpressions :: [].{
 						KavaTypingSweep.with_refusal(reached, { at, why })
 					}
 					_ => {
-						place = MethodOf(method)
+						# A local of no type is named, so the fix can say where to type it.
+						place = match object {
+							Name(receiver, slot, _) =>
+								match KavaTypingSweep.variable_of(after, slot) {
+									Ok(variable) =>
+										match KavaTypingSweep.binding_of(after, variable) {
+											Local(_) => MethodOfLocal(method, receiver)
+											_ => MethodOf(method)
+										}
+									Err(Unplaced) => MethodOf(method)
+								}
+							_ => MethodOf(method)
+						}
 						reached = KavaTypingExpressions.untyped_reached(
 							after,
 							{ values: arguments, place },

@@ -312,6 +312,10 @@ KavaTypingLocals :: [].{
 			named = KavaTypingShapes.name_of(shape)
 			fix = match place {
 				ResultOf(_) => "give it the result type `${named}`"
+				MethodOfLocal(_, receiver) => Str.concat(
+					"type `${receiver}` where it is declared, as what it holds: ",
+					"`const ${receiver}: <its type> = ...`",
+				)
 				FunctionValue(_) => Str.concat(
 					"call the function by its own name, or keep a closure's ",
 					"state in a record and pass it to named functions",

@@ -136,6 +136,8 @@ KavaTypingTypes :: [].{
 		ItemOf(Str),
 		# The method called.
 		MethodOf(Str),
+		# The method called, and the local of no type it is called on.
+		MethodOfLocal(Str, Str),
 		# The untyped function called.
 		UntypedCode(Str),
 		GivenToUntyped,

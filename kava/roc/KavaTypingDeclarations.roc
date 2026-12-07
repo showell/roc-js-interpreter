@@ -273,7 +273,14 @@ KavaTypingDeclarations :: [].{
 	check_return = |walk, value| match walk.results.last() {
 		Ok({ role: Comparator, result: Typed(scalar), .. }) => {
 			(after, known) = KavaTypingExpressions.free_type(walk, value)
-			if KavaTypingReasons.is_fit(known, scalar) or known == Literal {
+			# `sort` orders by the answer's sign, which an integer keeps whole:
+			# an i64 is a safe integer, so a number holds it exactly.
+			is_integer = match known {
+				Declared(found) => KavaTypingShapes.is_integer(found)
+				Plain(found) => KavaTypingShapes.is_integer(found)
+				_ => False
+			}
+			if KavaTypingReasons.is_fit(known, scalar) or known == Literal or is_integer {
 				after
 			} else {
 				text = KavaTypingSyntax.text_of(value)
