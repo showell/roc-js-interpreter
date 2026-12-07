@@ -1,0 +1,196 @@
+// rocco.kava: rocco.js in typed KavaScript, the race's compiled contestant
+// (js-x86's kava mode). The same routines, scene and frame as rocco.js,
+// line for line, with types: a vector and a quaternion are records of
+// numbers (doubles, as Roc's F64), a pose a record of the two, and the
+// seed, the sizes and the counters i64 (Roc's U64; every value stays below
+// 2^53). x86/rocco/README.md lists each change kava asked for, with its
+// refusal.
+//
+// The sizes are the full size's; a run gives its own as arguments, `rocco
+// ROUNDS NODES POINTS`, as rocco.roc takes them, so no compiler knows them
+// before the run. With none, the run is the full size. Each is read whole,
+// as squares' race.kava reads its own: `toI32` traps on a fraction or NaN,
+// and `| 0` is the ToInt32 js-x86 proves an integer from. The defaults are
+// i32s, since a choice of an i32 and an i64 has no type; each widens to the
+// i64 it is given to.
+const ROUNDS: i32 = 60000; // about 55 s compiled
+const NODES: i32 = 63;
+const POINTS: i32 = 1000;
+const rounds: i64 = process.argv.length > 2 ? toI32(Number(process.argv[2])) | 0 : ROUNDS;
+const nodes: i64 = process.argv.length > 3 ? toI32(Number(process.argv[3])) | 0 : NODES;
+const points: i64 = process.argv.length > 4 ? toI32(Number(process.argv[4])) | 0 : POINTS;
+
+type Vec3 = { x: number, y: number, z: number };
+type Quat = { x: number, y: number, z: number, w: number };
+type Pose = { pos: Vec3, rot: Quat };
+type Scene = { locals: Pose[], spins: Quat[], axes: Vec3[], points: Vec3[] };
+
+// The Park-Miller generator: every product is below 2^46, so exact.
+const MODULUS: i64 = 2147483647;
+
+function nextSeed(seed: i64): i64 {
+  return (seed * 16807) % MODULUS;
+}
+
+// A seed as a number from -1 up to 1.
+function unitOf(seed: i64): number {
+  return toNumber(seed) / 1073741823.5 - 1;
+}
+
+// ── Vec3.roc ──────────────────────────────────────────────────────────────
+
+function vec3Add(a: Vec3, b: Vec3): Vec3 {
+  return { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z };
+}
+
+function vec3Scale(v: Vec3, s: number): Vec3 {
+  return { x: v.x * s, y: v.y * s, z: v.z * s };
+}
+
+function vec3Dot(a: Vec3, b: Vec3): number {
+  return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+function vec3Cross(a: Vec3, b: Vec3): Vec3 {
+  return {
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+  };
+}
+
+function vec3Length(v: Vec3): number {
+  return Math.sqrt(vec3Dot(v, v));
+}
+
+function vec3Normalize(v: Vec3): Vec3 {
+  const len: number = vec3Length(v);
+  if (len === 0) {
+    return { x: 0, y: 0, z: 0 };
+  } else {
+    return vec3Scale(v, 1 / len);
+  }
+}
+
+// ── Quat.roc ──────────────────────────────────────────────────────────────
+
+function quatMul(a: Quat, b: Quat): Quat {
+  return {
+    x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+    y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+    z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+    w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+  };
+}
+
+function quatBetween(a: Vec3, b: Vec3): Quat {
+  const w: number = 1 + vec3Dot(a, b);
+  if (w < 0.000001) {
+    const side: Vec3 = Math.abs(a.x) < 0.9 ? { x: 1, y: 0, z: 0 } : { x: 0, y: 0, z: 1 };
+    const axis: Vec3 = vec3Normalize(vec3Cross(a, side));
+    return { x: axis.x, y: axis.y, z: axis.z, w: 0 };
+  } else {
+    const c: Vec3 = vec3Cross(a, b);
+    const n: number = Math.sqrt(c.x * c.x + c.y * c.y + c.z * c.z + w * w);
+    return { x: c.x / n, y: c.y / n, z: c.z / n, w: w / n };
+  }
+}
+
+function quatRotate(v: Vec3, q: Quat): Vec3 {
+  const u: Vec3 = { x: q.x, y: q.y, z: q.z };
+  const t: Vec3 = vec3Scale(vec3Cross(u, v), 2);
+  return vec3Add(v, vec3Add(vec3Scale(t, q.w), vec3Cross(u, t)));
+}
+
+// Not Rocco's: Vec3.normalize's shape over a quaternion's four components.
+function quatNormalize(q: Quat): Quat {
+  const len: number = Math.sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+  if (len === 0) {
+    return { x: 0, y: 0, z: 0, w: 1 };
+  } else {
+    return { x: q.x / len, y: q.y / len, z: q.z / len, w: q.w / len };
+  }
+}
+
+// ── Pose.roc ──────────────────────────────────────────────────────────────
+
+function poseCompose(parent: Pose, local: Pose): Pose {
+  return {
+    pos: vec3Add(parent.pos, quatRotate(local.pos, parent.rot)),
+    rot: quatMul(parent.rot, local.rot),
+  };
+}
+
+// ── The scene ─────────────────────────────────────────────────────────────
+
+// The scene and the seed after it: three lists of NODES (local poses,
+// spins, axes) and one of POINTS.
+function scene(nodes: i64, pointCount: i64): Scene {
+  let seed: i64 = 20261128;
+  const locals: Pose[] = [];
+  const spins: Quat[] = [];
+  const axes: Vec3[] = [];
+  const points: Vec3[] = [];
+  const v: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  for (let i: i64 = 0; i < nodes; i++) {
+    for (let k: i64 = 0; k < 15; k++) {
+      seed = nextSeed(seed);
+      v[k] = unitOf(seed);
+    }
+    const pos: Vec3 = { x: v[0], y: v[1], z: v[2] };
+    const from: Vec3 = vec3Normalize({ x: v[3], y: v[4], z: v[5] });
+    const to: Vec3 = vec3Normalize({ x: v[6], y: v[7], z: v[8] });
+    locals.push({ pos: pos, rot: quatBetween(from, to) });
+    const nudge: Vec3 = vec3Scale({ x: v[9], y: v[10], z: v[11] }, 0.05);
+    const nudged: Vec3 = vec3Normalize(vec3Add(to, nudge));
+    spins.push(quatBetween(to, nudged));
+    axes.push(vec3Normalize({ x: v[12], y: v[13], z: v[14] }));
+  }
+  for (let j: i64 = 0; j < pointCount; j++) {
+    for (let k: i64 = 0; k < 3; k++) {
+      seed = nextSeed(seed);
+      v[k] = unitOf(seed);
+    }
+    points.push({ x: v[0], y: v[1], z: v[2] });
+  }
+  return { locals: locals, spins: spins, axes: axes, points: points };
+}
+
+// One frame: the locals turned, the world poses composed, and what the
+// round adds to the checksum.
+function frame(locals: Pose[], spins: Quat[], axes: Vec3[], points: Vec3[], worlds: Pose[], nodes: i64, pointCount: i64): number {
+  let sum: number = 0;
+  for (let i: i64 = 0; i < nodes; i++) {
+    const local: Pose = locals[i];
+    locals[i] = { pos: local.pos, rot: quatNormalize(quatMul(local.rot, spins[i])) };
+  }
+  worlds[0] = locals[0];
+  for (let i: i64 = 1; i < nodes; i++) {
+    worlds[i] = poseCompose(worlds[divTrunc(i - 1, 2)], locals[i]);
+  }
+  for (let i: i64 = 0; i < nodes; i++) {
+    const world: Pose = worlds[i];
+    const b: Quat = quatBetween(vec3Normalize(world.pos), quatRotate(axes[i], world.rot));
+    sum = sum + b.x + b.y + b.z + b.w;
+  }
+  for (let j: i64 = 0; j < pointCount; j++) {
+    const world: Pose = worlds[j % nodes];
+    const p: Vec3 = vec3Add(world.pos, quatRotate(points[j], world.rot));
+    sum = sum + p.x + p.y + p.z;
+  }
+  return sum;
+}
+
+function main(): void {
+  const s: Scene = scene(nodes, points);
+  const worlds: Pose[] = [];
+  for (let i: i64 = 0; i < nodes; i++) worlds.push(s.locals[i]);
+  let sum: number = 0;
+  for (let r: i64 = 0; r < rounds; r++) {
+    sum = sum + frame(s.locals, s.spins, s.axes, s.points, worlds, nodes, points);
+  }
+  console.log(rounds + " rounds of " + nodes + " nodes and " + points + " points");
+  console.log("checksum " + Math.trunc(sum * 1000000));
+}
+
+main();
