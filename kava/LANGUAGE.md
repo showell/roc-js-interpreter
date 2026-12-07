@@ -27,7 +27,7 @@ A tag covers what follows it, to the next tag or the end of its paragraph, list 
 
 Kava is a strict, typed language whose syntax is JavaScript's: the JavaScript subset that `js/` interprets, plus types, ownership, cost claims and contracts. Its files are `.kava`.
 
-**What it is for.** A Kava program solves the problems mainstream languages solve, with two exceptions, async and nearly all I/O, much as Roc's programs do. Each program has these readers:
+**What it is for.** A Kava program solves the problems mainstream languages solve. It does only a small, deliberate part of async and of I/O, much as Roc's programs do: printing a line, and in the playground, timers, clicks and frames. Each program has these readers:
 
 | Reader | What it does with a program | What it requires of the program |
 |---|---|---|
