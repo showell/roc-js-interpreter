@@ -164,7 +164,14 @@ KavaTypingPatches :: [].{
 						end: here.end,
 						text: "$kava_div_${named}",
 					}),
-					Close(closed.start, 0, ", ${said("divTrunc", index)}"),
+					# Its size is the whole call's, so a trap on its last argument
+					# that ends at the same byte closes first (an inner check's
+					# labels before the division's).
+					Close(
+						closed.start,
+						span(index, close_index).size,
+						", ${said("divTrunc", index)}",
+					),
 				]
 			}
 			Floored => {
@@ -176,7 +183,11 @@ KavaTypingPatches :: [].{
 						end: here.end,
 						text: "$kava_floor_div_${named}",
 					}),
-					Close(closed.start, 0, ", ${said("divFloor", index)}"),
+					Close(
+						closed.start,
+						span(index, close_index).size,
+						", ${said("divFloor", index)}",
+					),
 				]
 			}
 			Wrapped => [
@@ -195,7 +206,7 @@ KavaTypingPatches :: [].{
 						end: here.end,
 						text: "$kava_to_${KavaTypingShapes.name_of(target)}",
 					}),
-					Close(closed.start, 0, ", ${place}"),
+					Close(closed.start, span(index, close_index).size, ", ${place}"),
 				]
 			}
 			Kept => [

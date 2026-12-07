@@ -93,6 +93,8 @@ LoweringBasics :: [].{
 		captures : List(U64),
 		name : Str,
 		form : Ast.Form,
+		# Where the function is written, which names one that has no name.
+		at : Ast.Where,
 	}
 
 	## What `held_function` reads: the program, where each code is made, and
@@ -908,6 +910,11 @@ LoweringBasics :: [].{
 			"the program"
 		} else {
 			match context.makers.get(context.index) {
+				Ok(maker) if maker.name == "" => {
+					line = maker.at.line.to_str()
+					column = maker.at.column.to_str()
+					"the function written at line ${line}, column ${column}"
+				}
 				Ok(maker) => "the function `${maker.name}`"
 				Err(_) => "a function made nowhere"
 			}
