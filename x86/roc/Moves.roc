@@ -186,6 +186,7 @@ Moves :: [].{
 		match instruction {
 			MovRegReg(_) | MovRegImm(_) | MovRegMem(_) | Lea(_) | MovzxByteLoad(_) => True
 			Alu(_) | AluImm(_) | Imul(_) | Bsr(_) | Neg(_) | Div32(_) | Shift(_) | Test(_) => True
+			ImulWide(_) | Cqo => True
 			AluMem(_) | ImulMem(_) | CmpMemReg(_) | CmpMemImm(_) | TestMem(_) => True
 			CmpByteMemImm(_) => True
 			ShiftCl(_) | Movsxd(_) | Mov32(_) | Not(_) => True
@@ -342,6 +343,13 @@ register_accesses = |instruction|
 			reads: both(both(general_unit(Rax), general_unit(Rdx)), general_unit(register)),
 			writes: both(general_unit(Rax), general_unit(Rdx)),
 		})
+		# The one-operand `imul r64` reads rax and its operand and writes the
+		# product's rdx:rax; `cqo` reads rax and writes rdx. Neither faults.
+		ImulWide(register) => Ok({
+			reads: both(general_unit(Rax), general_unit(register)),
+			writes: both(general_unit(Rax), general_unit(Rdx)),
+		})
+		Cqo => Ok({ reads: general_unit(Rax), writes: general_unit(Rdx) })
 		Shift({ operation: _, reg, count: _ }) | Not(reg) => Ok({
 			reads: general_unit(reg),
 			writes: general_unit(reg),
