@@ -165,6 +165,107 @@ FrameValues :: [].{
 	place_of : X86.Instruction -> Try({ offset : I32, stores : Bool }, [NotPlain])
 	place_of = |instruction| place_move(instruction)
 
+	## **REACHING STORES**, a prepared fact for Webs: for each place, the
+	## plain stores (`place_of`) whose value it may hold, by the store's
+	## statement. A place no key names, and the number `unknown_store` (the
+	## statements' count) among a key's stores, stand for a value from
+	## before the function or from a way the walk can't follow.
+	Reaching : Dict(I32, List(U64))
+
+	## The stores that may reach each statement, before it, by a forward
+	## walk settled at the labels: a store makes its place's set its own;
+	## a jump to a label the function marks carries the set there, and
+	## any other jump, a `ret` or a jump by offset ends the way; a label
+	## meets what every way to it carries. A label something else names (a
+	## call, a `lea`, a distance), or that no jump of the function names and
+	## no way falls into, is entered from outside, with every place unknown.
+	## A statement no way reaches has every place unknown too.
+	reaching_before : List(Assembly.Statement) -> List(FrameValues.Reaching)
+	reaching_before = |statements| {
+		jumped = jumped_labels(statements)
+		var $named_else = Set.empty()
+		for statement in statements {
+			match statement {
+				JmpTo(_) | JccTo(_) => {}
+				_ =>
+					match Assembly.label_named(statement) {
+						Ok(label) => {
+							$named_else = $named_else.insert(label)
+						}
+						Err(NamesNone) => {}
+					}
+			}
+		}
+		named_else = $named_else
+		var $at_labels = Dict.empty()
+		var $out = []
+		var $settled = False
+		while !$settled {
+			$settled = True
+			$out = List.with_capacity(statements.len())
+			var $state = Reached(Dict.empty())
+			for statement in statements {
+				match statement {
+					Mark(label) | SlowMark({ label, done: _ }) => {
+						from_jumps = $at_labels.get(label) ?? Unreached
+						falls_in = match $state {
+							Reached(_) => True
+							Unreached => False
+						}
+						entered =
+							if named_else.contains(label) or (!jumped.contains(label) and !falls_in) {
+								Reached(Dict.empty())
+							} else {
+								Unreached
+							}
+						$state = ways_met(ways_met($state, from_jumps), entered)
+					}
+					_ => {}
+				}
+				$out = $out.append(
+					match $state {
+						Reached(reaching) => reaching
+						Unreached => Dict.empty()
+					},
+				)
+				$state = match statement {
+					Instruction(instruction) =>
+						match (place_move(instruction), $state) {
+							(Ok({ offset, stores: True }), Reached(reaching)) =>
+								Reached(reaching.insert(offset, [$out.len() - 1]))
+							_ =>
+								match instruction {
+									Ret | Jmp(_) => Unreached
+									_ => $state
+								}
+						}
+					JmpTo(label) | JccTo({ condition: _, label }) => {
+						if jumped.contains(label) {
+							before = $at_labels.get(label) ?? Unreached
+							after = ways_met(before, $state)
+							if after != before {
+								$at_labels = $at_labels.insert(label, after)
+								$settled = False
+							}
+						}
+						match statement {
+							JmpTo(_) => Unreached
+							_ => $state
+						}
+					}
+					Data(_) | Distance(_) => Unreached
+					_ => $state
+				}
+			}
+		}
+		$out
+	}
+
+	## The number that stands for a store from before the function or from
+	## a way the walk can't follow, in `reaching_before`'s sets.
+	unknown_store : List(Assembly.Statement) -> U64
+	unknown_store = |statements| statements.len()
+
 	## Whether the place at `offset` may be live in `live`: an untracked
 	## place always may.
 	may_be_live : FrameValues.Live, I32 -> Bool
@@ -1574,4 +1675,77 @@ expect {
 		and !plain_frame(function([Mark("inside")], []))
 		and !plain_frame(function([], [slot_load]))
 		and !plain_frame(function([], [Mark("inside")]))
+}
+
+## Two ways' reaching stores met at a label: each place's stores from
+## both, a place one way doesn't name being unknown on it.
+ways_met : [Reached(FrameValues.Reaching), Unreached], [Reached(FrameValues.Reaching), Unreached] -> [Reached(FrameValues.Reaching), Unreached]
+ways_met = |one, other|
+	match (one, other) {
+		(Unreached, _) => other
+		(_, Unreached) => one
+		(Reached(left), Reached(right)) => {
+			var $both = Dict.empty()
+			for (offset, stores) in left.to_list() {
+				match right.get(offset) {
+					Ok(theirs) => {
+						$both = $both.insert(offset, stores_joined(stores, theirs))
+					}
+					Err(_) => {}
+				}
+			}
+			Reached($both)
+		}
+	}
+
+## Two sorted lists of stores as one, sorted, each once.
+stores_joined : List(U64), List(U64) -> List(U64)
+stores_joined = |one, other| {
+	var $joined = one
+	for store in other {
+		if !$joined.contains(store) {
+			$joined = $joined.append(store)
+		}
+	}
+	$joined.sort_with(|a, b| if a < b { Before } else if a > b { After } else { Same })
+}
+
+## A store reaches the load after it; two ways' stores meet at a label; a
+## loop's head is reached by the store before it and the one in its body.
+expect {
+	place = slot(-8)
+	statements = [
+		Assembly.Statement.Instruction(MovMemReg({ to: place, from: Rax })),
+		Instruction(MovRegMem({ to: Rcx, from: place })),
+		JccTo({ condition: E, label: "other" }),
+		Instruction(MovMemReg({ to: place, from: Rdx })),
+		Mark("other"),
+		Instruction(MovRegMem({ to: Rcx, from: place })),
+		Mark("head"),
+		Instruction(MovRegMem({ to: Rcx, from: place })),
+		Instruction(MovMemReg({ to: place, from: Rcx })),
+		JccTo({ condition: L, label: "head" }),
+		Instruction(Ret),
+	]
+	reaching = FrameValues.reaching_before(statements)
+	at = |index| (reaching.get(index) ?? Dict.empty()).get(-8)
+	at(1) == Ok([0]) and at(5) == Ok([0, 3]) and at(7) == Ok([0, 3, 8])
+}
+
+## A place never stored is unknown, and so is every place at a label a call
+## names.
+expect {
+	place = slot(-8)
+	statements = [
+		Assembly.Statement.Instruction(MovRegMem({ to: Rcx, from: place })),
+		Instruction(MovMemReg({ to: place, from: Rax })),
+		Instruction(Ret),
+		Mark("entry"),
+		Instruction(MovRegMem({ to: Rcx, from: place })),
+		CallTo("entry"),
+		Instruction(Ret),
+	]
+	reaching = FrameValues.reaching_before(statements)
+	at = |index| (reaching.get(index) ?? Dict.empty()).get(-8)
+	at(0).is_err() and at(4).is_err()
 }
