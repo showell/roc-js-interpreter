@@ -79,11 +79,11 @@ RawArrays :: [].{
 				?? crash "RawArrays: no raw layout's code for this layout yet"
 		{
 			layout,
-			made_label: made_label(raw),
-			pushed_label: pushed_label(raw),
-			stored_at_end_label: stored_at_end_label(raw),
-			boxed_label: boxed_label(raw),
-			outside_stop_label: outside_stop_label(raw),
+			made_label: routine_label(raw, Made),
+			pushed_label: routine_label(raw, Pushed),
+			stored_at_end_label: routine_label(raw, StoredAtEnd),
+			boxed_label: routine_label(raw, Boxed),
+			outside_stop_label: routine_label(raw, OutsideStop),
 			item_kind: raw.item_kind,
 			refusal_name: raw.refusal_name,
 			methods: raw.methods,
@@ -201,20 +201,16 @@ scaling_items = |raw, { way, register }| {
 	}
 }
 
-made_label : RawLayout -> Str
-made_label = |raw| "runtime_new_${raw.many}"
-
-pushed_label : RawLayout -> Str
-pushed_label = |raw| "runtime_push_${raw.one}"
-
-stored_at_end_label : RawLayout -> Str
-stored_at_end_label = |raw| "runtime_store_${raw.one}_at_end"
-
-boxed_label : RawLayout -> Str
-boxed_label = |raw| "runtime_boxed_${raw.many}"
-
-outside_stop_label : RawLayout -> Str
-outside_stop_label = |raw| "runtime_${raw.many}_outside"
+## The label of a raw layout's routine, by its words.
+routine_label : RawLayout, [Made, Pushed, StoredAtEnd, Boxed, OutsideStop] -> Str
+routine_label = |raw, routine|
+	match routine {
+		Made => "runtime_new_${raw.many}"
+		Pushed => "runtime_push_${raw.one}"
+		StoredAtEnd => "runtime_store_${raw.one}_at_end"
+		Boxed => "runtime_boxed_${raw.many}"
+		OutsideStop => "runtime_${raw.many}_outside"
+	}
 
 ## A raw layout's routines, in the order RuntimeCode has always laid them.
 routines_of : RawLayout -> List(Assembly.Statement)
@@ -231,7 +227,7 @@ routines_of = |raw|
 ## to 8, and at least `least_room`.
 made_statements : RawLayout -> List(Assembly.Statement)
 made_statements = |raw| {
-	label = made_label(raw)
+	label = routine_label(raw, Made)
 	sized = "${label}_sized"
 	[
 		[
@@ -276,7 +272,7 @@ made_statements = |raw| {
 ## so a collection finds it.
 pushed_statements : RawLayout -> List(Assembly.Statement)
 pushed_statements = |raw| {
-	label = pushed_label(raw)
+	label = routine_label(raw, Pushed)
 	room = "${label}_room"
 	[
 		[
@@ -330,9 +326,9 @@ pushed_statements = |raw| {
 ## or the program stops.
 stored_at_end_statements : RawLayout -> List(Assembly.Statement)
 stored_at_end_statements = |raw| {
-	outside = outside_stop_label(raw)
+	outside = routine_label(raw, OutsideStop)
 	[
-		[Emit.mark(stored_at_end_label(raw))],
+		[Emit.mark(routine_label(raw, StoredAtEnd))],
 		RuntimeBuilders.unboxed_items(Rdi),
 		[
 			Emit.to_xmm(Xmm0, Rdx),
@@ -344,7 +340,7 @@ stored_at_end_statements = |raw| {
 			Emit.load(R8, Emit.mem(Rdi, 0)),
 			Emit.cmp(Rcx, R8),
 			Emit.jcc(Ne, outside),
-			Emit.jmp(pushed_label(raw)),
+			Emit.jmp(routine_label(raw, Pushed)),
 		],
 	].join()
 }
@@ -353,7 +349,7 @@ stored_at_end_statements = |raw| {
 ## the new array's allocation, so a collection finds it.
 boxed_statements : RawLayout -> List(Assembly.Statement)
 boxed_statements = |raw| {
-	label = boxed_label(raw)
+	label = routine_label(raw, Boxed)
 	item = "${label}_item"
 	done = "${label}_done"
 	[
@@ -396,7 +392,7 @@ boxed_statements = |raw| {
 ## The stop of a read or a write outside a raw array's items.
 outside_statements : RawLayout -> List(Assembly.Statement)
 outside_statements = |raw|
-	[Emit.mark(outside_stop_label(raw))]
+	[Emit.mark(routine_label(raw, OutsideStop))]
 		.concat(RuntimeBuilders.stopping_items("runtime_text_${raw.many}_outside"))
 
 ## Each routine of every raw layout starts at its own label, and a byte's
@@ -411,11 +407,11 @@ expect {
 	all_start =
 		raw_layouts.all(
 			|raw|
-				starts_at(made_statements(raw), made_label(raw))
-					and starts_at(pushed_statements(raw), pushed_label(raw))
-					and starts_at(stored_at_end_statements(raw), stored_at_end_label(raw))
-					and starts_at(boxed_statements(raw), boxed_label(raw))
-					and starts_at(outside_statements(raw), outside_stop_label(raw)),
+				starts_at(made_statements(raw), routine_label(raw, Made))
+					and starts_at(pushed_statements(raw), routine_label(raw, Pushed))
+					and starts_at(stored_at_end_statements(raw), routine_label(raw, StoredAtEnd))
+					and starts_at(boxed_statements(raw), routine_label(raw, Boxed))
+					and starts_at(outside_statements(raw), routine_label(raw, OutsideStop)),
 		)
 	literal = RawArrays.literal_place(Bytes, 3)
 	indexed = RawArrays.indexed_place(Bytes)
