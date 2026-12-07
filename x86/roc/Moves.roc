@@ -194,25 +194,15 @@ Moves :: [].{
 	xmm_bit : X86.Xmm -> U32
 	xmm_bit = |xmm| xmm_unit(xmm)
 
-	## Whether an instruction can't fault, as an allow-list: those on
-	## registers alone, and loads of the frame. A load elsewhere may fault,
-	## and so may a divide (by 0), `pop` and anything not named. The one home
-	## of the rule, which the folds and LoopRotation read.
+	## Whether an instruction can't fault: InstructionTable's `faults_of`
+	## says, a load faulting only off the frame (a place at `rbp` never
+	## does). LoopRotation, Sinking and the folds read it.
 	never_faults : X86.Instruction -> Bool
 	never_faults = |instruction|
-		match instruction {
-			MovRegMem({ to: _, from })
-			| MovsdLoad({ to: _, from })
-			| MovzxByteLoad({ to: _, from }) => in_frame(from)
-			AluMem({ operation: _, to: _, from }) | ImulMem({ to: _, from }) => in_frame(from)
-			CmpMemReg({ left, right: _ }) | TestMem({ left, right: _ }) => in_frame(left)
-			CmpMemImm({ left, value: _ }) | CmpByteMemImm({ left, value: _ }) => in_frame(left)
-			MovRegReg(_) | MovRegImm(_) | Lea(_) | Alu(_) | AluImm(_) | Imul(_) | Bsr(_) => True
-			Neg(_) | Not(_) | Shift(_) | ShiftCl(_) | Test(_) | Movsxd(_) | Mov32(_) => True
-			Setcc(_) | MovzxByte(_) | Cmov(_) | MovsdRegReg(_) | Sse(_) | Ucomisd(_) => True
-			Cvtsi2sd(_) | Cvttsd2si(_) | Cvtsi2sd32(_) | Cvttsd2si32(_) => True
-			MovqToXmm(_) | MovqFromXmm(_) => True
-			_ => False
+		match InstructionTable.faults_of(instruction) {
+			Never => True
+			WhereItLoads => InstructionTable.operands_of(instruction).mems.all(in_frame)
+			May => False
 		}
 }
 

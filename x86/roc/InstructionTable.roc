@@ -680,7 +680,25 @@ InstructionTable :: [].{
 			}
 			Cqo | Jmp(_) | Jcc(_) | Ret | Syscall => none
 		}
-	}	## Whether `bytes` are exactly one instruction of `form`'s shape: its
+	}	## Whether an instruction may fault, as an allow-list: `Never` on
+	## registers alone, `WhereItLoads` for a load of memory, which faults
+	## only where its memory does, and `May` for the rest: a store, a divide
+	## (by 0), `push`, `pop`, a call, and any not named (`imul r64` and `cqo`
+	## among them, though they can't, kept so until a change says why).
+	faults_of : X86.Instruction -> [Never, WhereItLoads, May]
+	faults_of = |instruction|
+		match instruction {
+			MovRegMem(_) | MovsdLoad(_) | MovzxByteLoad(_) | AluMem(_) | ImulMem(_) => WhereItLoads
+			CmpMemReg(_) | TestMem(_) | CmpMemImm(_) | CmpByteMemImm(_) => WhereItLoads
+			MovRegReg(_) | MovRegImm(_) | Lea(_) | Alu(_) | AluImm(_) | Imul(_) | Bsr(_) => Never
+			Neg(_) | Not(_) | Shift(_) | ShiftCl(_) | Test(_) | Movsxd(_) | Mov32(_) => Never
+			Setcc(_) | MovzxByte(_) | Cmov(_) | MovsdRegReg(_) | Sse(_) | Ucomisd(_) => Never
+			Cvtsi2sd(_) | Cvttsd2si(_) | Cvtsi2sd32(_) | Cvttsd2si32(_) => Never
+			MovqToXmm(_) | MovqFromXmm(_) => Never
+			_ => May
+		}
+
+	## Whether `bytes` are exactly one instruction of `form`'s shape: its
 	## prefix, a REX byte whose W bit is `rex_w`'s, its opcode (the last byte
 	## plus what `opcode_adds` says), a ModRM byte with its /digit, its SIB
 	## and its displacement, register-direct exactly when no operand is in
