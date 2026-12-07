@@ -191,7 +191,10 @@ KavaTypingReads :: [].{
 						Callable(signature) =>
 							if KavaTypingSweep.has_typed_parameter(signature) {
 								by_name = "so it is called only by its name"
-								as_value = "it can't be taken as a value"
+								as_value = Str.concat(
+									"it can't be taken as a value, ",
+									"since Kava has no function type yet",
+								)
 								why = Str.concat(
 									"`${name}` has a typed parameter, ",
 									"${by_name}: ${as_value}: call `${name}(...)`",

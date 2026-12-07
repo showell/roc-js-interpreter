@@ -6,6 +6,7 @@ import KavaClasses
 import KavaTypes
 import KavaTypingProved
 import KavaTypingShapes
+import KavaTypingSyntax
 import KavaTypingTypes
 import js.Ast
 import js.Lexer
@@ -59,7 +60,26 @@ KavaTypingSweep :: [].{
 		# The local a write's value is being typed for, when it starts as an
 		# integer literal: a read of it there is the literal it holds.
 		literal_target : [Target(KavaTypingTypes.Variable), NoTarget],
+		# The functions with no result type that return a closure
+		# (`KavaTypingSyntax.returns_closure`), by their variable: a call of one
+		# gives a function value, which no type names yet.
+		closure_makers : Set(KavaTypingTypes.Variable),
 	}
+
+	## The walk with the function `variable` names kept as a closure's
+	## maker when it has no result type and returns a closure.
+	with_closure_maker : KavaTypingSweep.Sweep,
+	{
+		variable : KavaTypingTypes.Variable,
+		signature : KavaTypingTypes.FunctionTypes,
+		definition : Ast.FunctionDefinition,
+	} -> KavaTypingSweep.Sweep
+	with_closure_maker = |walk, { variable, signature, definition }|
+		if signature.result == Untyped and KavaTypingSyntax.returns_closure(definition.statements) {
+			{ ..walk, closure_makers: walk.closure_makers.insert(variable) }
+		} else {
+			walk
+		}
 
 	## The walk with a named local's declaring place kept.
 	with_declared : KavaTypingSweep.Sweep,

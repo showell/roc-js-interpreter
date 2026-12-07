@@ -291,6 +291,52 @@ KavaTypingSyntax :: [].{
 		}
 	}
 
+	## Whether a function's statements return a closure: a function, or an
+	## object holding one (`return { add(x) { ... }, value: () => sum }`).
+	## A function written inside is another function's code, and its
+	## `return`s are its own.
+	returns_closure : List(Ast.Statement) -> Bool
+	returns_closure = |codes| codes.any(KavaTypingSyntax.statement_returns_closure)
+
+	statement_returns_closure : Ast.Statement -> Bool
+	statement_returns_closure = |code| {
+		inside = |block| KavaTypingSyntax.returns_closure(block.statements)
+		match code {
+			Return(Function(_)) => True
+			Return(ObjectLit(parts)) => parts.any(
+				|part|
+					match part {
+						Field({ value: Function(_), .. }) => True
+						_ => False
+					},
+			)
+			If(_, yes, no) => {
+				yes_returns = KavaTypingSyntax.statement_returns_closure(yes)
+				yes_returns or KavaTypingSyntax.statement_returns_closure(no)
+			}
+			While(loop) => KavaTypingSyntax.statement_returns_closure(loop.body)
+			For(loop) => KavaTypingSyntax.statement_returns_closure(loop.body)
+			ForOf(loop) => KavaTypingSyntax.statement_returns_closure(loop.body)
+			BlockStatement(block) => inside(block)
+			Try({ block: tried, handler, finalizer }) => {
+				caught = match handler {
+					Caught(clause) => inside(clause.body)
+					Uncaught => False
+				}
+				finally_returns = match finalizer {
+					Finally(final_block) => inside(final_block)
+					NoFinally => False
+				}
+				inside(tried) or caught or finally_returns
+			}
+			Switch(switch) => switch.cases.any(
+				|each| KavaTypingSyntax.returns_closure(each.statements),
+			)
+			Labelled(_, body) => KavaTypingSyntax.statement_returns_closure(body)
+			_ => False
+		}
+	}
+
 	## F25: an optional chain's tree with each `?.` step made its plain
 	## step, at the same places, down the chain's object and callee.
 	plain_of : Ast.Expression -> Ast.Expression

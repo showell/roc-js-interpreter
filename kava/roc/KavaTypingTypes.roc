@@ -92,6 +92,14 @@ KavaTypingTypes :: [].{
 		# The global or the method called.
 		NoKnownAnswer(Str),
 		UnlistedMethod(Str),
+		# A call of the function named, which returns a closure
+		# (`KavaTypingSyntax.returns_closure`).
+		ClosureMade(Str),
+		# A closure used (called, or its method called): the name that holds
+		# it, and the function that made it.
+		ClosureUsed({ holder : Str, maker : Str }),
+		# A call of the untyped parameter named: a function passed as a value.
+		ParameterCalled(Str),
 	]
 
 	## A value a local is given, as a reason names it.
@@ -141,6 +149,9 @@ KavaTypingTypes :: [].{
 		Accumulated,
 		# F23: a name the program declares where Resolve places nothing.
 		FreeName(Str),
+		# A function value called by the name that holds it: a parameter, or a
+		# local holding a closure.
+		FunctionValue(Str),
 		# The other side of `&&`, `||`, `??` or `?:`, and the operator, where
 		# the two agree on no type.
 		JoinedWith(

@@ -39,7 +39,10 @@ KavaTypingStatements :: [].{
 								name: definition.name,
 							}
 							$walk = KavaTypingSweep.bound(
-								$walk,
+								KavaTypingSweep.with_closure_maker(
+									$walk,
+									{ variable, signature, definition },
+								),
 								{
 									variable,
 									name: definition.name,

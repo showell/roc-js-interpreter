@@ -145,18 +145,85 @@ KavaReaderAnnotations :: [].{
 				Name(word) if word != "function" => "`${word}`"
 				_ => "the function"
 			}
-			Err(
-				KavaState.fault_here(
-					{ ..reader, at: met.site },
-					Str.concat(
-						"type: ${name} has typed parameters and no result type: if it returns ",
-						"nothing, say so with `: void`; else give its result's type",
-					),
-				),
-			)
+			unsaid = "type: ${name} has typed parameters and no result type"
+			why = if KavaReaderAnnotations.body_returns_closure(reader) {
+				Str.join_with(
+					[
+						"${unsaid}: it returns a closure, a function value,",
+						"and Kava has no function type yet: keep the closure's state",
+						"in a record and pass it to named functions, as",
+						"`type State = { n: i32 }` with `function step(inout state: State): i32`",
+					],
+					" ",
+				)
+			} else {
+				said = "if it returns nothing, say so with `: void`; else give its result's type"
+				"${unsaid}: ${said}"
+			}
+			Err(KavaState.fault_here({ ..reader, at: met.site }, why))
 		} else {
 			Ok({})
 		}
+	}
+
+	## Whether the body that opens at the reader's `{` returns a closure: a
+	## `return` of a function (`function`, `x =>`, `(...) =>`) or of an object
+	## written with one (`{ add(x) { ... }, value: () => sum }`). The tokens
+	## are read before the tree is built, so a closure returned by a function
+	## written inside the body counts too, which only words the refusal.
+	body_returns_closure : KavaState.State -> Bool
+	body_returns_closure = |reader| {
+		if !KavaState.is_punct(reader, "{") {
+			return False
+		}
+		past = KavaState.past_closing(reader, reader.at)
+		kind_at = |index| KavaState.token_at(reader, index).kind
+		is_function_in = |first, end| {
+			var $at = first
+			var $found = False
+			while $at < end and !$found {
+				kind = kind_at($at)
+				method = kind == Punct(")") and kind_at($at + 1) == Punct("{")
+				$found = kind == Punct("=>") or kind == Name("function") or method
+				$at = $at + 1
+			}
+			$found
+		}
+		# An arrow's `=>` after its parameters, past a result's type if it has one.
+		is_arrow_from = |first| {
+			var $at = first
+			var $kind = kind_at($at)
+			stops = [
+				Punct("=>"),
+				Punct(";"),
+				Punct("{"),
+				Punct("}"),
+				End,
+			]
+			while !stops.contains($kind) {
+				$at = $at + 1
+				$kind = kind_at($at)
+			}
+			$kind == Punct("=>")
+		}
+		var $at = reader.at + 1
+		while $at < past {
+			if kind_at($at) == Name("return") {
+				after = $at + 1
+				returned = match kind_at(after) {
+					Name("function") => True
+					Name(_) => kind_at(after + 1) == Punct("=>")
+					Punct("(") => is_arrow_from(KavaState.past_closing(reader, after))
+					Punct("{") => is_function_in(after + 1, KavaState.past_closing(reader, after))
+					_ => False
+				}
+				if returned {
+					return True
+				}
+			}
+			$at = $at + 1
+		}
+		False
 	}
 
 	ResultType : [

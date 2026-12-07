@@ -2117,16 +2117,33 @@ KavaTypingExpressions :: [].{
 				match KavaTypingSweep.variable_of(here, slot) {
 					Ok(variable) =>
 						match KavaTypingSweep.binding_of(here, variable) {
-							Callable(signature) => KavaTypingExpressions.direct_call(
-								here,
-								{ name, signature, arguments, at: name_at },
-							)
-							_ => {
+							Callable(signature) => {
+								(after, known) = KavaTypingExpressions.direct_call(
+									here,
+									{ name, signature, arguments, at: name_at },
+								)
+								if here.closure_makers.contains(variable) {
+									(after, KavaTypingShapes.unknown(text, ClosureMade(name)))
+								} else {
+									(after, known)
+								}
+							}
+							binding => {
+								# A function value called: a closure a local holds, or a
+								# function passed as a parameter, which no type names yet.
+								(place, why) = match binding {
+									Local(Unknown({ why: ClosureMade(maker), .. })) => (
+										FunctionValue(name),
+										ClosureUsed({ holder: name, maker }),
+									)
+									Parameter => (FunctionValue(name), ParameterCalled(name))
+									_ => (UntypedCode(name), NamedUntyped(name))
+								}
 								after = KavaTypingExpressions.untyped_reached(
 									KavaTypingExpressions.free_type(here, callee).0,
-									{ values: arguments, place: UntypedCode(name) },
+									{ values: arguments, place },
 								)
-								(after, KavaTypingShapes.unknown(text, NamedUntyped(name)))
+								(after, KavaTypingShapes.unknown(text, why))
 							}
 						}
 					Err(Unplaced) =>
@@ -2317,6 +2334,11 @@ KavaTypingExpressions :: [].{
 				match (answer, known) {
 					(Answers(scalar), Declared(_)) => (passed, Declared(scalar))
 					(Answers(scalar), _) => (passed, Plain(scalar))
+					# A method of a closure's object, `checksum.value()`.
+					(_, Unknown({ why: ClosureMade(maker), .. })) => {
+						holder = KavaTypingSyntax.text_of(object)
+						(passed, KavaTypingShapes.unknown(text, ClosureUsed({ holder, maker })))
+					}
 					_ => (passed, KavaTypingShapes.unknown(text, UnlistedMethod(method)))
 				}
 			}

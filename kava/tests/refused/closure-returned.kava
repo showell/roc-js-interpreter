@@ -1,0 +1,18 @@
+// refused: type: `checksum.value()` has no known type (it comes from `checksum`, a function value: `makeChecksum` returns a closure, and Kava has no function type yet), and the i32[]'s item is i32: keep the closure's state in a record and pass it to named functions, as `type State = { n: i32 }` with `function step(inout state: State): i32` (line 17, column 11)
+// A method of an object a function returns, its closures over `sum`, met by
+// typed code. The near miss is closure-state.kava.
+function makeChecksum() {
+  let sum = 7;
+  return {
+    add(text) {
+      for (const ch of text) sum = (sum * 31 + ch.charCodeAt(0)) % 1000003;
+    },
+    value: () => sum,
+  };
+}
+
+const checksum = makeChecksum();
+checksum.add("harbor");
+const sums: i32[] = [];
+sums.push(checksum.value());
+console.log(sums.join(","));

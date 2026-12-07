@@ -104,7 +104,39 @@ KavaTypingReasons :: [].{
 			"has no known type: `${method}` ",
 			"isn't a builtin with a known answer",
 		)
+		ClosureMade(maker) => {
+			value_why = KavaTypingReasons.function_value_why
+			"is a closure `${maker}` returns: ${value_why}"
+		}
+		ClosureUsed({ holder, maker }) => {
+			returned = "`${maker}` returns a closure"
+			none = KavaTypingReasons.no_function_type
+			"comes from `${holder}`, a function value: ${returned}, and ${none}"
+		}
+		ParameterCalled(name) => "is a call of `${name}`, ${KavaTypingReasons.passed_function_why}"
 	}
+
+	## Why a function value has no type yet (kava/LANGUAGE.md, section 3,
+	## "Functions").
+	no_function_type : Str
+	no_function_type = "Kava has no function type yet"
+
+	function_value_why : Str
+	function_value_why = "a function value, and ${KavaTypingReasons.no_function_type}"
+
+	passed_function_why : Str
+	passed_function_why = "a function passed as a value, and ${KavaTypingReasons.no_function_type}"
+
+	## The fix of a closure over state, as the big-daddy port made it.
+	closure_fix : Str
+	closure_fix = Str.concat(
+		"keep the closure's state in a record and pass it to named functions, as ",
+		"`type State = { n: i32 }` with `function step(inout state: State): i32`",
+	)
+
+	## The fix of a function passed as a value.
+	passed_function_fix : Str
+	passed_function_fix = "call the function it stands for by its own name"
 
 	## Why an i64 doesn't meet a number, after what `is` it.
 	rounded_i64_text : Str -> Str
@@ -271,6 +303,8 @@ KavaTypingReasons :: [].{
 						"`const items: ${target}[] = ...`",
 					)
 					FitsNoType => "give ${place} a ${target} value on every way there"
+					ClosureMade(_) | ClosureUsed(_) => KavaTypingReasons.closure_fix
+					ParameterCalled(_) => KavaTypingReasons.passed_function_fix
 					_ if convert != "" => Str.concat(
 						"convert it to its type where it comes from: `${convert}(...)` ",
 						"of a number, or annotate its source as `${target}`",
@@ -357,6 +391,7 @@ KavaTypingReasons :: [].{
 		Thrown => "a `throw` hands it to an untyped `catch`"
 		Accumulated => "it would be `reduce`'s accumulator, an untyped parameter"
 		FreeName(name) => "it is given to `${name}`, a name with no place the type rules see"
+		FunctionValue(name) => "`${name}` is a function value, which Kava can't type yet"
 		JoinedWith({ other, operator, fix: _ }) =>
 			"it meets `${other}` at `${operator}` with no type in common"
 	}

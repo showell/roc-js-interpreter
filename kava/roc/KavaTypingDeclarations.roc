@@ -139,7 +139,10 @@ KavaTypingDeclarations :: [].{
 									name: name,
 								}
 								callable = KavaTypingSweep.bound(
-									here,
+									KavaTypingSweep.with_closure_maker(
+										here,
+										{ variable, signature, definition },
+									),
 									{ variable, name, binding: Callable(signature) },
 								)
 								KavaTypingSweep.function(callable, definition)
