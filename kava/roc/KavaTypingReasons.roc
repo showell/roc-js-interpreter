@@ -59,7 +59,11 @@ KavaTypingReasons :: [].{
 		MixesTypes => "mixes two types"
 		OwnBitwise => "is JavaScript's own bitwise arithmetic"
 		OwnArithmetic => "is JavaScript's own arithmetic"
-		BuiltinArithmetic => "is JavaScript's own arithmetic on a builtin's answer"
+		BuiltinArithmetic("") => "is JavaScript's own arithmetic on a builtin's answer"
+		BuiltinArithmetic(root) => Str.concat(
+			"is JavaScript's own arithmetic on a builtin's answer, ",
+			"and `${root}` is typed only by the value it starts with",
+		)
 		OwnNumberConversion => "is JavaScript's own conversion to a number"
 		NoKnownType => "has no known type"
 		PropertyWritten => "is a property's new value"
@@ -146,6 +150,10 @@ KavaTypingReasons :: [].{
 		"keep the closure's state in a record and pass it to named functions, as ",
 		"`type State = { n: i32 }` with `function step(inout state: State): i32`",
 	)
+
+	## The fix of a builtin's answer on a local typed only by its first value.
+	typed_root_fix : Str -> Str
+	typed_root_fix = |root| "type `${root}` where it is declared: `let ${root}: <its type> = ...`"
 
 	## The fix of a function passed as a value.
 	passed_function_fix : Str
@@ -335,6 +343,7 @@ KavaTypingReasons :: [].{
 					FitsNoType => "give ${place} a ${target} value on every way there"
 					ClosureMade(_) | ClosureUsed(_) => KavaTypingReasons.closure_fix
 					ParameterCalled(_) => KavaTypingReasons.passed_function_fix
+					BuiltinArithmetic(root) if root != "" => KavaTypingReasons.typed_root_fix(root)
 					UntypedObjectLiteral => Str.concat(
 						"give `${named}` a record type where it is written: ",
 						"`const ${named}: { <field>: <type>, ... } = { ... }`",

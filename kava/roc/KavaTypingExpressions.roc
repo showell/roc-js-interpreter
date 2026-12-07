@@ -1449,8 +1449,14 @@ KavaTypingExpressions :: [].{
 					)
 					(KavaTypingSweep.with_refusal(given, { at: place(), why }), Declared(scalar))
 				} else if KavaTypingShapes.is_integer(scalar) and !declared {
-					# JavaScript's own arithmetic on a builtin's answer: no type.
-					(given, KavaTypingShapes.unknown(text(), BuiltinArithmetic))
+					# JavaScript's own arithmetic on a builtin's answer: no type. The
+					# local the builtin was called on, typed only by its first value,
+					# is why, so it is named.
+					root = match KavaTypingSyntax.method_receiver(left) {
+						Ok(name) => name
+						Err(NoReceiver) => KavaTypingSyntax.method_receiver(right) ?? ""
+					}
+					(given, KavaTypingShapes.unknown(text(), BuiltinArithmetic(root)))
 				} else if KavaTypingShapes.is_integer(scalar) {
 					kind = if operator == Remainder {
 						Remainder

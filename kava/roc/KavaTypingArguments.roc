@@ -4,6 +4,7 @@
 import KavaCoercions
 import KavaTypes
 import KavaTypingLocals
+import KavaTypingReasons
 import KavaTypingShapes
 import KavaTypingSweep
 import KavaTypingSyntax
@@ -33,7 +34,23 @@ KavaTypingArguments :: [].{
 			)
 			match KavaCoercions.check_operands(site, seen) {
 				Ok({}) => walk
-				Err(why) => KavaTypingSweep.with_coercion_refusal(walk, { at, why })
+				Err(why) => {
+					# An operand whose own reason names a local to type says so.
+					var $said = why
+					for (code, known) in operands {
+						match known {
+							Unknown({ why: BuiltinArithmetic(root), .. }) if root != "" => {
+								reason = KavaTypingReasons.reason_text(BuiltinArithmetic(root))
+								typed = KavaTypingReasons.typed_root_fix(root)
+								value = KavaTypingSyntax.text_of(code)
+								$said = "`${value}` has no proved type (it ${reason}): ${typed}"
+							}
+							_ => {}
+						}
+					}
+					said = $said
+					KavaTypingSweep.with_coercion_refusal(walk, { at, why: said })
+				}
 			}
 		}
 

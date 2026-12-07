@@ -327,6 +327,21 @@ KavaTypingSyntax :: [].{
 		}
 	}
 
+	## The name a method is called on, `text` of `text.indexOf(".")`.
+	method_receiver : Ast.Expression -> Try(Str, [NoReceiver])
+	method_receiver = |code| match code {
+		Call(callee, _, _) =>
+			match callee {
+				Member(object, _, _) =>
+					match object {
+						Name(name, _, _) => Ok(name)
+						_ => Err(NoReceiver)
+					}
+				_ => Err(NoReceiver)
+			}
+		_ => Err(NoReceiver)
+	}
+
 	## Whether a function's statements return a closure: a function, or an
 	## object holding one (`return { add(x) { ... }, value: () => sum }`).
 	## A function written inside is another function's code, and its

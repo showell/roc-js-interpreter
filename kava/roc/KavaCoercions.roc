@@ -177,6 +177,15 @@ KavaCoercions :: [].{
 		_ => Err(Unlisted)
 	}
 
+	## The timers, which typed code may not call: they are async.
+	timers : List(KavaCoercions.BuiltinCall)
+	timers = [
+		OfGlobal("setTimeout"),
+		OfGlobal("setInterval"),
+		OfGlobal("clearTimeout"),
+		OfGlobal("clearInterval"),
+	]
+
 	taking : List(KavaCoercions.ArgumentRule) -> KavaCoercions.BuiltinSignature
 	taking = |fixed| { fixed, more: NoMore }
 
@@ -189,6 +198,11 @@ KavaCoercions :: [].{
 	parameters = |builtin, count| {
 		named = KavaCoercions.builtin_text(builtin)
 		match KavaCoercions.signature(builtin) {
+			# Timers are async, and Kava has none (LANGUAGE.md, section 1).
+			Err(Unlisted) if KavaCoercions.timers.contains(builtin) => {
+				in_order = "run the work in order (a loop) instead"
+				Err("`${named}`: Kava has no async: timers aren't in the language; ${in_order}")
+			}
 			Err(Unlisted) => {
 				instead = "write what it does with the built-ins it knows, or out of typed code"
 				Err("kava doesn't know `${named}`'s types yet: ${instead}")

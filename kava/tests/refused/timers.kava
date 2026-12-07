@@ -1,0 +1,13 @@
+// refused: type: `setInterval`: Kava has no async: timers aren't in the language; run the work in order (a loop) instead (line 9, column 26)
+// A timer in typed code: Kava has no async, so the work runs in order. The
+// near miss, the same hours as a loop, is timers-as-loop.kava.
+function lit(hour: i32): i32 {
+  return hour - 18;
+}
+
+let hour: i32 = 18;
+const clock = setInterval(() => {
+  hour++;
+  console.log(`${hour}:00, ${lit(hour)} homes`);
+  if (hour === 22) clearInterval(clock);
+}, 0);
