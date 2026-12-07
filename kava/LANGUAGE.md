@@ -15,21 +15,23 @@ Kava is a strict, typed language whose syntax is JavaScript's: the JavaScript su
 | Reader | What it does with a program | What it requires of the program |
 |---|---|---|
 | js-x86 and js-to-wasm | compile it to fast x86-64 and wasm | every fact the code generator would otherwise have to guess, starting with the types of parameters, results and items (decided, section 3, "Targets") |
-| the playground's VM | interprets it, with a garbage collector | Kava's syntax and nothing more: every program in the playground runs |
-| strip mode | writes plain JavaScript that node runs, in nearly every case; node is the oracle for correctness, never for speed | nothing more |
-| checked mode | the same, with the run-time traps written in | nothing more |
+| the playground's VM | interprets it, with a garbage collector | no types: every program in the playground runs, typed or not (decided, section 3, "Targets"; today the playground runs a program marked `// KavaScript` through kava first and shows kava's refusal) |
+| strip mode | writes plain JavaScript that node runs, in nearly every case; node is the oracle that finds bugs, never a speed check | no types; a program that writes an addition must pass every built rule for it |
+| checked mode | the same, with the run-time traps written in | the same as strip mode |
 
-Speed matters more than memory, and the memory a program takes should still be reasonable. Every benchmark program races a Roc twin, a fair fight on x86 and on wasm, and should do well there.
+In every reader, an addition whose proof isn't built is refused (below), and so are the constructs section 2.18 refuses by name.
 
-**Strict on purpose.** Kava's compiler exists to make bad code hard to get past, whoever wrote it, agent or person. When in doubt, it is the stricter choice that is made: a program that leaves out what a compiler would need is refused, and the refusal says what to add.
+Speed matters more than memory, and the memory a program takes should still be reasonable. Every benchmark program should race a Roc twin, a fair fight on x86 and on wasm, and do well there.
 
-1. **Nothing is guessed.** Where a compiler would have to guess a fact (what type a value is, who owns it, how big it is), it refuses and names the annotation that would state it. It infers only what it can prove. The compiled targets refuse code that leaves out a type; the VM and strip mode run it (section 3, "Targets").
+**Strict on purpose.** Kava's compiler exists to make bad code hard to get past, whoever wrote it, agent or person. A program that leaves out what a compiler would otherwise have to guess is refused, and the refusal says what to add.
+
+1. **Nothing is guessed.** Where a compiler would have to guess a fact (what type a value is, who owns it, how big it is), it refuses and names the annotation that would state it. It infers only what it can prove. The compiled targets are to refuse code that leaves out a type, while the VM and strip mode run it (decided; wasm does today, x86 doesn't yet: section 3, "Targets").
 2. **A claim pulls in what's below it.** A claim (a cost claim, an ownership hold, a contract, an invariant) is optional where it is written, and once written, everything beneath it must back it: a typed value is strict along every path it takes, and a function with a cost claim needs a claim on every function it calls (decided, section 3, "Claims pull in their callees").
 3. **A claim is checked, never trusted.** What the compiler can't prove, it refuses, even when the claim is true. "Can't prove" refuses just as "false" does, and nothing falls back to a check at run time.
 4. **A claim is exact.** One looser than the code is refused too, since a loose claim hides what the code really does.
 5. **What isn't built is refused, by name.** A gap in the compiler is never a hole for code to slip through.
 6. **Every refusal teaches.** It says what failed, why that matters when the reason is short, and the fix, last. The compiler carries the facts a message needs forward through its phases, so a refusal can say exactly what it knows rather than something vague. Every refusal will say its kind: a fact the program left out, a part of the compiler not built yet, or code or a claim that is wrong (decided, section 3, "Refusals say their kind").
-7. **Not every corner of JavaScript.** Kava doesn't try to take every well-formed JavaScript program. A construct it doesn't take is refused clearly, naming the plain form to write instead (section 2.18), and typed code has no exceptions, since real programs rarely need them (section 2.4).
+7. **Not every corner of JavaScript.** Kava doesn't try to take every well-formed JavaScript program. A construct it doesn't take is to be refused clearly, naming the plain form to write instead, as section 2.18's refusals are; and typed code has no exceptions, since real programs rarely need them (section 2.4).
 
 Porting starts from plain JavaScript. Write the code as ordinary JavaScript first; the VM and strip mode run it as it is. Then add annotations until the compiled targets take it: a type, an ownership hold, a cost claim. One annotation tends to call for the next. The compiler asks for each one by refusing the program, and every refusal names its fix:
 
@@ -39,7 +41,7 @@ So the working loop is to compile, read the refusal, apply the fix it names, and
 
 A refusal that asks for an explicit type or conversion also says why, when the reason is short: "an i64 can exceed 2^53, where a number may round it: write `toNumber(n)`", or "a number may hold a fraction or NaN, so name the rounding: `toI32(Math.floor(x))`". This is a general policy for every refusal, not a rule of one feature: being strict costs a porter a step, and the reason tells them the step buys something. The fix stays at the end of the message.
 
-Every addition erases to JavaScript. Strip mode takes the additions out and keeps every line where it was, so node runs the result and is the oracle for what a program prints. Checked mode writes the run-time checks in and is also run under node.
+Every addition erases to JavaScript. Strip mode takes the additions out and keeps every line where it was, so node runs the result, the oracle that finds bugs (section 2.1, "No -0", says where Kava's meaning differs from node's on purpose). Checked mode writes the run-time checks in and is also run under node.
 
     shale kava/kava.shale file=prog.kava mode=strip
     shale kava/kava.shale file=prog.kava mode=checked out=build:kava/prog.js
@@ -417,11 +419,11 @@ A construct of the subset that is costly for the compilers and has a cheap rewri
 
 ## 3. Decided, not yet built
 
-Each item below is decided and refused until built. Where today's compiler accepts something the decision will refuse, the item says so, since a port written now should already follow the decision.
+Each item below is decided and not yet built. Where today's compiler differs from the decision (accepting what it will refuse, or refusing what it will take), the item says so, since a port written now should already follow the decision.
 
 ### Errors and traps
 
-Built for checked mode and js-x86 (section 2.4). wasm doesn't read `.kava` yet; there a trap will end the program as checked mode's does.
+Built for checked mode, js-x86 and js-to-wasm (section 2.4; `wasm/tests/traps/`).
 
 Errors that a program handles go through Result-style tagged unions. Builtins that can fail, such as `JSON.parse`, get versions that return a Result once unions land.
 
@@ -431,7 +433,7 @@ Errors that a program handles go through Result-style tagged unions. Builtins th
 type Txn = { tag: "deposit", amount: i64 } | { tag: "close" };
 ```
 
-A `switch` on `.tag` must name every case. A program drives them, as every feature here is driven: the text race's Roc twin, whose pen, pieces and fits are Roc tag unions (`x86/textrace/README.md`). They come after item loans (`kava/LOANS.md`), by decision (2026-12-07).
+A `switch` on `.tag` must name every case. A program drives them, as every feature here is driven: the text race's Roc twin, whose pen, pieces and fits are Roc tag unions (`x86/textrace/README.md`). They come after item loans' part B (`kava/LOANS.md`), by decision (2026-12-07).
 
 ### Functions
 
@@ -465,7 +467,7 @@ Plain ES `import` and `export` between `.kava` files is the only module system, 
 
 An index read of an array of scalars, or of records whose fields are all scalars, is built (section 2.6). One into an array of arrays, or of records with a field that can change, stays refused, since the item would be shared, except in the proved loop-counter pattern: `for (let i = 0; i < xs.length; i++)` over that same array, with `i` not reassigned in the body. Today every such read is refused (`refused/array-item-read.kava`), and queens.kava's events and solutions, and the wasm ports, go through a walk helper instead.
 
-The loan of one item, `f(lent xs[i])`, which rocco's port needs, is designed in `kava/LOANS.md`, with its decided questions (2026-12-07): field loans from a plain root come under its root rule, and a bare read of a record whose fields are all scalars will need `lent` or a copy, in a later lane.
+The loan of one item, `f(lent xs[i])`, which rocco's port needs, is designed in `kava/LOANS.md`, with its decided questions (2026-12-07): field loans from a plain root come under its root rule, and a bare read of a record whose fields are all scalars, which is a loan (below), will be written as one, `lent`, or as an explicit copy, in a later lane.
 
 Decided: an item read out of an array of records, even one whose fields are all scalars, is lent, not copied, since in JavaScript `const r = held[i]` names the same object as `held[i]`. Today typing (`KavaTypingShapes.is_read_by_index`) treats such a read as a copy, while ownership (`KavaOwnershipHolds.are_items_values`) treats the item as lent. The rule moves to one home, which both read, and typing follows ownership.
 
@@ -476,11 +478,11 @@ This is guidance, and no rule enforces it. A function should be pure from the ou
 
 ### Targets
 
-The compiled targets, x86 and wasm, compile only typed Kava: a program that leaves out a type either of them would need is refused, the refusal naming the target and the type to write (`x86: ... type the parameter `n` as `i32``), so no compiled code guesses what a value is and none falls back to slow dynamic values (decided 2026-12-07). The playground's VM runs every Kava program, typed or not, and may show the same refusals as notes on what compiling it would take; strip and checked modes run it under node. Today wasm already compiles only typed code and takes its value kinds from the proved types; x86 still compiles ordinary JavaScript too (section 4), which the decision retires. wasm's memory will come from ownership, with frees the compiler places, and it will have no tracing collector.
+The compiled targets, x86 and wasm, compile only typed Kava: a program that leaves out a type either of them would need is refused, and the refusal can name the target and the type to write (decided 2026-12-07). The playground's VM runs every Kava program, typed or not; strip and checked modes run it under node. Today js-to-wasm already compiles only typed Kava and takes its value kinds from the proved types (`wasm/README.md`); x86 still compiles ordinary JavaScript too (section 4), which the decision retires. wasm's memory will come from ownership, with frees the compiler places, and it will have no tracing collector.
 
 ### Claims pull in their callees
 
-A function with a cost claim needs a cost claim on every function it calls, or the call is to a builtin the cost table prices; the refusal names the callee to claim. A claim is optional where a porter writes it, and once written it pulls in the functions beneath it, as a type pulls in every path its value takes (section 1, rule 2). Today kava instead reads an unclaimed helper's walks and holds them to the caller's claim (section 2.11), which this replaces (decided 2026-12-07). Ownership holds and contracts follow the same rule.
+A function with a cost claim needs a cost claim on every function it calls, or the call is to a builtin the cost table prices; the refusal names the callee to claim. A claim is optional where a porter writes it, and once written it pulls in the functions beneath it, as a type pulls in every path its value takes (section 1, rule 2). Today kava instead reads an unclaimed helper's walks and holds them to the caller's claim (section 2.11), which this replaces (decided 2026-12-07). Ownership holds and contracts are to follow it in the same spirit; their rules aren't designed yet.
 
 ### Refusals say their kind
 
@@ -495,4 +497,5 @@ This table is for orientation and is expected to drift: each lane that moves a t
 | node (strip and checked modes) | `.kava` | the oracle: every built rule is enforced before a program is written out; checked mode adds the overflow traps and the ownership poisons |
 | js-x86 | the subset's `.js`, and `.kava` through `js-x86 kava` | the same refusals as kava's own modes; compiles the overflow traps, an item read's bounds trap and a typed Map's `get` trap with checked mode's messages (a typed Map's values reach it as values, with no kind of their own); an implicit widening needs nothing, since every number type is a double's bits to it; compiles `take` (a Map's `get` then `delete`, an Array's `splice(i, 1)[0]`, kava's Error on anything else) and an i32's `Math.abs` trap; refuses a class's declared field until it compiles one; takes proved kinds for typed parameters, operation results, for-of items and cells declared once, so fewer kind guards (typed locals by slot not yet) |
 | kava itself | a program's text as one argument | reading the program from a file is parked: the native platform (native/README.md), which kava runs on, has no way to read one, so a program is held under Linux's 128 KB limit on one argument |
-| wasm | the subset's `.js` (numbers and strings) | doesn't read `.kava` yet; each program it holds has a typed port in `kava/tests/wasm/`, checked under node by `kava/wasm_ports.shale` |
+| wasm | typed `.kava`, through kava's front end (`wasm/README.md`) | compiles only typed Kava; `wasm/programs.shale` compiles each program from its typed port in `kava/tests/wasm/`, held to node and to wasmtime |
+| the playground's VM | the subset's `.js`; a program marked `// KavaScript` goes through kava first | runs untyped code; shows kava's refusal for a marked program (`js/README.md`); running every Kava program, typed or not, is decided (section 3, "Targets") |
