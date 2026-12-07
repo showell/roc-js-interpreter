@@ -109,7 +109,7 @@ function day(seed, talk) {
   const sectors = new Map();
   for (const { job } of residents) {
     const sector = sectorOf(job);
-    sectors.set(sector, (sectors.get(sector) ?? 0) + 1);
+    sectors.set(sector, (sectors.has(sector) ? sectors.get(sector) : 0) + 1);
   }
 
   function sectorOf(job) {
@@ -143,16 +143,16 @@ function day(seed, talk) {
   }
 
   const byDistrict = new Map();
-  const stats = { oldest: null, anyDoctor: false, allAdults: true, perks: 0 };
+  // The oldest is kept by its place in `residents`, the first to begin with.
+  const stats = { oldestAt: 0, anyDoctor: false, allAdults: true, perks: 0 };
   for (const person of residents) {
     const { district, age, ...rest } = person;
-    const entry = byDistrict.get(district) ?? { people: 0, totalAge: 0 };
+    const entry = byDistrict.has(district) ? byDistrict.get(district) : { people: 0, totalAge: 0 };
     entry.people++;
     entry.totalAge += age;
     byDistrict.set(district, entry);
 
-    stats.oldest ??= person;
-    if (age > stats.oldest.age) stats.oldest = person;
+    if (age > residents[stats.oldestAt].age) stats.oldestAt = person.id;
     stats.anyDoctor ||= rest.job === "doctor";
     stats.allAdults &&= age >= 18;
     stats.perks += perksOf(sectorOf(rest.job));
@@ -164,7 +164,7 @@ function day(seed, talk) {
   if (talk) {
     console.log(`census: ${residents.length} residents in ${byDistrict.size} districts, checksum ${checksum.sum}`);
     console.log({
-      oldest: { ...stats.oldest, sector: sectorOf(stats.oldest.job) },
+      oldest: { ...residents[stats.oldestAt], sector: sectorOf(residents[stats.oldestAt].job) },
       sectors,
       flags: [stats.anyDoctor, stats.allAdults, stats.perks],
     });
@@ -187,7 +187,7 @@ function day(seed, talk) {
     if (registry.has(id)) add(checksum, registry.get(id).name);
     else missing++;
   }
-  const refused = ageRefusal(stats.oldest.age + 100);
+  const refused = ageRefusal(residents[stats.oldestAt].age + 100);
   add(checksum, String(lookups), String(missing), refused);
   sums.push(checksum.sum);
   if (talk) console.log(`clerk: ${lookups} lookups, ${missing} missing, ${refused}, checksum ${checksum.sum}`);
@@ -198,7 +198,17 @@ function day(seed, talk) {
   const expected = [...residents].sort((a, b) => byDistrictThenAge(a, b));
   const agrees = ordered.every((r, k) => r === expected[k]);
   for (const [k, r] of ordered.entries()) if (k % 25 === 0) add(checksum, String(r.id));
-  const eldest = DISTRICTS.map((d) => ordered.find((r) => r.district === d)?.name ?? "nobody");
+  const eldest = [];
+  for (const d of DISTRICTS) {
+    let name = "nobody";
+    for (const r of ordered) {
+      if (r.district === d) {
+        name = r.name;
+        break;
+      }
+    }
+    eldest.push(name);
+  }
   add(checksum, String(agrees));
   sums.push(checksum.sum);
   if (talk) {
@@ -240,13 +250,14 @@ function day(seed, talk) {
     const previous = new Map();
     const done = new Set();
     while (true) {
-      let nearest = null;
+      let nearest = "";
       for (const [place, d] of distance) {
-        if (!done.has(place) && (nearest === null || d < distance.get(nearest))) nearest = place;
+        if (!done.has(place) && (nearest === "" || d < distance.get(nearest))) nearest = place;
       }
-      if (nearest === null) break;
+      if (nearest === "") break;
       done.add(nearest);
-      for (const { to, length } of streets.get(nearest) ?? []) {
+      if (!streets.has(nearest)) continue;
+      for (const { to, length } of streets.get(nearest)) {
         const through = distance.get(nearest) + length;
         if (!distance.has(to) || through < distance.get(to)) {
           distance.set(to, through);
@@ -272,12 +283,11 @@ function day(seed, talk) {
 
   const far = corner(WIDTH - 1, WIDTH - 1);
   const walk = [];
-  let at = distance.has(far) ? far : undefined;
-  do {
-    if (at === undefined) break;
+  let at = distance.has(far) ? far : "";
+  while (at !== "") {
     walk.unshift(at);
-    at = previous.get(at);
-  } while (at !== undefined);
+    at = previous.has(at) ? previous.get(at) : "";
+  }
 
   let totalDistance = 0;
   for (const d of distance.values()) totalDistance += d;
@@ -286,7 +296,7 @@ function day(seed, talk) {
   sums.push(checksum.sum);
   if (talk) {
     console.log(`streets: ${WIDTH}x${WIDTH} corners, ${closed.size} closed (first ${firstClosed}), ${distance.size} reachable`);
-    console.log(`  the far corner is ${distance.get(far) ?? "unreachable"} blocks away, ${Math.round(straight * 100)} hundredths as the crow flies, ${walk.length} corners on the way`);
+    console.log(`  the far corner is ${distance.has(far) ? String(distance.get(far)) : "unreachable"} blocks away, ${Math.round(straight * 100)} hundredths as the crow flies, ${walk.length} corners on the way`);
     console.log(`  checksum ${checksum.sum}`);
   }
 
@@ -319,7 +329,7 @@ function day(seed, talk) {
     let word = raw.toLowerCase();
     for (const mark of [",", ".", ";", "!"]) word = word.replaceAll(mark, "");
     if (word === "") continue;
-    counts.set(word, (counts.get(word) ?? 0) + 1);
+    counts.set(word, (counts.has(word) ? counts.get(word) : 0) + 1);
   }
   const ranked = [...counts].sort(([a, m], [b, n]) => n - m || (a < b ? -1 : 1));
   const longest = [...new Set(counts.keys())].reduce((best, w) => (w.length > best.length ? w : best), "");
