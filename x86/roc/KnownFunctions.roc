@@ -395,8 +395,9 @@ held_number = |known, { parent, slot }| {
 	if code.ops.count_if(|instruction| writes_slot(instruction, slot)) != 1 {
 		return Err(Unset)
 	}
+	whose = if parent == known.program.main { ProgramCode } else { FunctionCode }
 	number =
-		match opening_numbers(code).get(slot) {
+		match opening_numbers({ code, whose }).get(slot) {
 			Ok(found) => found
 			Err(_) => return Err(Unset)
 		}
@@ -438,9 +439,10 @@ is_written_where_captured = |known, { made, capture }| {
 ## What a value on the stack of a code's opening run is (`opening_numbers`):
 ## a number literal's number; another primitive, which no conversion runs
 ## code to read; `process`, or `process.argv`, an array of strings that no
-## code has touched yet; a builtin the run may call or read from (`Number`,
-## `String`, `Math`); a function of `Math` looked up; or anything else,
-## which no instruction of the run takes.
+## code has touched yet, since only the program's own code's run reads it; a
+## builtin the run may call or read from (`Number`, `String`, `Math`); a
+## function of `Math` looked up; or anything else, which no instruction of
+## the run takes.
 Opening : [
 	Literal(F64),
 	Primitive,
@@ -455,6 +457,31 @@ Opening : [
 ## primitives, runs none of the program's code.
 opening_builtins : List(Str)
 opening_builtins = ["Number", "String", "Math"]
+
+## Which code an opening run starts: the program's own, at whose start no
+## code has run, so `process.argv` and `Math`'s properties are as node made
+## them; or a function's, after code that may have changed both (pushed an
+## object onto `process.argv`, set `Math.floor`), where the run reads
+## neither. `Number` and `String` are constants whose call on a primitive
+## reads no property, so both runs may call them.
+OpeningCode : [ProgramCode, FunctionCode]
+
+## The slots each way through the opening run has set, where two ways meet:
+## those both set, each with the value the two make (`meeting_value`), so a
+## slot one way skips is unset after the meeting.
+meeting_slots : Dict(U64, Opening), Dict(U64, Opening) -> Dict(U64, Opening)
+meeting_slots = |one, other| {
+	var $met = Dict.empty()
+	for (slot, seen) in one.to_list() {
+		match other.get(slot) {
+			Ok(there) => {
+				$met = $met.insert(slot, meeting_value(seen, there))
+			}
+			Err(_) => {}
+		}
+	}
+	$met
+}
 
 ## The functions of `Math` a code's opening run may call: each, given
 ## primitives, answers a number and runs none of the program's code.
@@ -522,8 +549,9 @@ opening_step : {
 	values : List(Opening),
 	set : Dict(U64, Opening),
 	instruction : Bytecode.Op,
+	whose : OpeningCode,
 } -> OpeningStep
-opening_step = |{ values, set, instruction }| {
+opening_step = |{ values, set, instruction, whose }| {
 	top = values.last() ?? Other
 	under = values.drop_last(1).last() ?? Other
 	primitive = |drops| Pushes({ drops, seen: Primitive })
@@ -538,10 +566,12 @@ opening_step = |{ values, set, instruction }| {
 		Pop => Drops(1)
 		Unary(_, _) if is_primitive(top) => primitive(1)
 		Binary(_, _) if is_primitive(top) and is_primitive(under) => primitive(2)
-		MissingName({ name, at: _ }) if name == "process" => Pushes({ drops: 0, seen: Process })
+		MissingName({ name, at: _ }) if name == "process" and whose == ProgramCode =>
+			Pushes({ drops: 0, seen: Process })
 		LoadBuiltin(place) =>
 			match Ast.global_names_of(Core).get(place) {
 				Ok(name) if name == "NaN" or name == "Infinity" => primitive(0)
+				Ok(name) if name == "Math" and whose == FunctionCode => Ends
 				Ok(name) if opening_builtins.contains(name) =>
 					Pushes({ drops: 0, seen: Builtin(name) })
 				_ => Ends
@@ -607,16 +637,21 @@ opening_step = |{ values, set, instruction }| {
 ## way: no call of a function the program made, no getter, no `valueOf` or
 ## `toString` of an object an operator or a builtin converts
 ## (`opening_step`). It takes literals; closures made and declarations set;
-## a box or slot the run has set already, read (an unready read ends it);
-## `Pop`; operators on primitives; `process.argv`, its `length` and its
-## items at a literal place (strings or `undefined`); `Number(...)` and
-## `String(...)` of primitives, `NaN`, `Infinity`, `Math.PI`, `Math.E`, and
-## `Math`'s functions of `opening_math_names` on primitives; and the forward jumps
-## of `?:`, `&&` and `||`. A box counts only where no jump of the run is
-## still waiting to land, so no way skips its set. Anything else ends the
-## run: a builtin's argument that may be an object ends it before the call.
-opening_numbers : Bytecode.Code -> Dict(U64, F64)
-opening_numbers = |code| {
+## a box or slot every way to the read has set already, read (an unready
+## read, or one a way may have skipped, ends it); `Pop`; operators on
+## primitives; `Number(...)` and `String(...)` of primitives, `NaN` and
+## `Infinity`; in the program's own code only (`OpeningCode`),
+## `process.argv`, its `length` and its items at a literal place (strings or
+## `undefined`), `Math.PI`, `Math.E` and `Math`'s functions of
+## `opening_math_names` on primitives; and the forward jumps of `?:`, `&&`,
+## `||`, and of `if` and `else if`, which jump alike. Each way that jumps
+## carries its stack and the slots it set to where it lands, and the ways
+## meet there (`meeting_value`, `meeting_slots`). A box counts only where no
+## jump of the run is still waiting to land, so no way skips its set.
+## Anything else ends the run: a builtin's argument that may be an object
+## ends it before the call.
+opening_numbers : { code : Bytecode.Code, whose : OpeningCode } -> Dict(U64, F64)
+opening_numbers = |{ code, whose }| {
 	var $numbers = Dict.empty()
 	var $stack = []
 	var $set = Dict.empty()
@@ -626,13 +661,18 @@ opening_numbers = |code| {
 	var $going = True
 	while $going {
 		at = $at
-		var $here = if $live { Ok($stack) } else { Err(Unreached) }
+		var $here = if $live { Ok({ stack: $stack, set: $set }) } else { Err(Unreached) }
 		for (target, brought) in $waiting {
 			if target == at {
 				match $here {
 					Ok(before) =>
-						if before.len() == brought.len() {
-							$here = Ok(before.map2(brought, meeting_value))
+						if before.stack.len() == brought.stack.len() {
+							$here = Ok(
+								{
+									stack: before.stack.map2(brought.stack, meeting_value),
+									set: meeting_slots(before.set, brought.set),
+								},
+							)
 						} else {
 							$here = Err(Unmet)
 						}
@@ -645,8 +685,9 @@ opening_numbers = |code| {
 		}
 		$waiting = $waiting.drop_if(|(target, _)| target == at)
 		match ($here, code.ops.get(at)) {
-			(Ok(stack), Ok(instruction)) =>
-				match opening_step({ values: stack, set: $set, instruction }) {
+			(Ok({ stack, set }), Ok(instruction)) => {
+				$set = set
+				match opening_step({ values: stack, set, instruction, whose }) {
 					Pushes({ drops, seen }) => {
 						$stack = stack.drop_last(drops).append(seen)
 						$live = True
@@ -671,7 +712,8 @@ opening_numbers = |code| {
 						$at = at + 1
 					}
 					Jumps({ distance, drops, falls }) => {
-						$waiting = $waiting.append((at + 1 + distance, stack.drop_last(drops)))
+						landed = { stack: stack.drop_last(drops), set }
+						$waiting = $waiting.append((at + 1 + distance, landed))
 						$stack = stack.drop_last(1)
 						$live = falls
 						$at = at + 1
@@ -680,6 +722,7 @@ opening_numbers = |code| {
 						$going = False
 					}
 				}
+			}
 			_ => {
 				$going = False
 			}
@@ -828,3 +871,125 @@ expect held_beneath("const x = String(process.argv[2]);") == 1
 expect held_beneath("const x = String(process.argv);") == 0
 ## A call of the program's function after `&&` ends the run.
 expect held_beneath("const x = Number(process.argv[2]) && f();") == 0
+
+## The numbers `opening_numbers` finds in a code of `instructions` whose
+## slot 0 is a box fresh at its entry, each number as its bits, for the
+## expects.
+opening_bits : List(Bytecode.Op), OpeningCode -> List((U64, U64))
+opening_bits = |instructions, whose| {
+	code = {
+		ops: instructions,
+		frame_size: 2,
+		arguments: Each(0),
+		entry: [FreshBox(0)],
+		form: Ordinary,
+		declarations: [],
+	}
+	opening_numbers({ code, whose }).to_list().map(|(slot, number)| (slot, number.to_bits()))
+}
+
+## A slot set on only one way of an `if` or `?:` is unset where the ways
+## meet: reading it there ends the run, so box 0 holds no number.
+expect opening_bits(
+	[
+		PushBoolean(True),
+		JumpIfFalse(2),
+		PushNumber(1),
+		SetLocal(1),
+		LoadLocal(1),
+		SetBoxed(0),
+	],
+	ProgramCode,
+) == []
+
+## The twin: a slot both ways set is set where they meet, so box 0 holds it.
+expect {
+	one : F64
+	one = 1
+	opening_bits(
+		[
+			PushBoolean(True),
+			JumpIfFalse(3),
+			PushNumber(1),
+			SetLocal(1),
+			Jump(2),
+			PushNumber(1),
+			SetLocal(1),
+			LoadLocal(1),
+			SetBoxed(0),
+		],
+		ProgramCode,
+	) == [(0, one.to_bits())]
+}
+
+## `process.argv` read at the program's own start keeps the run going.
+expect {
+	here = { line: 1, column: 1 }
+	seven : F64
+	seven = 7
+	opening_bits(
+		[
+			MissingName({ name: "process", at: here }),
+			GetProperty("argv", here),
+			GetProperty("length", here),
+			Pop,
+			PushNumber(7),
+			SetBoxed(0),
+		],
+		ProgramCode,
+	) == [(0, seven.to_bits())]
+}
+
+## The same read at a function's start, after code that may have changed
+## `process.argv`, ends the run.
+expect {
+	here = { line: 1, column: 1 }
+	opening_bits(
+		[
+			MissingName({ name: "process", at: here }),
+			GetProperty("argv", here),
+			GetProperty("length", here),
+			Pop,
+			PushNumber(7),
+			SetBoxed(0),
+		],
+		FunctionCode,
+	) == []
+}
+
+## An `if` and `else if` chain of builtin calls keeps the run going: its
+## jumps are a `?:`'s.
+expect held_beneath(
+	Str.join_with(
+		[
+			"if (process.argv.length > 3) { Number(\"1\"); }",
+			"else if (process.argv.length > 2) { Math.floor(2); }",
+			"else { String(3); }",
+		],
+		" ",
+	),
+) == 1
+
+## The chain with a call of the program's function on one way ends the run.
+expect held_beneath(
+	Str.join_with(
+		[
+			"if (process.argv.length > 3) { Number(\"1\"); }",
+			"else if (process.argv.length > 2) { f(); }",
+			"else { String(3); }",
+		],
+		" ",
+	),
+) == 0
+
+## Where two ways meet, a slot only one set is unset, and one both set takes
+## the value the two make.
+expect {
+	two : F64
+	two = 2
+	met = meeting_slots(
+		Dict.empty().insert(0, Primitive).insert(1, Primitive),
+		Dict.empty().insert(1, Literal(two)),
+	)
+	met.to_list().map(|(slot, _)| slot) == [1] and is_primitive(met.get(1) ?? Other)
+}
