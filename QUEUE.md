@@ -127,4 +127,4 @@ Every removed check moves weight onto a proof. These keep the fast code honest.
 | decision | options | the lean, where one was given |
 |---|---|---|
 | The ±2^53 range test after i64 `+ - *` | keep it; hoist it with loop facts (fib's BASE bounds its limbs); make i64 a true int64 that traps on overflow (`jo`, as Roc does), which changes kava's meaning | the maintainer's stance (2026-12-05): stay conservative and do what other languages do; change it only if it is a true blocker. It isn't one today: fib's port is within 1% of Roc with the test in place (2026-12-07) |
-| wasm's `i32[]` at the page's boundary | cross it as an `Int32Array`; keep today's form | none |
+| wasm's `i32[]` at the page's boundary | cross it as an `Int32Array`; keep today's form | deferred (2026-12-07): no x86 race needs it, and the wasm races only must not regress; ask when a wasm page program needs it |
