@@ -395,7 +395,11 @@ held_number = |known, { parent, slot }| {
 	if code.ops.count_if(|instruction| writes_slot(instruction, slot)) != 1 {
 		return Err(Unset)
 	}
-	whose = if parent == known.program.main { ProgramCode } else { FunctionCode }
+	whose = if parent == known.program.main {
+		ProgramCode
+	} else {
+		FunctionCode
+	}
 	number =
 		match opening_numbers({ code, whose }).get(slot) {
 			Ok(found) => found
@@ -661,18 +665,20 @@ opening_numbers = |{ code, whose }| {
 	var $going = True
 	while $going {
 		at = $at
-		var $here = if $live { Ok({ stack: $stack, set: $set }) } else { Err(Unreached) }
+		var $here = if $live {
+			Ok({ stack: $stack, set: $set })
+		} else {
+			Err(Unreached)
+		}
 		for (target, brought) in $waiting {
 			if target == at {
 				match $here {
 					Ok(before) =>
 						if before.stack.len() == brought.stack.len() {
-							$here = Ok(
-								{
-									stack: before.stack.map2(brought.stack, meeting_value),
-									set: meeting_slots(before.set, brought.set),
-								},
-							)
+							$here = Ok({
+								stack: before.stack.map2(brought.stack, meeting_value),
+								set: meeting_slots(before.set, brought.set),
+							})
 						} else {
 							$here = Err(Unmet)
 						}
@@ -835,15 +841,13 @@ held_beneath = |line|
 ## of an item, `| 0` and a `?:` reading a constant set above it run none of
 ## the program's code, so BASE keeps its number.
 expect {
-	found = first_function_numbers(
-		[
-			"function f() { return BASE; }",
-			"const ROUNDS = 3;",
-			"const rounds = process.argv.length > 2 ? Number(process.argv[2]) | 0 : ROUNDS;",
-			"const BASE = 7;",
-			"console.log(f() + rounds);",
-		],
-	)
+	found = first_function_numbers([
+		"function f() { return BASE; }",
+		"const ROUNDS = 3;",
+		"const rounds = process.argv.length > 2 ? Number(process.argv[2]) | 0 : ROUNDS;",
+		"const BASE = 7;",
+		"console.log(f() + rounds);",
+	])
 	seven : F64
 	seven = 7
 	found.map(|(_, bits)| bits) == [seven.to_bits()]
@@ -853,22 +857,31 @@ expect {
 ## the run going, and the same call that may run the program's code ends it.
 ## `Number` of a text keeps the run going.
 expect held_beneath("const x = Number(\"12\");") == 1
+
 ## A call of the program's own function ends the run.
 expect held_beneath("function g() { return 1; } const x = g();") == 0
+
 ## `Number` of a function, whose `valueOf` may be the program's, ends the run.
 expect held_beneath("const x = Number(f);") == 0
+
 ## `Math`'s functions of numbers keep the run going.
 expect held_beneath("const x = Math.floor(2.5) + Math.max(1, 2);") == 1
+
 ## `Math.floor` of a function ends the run.
 expect held_beneath("const x = Math.floor(f);") == 0
+
 ## The arguments' length and an `||` keep the run going.
 expect held_beneath("const x = process.argv.length || 4;") == 1
+
 ## A property of the program's own value, a getter's way, ends the run.
 expect held_beneath("const x = f.length;") == 0
+
 ## `String` of an argument, a text or `undefined`, keeps the run going.
 expect held_beneath("const x = String(process.argv[2]);") == 1
+
 ## `String` of the arguments' array, an object, ends the run.
 expect held_beneath("const x = String(process.argv);") == 0
+
 ## A call of the program's function after `&&` ends the run.
 expect held_beneath("const x = Number(process.argv[2]) && f();") == 0
 
