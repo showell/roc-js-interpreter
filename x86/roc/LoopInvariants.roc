@@ -385,15 +385,19 @@ LoopInvariants :: [].{
 	is_builtin_call = |instructions, { at, landed, owner, names }|
 		match instructions.get(at) {
 			Ok(CallMethod({ name, site: { count, written: _, at: _ } })) =>
-				match lookup_of_call(instructions, { at, count }) {
+				match callee_of_call(instructions, { at, count }) {
 					Ok(lookup) =>
-						lookup > 0
-							and is_builtin_load(instructions, { at: lookup - 1, owner })
-							and names.contains(name)
-							and !landed.sublist({
-								start: lookup,
-								len: at - lookup + 1,
-							}).any(|lands| lands)
+						match instructions.get(lookup) {
+							Ok(MethodLookup(_, _)) =>
+								lookup > 0
+									and is_builtin_load(instructions, { at: lookup - 1, owner })
+									and names.contains(name)
+									and !landed.sublist({
+										start: lookup,
+										len: at - lookup + 1,
+									}).any(|lands| lands)
+							_ => False
+						}
 					Err(_) => False
 				}
 			_ => False
@@ -576,7 +580,11 @@ is_planned = |code, { head, back, excluded, landed }| {
 		return False
 	}
 	for (instruction, at) in code.ops.map_with_index(|instruction, at| (instruction, at)) {
-		if inside(at) and !keeps_facts_of(instruction) and !is_pure_math(code.ops, { at, landed }) and !is_conversion_call(code.ops, { at, landed }) {
+		keeps =
+			keeps_facts_of(instruction)
+			or is_pure_math(code.ops, { at, landed })
+			or is_conversion_call(code.ops, { at, landed })
+		if inside(at) and !keeps {
 			return False
 		}
 		crossing = match Successors.target_of(Successors.of(instruction, at)) {
@@ -691,9 +699,11 @@ is_conversion_call = |instructions, { at, landed }|
 		_ => False
 	}
 
-## The place of the `MissingName` that pushed the function the `Call` at
-## `at` calls, `count` arguments above it, followed back as `lookup_of_call`
-## follows a method's look-up.
+## The place of the instruction that pushed the function a call at `at`
+## calls, `count` arguments above it (a `CallMethod`'s `MethodLookup`, a
+## `Call`'s `MissingName`), followed back through the straight run of
+## instructions that make the arguments: the first whose value is the one
+## at that depth, as the first value it pushes.
 callee_of_call : List(Bytecode.Op), { at : U64, count : U64 } -> Try(U64, [NotFound])
 callee_of_call = |instructions, { at, count }| {
 	var $depth = count
@@ -701,13 +711,13 @@ callee_of_call = |instructions, { at, count }| {
 	while $place > 0 {
 		$place = $place - 1
 		instruction = instructions.get($place) ?? crash "LoopInvariants.callee_of_call: a place"
-		match instruction {
-			MissingName(_) if $depth == 0 => return Ok($place)
-			_ => {}
-		}
 		effect = straight_effect(instruction)?
 		if $depth < effect.given {
-			return Err(NotFound)
+			return if $depth == 0 {
+				Ok($place)
+			} else {
+				Err(NotFound)
+			}
 		}
 		$depth = $depth - effect.given + effect.taken
 	}
@@ -722,29 +732,6 @@ is_builtin_load = |instructions, { at, owner }|
 		_ => False
 	}
 
-## The place of the `MethodLookup` whose function the `CallMethod` at `at`
-## calls, `count` arguments above it: followed back through the straight
-## run of instructions that make the arguments, the first whose value is
-## the one at that depth.
-lookup_of_call : List(Bytecode.Op), { at : U64, count : U64 } -> Try(U64, [NotFound])
-lookup_of_call = |instructions, { at, count }| {
-	var $depth = count
-	var $place = at
-	while $place > 0 {
-		$place = $place - 1
-		instruction = instructions.get($place) ?? crash "LoopInvariants.lookup_of_call: a place"
-		effect = straight_effect(instruction)?
-		if $depth < effect.given {
-			return match instruction {
-				MethodLookup(_, _) if $depth == 0 => Ok($place)
-				_ => Err(NotFound)
-			}
-		}
-		$depth = $depth - effect.given + effect.taken
-	}
-	Err(NotFound)
-}
-
 ## How an instruction that may make a call's arguments moves the stack, for
 ## straight instructions alone: no jump.
 straight_effect : Bytecode.Op -> Try({ taken : U64, given : U64 }, [NotFound])
@@ -752,7 +739,7 @@ straight_effect = |instruction| {
 	pushed = Ok({ taken: 0, given: 1 })
 	match instruction {
 		PushNumber(_) | PushText(_) | PushBoolean(_) | PushNull | PushUndefined => pushed
-		LoadLocal(_) | LoadBoxed(_) | LoadBuiltin(_) => pushed
+		LoadLocal(_) | LoadBoxed(_) | LoadBuiltin(_) | MissingName(_) => pushed
 		Unary(_, _) | GetProperty(_, _) => Ok({ taken: 1, given: 1 })
 		Binary(_, _) | GetIndex(_) => Ok({ taken: 2, given: 1 })
 		Duplicate => Ok({ taken: 1, given: 2 })

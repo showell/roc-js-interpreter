@@ -932,7 +932,10 @@ items_setup = |program, { versions, limits, proved }| {
 						code,
 						{
 							wholes: (wholes.get(index) ?? []).concat(
-								inlined_integers(proved.inlined_parameters, { typed_by_code, index }),
+								inlined_integers(
+									proved.inlined_parameters,
+									{ typed_by_code, index },
+								),
 							),
 							boxed: Set.from_list(cells),
 							parameters: parameter_count(code),
@@ -5715,10 +5718,12 @@ integers_kept = |site, { instruction, state, demoted, joined }| {
 	match instruction {
 		LoadLocal(_) | PushNumber(_) | PushText(_) | PushBoolean(_) => keeping(0, [])
 		PushNull | PushUndefined | LoadBoxed(_) | LoadBuiltin(_) | UpdateLocal(_) => keeping(0, [])
-		# A conversion's name (`divTrunc`) pushes its `Conversion` and reads
-		# nothing, so an argument waiting under `step(run, divTrunc(a, b))`
-		# stays an `Integer`.
-		MissingName(_) => keeping(0, [])
+		# A conversion's name (`divTrunc`, one of TypedLowering's
+		# `conversion_names`) pushes its `Conversion` and reads nothing, so an
+		# argument waiting under `step(run, divTrunc(a, b))` stays an
+		# `Integer`. Any other missing name keeps none.
+		MissingName({ name, at: _ }) if TypedLowering.conversion_names.contains(name) =>
+			keeping(0, [])
 		Pop | Duplicate => keeping(0, [])
 		StoreLocal(slot) | SetLocal(slot) => keeping(1, [integer_storable(site, { slot, demoted })])
 		SetBoxed(slot) => keeping(1, [is_integer_box(site, slot)])

@@ -432,22 +432,10 @@ code_inlined = |known, { code, index, trying }| {
 			site_remark({ function: index, place, seen: one })
 		},
 	)
-	{
-		code: { ..code, ops: placed.instructions, frame_size: $frame },
-		sites: $chosen.len(),
-		instructions: $grown,
-		remarks,
-		plain_remarks,
-		parameters: sites_parameters(index, $chosen),
-	}
-}
-
-## Each chosen site's parameters, by the slots of the caller's frame they
-## took (`LoweringBasics.InlinedParameter`).
-sites_parameters : U64, List(InlineSite) -> List(LoweringBasics.InlinedParameter)
-sites_parameters = |index, sites| {
+	# Each chosen site's parameters, by the slots of the caller's frame they
+	# took (`LoweringBasics.InlinedParameter`).
 	var $parameters = []
-	for site in sites {
+	for site in $chosen {
 		for parameter in 0..<site.body.parameters {
 			$parameters = $parameters.append({
 				code: index,
@@ -457,7 +445,14 @@ sites_parameters = |index, sites| {
 			})
 		}
 	}
-	$parameters
+	{
+		code: { ..code, ops: placed.instructions, frame_size: $frame },
+		sites: $chosen.len(),
+		instructions: $grown,
+		remarks,
+		plain_remarks,
+		parameters: $parameters,
+	}
 }
 
 ## The caller's instructions with each chosen site's load taken out and its

@@ -539,7 +539,11 @@ ranges show that an index in range means the product was in range. The
   double where it isn't proved an Integer otherwise. That is slower but
   still correct. Carrying the fact into inlined slots is a follow-up.
   An inlined callee's typed parameter is carried (lane i64-items,
-  Lowering's `inlined_integers`); its typed `let`s are not yet.
+  Lowering's `inlined_integers`); its typed `let`s are not yet. Unlike
+  `integer_parameter`, it asks neither `escaped_codes` nor
+  `integer_arguments`: it trusts kava alone, which is sound only while
+  kava lets a typed function be called by its name alone (it refuses a
+  typed function as a value), so a function type would re-open it.
 - **LoopInvariants:** no rule changes. `bounds_items` reads a kept
   array's length and items through `hoisted_receiver` (slice 5). The
   check is that the trap's jump to a stop isn't counted as a call.

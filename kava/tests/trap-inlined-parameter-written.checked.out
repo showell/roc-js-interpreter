@@ -1,0 +1,5 @@
+2147483650
+2147483644
+2147483646
+kava: i32 overflow: `+` (trap-inlined-parameter-written.kava, line 7, column 9)
+[exit 1]

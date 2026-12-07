@@ -204,7 +204,12 @@ LoweringBasics :: [].{
 	## the parameter's type when kava proves one (Lowering's
 	## `inlined_integers`): the argument set into it is one kava held to
 	## that type, as a direct call's is.
-	InlinedParameter : { code : U64, slot : U64, callee : U64, parameter : U64 }
+	InlinedParameter : {
+		code : U64,
+		slot : U64,
+		callee : U64,
+		parameter : U64,
+	}
 
 	## A program's facts when it is JavaScript.
 	unannotated : LoweringBasics.Proved

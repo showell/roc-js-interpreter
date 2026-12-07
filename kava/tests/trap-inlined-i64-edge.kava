@@ -1,0 +1,19 @@
+// Inlined callees' i64 and i32 parameters (x86/roc/Lowering.roc,
+// `inlined_integers`), nested in one expression, at the i64's edge: the
+// first call stays within the range (the near miss, 2^53 - 1 at most), the
+// second makes 2^53 and stops the program with checked mode's message.
+function inner(x: i32): i32 {
+  return x + 1;
+}
+function mid(y: i64): i64 {
+  return y * 2;
+}
+function go(n: i64, top: i64): i64 {
+  let last: i64 = 0;
+  for (let i: i64 = 0; i < n; i++) {
+    last = mid(top - i) + toI64(inner(toI32(i)));
+    console.log(last);
+  }
+  return last;
+}
+console.log(go(3, 4503599627370495), go(1, 4503599627370496));
