@@ -2,7 +2,7 @@
 
 The code here was written by AI coding agents (Claude), with human supervision.
 
-The language itself, for a reader porting code into it, is described in [LANGUAGE.md](LANGUAGE.md).
+The language itself, for a reader porting code into it, is described in [LANGUAGE.md](LANGUAGE.md). The design of item loans, `f(lent xs[i])`, built in part and not merged, is [LOANS.md](LOANS.md).
 
 KavaScript (a code name: K comes after J) is the JavaScript subset that `js/` interprets, with additions that are all optional: every program the subset accepts is a KavaScript program, unchanged, except the constructs refused by name ([LANGUAGE.md](LANGUAGE.md), section 2.18), and every KavaScript program transpiles to JavaScript, so node is its oracle and gives its benchmarks. Its files are `.kava`; a `.js` file is taken as it is. This folder is its front end: it reads the additions and writes JavaScript in three modes, checks `cost` claims by counting under node, and touches neither the VM nor js-x86's lowering. It is also a Roc package (`roc/main.roc`): js-x86 reads a `.kava` program through `KavaProgram.read` (`js-x86 kava "<program>"`), the same reader, rules and tree kava's own command uses, and compiles the subset's tree of its text with the additions blanked out, so the facts arrive by line and column.
 
