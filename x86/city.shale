@@ -205,14 +205,7 @@ function contestants_built(racing, given, sizes)
       push(out, {who = who, argv = wasm_argv(module, given), want = WANT_WASM})
     else
       local wasm = dir .. "/city.wasm"
-      local made = kava_wasm_written(WHO, basename(KAVA_RACE), read(KAVA_RACE), wasm)
-      if has_key(made, "refused") then
-        push(sizes, "kava-wasm's module: not compiled")
-        push(out, {who = who, refused = made.refused})
-      else
-        push(sizes, "kava-wasm's module " .. made.bytes .. " bytes")
-        push(out, {who = who, argv = wasm_argv(real(wasm), given), want = WANT_WASM})
-      end
+      push(out, kava_wasm_contestant(WHO, basename(KAVA_RACE), read(KAVA_RACE), wasm, given, sizes))
     end
   end
   return out
@@ -235,10 +228,7 @@ function main()
   local verdict = node_verdict(js.out, race.n)
   print("node, the oracle, untimed: ledgers " .. verdict)
   if verdict == "WRONG" then fail(WHO .. ": node's ledgers are not the ones held for " .. race.n .. " rounds: " .. sub(js.out, #js.out - 400)) end
-  local contestants = {}
-  for c in built do
-    if has_key(c, "refused") then print(c.who .. ": not compiled yet: " .. c.refused) else push(contestants, c) end
-  end
+  local contestants = racing_contestants(built)
   if #contestants == 0 then return nil end
   local times = {}
   for c in contestants do times[c.who] = {} end

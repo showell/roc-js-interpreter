@@ -38,18 +38,46 @@ end
 -- The module js-to-wasm makes of the KavaScript `text` (its file's name
 -- `file`, for its traps' messages), written to `path` (as wasm/bench.shale's
 -- `module_written`): `{bytes}`, or `{refused}`, what js-to-wasm said when it
--- refused the program.
+-- refused the program. A refusal is exit 1 with js-to-wasm's `refused:`
+-- line; any other ending stops the run, so a crash is never read as a
+-- program not compiled yet.
 function kava_wasm_written(who, file, text, path)
   local exe = built_roc(who, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
   local made = run({exe, "file=" .. file, text}, {timeout_ms = 120000, whole = 4000000, want = WANT_WASM_DRIVER, nice = 19})
   if made.ended ~= "exit" then fail(who .. ": js-to-wasm ended " .. made.ended .. " on " .. file) end
-  if made.code ~= 0 then return {refused = trim(made.out)} end
+  if made.code == 1 and contains(made.out, "js-to-wasm: refused: ") then return {refused = trim(made.out)} end
+  if made.code ~= 0 then fail(who .. ": js-to-wasm exited " .. made.code .. " on " .. file .. ", which is no refusal: " .. trim(sub(made.out, 1, 600))) end
   local spaced = trim(made.out)
   if spaced == "" or #spaced % 3 ~= 2 then fail(who .. ": js-to-wasm printed no spaced hex") end
   if exists(path) then remove(path) end
   must(run({"xxd", "-r", "-p", "-", real(dirname(path)) .. "/" .. basename(path)}, {stdin = spaced, timeout_ms = 60000, whole = 4000}))
   if stat(path).size ~= (#spaced + 1) // 3 then fail(who .. ": the module's hex made " .. stat(path).size .. " bytes") end
   return {bytes = stat(path).size}
+end
+
+-- The `kava-wasm` contestant of the KavaScript `text` (`file` its name),
+-- its module written to `path`: `{who, argv, want}`, or `{who, refused}`
+-- when js-to-wasm refuses it, which `racing_contestants` reports and times in no run.
+-- Its module's size, or that it isn't compiled, goes on `sizes`.
+function kava_wasm_contestant(who, file, text, path, given, sizes)
+  local made = kava_wasm_written(who, file, text, path)
+  if has_key(made, "refused") then
+    push(sizes, "kava-wasm's module: not compiled")
+    return {who = "kava-wasm", refused = made.refused}
+  end
+  push(sizes, "kava-wasm's module " .. made.bytes .. " bytes")
+  return {who = "kava-wasm", argv = wasm_argv(real(path), given), want = WANT_WASM}
+end
+
+-- The contestants of `built` that race: each refused one is printed as
+-- `<name>: not compiled yet: <the refusal>` and left out, so the others
+-- still race. Every race's script reports a refusal this one way.
+function racing_contestants(built)
+  local out = {}
+  for c in built do
+    if has_key(c, "refused") then print(c.who .. ": not compiled yet: " .. c.refused) else push(out, c) end
+  end
+  return out
 end
 
 -- The argv that runs the module at the real path `module` with the race's

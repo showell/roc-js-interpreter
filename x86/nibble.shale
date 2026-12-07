@@ -157,10 +157,7 @@ function contestants_built(racing, race, sizes)
       push(out, {who = who, argv = wasm_argv(module, given), want = WANT_WASM})
     else
       local wasm = dir .. "/nibble.wasm"
-      local made = kava_wasm_written(WHO, basename(RACE), read(RACE), wasm)
-      if has_key(made, "refused") then fail(WHO .. ": js-to-wasm refused the race: " .. made.refused) end
-      push(sizes, "kava-wasm's module " .. made.bytes .. " bytes")
-      push(out, {who = who, argv = wasm_argv(real(wasm), given), want = WANT_WASM})
+      push(out, kava_wasm_contestant(WHO, basename(RACE), read(RACE), wasm, given, sizes))
     end
   end
   return out
@@ -174,10 +171,11 @@ function main()
   local race = race_text(n)
   if race.n < 1 then fail(WHO .. ": rounds=" .. race.n .. " is under 1") end
   local sizes = {race.n .. " rounds of 16384 points"}
-  local contestants = contestants_built(racing, race, sizes)
+  local built = contestants_built(racing, race, sizes)
   local want = wanted(race.n)
   local uptime = trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out)
   print(join(sizes, "; ") .. "; " .. uptime)
+  local contestants = racing_contestants(built)
   local times = {}
   for c in contestants do times[c.who] = {} end
   if runs > 1 then

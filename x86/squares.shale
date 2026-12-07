@@ -196,10 +196,7 @@ function contestants_built(racing, given, sizes)
       push(out, {who = who, argv = wasm_argv(module, given), want = WANT_WASM})
     elseif who == "kava-wasm" then
       local wasm = dir .. "/squares-race.wasm"
-      local made = kava_wasm_written(WHO, "squares_race.kava", program_text(WHO, PROGRAM), wasm)
-      if has_key(made, "refused") then fail(WHO .. ": js-to-wasm refused the race: " .. made.refused) end
-      push(sizes, "kava-wasm's module " .. made.bytes .. " bytes")
-      push(out, {who = who, argv = wasm_argv(real(wasm), given), want = WANT_WASM})
+      push(out, kava_wasm_contestant(WHO, "squares_race.kava", program_text(WHO, PROGRAM), wasm, given, sizes))
     elseif who == "roc" then
       local exe = built_roc(WHO, ROC_RACE, "squares-race", "speed")
       push(out, {who = who, argv = with_given({exe}, given), want = WANT_ROC_RACE})
@@ -225,13 +222,14 @@ function main()
   local held = heavy_lock(WHO, {whole = runs > 1})
   local given = {"" .. n, "" .. SIZE, "" .. DENSITY, "" .. SEED}
   local sizes = {}
-  local contestants = contestants_built(racing, given, sizes)
+  local built = contestants_built(racing, given, sizes)
   local node = run({"node", "--version"}, {timeout_ms = 10000, whole = 1000, want = WANT_NODE})
   local uptime = trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out)
   local first = n .. " maps of " .. SIZE .. " by " .. SIZE .. " at " .. DENSITY .. "% trees: "
   local header = n .. " maps of " .. SIZE .. " by " .. SIZE .. " at " .. DENSITY .. "%, each contestant given `" .. join(given, " ") .. "`; " .. join(racing, ", ")
   if #sizes > 0 then header = header .. "; " .. join(sizes, ", ") end
   print(header .. "; node " .. trim(node.out) .. "; " .. uptime)
+  local contestants = racing_contestants(built)
   if runs > 1 then
     local warm = {}
     for c in contestants do
