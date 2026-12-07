@@ -143,8 +143,9 @@
 ## `movzx`) or `Cmov` (any other two, a `cmov`), with `saved` the jumps
 ## taken out (2); missed `ArmNotInteger` (an arm is neither an integer
 ## literal, a number held for good, nor an `Integer` slot of the frame) or
-## `JoinedInside` (another way reaches a place inside), where the branch
-## stays. An arm of more than one instruction (a call, an operator) gets
+## `JoinedInside` (another way reaches a place inside) or `DoubleDestination`
+## (a `cmov`'s arms whose answer doesn't go into an integer slot), where the
+## branch stays. An arm of more than one instruction (a call, an operator) gets
 ## none: the shape isn't told from an `if`'s there.
 Remarks :: [].{
 	Remark : {
@@ -540,6 +541,10 @@ Remarks :: [].{
 
 		## Another way reaches a place inside the conditional.
 		JoinedInside,
+
+		## Arms other than 1 and 0 whose answer goes on as a double, not
+		## into an integer slot: a `cmov` would cost more than the branch.
+		DoubleDestination,
 	]
 
 	## The pass a remark is of.
@@ -1241,11 +1246,12 @@ select_words = {
 		},
 	declined: [],
 	declined_word: never_word,
-	missed: [ArmNotInteger, JoinedInside],
+	missed: [ArmNotInteger, JoinedInside, DoubleDestination],
 	missed_word: |why|
 		match why {
 			ArmNotInteger => "arm-not-integer"
 			JoinedInside => "joined-inside"
+			DoubleDestination => "double-destination"
 		},
 }
 

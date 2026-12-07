@@ -1,11 +1,13 @@
 // A conditional of two integer arms after a compare of two integers is made
 // with no jump in js-x86 (x86/roc/Lowering.roc, `integer_select`): arms 1
-// and 0 either way round (a `setcc`), two other literals, a top-level
-// const, and two integer variables (a `cmov`), after each of the six
-// compares, each on both sides of its boundary. Fib's carry is one, in a
-// loop. Beside them, the near misses that keep the branch: an arm that
-// calls, an arm of a `number` variable, a literal past 2^53, a literal -0,
-// and an arm with a side effect, each on both ways.
+// and 0 either way round (a `setcc`) wherever the answer goes, and two
+// other literals, a top-level const, and two integer variables (a `cmov`)
+// stored into an integer variable, after each of the six compares, each on
+// both sides of its boundary. Fib's carry is one, in a loop. Beside them,
+// the near misses that keep the branch: a `cmov`'s arms returned or added
+// as they are (the answer goes on as a double), an arm that calls, an arm
+// of a `number` variable, a literal past 2^53, a literal -0, and an arm
+// with a side effect, each on both ways.
 const BASE: i64 = 10000000;
 const BIG: number = 9007199254740994;
 
@@ -19,19 +21,26 @@ function pick(a: i64, b: i64): i64 {
   return a < b ? 7 : -3;
 }
 function upTo(a: i64, b: i64): i64 {
-  return a <= b ? BASE : -1;
+  const r: i64 = a <= b ? BASE : -1;
+  return r;
 }
 function above(a: i64, b: i64, x: i64, y: i64): i64 {
-  return a > b ? x : y;
+  let r: i64 = 0;
+  r = a > b ? x : y;
+  return r;
 }
 function same(a: i64, b: i64, x: i64, y: i64): i64 {
-  return a === b ? x : y;
+  const r: i64 = a === b ? x : y;
+  return r;
 }
 function apart(a: i64, b: i64, x: i64): i64 {
-  return a !== b ? x : 0;
+  let r: i64 = 1;
+  r += a !== b ? x : 0;
+  return r - 1;
 }
 function small(a: i32, b: i32): i32 {
-  return a < b ? 2147483647 : -2147483648;
+  const r: i32 = a < b ? 2147483647 : -2147483648;
+  return r;
 }
 function widened(a: i64, b: i64): i64 {
   return (a < b ? 2147483647 : 0) + 1;

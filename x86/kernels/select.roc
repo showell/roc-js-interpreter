@@ -20,7 +20,7 @@ size_given = |arguments, place|
 ## thousand, and 3 for each other.
 main! = |arguments| {
 	count = size_given(arguments, 0)
-	var $sum = 0
+	var $sum = 0.I64
 	var $i = 0
 	while $i < count {
 		$sum = $sum + (

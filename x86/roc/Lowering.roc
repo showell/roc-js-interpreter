@@ -4593,13 +4593,27 @@ integer_select = |site, { joined_at, state }| {
 	held_arm = integer_arm(site, { taken: chosen, state })
 	other_arm = integer_arm(site, { taken: other, state })
 	match (held_arm, other_arm) {
-		(Ok(held), Ok(otherwise)) =>
+		(Ok(held), Ok(otherwise)) => {
+			form = OperatorLowering.integer_select_form(held.arm, otherwise.arm)
+			# A `cmov` is made only for an answer stored, set or added into an
+			# integer slot: where it goes on as a double, its conversion and the
+			# `cmov`'s loads cost more than a branch that predicts well
+			# (x86/kernels/select.js), so the branch and its literals stay.
+			taken_whole = match instructions.get(site.at + through + 1) {
+				Ok(StoreLocal(slot)) | Ok(SetLocal(slot)) | Ok(AppendLocal({ slot, at: _ })) =>
+					LoweringBasics.integer_slot_range(site.context, slot).is_ok()
+				_ => False
+			}
+			if form == Cmov and !taken_whole {
+				return Err(Missed(DoubleDestination))
+			}
 			Ok({
 				held: held.arm,
 				otherwise: otherwise.arm,
 				kind: LoweringBasics.integer_hull(held.kind, otherwise.kind),
 				through,
 			})
+		}
 		_ => Err(Missed(ArmNotInteger))
 	}
 }
