@@ -89,9 +89,56 @@
 ## `ret`, so a routine of the runtime
 ## that holds one across a call of the program's code (a callback) gets it
 ## back as it was.
+##
+## **PER-LOOP HOMES (`regions_of`).** An innermost loop's busiest places get
+## registers for the loop's run besides the function-wide four: any of
+## `region_registers` (r9, r10, r11, rbx, rdi, rsi, r8) that no instruction
+## of the loop names, as an operand or implicitly (`span_units`). Each place
+## has a home outside the loop (its function-wide register, or the frame)
+## and one inside: a place the loop chooses gets a register, its own
+## function-wide one first; a place whose function-wide register the loop
+## gives to another place is in the frame inside; every other place keeps
+## its home. A register the loop takes that is no place's function-wide
+## home is *foreign*: whatever it holds is saved in a slot of its own below
+## the frame and put back at each way out, so no register the loop takes
+## loses a value anyone reads after, whatever the lowering's conventions.
+## **ONE RULE AT EACH SEAM**, all stores first, then all loads, each a plain
+## `mov` (no flags touched, so a seam may sit between a compare and a later
+## jump of its chain): at the way in, store each outside register of a
+## place whose homes differ and that is live at the head, store each foreign
+## register to its slot, and load each inside register of a place whose
+## homes differ and that is live at the head; at a way out to `L`, store
+## each inside register of a place whose homes differ, that the loop writes
+## and that is live at `L`, then load each outside register of a place
+## whose homes differ and that is live at `L`, and each foreign register from
+## its slot. A way out to a stop moves nothing: a stop reads no place and
+## no register but its declared argument, and never comes back. Liveness is
+## FrameValues', read on the statements before any renaming, where every
+## place is in the frame.
+##
+## **WHICH LOOPS: AN ALLOW-LIST (`region_at`).** A head group (a run of
+## labels, the head among them) and the span to the furthest jump back to
+## any of them, a `jmp`: one span a head, so a `continue`'s shorter jump is
+## inside it. No other loop's head inside it. Each statement in it an
+## instruction whose registers `span_units` knows (no call, `syscall`,
+## `ret`, raw jump, `push`, `pop`, nor `rsp` or `rbp` as an operand), a
+## label, a jump, a conditional jump or a `lea` of a label. Each jump out
+## of it to a label the function marks, or to a stop (`stops`, the
+## lowering's). No label in it named from outside the function
+## (`outside`), its address taken, or jumped to from outside it, but the
+## head group's: a jump from outside to one of those goes to the loop's
+## entry label (`entry_label`), whose seam runs before the head, as falling
+## in does. No slow way's ends on either side of the span's edge, and no
+## jump whose label gets a seam just before a slow way (ColdPaths reads that
+## `jmp` as the slow way's `jmp done`). The way-out seams are laid in line
+## right after the jump back, the one for the label marked just after it
+## first, falling into it (LoopRotation finds the head's label there), each
+## other one ending in its jump; a jump to a head label from a seam goes to
+## that loop's entry label. Code outside the loops is as it was.
 import Assembly
 import FrameValues
 import InstructionTable
+import Moves
 import Runtime
 import RuntimeBuilders
 import X86
@@ -111,7 +158,9 @@ Registers :: [].{
 	} -> List(Assembly.Statement)
 	promote_statements = |{ statements, frame_bytes, slot_bytes, worth_renaming, stops }| {
 		choice = Registers.choice_of({ statements, slot_bytes, worth_renaming })
-		Registers.promoted_with(statements, { frame_bytes, stops, chosen: choice.chosen })
+		# An expect's statements are a whole program's one function: nothing
+		# else names a label of theirs.
+		Registers.promoted_with(statements, { frame_bytes, stops, outside: |_| False, choice })
 	}
 
 	## What Registers weighed of one function's places and what it chose
@@ -288,16 +337,23 @@ Registers :: [].{
 		$text
 	}
 
-	## The statements with each chosen place renamed to its register, as the
-	## header says.
+	## The statements with each chosen place renamed to its register, and each
+	## loop that `regions_of` allows given homes of its own, as the header
+	## says. `outside` says which labels are named from outside the function.
 	promoted_with : List(Assembly.Statement),
 	{
 		frame_bytes : U64,
 		stops : Str -> Bool,
-		chosen : List({ displacement : I32, register : X86.Register }),
+		outside : Str -> Bool,
+		choice : Registers.Choice,
 	} -> List(Assembly.Statement)
-	promoted_with = |statements, { frame_bytes, stops, chosen }| {
-		if chosen.is_empty() {
+	promoted_with = |statements, { frame_bytes, stops, outside, choice }| {
+		chosen = choice.chosen
+		weighed = match choice.outcome {
+			Weighed => True
+			_ => False
+		}
+		if !weighed or (chosen.is_empty() and backward_jumps(statements).is_empty()) {
 			return statements
 		}
 		saved = chosen.map_with_index(
@@ -307,12 +363,78 @@ Registers :: [].{
 			},
 		)
 		live_after = FrameValues.live_sets_after(statements, stops)
+		regions = regions_of(
+			statements,
+			{
+				chosen,
+				barred: choice.places.keep_if(|one| one.barred).map(|one| one.displacement),
+				slots: choice.places.keep_if(|one| one.slot).map(|one| one.displacement),
+				live_after,
+				stops,
+				outside,
+				framed: frame_room_made(statements),
+				foreign_base: (0 - frame_bytes.to_i32_wrap()) - 8 * saved.len().to_i32_wrap(),
+			},
+		)
+		if chosen.is_empty() and regions.is_empty() {
+			return statements
+		}
+		foreign_slots =
+			if regions.any(|region| !region.foreign.is_empty()) {
+				region_registers.len()
+			} else {
+				0
+			}
+		var $entries = Dict.empty()
+		for region in regions {
+			if !region.entry.is_empty() {
+				for label in region.head_labels {
+					$entries = $entries.insert(label, region.entry_label)
+				}
+			}
+		}
+		entries = $entries
+		# A jump from outside a loop to its head goes to its entry label.
+		resolved = |label| entries.get(label) ?? label
 		var $out = List.with_capacity(statements.len())
 		var $after_frame_pointer = False
 		var $at = 0
+		var $next = 0
 		for statement in statements {
-			live = live_after.get($at) ?? crash "Registers.promote_statements: live places"
+			at = $at
+			live = live_after.get(at) ?? crash "Registers.promote_statements: live places"
 			$at = $at + 1
+			region = match regions.get($next) {
+				Ok(one) if one.start <= at => Ok(one)
+				_ => Err(OutsideLoops)
+			}
+			homes = match region {
+				Ok(one) => one.homes
+				Err(_) => chosen
+			}
+			match region {
+				Ok(one) if one.start == at => {
+					if !one.entry.is_empty() {
+						$out = $out.append(Mark(one.entry_label)).concat(one.entry)
+					}
+				}
+				_ => {}
+			}
+			# A jump inside a loop to its own labels stays; one out of it goes
+			# to its seam, or where a jump from outside would.
+			jumped = |label|
+				match region {
+					Ok(one) =>
+						if one.labels.contains(label) {
+							label
+						} else {
+							match one.stubs.find_first(|stub| stub.target == label) {
+								Ok(stub) => stub.label
+								Err(_) => resolved(label)
+							}
+						}
+					Err(_) => resolved(label)
+				}
 			kept_live = |places| places.keep_if(
 				|pick| FrameValues.may_be_live(live, pick.displacement),
 			)
@@ -323,6 +445,7 @@ Registers :: [].{
 			}
 			match statement {
 				Instruction(AluImm({ operation: Sub, to: Rsp, value })) if made_frame => {
+					room = 8 * (saved.len() + foreign_slots).to_i32_wrap()
 					$out =
 						$out
 							.append(
@@ -330,7 +453,7 @@ Registers :: [].{
 									AluImm({
 										operation: Sub,
 										to: Rsp,
-										value: value + 8 * saved.len().to_i32_wrap(),
+										value: value + room,
 									}),
 								),
 							)
@@ -359,24 +482,612 @@ Registers :: [].{
 						if Runtime.keeps_spare_registers(label) {
 							[]
 						} else {
-							kept_live(spoiled_places(InstructionTable.form_of(Call(0)), chosen))
+							kept_live(spoiled_places(InstructionTable.form_of(Call(0)), homes))
 						}
 					$out = $out.concat(kept_around_statements(statement, places))
 				}
 				Instruction(instruction) => {
-					renamed = Instruction(rename_place(instruction, chosen))
+					renamed = Instruction(rename_place(instruction, homes))
 					places = kept_live(
-						spoiled_places(InstructionTable.form_of(instruction), chosen),
+						spoiled_places(InstructionTable.form_of(instruction), homes),
 					)
 					$out = $out.concat(kept_around_statements(renamed, places))
+				}
+				JmpTo(label) => {
+					$out = $out.append(JmpTo(jumped(label)))
+				}
+				JccTo({ condition, label }) => {
+					$out = $out.append(JccTo({ condition, label: jumped(label) }))
 				}
 				_ => {
 					$out = $out.append(statement)
 				}
 			}
+			match region {
+				Ok(one) if one.back == at => {
+					$out = $out.concat(stub_statements(one.stubs, resolved))
+					$next = $next + 1
+				}
+				_ => {}
+			}
 		}
 		$out
 	}
+
+}
+
+## A loop given homes of its own (`regions_of`): its head group's first
+## place (`start`), its jump back's (`back`), the head group's labels, every
+## label it marks (`labels`), each place's register inside it (`homes`),
+## its entry label and seam, its way-out seams (the one that falls first),
+## and the registers it takes that are no place's function-wide home.
+Region : {
+	start : U64,
+	back : U64,
+	head_labels : List(Str),
+	labels : Set(Str),
+	homes : List({ displacement : I32, register : X86.Register }),
+	entry_label : Str,
+	entry : List(Assembly.Statement),
+	stubs : List(Stub),
+	foreign : List(X86.Register),
+}
+
+## A way-out seam: where the way out went (`target`), the seam's label, its
+## moves, and whether it falls into what follows the jump back (`falls`).
+Stub : { target : Str, label : Str, moves : List(Assembly.Statement), falls : Bool }
+
+## The registers a loop's places may be kept in, the function-wide four
+## first; the order also places each foreign register's slot.
+region_registers : List(X86.Register)
+region_registers = [R9, R10, R11, Rbx, Rdi, Rsi, R8]
+
+## A general register's bit, as Moves' `accesses` sets it.
+register_unit : X86.Register -> U32
+register_unit = |register| U32.shl_wrap(1, X86.register_index(register))
+
+## The bits of a list of general registers.
+units_of_registers : List(X86.Register) -> U32
+units_of_registers = |registers|
+	registers.fold(0, |units, register| U32.bitwise_or(units, register_unit(register)))
+
+## Whether two general registers are one.
+same_register : X86.Register, X86.Register -> Bool
+same_register = |one, other| X86.register_index(one) == X86.register_index(other)
+
+## **THE REGISTERS A LOOP'S INSTRUCTION TOUCHES**, as bits, or `Refused`:
+## what Moves' `accesses` says it reads and writes (byte registers as their
+## whole ones), with what InstructionTable's form says it reads and writes
+## besides its operands. Of the instructions `accesses` can't describe,
+## only those whose registers are their operand and their form's implicit
+## ones pass (`imul r`, `div`, `idiv`, `cqo`, `rep movsb`); a call, a
+## `syscall`, a `ret` and a raw jump don't. Nor does any instruction that
+## names `rsp` or `rbp` as an operand, or pushes or pops.
+span_units : X86.Instruction -> Try(U32, [Refused])
+span_units = |instruction| {
+	form = InstructionTable.form_of(instruction)
+	implicit = units_of_registers(form.implicit.reads.concat(form.implicit.writes))
+	stack = direct_registers(instruction).any(|one| same_register(one, Rsp) or same_register(one, Rbp))
+	pushed = match instruction {
+		Push(_) | Pop(_) => True
+		_ => False
+	}
+	if stack or pushed {
+		return Err(Refused)
+	}
+	match Moves.accesses(instruction) {
+		Ok({ reads, writes }) => Ok(U32.bitwise_or(U32.bitwise_or(reads, writes), implicit))
+		Err(Opaque) =>
+			match instruction {
+				ImulWide(_) | Div(_) | Idiv(_) | Cqo | RepMovsb =>
+					Ok(U32.bitwise_or(units_of_registers(direct_registers(instruction)), implicit))
+				_ => Err(Refused)
+			}
+	}
+}
+
+## Whether the function makes room for its frame at each entry (`sub rsp`
+## right after `mov rbp, rsp`), where the foreign registers' slots go.
+frame_room_made : List(Assembly.Statement) -> Bool
+frame_room_made = |statements| {
+	var $made = True
+	var $at = 0
+	while $at < statements.len() {
+		match statements.get($at) {
+			Ok(Instruction(MovRegReg({ to: Rbp, from: Rsp }))) =>
+				match statements.get($at + 1) {
+					Ok(Instruction(AluImm({ operation: Sub, to: Rsp, value: _ }))) => {}
+					_ => {
+						$made = False
+					}
+				}
+			_ => {}
+		}
+		$at = $at + 1
+	}
+	$made
+}
+
+## The first place of the run of labels that holds `at`.
+group_start : List(Assembly.Statement), U64 -> U64
+group_start = |statements, at| {
+	var $start = at
+	while $start > 0 and is_mark(statements.get($start - 1)) {
+		$start = $start - 1
+	}
+	$start
+}
+
+## The last place of the run of labels that starts at `start`.
+group_end : List(Assembly.Statement), U64 -> U64
+group_end = |statements, start| {
+	var $end = start
+	while is_mark(statements.get($end + 1)) {
+		$end = $end + 1
+	}
+	$end
+}
+
+## Whether a statement is a label (`Mark` or `SlowMark`).
+is_mark : Try(Assembly.Statement, [OutOfBounds]) -> Bool
+is_mark = |statement|
+	match statement {
+		Ok(Mark(_)) | Ok(SlowMark(_)) => True
+		_ => False
+	}
+
+## Whether the first statement from `at` that isn't a label starts a slow
+## way: a `jmp` just before is that slow way's `jmp done` (ColdPaths).
+before_slow_way : List(Assembly.Statement), U64 -> Bool
+before_slow_way = |statements, at| {
+	var $at = at
+	while is_mark(statements.get($at)) {
+		match statements.get($at) {
+			Ok(SlowMark(_)) => return True
+			_ => {}
+		}
+		$at = $at + 1
+	}
+	False
+}
+
+## What the statements name, found once a function: the place of each
+## label, the places of the jumps to each, the labels whose address is
+## taken or that a call names, and for each label the slow ways that end at
+## it (their `SlowMark`s' places).
+Naming : {
+	marks : Dict(Str, U64),
+	jumpers : Dict(Str, List(U64)),
+	addressed : Set(Str),
+	slow_ends : Dict(Str, List(U64)),
+}
+
+## The statements' `Naming`.
+naming_of : List(Assembly.Statement) -> Naming
+naming_of = |statements| {
+	var $marks = Dict.empty()
+	var $jumpers = Dict.empty()
+	var $addressed = Set.empty()
+	var $slow_ends = Dict.empty()
+	var $at = 0
+	while $at < statements.len() {
+		at = $at
+		statement = statements.get(at) ?? crash "Registers.naming_of: a statement"
+		$at = $at + 1
+		match statement {
+			Mark(label) => {
+				$marks = $marks.insert(label, at)
+			}
+			SlowMark({ label, done }) => {
+				$marks = $marks.insert(label, at)
+				$slow_ends = $slow_ends.insert(
+					done,
+					match $slow_ends.get(done) {
+						Ok(before) => before.append(at)
+						Err(_) => [at]
+					},
+				)
+			}
+			JmpTo(label) | JccTo({ condition: _, label }) => {
+				$jumpers = $jumpers.insert(
+					label,
+					match $jumpers.get(label) {
+						Ok(before) => before.append(at)
+						Err(_) => [at]
+					},
+				)
+			}
+			CallTo(label) | LeaTo({ to: _, label }) | Distance(label) => {
+				$addressed = $addressed.insert(label)
+			}
+			_ => {}
+		}
+	}
+	{ marks: $marks, jumpers: $jumpers, addressed: $addressed, slow_ends: $slow_ends }
+}
+
+## What `regions_of` is told of a function besides its statements: its
+## function-wide homes (`chosen`), the places some access bars, the
+## variables' and kept places (`slots`, not the bytecode's stack places,
+## whose traffic FrameValues and Moves take out), the places live after
+## each statement, its stops, which labels are named from
+## outside it, whether it makes room for its frame, and where the foreign
+## registers' slots start.
+RegionContext : {
+	chosen : List({ displacement : I32, register : X86.Register }),
+	barred : List(I32),
+	slots : List(I32),
+	live_after : List(FrameValues.Live),
+	stops : Str -> Bool,
+	outside : Str -> Bool,
+	framed : Bool,
+	foreign_base : I32,
+}
+
+## The loops of a function the header's allow-list takes, each with its
+## homes and seams, in order. Innermost loops' spans never overlap, and
+## each is walked once, so this is linear in the function's statements.
+regions_of : List(Assembly.Statement), RegionContext -> List(Region)
+regions_of = |statements, context| {
+	loops = backward_jumps(statements)
+	if loops.is_empty() {
+		return []
+	}
+	naming = naming_of(statements)
+	var $furthest = Dict.empty()
+	for { head, back } in loops {
+		start = group_start(statements, head)
+		$furthest = $furthest.insert(
+			start,
+			match $furthest.get(start) {
+				Ok(before) => U64.max(before, back)
+				Err(_) => back
+			},
+		)
+	}
+	spans = $furthest.to_list().sort_with(
+		|(one, _), (other, _)|
+			if one < other {
+				Before
+			} else if one > other {
+				After
+			} else {
+				Same
+			},
+	)
+	var $regions = []
+	for (start, back) in spans {
+		end = group_end(statements, start)
+		innermost = !loops.any(|one| one.head > end and one.head <= back)
+		if innermost {
+			match region_at(statements, { start, end, back, naming, context }) {
+				Ok(region) => {
+					$regions = $regions.append(region)
+				}
+				Err(NotHomed) => {}
+			}
+		}
+	}
+	$regions
+}
+
+## One loop's region, or `NotHomed` when the header's allow-list refuses it
+## or it would change nothing.
+region_at : List(Assembly.Statement),
+{
+	start : U64,
+	end : U64,
+	back : U64,
+	naming : Naming,
+	context : RegionContext,
+} -> Try(Region, [NotHomed])
+region_at = |statements, { start, end, back, naming, context }| {
+	outside = context.outside
+	stops = context.stops
+	within = |at| at >= start and at <= back
+	inside = |label|
+		match naming.marks.get(label) {
+			Ok(at) => within(at)
+			Err(_) => False
+		}
+	jumpers = |label| naming.jumpers.get(label) ?? []
+	var $head_labels = []
+	for at in start..<(end + 1) {
+		match statements.get(at) {
+			Ok(Mark(label)) => {
+				$head_labels = $head_labels.append(label)
+			}
+			_ => return Err(NotHomed)
+		}
+	}
+	head_labels = $head_labels
+	head = head_labels.first() ?? crash "Registers.region_at: a head label"
+	backs_home = match statements.get(back) {
+		Ok(JmpTo(label)) => head_labels.contains(label)
+		_ => False
+	}
+	if !backs_home or before_slow_way(statements, end + 1) or before_slow_way(statements, back + 1) {
+		return Err(NotHomed)
+	}
+	for label in head_labels {
+		if outside(label) or naming.addressed.contains(label) {
+			return Err(NotHomed)
+		}
+		# A slow way that ends at the head would be moved to jump there.
+		if naming.slow_ends.contains(label) {
+			return Err(NotHomed)
+		}
+		# A jump from outside to the head is sent to the entry label, so it
+		# mustn't be a slow way's `jmp done`.
+		for at in jumpers(label) {
+			if !within(at) and before_slow_way(statements, at + 1) {
+				return Err(NotHomed)
+			}
+		}
+	}
+	var $used = 0
+	var $counts = Dict.empty()
+	var $written = Set.empty()
+	var $exits = []
+	var $labels = Set.from_list(head_labels)
+	var $at = end + 1
+	while $at <= back {
+		at = $at
+		statement = statements.get(at) ?? crash "Registers.region_at: a statement"
+		$at = $at + 1
+		match statement {
+			Instruction(instruction) => {
+				match span_units(instruction) {
+					Ok(units) => {
+						$used = U32.bitwise_or($used, units)
+					}
+					Err(Refused) => return Err(NotHomed)
+				}
+				match plain_place(instruction) {
+					Ok(displacement) => {
+						$counts = $counts.insert(displacement, ($counts.get(displacement) ?? 0) + 1)
+						match instruction {
+							MovMemReg(_) | MovsdStore(_) => {
+								$written = $written.insert(displacement)
+							}
+							_ => {}
+						}
+					}
+					Err(NotPlain) => {}
+				}
+			}
+			Mark(label) | SlowMark({ label, done: _ }) => {
+				named_outside = outside(label) or naming.addressed.contains(label)
+				entered = jumpers(label).any(|from| !within(from))
+				ends_outside = (naming.slow_ends.get(label) ?? []).any(|from| !within(from))
+				if named_outside or entered or ends_outside {
+					return Err(NotHomed)
+				}
+				$labels = $labels.insert(label)
+				match statement {
+					SlowMark({ label: _, done }) if !inside(done) => return Err(NotHomed)
+					_ => {}
+				}
+			}
+			JmpTo(label) | JccTo({ condition: _, label }) =>
+				if inside(label) or stops(label) {
+					{}
+				} else if naming.marks.contains(label) {
+					if !$exits.contains(label) {
+						$exits = $exits.append(label)
+					}
+					match statement {
+						JmpTo(_) if before_slow_way(statements, at + 1) => return Err(NotHomed)
+						_ => {}
+					}
+				} else {
+					return Err(NotHomed)
+				}
+			LeaTo({ to, label: _ }) => {
+				# A stop's text, loaded just before the jump to the stop, which
+				# never comes back: the register's home is lost to no one.
+				to_stop = match statements.get(at + 1) {
+					Ok(JmpTo(next)) => stops(next)
+					_ => False
+				}
+				if !to_stop {
+					$used = U32.bitwise_or($used, register_unit(to))
+				}
+			}
+			CallTo(_) | Data(_) | Distance(_) => return Err(NotHomed)
+		}
+	}
+	used = $used
+	pool = region_registers.keep_if(|register| U32.bitwise_and(used, register_unit(register)) == 0)
+	chosen = context.chosen
+	outside_of = |displacement|
+		chosen.find_first(|home| home.displacement == displacement).map_ok(|home| home.register)
+	carried = carried_between(statements.sublist({ start: end + 1, len: back - end }))
+	ranked =
+		$counts
+			.to_list()
+			.keep_if(
+				|(displacement, count)|
+					count >= 2
+						and displacement < 0
+						and context.slots.contains(displacement)
+						and !context.barred.contains(displacement),
+			)
+			.sort_with(
+				|(one, one_count), (other, other_count)| {
+					one_carried = carried.contains(one)
+					other_carried = carried.contains(other)
+					if one_carried and !other_carried {
+						Before
+					} else if other_carried and !one_carried {
+						After
+					} else if one_count > other_count {
+						Before
+					} else if one_count < other_count {
+						After
+					} else if one > other {
+						Before
+					} else if one < other {
+						After
+					} else {
+						Same
+					}
+				},
+			)
+			.map(|(displacement, _)| displacement)
+	# Each chosen place keeps its function-wide register when it may; the
+	# rest take the free ones, those that are no place's home first.
+	in_pool = |register| pool.any(|one| same_register(one, register))
+	var $assigned = []
+	for displacement in ranked {
+		match outside_of(displacement) {
+			Ok(register) if in_pool(register) => {
+				$assigned = $assigned.append({ displacement, register })
+			}
+			_ => {}
+		}
+	}
+	outside_registers = chosen.map(|home| home.register)
+	is_outside_register = |register| outside_registers.any(|one| same_register(one, register))
+	# A function-wide home whose place the loop moves stays its place's: a
+	# place displaced into the frame costs more than a home gained (most
+	# are the bytecode's stack places, whose traffic only a register takes
+	# out). One the loop never names may be taken.
+	counts = $counts
+	moved_here = |register|
+		chosen.any(|home| same_register(home.register, register) and counts.contains(home.displacement))
+	free_order = pool.drop_if(is_outside_register).concat(
+		pool.keep_if(|register| is_outside_register(register) and !moved_here(register)),
+	)
+	for displacement in ranked {
+		if !$assigned.any(|home| home.displacement == displacement) {
+			taken = $assigned
+			match free_order.find_first(|one| !taken.any(|home| same_register(home.register, one))) {
+				Ok(register) => {
+					$assigned = $assigned.append({ displacement, register })
+				}
+				Err(_) => {}
+			}
+		}
+	}
+	assigned = $assigned
+	kept = chosen.keep_if(
+		|home|
+			!assigned.any(
+				|one| one.displacement == home.displacement or same_register(one.register, home.register),
+			),
+	)
+	homes = assigned.concat(kept)
+	inside_of = |displacement|
+		homes.find_first(|home| home.displacement == displacement).map_ok(|home| home.register)
+	differs = |displacement|
+		match (inside_of(displacement), outside_of(displacement)) {
+			(Ok(one), Ok(other)) => !same_register(one, other)
+			(Err(_), Err(_)) => False
+			_ => True
+		}
+	moved =
+		assigned
+			.map(|home| home.displacement)
+			.concat(chosen.map(|home| home.displacement).drop_if(|one| ranked.contains(one)))
+			.keep_if(differs)
+	foreign = assigned.map(|home| home.register).drop_if(is_outside_register)
+	if moved.is_empty() or (!foreign.is_empty() and !context.framed) {
+		return Err(NotHomed)
+	}
+	slot = |register| {
+		numbered = region_registers.map_with_index(|one, at| { register: one, at })
+		at = numbered.find_first(|one| same_register(one.register, register))
+			.map_ok(|one| one.at)
+			?? crash "Registers.region_at: a foreign register's slot"
+		place(context.foreign_base - 8 * (at.to_i32_wrap() + 1))
+	}
+	live_at = |at| context.live_after.get(at) ?? crash "Registers.region_at: live places"
+	stores_from = |pick, keep|
+		moved.keep_if(keep).join_map(
+			|displacement|
+				match pick(displacement) {
+					Ok(register) => [Assembly.Statement.Instruction(MovMemReg({ to: place(displacement), from: register }))]
+					Err(_) => []
+				},
+		)
+	loads_into = |pick, keep|
+		moved.keep_if(keep).join_map(
+			|displacement|
+				match pick(displacement) {
+					Ok(register) => [Assembly.Statement.Instruction(MovRegMem({ to: register, from: place(displacement) }))]
+					Err(_) => []
+				},
+		)
+	head_live = live_at(end)
+	live_at_head = |displacement| FrameValues.may_be_live(head_live, displacement)
+	saves = foreign.map(|register| Assembly.Statement.Instruction(MovMemReg({ to: slot(register), from: register })))
+	restores = foreign.map(|register| Assembly.Statement.Instruction(MovRegMem({ to: register, from: slot(register) })))
+	entry = [
+		stores_from(outside_of, live_at_head),
+		saves,
+		loads_into(inside_of, live_at_head),
+	].join()
+	written = $written
+	falling = |label|
+		match naming.marks.get(label) {
+			Ok(at) => at > back and at <= group_end(statements, back + 1) and is_mark(statements.get(back + 1))
+			Err(_) => False
+		}
+	stubs =
+		$exits
+			.map(
+				|target| {
+					target_at = naming.marks.get(target) ?? crash "Registers.region_at: an exit's label"
+					target_live = live_at(target_at)
+					live_there = |displacement| FrameValues.may_be_live(target_live, displacement)
+					moves = [
+						stores_from(inside_of, |displacement| written.contains(displacement) and live_there(displacement)),
+						loads_into(outside_of, live_there),
+						restores,
+					].join()
+					{ target, label: "${head}_homes_${target}", moves, falls: falling(target) }
+				},
+			)
+			.drop_if(|stub| stub.moves.is_empty())
+	# The stub that falls into what follows the jump back first.
+	ordered = stubs.keep_if(|stub| stub.falls).take_first(1).concat(
+		stubs.drop_if(|stub| stub.falls).concat(stubs.keep_if(|stub| stub.falls).drop_first(1)),
+	)
+	Ok({
+		start,
+		back,
+		head_labels,
+		labels: $labels,
+		homes,
+		entry_label: "${head}_homes",
+		entry,
+		stubs: ordered,
+		foreign,
+	})
+}
+
+## A loop's way-out seams, laid right after its jump back: the first falls
+## into what follows when it is the only one and falls there, and every
+## other ends in its jump, to the label's loop's entry when the label is a
+## head (`resolved`).
+stub_statements : List(Stub), (Str -> Str) -> List(Assembly.Statement)
+stub_statements = |stubs, resolved| {
+	count = stubs.len()
+	stubs
+		.map_with_index(
+			|stub, at| {
+				last_falls = at + 1 == count and at == 0 and stub.falls
+				ending =
+					if last_falls {
+						[]
+					} else {
+						[Assembly.Statement.JmpTo(resolved(stub.target))]
+					}
+				[[Assembly.Statement.Mark(stub.label)], stub.moves, ending].join()
+			},
+		)
+		.join()
 }
 
 ## The chosen places whose registers the form writes besides its operands
@@ -915,6 +1626,8 @@ expect {
 	# fast copy alone gave none of. The near miss: the fast copy keeps its
 	# carried place's register, though the generic copy's -32 is busier (5
 	# moves to its 4): the rank decides, a carried place before any other.
+	# Each copy's loop then gives its place left in the frame a register of
+	# its own (`regions_of`), loaded once before the loop's head.
 	load = |displacement| Assembly.Statement.Instruction(
 		MovRegMem({ to: Rcx, from: place(displacement) }),
 	)
@@ -978,7 +1691,7 @@ expect {
 			_ => {}
 		}
 	}
-	$in_frame == List.repeat(-56, 4).concat(List.repeat(-32, 5))
+	$in_frame == [-56, -32]
 }
 
 ## Registers renames only a function whose frame follows FrameValues' frame
