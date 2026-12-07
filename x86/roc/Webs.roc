@@ -21,7 +21,9 @@
 ##    an unknown web stays in the frame.
 ## 2. **Weights.** Each store, and each load whose register is read before
 ##    it is written (a load Moves would drop as dead weighs nothing),
-##    weighs 8 to the power of its loop depth. A web an innermost loop
+##    weighs 8 to the power of its loop depth, and a web whose store is read
+##    on one way of the first branch after it weighs nothing (in the frame,
+##    Sinking computes it on that way alone). A web an innermost loop
 ##    carries (loaded and stored in it) ranks before every web no deeper,
 ##    as the busiest value of a loop must not wait on memory a trip. A web
 ##    may be colored when it is below `rbp`, its place isn't barred, it
@@ -151,6 +153,63 @@ Webs :: [].{
 		}
 		# 2. Weights.
 		in_innermost = |at| innermost.any(|loop| loop.head <= at and at <= loop.back)
+		var $label_at = Dict.empty()
+		var $marked_at = 0
+		for statement in statements {
+			match statement {
+				Mark(label) | SlowMark({ label, done: _ }) => {
+					$label_at = $label_at.insert(label, $marked_at)
+				}
+				_ => {}
+			}
+			$marked_at = $marked_at + 1
+		}
+		label_at = $label_at
+		# Whether a web is live just before statement `at`.
+		live_before = |web, at, displacement|
+			match statements.get(at) {
+				Ok(Instruction(instruction)) =>
+					match FrameValues.place_of(instruction) {
+						Ok({ offset, stores }) if offset == displacement => !stores
+						_ => live_after(web, at)
+					}
+				Ok(_) => live_after(web, at)
+				Err(_) => False
+			}
+		# Whether a store's value is read on one way of the first branch after
+		# it and not the other: Sinking moves such a store, and what computes
+		# it, onto the way that reads it, which only the frame allows.
+		read_one_way = |web, store, displacement| {
+			var $at = store + 1
+			var $answer = False
+			var $going = True
+			while $going {
+				match statements.get($at) {
+					Ok(Mark(_)) | Ok(SlowMark(_)) => {}
+					Ok(Instruction(instruction)) =>
+						match FrameValues.place_of(instruction) {
+							Ok({ offset, stores: _ }) if offset == displacement => {
+								$going = False
+							}
+							_ => {}
+						}
+					Ok(JccTo({ condition: _, label })) => {
+						taken = match label_at.get(label) {
+							Ok(marked) => live_before(web, marked, displacement)
+							Err(_) => True
+						}
+						falls = live_before(web, $at + 1, displacement)
+						$answer = taken != falls
+						$going = False
+					}
+					_ => {
+						$going = False
+					}
+				}
+				$at = $at + 1
+			}
+			$answer
+		}
 		var $place_moves = Dict.empty()
 		for one in moves {
 			$place_moves = $place_moves.insert(one.displacement, ($place_moves.get(one.displacement) ?? 0) + 1)
@@ -173,6 +232,9 @@ Webs :: [].{
 								},
 						)
 						count = one.stores.len() + one.loads.len()
+						# A web read on one way of a branch weighs nothing: in the frame,
+						# Sinking computes it on that way alone.
+						sunk = one.stores.any(|store| read_one_way(web, store, one.displacement))
 						may =
 							one.displacement < 0
 							and !barred.contains(one.displacement)
@@ -191,7 +253,8 @@ Webs :: [].{
 							},
 						)
 						deepest = one.stores.concat(one.loads.map(|load| load.at)).fold(0, |most, at| U64.max(most, depth_at(at)))
-						{ web, displacement: one.displacement, weight: store_weight + load_weight, count, may, carried_depth, deepest, rank: 0 }
+						weight = if sunk { 0 } else { store_weight + load_weight }
+						{ web, displacement: one.displacement, weight, count, may, carried_depth, deepest, rank: 0 }
 					},
 				)
 				.keep_if(|one| one.may)
@@ -513,3 +576,210 @@ is_carried = |carried|
 		Ok(_) => True
 		Err(_) => False
 	}
+
+## ── Expects: one function's statements in a frame, promoted as Registers does ──
+
+## `body` in a frame made at its start and taken down before its `ret`,
+## promoted, with a routine for its calls after it.
+promoted_body : List(Assembly.Statement) -> List(Assembly.Statement)
+promoted_body = |body| {
+	framed = [
+		[
+			Assembly.Statement.Instruction(Push(Rbp)),
+			Instruction(MovRegReg({ to: Rbp, from: Rsp })),
+			Instruction(AluImm({ operation: Sub, to: Rsp, value: 48 })),
+		],
+		body,
+		[
+			Instruction(MovRegReg({ to: Rsp, from: Rbp })),
+			Instruction(Pop(Rbp)),
+			Instruction(Ret),
+			Mark("routine"),
+			Instruction(Ret),
+		],
+	].join()
+	live = FrameValues.live_sets_after(framed, |_| False)
+	loops = loops_of(framed)
+	answer = Webs.colored({
+		statements: framed,
+		live,
+		reaching: FrameValues.reaching_before(framed),
+		depths: depths_of(framed, loops),
+		innermost: loops,
+		free: [R9, R10, R11, Rbx],
+		barred: Set.empty(),
+		spoils: framed.map(
+			|statement|
+				match statement {
+					CallTo(_) => [R9, R10, R11, Rbx]
+					Instruction(Syscall) => [R11]
+					_ => []
+				},
+		),
+	})
+	var $out = []
+	var $at = 0
+	for statement in framed {
+		at = $at
+		$at = $at + 1
+		around = answer.around.get(at) ?? []
+		stores = around.map(|kept| Assembly.Statement.Instruction(MovMemReg({ to: Based({ base: Rbp, index: NoIndex, displacement: kept.displacement }), from: kept.register })))
+		loads = around.map(|kept| Assembly.Statement.Instruction(MovRegMem({ to: kept.register, from: Based({ base: Rbp, index: NoIndex, displacement: kept.displacement }) })))
+		renamed = match (statement, answer.moves.get(at)) {
+			(Instruction(MovRegMem({ to, from: _ })), Ok(register)) => Instruction(MovRegReg({ to, from: register }))
+			(Instruction(MovMemReg({ to: _, from })), Ok(register)) => Instruction(MovRegReg({ to: register, from }))
+			_ => statement
+		}
+		$out = $out.concat(stores).append(renamed).concat(loads)
+	}
+	$out
+}
+
+## Each label and the furthest jump back to it, for the expects' bodies,
+## which hold one loop at most.
+loops_of : List(Assembly.Statement) -> List({ head : U64, back : U64 })
+loops_of = |statements| {
+	var $marks = Dict.empty()
+	var $loops = []
+	var $at = 0
+	for statement in statements {
+		at = $at
+		$at = $at + 1
+		match statement {
+			Mark(label) => {
+				$marks = $marks.insert(label, at)
+			}
+			JmpTo(label) | JccTo({ condition: _, label }) =>
+				match $marks.get(label) {
+					Ok(head) => {
+						$loops = $loops.append({ head, back: at })
+					}
+					Err(_) => {}
+				}
+			_ => {}
+		}
+	}
+	$loops
+}
+
+## Each statement's loop depth, for the expects.
+depths_of : List(Assembly.Statement), List({ head : U64, back : U64 }) -> List(U64)
+depths_of = |statements, loops|
+	statements.map_with_index(|_, at| loops.keep_if(|loop| loop.head <= at and at <= loop.back).len())
+
+## The moves of the frame's place at `displacement` in `statements`.
+frame_moves : List(Assembly.Statement), I32 -> U64
+frame_moves = |statements, displacement|
+	statements
+		.keep_if(
+			|statement|
+				match statement {
+					Instruction(instruction) =>
+						match FrameValues.place_of(instruction) {
+							Ok({ offset, stores: _ }) => offset == displacement
+							Err(_) => False
+						}
+					_ => False
+				},
+		)
+		.len()
+
+## A loop's counter is kept in a register, stored before a call it is live
+## across and loaded after: its only two moves of the frame.
+expect {
+	counter = Based({ base: Rbp, index: NoIndex, displacement: -8 })
+	promoted = promoted_body([
+		Assembly.Statement.Instruction(MovMemReg({ to: counter, from: Rax })),
+		Mark("head"),
+		Instruction(MovRegMem({ to: Rcx, from: counter })),
+		Instruction(AluImm({ operation: Add, to: Rcx, value: 1 })),
+		Instruction(MovMemReg({ to: counter, from: Rcx })),
+		CallTo("routine"),
+		Instruction(MovRegMem({ to: Rax, from: counter })),
+		Instruction(AluImm({ operation: Cmp, to: Rax, value: 9 })),
+		JccTo({ condition: L, label: "head" }),
+		Instruction(MovRegMem({ to: Rax, from: counter })),
+	])
+	frame_moves(promoted, -8) == 2
+}
+
+## A value dead after a call is neither stored nor loaded around it.
+expect {
+	value = Based({ base: Rbp, index: NoIndex, displacement: -8 })
+	read = [Assembly.Statement.Instruction(MovRegMem({ to: Rcx, from: value })), Instruction(Alu({ operation: Add, to: Rax, from: Rcx }))]
+	promoted = promoted_body([
+		[Assembly.Statement.Instruction(MovMemReg({ to: value, from: Rax })), Mark("head")],
+		read,
+		read,
+		read,
+		[Instruction(AluImm({ operation: Cmp, to: Rax, value: 9 })), JccTo({ condition: L, label: "head" }), CallTo("routine")],
+	].join())
+	frame_moves(promoted, -8) == 0
+}
+
+## Two temporaries of one stack place, one after the other, are two webs,
+## each kept in a register: the place is never moved through the frame.
+expect {
+	temporary = Based({ base: Rbp, index: NoIndex, displacement: -24 })
+	promoted = promoted_body([
+		Assembly.Statement.Mark("head"),
+		Instruction(MovMemReg({ to: temporary, from: Rax })),
+		Instruction(MovRegMem({ to: Rcx, from: temporary })),
+		Instruction(Alu({ operation: Add, to: Rax, from: Rcx })),
+		Instruction(MovMemReg({ to: temporary, from: Rdx })),
+		Instruction(MovRegMem({ to: Rcx, from: temporary })),
+		Instruction(Alu({ operation: Add, to: Rax, from: Rcx })),
+		Instruction(AluImm({ operation: Cmp, to: Rax, value: 9 })),
+		JccTo({ condition: L, label: "head" }),
+	])
+	frame_moves(promoted, -24) == 0
+}
+
+## A place read before any store (an unknown value) stays in the frame.
+expect {
+	value = Based({ base: Rbp, index: NoIndex, displacement: -8 })
+	body = [
+		Assembly.Statement.Mark("head"),
+		Instruction(MovRegMem({ to: Rcx, from: value })),
+		Instruction(Alu({ operation: Add, to: Rax, from: Rcx })),
+		Instruction(MovMemReg({ to: value, from: Rax })),
+		Instruction(AluImm({ operation: Cmp, to: Rax, value: 9 })),
+		JccTo({ condition: L, label: "head" }),
+	]
+	frame_moves(promoted_body(body), -8) == 2
+}
+
+## A value read on one way of the branch after its store stays in the
+## frame, where Sinking moves its store onto that way.
+expect {
+	value = Based({ base: Rbp, index: NoIndex, displacement: -8 })
+	body = [
+		Assembly.Statement.Mark("head"),
+		Instruction(MovMemReg({ to: value, from: Rax })),
+		JccTo({ condition: E, label: "skip" }),
+		Instruction(MovRegMem({ to: Rcx, from: value })),
+		Instruction(Alu({ operation: Add, to: Rdx, from: Rcx })),
+		Mark("skip"),
+		Instruction(AluImm({ operation: Cmp, to: Rdx, value: 9 })),
+		JccTo({ condition: L, label: "head" }),
+	]
+	frame_moves(promoted_body(body), -8) == 2
+}
+
+## Around a `syscall`, which spoils r11 alone, only a value in r11 is
+## stored and loaded back: four values live across it take the four
+## registers, and one of them is stored before it and loaded after.
+expect {
+	places = [-8, -16, -24, -32].map(|displacement| Based({ base: Rbp, index: NoIndex, displacement }))
+	stored = places.map(|one| Assembly.Statement.Instruction(MovMemReg({ to: one, from: Rax })))
+	read = places.join_map(|one| [Assembly.Statement.Instruction(MovRegMem({ to: Rcx, from: one })), Instruction(Alu({ operation: Add, to: Rax, from: Rcx }))])
+	promoted = promoted_body([
+		stored,
+		[Assembly.Statement.Mark("head")],
+		read,
+		[Instruction(Syscall)],
+		read,
+		[Instruction(AluImm({ operation: Cmp, to: Rax, value: 9 })), JccTo({ condition: L, label: "head" })],
+	].join())
+	[-8, -16, -24, -32].map(|displacement| frame_moves(promoted, displacement)).fold(0, |sum, moves| sum + moves) == 2
+}
