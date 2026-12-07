@@ -10,6 +10,20 @@ Each race has its own README, which says what it runs and how (x86/race for fib,
 
 **The method, for every row below:** the median of three runs, on a quiet box (a shared 2-core VM), each run timed from outside the program, from its start to its exit. Times are wall times. The box's load is its load average while the runs went.
 
+## 2026-12-07, 07:43 to 08:00, master c2d03af, load 0.52 to 1.15
+
+The first verdict with KavaScript contestants in fib and nibble: `fib_race.kava` and `nibble.kava`, each compiled by js-x86's kava mode, against the same Roc ports as before. Squares raced its KavaScript contestant (`race.program` by js-x86's kava mode) against Roc alone (`x86/squares.shale contestants=roc,kava-x86 runs=3`); fib and nibble ran `x86/race.shale runs=3` and `x86/nibble.shale runs=3`. Bank, text, rocco and big daddy have no KavaScript contestant yet, so they didn't race (QUEUE.md says what each port waits on). The compiled executables came from the dev build of js-x86 at c2d03af, which holds the bounds-check, argv-constants and nibble fixes merged the same night.
+
+Every run was pinned to core 1 and held to the box's health bounds (steal at most 1.7% in one Roc nibble run, 0.2% or less elsewhere; the other processes' share of core 1 at most 0.1%). Each race ran a warm-up round, discarded, then three rounds, the contestants in turn. Wall time is the median of 3; CPU time was within 0.11 s of wall time in every row.
+
+| race | KavaScript | Roc | against Roc | the three rounds | peak, KavaScript / Roc |
+|---|---|---|---|---|---|
+| squares, 400 maps | 5.45 s | 4.91 s | 11% slower | 1.12, 1.11, 1.10 | 8.0 / 0.3 MiB |
+| fib F(740,000) | 124.08 s | 48.73 s | 2.55x slower | 2.54, 2.60, 2.36 | 3.1 / 1.1 MiB |
+| nibble, 21,000 rounds | 51.71 s | 17.59 s | 2.94x slower | 2.94, 2.93, 2.52 | 0.3 / 0.3 MiB |
+
+Against 2026-12-06: squares' KavaScript contestant ran 5.45 s against 5.78 s, and Roc 4.91 s against 5.30 s, so the ratio moved from 9% slower to 11% slower on a day both sides ran faster. Fib's and nibble's KavaScript contestants are far behind their plain-JavaScript predecessors on the same races (fib 28.43 s, nibble 21.66 s on 12-06): typed i64 code costs more than untyped code today. The ranked causes (the ±2^53 range test after each i64 `+ - *`, a branch for fib's carry, `divTrunc` hiding a callee from the inliner, i64 items and indices held as doubles) are in QUEUE.md; closing them is the main line of work.
+
 ## 2026-12-06, 11:44 to 12:08, master d8b70e0, load 1.00 to 1.16
 
 The first full verdict since 2026-11-29: every race at its full size (`x86/ladder.shale` rung 3, `runs=2`), then the squares race (`x86/squares.shale runs=3`). It follows a week of x86 work, among it registers ranked by loop, byte booleans, rotated loops and the sinking of frame stores (the log has the rest). It was the last run with node as a contestant; node left the benchmarks later that day (above), so its columns are left out here. The compiled executables came from the dev build of js-x86 at d8b70e0.
