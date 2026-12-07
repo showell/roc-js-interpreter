@@ -2,7 +2,7 @@
 
 The code here was written by AI coding agents (Claude), with human supervision.
 
-This page is the one list of compiler work that is pending: what each item is, its state, and where its detail lives. It was written on 2026-12-07, on the batch that holds the fib and nibble ports (ec670a3). Done work belongs in `git log`, so an item leaves this page in the commit that finishes it. Like every doc here it orients and drifts: the code and the tiers are what is true.
+This page is the one list of compiler work that is pending: what each item is, its state, and where its detail lives. It was written on 2026-12-07 and brought up to date after that night's batch merged (master c2d03af) and its verdict (x86/RACES.md, 2026-12-07). Done work belongs in `git log`, so an item leaves this page in the commit that finishes it. Like every doc here it orients and drifts: the code and the tiers are what is true.
 
 ## The goal
 
@@ -19,21 +19,21 @@ This page is the one list of compiler work that is pending: what each item is, i
 
 ## Where the races stand
 
-From x86/RACES.md, the verdict of 2026-12-06 (master d8b70e0). Only squares raced a KavaScript contestant; the others' rows are their plain-JavaScript contestants, which the KavaScript ports replace.
+From x86/RACES.md: squares, fib and nibble from the KavaScript verdict of 2026-12-07 (master c2d03af); the other four rows are plain-JavaScript contestants from 2026-12-06 (master d8b70e0), history until their ports exist.
 
 | race | KavaScript contestant | compiled/Roc at the last verdict | what the port needs |
 |---|---|---|---|
-| squares | `x86/squares/squares.kava`, raced | 1.09 (kava-x86) | nothing: speed only |
-| fib | `x86/race/fib_race.kava`, in the batch | 0.59 (plain JS) | nothing: speed only; first KavaScript verdict pending |
-| nibble | `x86/nibble/nibble.kava`, in the batch | 1.23 (plain JS) | nothing: speed only; first KavaScript verdict pending |
+| squares | `x86/squares/squares.kava` | 11% slower (5.45 s against 4.91 s) | nothing: speed only |
+| fib | `x86/race/fib_race.kava` | 2.55x slower (124.08 s against 48.73 s; its plain JS was 41% faster than Roc) | nothing: speed only |
+| nibble | `x86/nibble/nibble.kava` | 2.94x slower (51.71 s against 17.59 s; its plain JS was 23% slower) | nothing: speed only |
 | bank | none | 0.67 (plain JS) | a typed class js-x86 compiles; `Map<string, Account>` (decision) |
-| rocco | a draft, uncommitted | 23.45 (plain JS) | item loans, part B (kava/LOANS.md) |
+| rocco | a draft, parked as `parked/rocco-kava-draft` | 23.45 (plain JS) | item loans, part B (kava/LOANS.md) |
 | text | none | 18.06 (plain JS) | tagged unions; an item read of an array of arrays (the kerning table) |
 | big daddy | none | not raced against Roc yet | try/throw, closures, `??`, or partial typing (decision) |
 
 ## Contestants: giving each race a KavaScript port
 
-- **rocco.** Needs item loans, `f(lent worlds[k])`. *Designed* in full (kava/LOANS.md). Part A, the new-value rule, is *on branch item-read* (f7cc741, 460d3cd, 55e5a81), with its two reviews' holes fixed; it was cut from 279a64f, so it needs a rebase over the kava reader's split (5601392 and after) and one more cold review before it merges. Part B (the loan itself) is *not built*; part C (no ownership words on numbers) is *not built*. Then the port: the types to use, its one disclosed risk and the frame's four steps are in x86/rocco/README.md, "A KavaScript port". A draft of the port exists, uncommitted.
+- **rocco.** Needs item loans, `f(lent worlds[k])`. *Designed* in full (kava/LOANS.md). Part A, the new-value rule, is *on branch item-read* (f7cc741, 460d3cd, 55e5a81), with its two reviews' holes fixed; it was cut from 279a64f, so it needs a rebase over the kava reader's split (5601392 and after) and one more cold review before it merges. Part B (the loan itself) is *not built*; part C (no ownership words on numbers) is *not built*. Then the port: the types to use, its one disclosed risk and the frame's four steps are in x86/rocco/README.md, "A KavaScript port". A draft of the port is parked as `parked/rocco-kava-draft`.
 - **text.** Needs tagged unions (kava/LANGUAGE.md section 3, "Tagged unions": decided, not built in any backend) and an item read of an array of arrays for the kerning table (refused today; LANGUAGE.md section 3, "Index reads of arrays and records"; part B's loans cover an array of arrays only as a `lent` argument, not a number read out of one). *Needs a design.*
 - **bank.** Needs a typed class that js-x86 compiles (js-x86 refuses a class's declared field today: "a class's declared field isn't compiled yet") and `Map<string, Account>`. *Decision* on the Map; the class fields are *not built*.
 - **big daddy.** Needs `try`/`throw`, closures and `??` in typed code, or a rule for partial typing. *Decision.* Its Roc contestant came on 2026-12-06 (4cf380e), and it has never been raced against Roc.
@@ -42,7 +42,7 @@ From x86/RACES.md, the verdict of 2026-12-06 (master d8b70e0). Only squares race
 
 Ranked by the estimated gain on a KavaScript contestant. The estimates are read from instruction listings, not measured, unless the line says so; the savings overlap, so they don't add. "A point" is nibble's unit (its Roc build runs 92.6 instructions a point, counted at master d8b70e0); "a limb" is fib's `addInto`.
 
-**i64 lowering (fib, nibble, squares).** Fib's and nibble's ports ran 2.4 to 2.5 times the instructions of their `.js` (callgrind, 2026-12-06, before the batch), and every extra instruction came from how i64 is lowered.
+**i64 lowering (fib, nibble, squares): the main line.** The 2026-12-07 verdict put fib's port 2.55x and nibble's 2.94x slower than Roc, where their plain JavaScript was 41% faster and 23% slower: typed i64 code costs more than untyped code today. Fib's and nibble's ports ran 2.4 to 2.5 times the instructions of their `.js` (callgrind, 2026-12-06, before the batch), and every extra instruction came from how i64 is lowered.
 
 | item | serves | estimate | state |
 |---|---|---|---|
@@ -52,7 +52,7 @@ Ranked by the estimated gain on a KavaScript contestant. The estimates are read 
 | Proven ranges in `%` and `divTrunc` (`and 3`, a 32-bit `div`) | nibble | about 12 instructions a line, plus the 64-bit divide's latency | decision (x86/INTEGERS.md chose 64-bit division) |
 | The ±2^53 range test after each i64 `+ - *` | fib, squares | 24 of fib's 95.5 instructions a limb | decision |
 
-**nibble's listing** (the gap against Roc at d8b70e0, 252.1 instructions a point against 92.6; ±25%). The copy chain at the division and the inlined step's result slot are merged in the batch (336a6e5, 24e90b5, ec670a3; nibble's `.js` at rung 1 went from 1,239 M to 1,108 M instructions against master's compiler, as ec670a3's message counts it). Neither is measured on the KavaScript port yet. What is left:
+**nibble's listing** (the gap against Roc at d8b70e0, 252.1 instructions a point against 92.6; ±25%). The copy chain at the division and the inlined step's result slot are merged (336a6e5, 24e90b5, ec670a3, in master c2d03af; nibble's `.js` at rung 1 went from 1,239 M to 1,108 M instructions against master's compiler, as ec670a3's message counts it). Neither is measured on the KavaScript port yet. What is left:
 
 | item | estimate a point | state |
 |---|---|---|
@@ -118,10 +118,10 @@ Every removed check moves weight onto a proof. These keep the fast code honest.
 - **consumed_read's shape for a helper that returns `{reader, ...}` in a loop.** *Not built.*
 - **`examples.program`'s path runs 45 instructions a step against Roc's 26.** *Not analysed.*
 - **rocco and text read their sizes from the arguments,** as big daddy's `args` list does; today their sizes are `const`s, which favours js-x86. *Not built.*
-- **squares: a deeper analysis on a clean box** of the 9% left (kava-x86/roc 1.09; its three rounds ran 1.26, 0.99 and 1.17). *Not run.*
+- **squares: a deeper analysis on a clean box** of the 11% left (5.45 s against 4.91 s on 2026-12-07; rounds 1.12, 1.11, 1.10). *Not run.*
 - **rocco, part 2 of its gap analysis:** counts per frame step at 1 and 40 rounds per contestant, and Roc twins of the point loop and compose kernels (approved). Waits on the port.
 - **queens as a race,** later. *Not designed.*
-- **Branch `x86-views`** (2 commits, 2026-12-04): js-x86's `views` mode, every view of one lowering, so the gates lower each program fewer times. Unmerged: rebase and gate, or drop.
+- **Branch `x86-views`** (2 commits, 2026-12-04): js-x86's `views` mode, every view of one lowering, so the gates lower each program fewer times. *Being rebased onto master* for the next batch.
 
 ## Decisions waiting on the maintainer
 
@@ -133,5 +133,4 @@ Every removed check moves weight onto a proof. These keep the fast code honest.
 | big daddy's port | build `try`/`throw`, closures and `??` in typed code; or partial typing (typed where it can be, plain elsewhere) | none |
 | text's port | tagged unions' build order, and how an array of arrays is read | none |
 | Item loans' open questions (kava/LOANS.md) | records and arrays of numbers stay out of A1's T5; field loans with a Plain root come in; bare reads of records of numbers need `lent`; A4 its own lane; every refusal prints its kind | yes to each but the first, which stays out for now; none on kinds |
-| Branch `x86-views` | rebase and gate; drop | none |
 | wasm's `i32[]` at the page's boundary | cross it as an `Int32Array`; keep today's form | none |
