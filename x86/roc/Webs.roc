@@ -60,7 +60,7 @@ Webs :: [].{
 	Prepared : {
 		statements : List(Assembly.Statement),
 		live : List(FrameValues.Live),
-		reaching : List(FrameValues.Reaching),
+		reaching : List(Try(FrameValues.Reaching, [Unreached])),
 		depths : List(U64),
 		innermost : List({ head : U64, back : U64 }),
 		free : List(X86.Register),
@@ -354,11 +354,12 @@ place_moves = |statements| {
 }
 
 ## The stores of `displacement` reaching statement `at`, `unknown` for a
-## place no store names there.
-reaching_at : List(FrameValues.Reaching), U64, I32, U64 -> List(U64)
+## place no store names there, none where no way reaches.
+reaching_at : List(Try(FrameValues.Reaching, [Unreached])), U64, I32, U64 -> List(U64)
 reaching_at = |reaching, at, displacement, unknown|
 	match reaching.get(at) {
-		Ok(sets) => sets.get(displacement) ?? [unknown]
+		Ok(Ok(sets)) => sets.get(displacement) ?? [unknown]
+		Ok(Err(Unreached)) => []
 		Err(_) => [unknown]
 	}
 

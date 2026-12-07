@@ -177,10 +177,14 @@ FrameValues :: [].{
 	## a jump to a label the function marks carries the set there, and
 	## any other jump, a `ret` or a jump by offset ends the way; a label
 	## meets what every way to it carries. A label something else names (a
-	## call, a `lea`, a distance), or that no jump of the function names and
-	## no way falls into, is entered from outside, with every place unknown.
-	## A statement no way reaches has every place unknown too.
-	reaching_before : List(Assembly.Statement) -> List(FrameValues.Reaching)
+	## call, a `lea` or a distance, or that no jump of the function names, no
+	## way falls into, and that makes the frame next (another function's call
+	## of a second entry: the frame rule makes every entry make the frame), is
+	## entered from outside, with every place unknown, as the function's start
+	## is. Any other label nothing reaches (a slow way its fast way never
+	## takes) is unreached. A statement no way reaches is `Unreached`: no store reaches it, and
+	## no load of it runs.
+	reaching_before : List(Assembly.Statement) -> List(Try(FrameValues.Reaching, [Unreached]))
 	reaching_before = |statements| {
 		jumped = jumped_labels(statements)
 		var $named_else = Set.empty()
@@ -209,7 +213,7 @@ FrameValues :: [].{
 							Unreached => False
 						}
 						entered =
-							if named_else.contains(label) or (!jumped.contains(label) and !falls_in) {
+							if named_else.contains(label) or (!jumped.contains(label) and !falls_in and makes_frame_next(statements, $out.len())) {
 								Reached(Dict.empty())
 							} else {
 								Unreached
@@ -220,8 +224,8 @@ FrameValues :: [].{
 				}
 				$out = $out.append(
 					match $state {
-						Reached(reaching) => reaching
-						Unreached => Dict.empty()
+						Reached(reaching) => Ok(reaching)
+						Unreached => Err(Unreached)
 					},
 				)
 				$state = match statement {
@@ -1724,7 +1728,11 @@ expect {
 		Instruction(Ret),
 	]
 	reaching = FrameValues.reaching_before(statements)
-	at = |index| (reaching.get(index) ?? Dict.empty()).get(-8)
+	at = |index|
+		match reaching.get(index) {
+			Ok(Ok(sets)) => sets.get(-8)
+			_ => Err(Missing)
+		}
 	at(1) == Ok([0]) and at(5) == Ok([0, 3]) and at(7) == Ok([0, 3, 8])
 }
 
@@ -1742,6 +1750,34 @@ expect {
 		Instruction(Ret),
 	]
 	reaching = FrameValues.reaching_before(statements)
-	at = |index| (reaching.get(index) ?? Dict.empty()).get(-8)
+	at = |index|
+		match reaching.get(index) {
+			Ok(Ok(sets)) => sets.get(-8)
+			_ => Err(Missing)
+		}
 	at(0).is_err() and at(4).is_err()
+}
+
+## Whether the first instruction from `at` on, labels passed, is `push
+## rbp`: a frame made there, as at an entry.
+makes_frame_next : List(Assembly.Statement), U64 -> Bool
+makes_frame_next = |statements, at| {
+	var $next = at
+	var $answer = False
+	var $settled = False
+	while !$settled {
+		match statements.get($next) {
+			Ok(Mark(_)) | Ok(SlowMark(_)) => {
+				$next = $next + 1
+			}
+			Ok(Instruction(Push(Rbp))) => {
+				$answer = True
+				$settled = True
+			}
+			_ => {
+				$settled = True
+			}
+		}
+	}
+	$answer
 }
