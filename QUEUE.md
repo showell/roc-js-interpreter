@@ -25,7 +25,7 @@ From x86/RACES.md: squares, fib and nibble from the KavaScript verdict of 2026-1
 |---|---|---|---|
 | squares | `x86/squares/squares.kava` | 11% slower (5.45 s against 4.91 s) | nothing: speed only |
 | fib | `x86/race/fib_race.kava` | 1% slower (49.13 s against 48.69 s, 2026-12-07 after the integer select; its plain JS was 41% faster than Roc) | nothing: speed only |
-| nibble | `x86/nibble/nibble.kava` | 2.94x slower (51.71 s against 17.59 s; its plain JS was 23% slower) | nothing: speed only |
+| nibble | `x86/nibble/nibble.kava` | 71% slower (31.09 s against 18.21 s, 2026-12-07 after the divTrunc inliner and narrow divides; its plain JS was 23% slower) | nothing: speed only |
 | bank | kava/tests/bank/map.kava (checks under kava, held to bank_race.js) | 0.67 (plain JS) | a typed class js-x86 compiles; `Map<string, Account>` in js-x86 (decided 2026-12-07: the port races with the Map, as Roc's Dict) |
 | rocco | a draft, parked as `parked/rocco-kava-draft` | 23.45 (plain JS) | item loans, part B (kava/LOANS.md) |
 | text | none | 18.06 (plain JS) | tagged unions; an item read of an array of arrays (the kerning table) |
