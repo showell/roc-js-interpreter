@@ -478,6 +478,73 @@ LoweringBasics :: [].{
 			_ => Err(NotRaw)
 		}
 
+	## Each code's parameters' proved kinds (LoweringBasics.Signature), by the
+	## definition each `MakeClosure` makes it from: a signature at the
+	## definition's place whose names are the definition's parameters', in
+	## order, for an ordinary function whose arguments are its plain
+	## parameters; none for any other code, nor for JavaScript. The one home
+	## of which parameters are typed: the lowering and LaidOut.roc read it.
+	typed_parameters_of :
+		Bytecode.Program, List(LoweringBasics.Signature) -> List(List(LoweringBasics.Kind))
+	typed_parameters_of = |program, signatures| {
+		var $typed = List.repeat([], program.codes.len())
+		if signatures.is_empty() {
+			return $typed
+		}
+		for code in program.codes {
+			for instruction in code.ops {
+				match instruction {
+					MakeClosure({ code: made, captures: _, definition }) => {
+						defined = Box.unbox(definition)
+						plain = match (defined.binding, defined.form) {
+							(Plain, Ordinary) => True
+							_ => False
+						}
+						same_names = |typed| typed.parameters.map(|p| p.name) == defined.parameters
+						if plain {
+							match signatures.find_first(|signature| signature.at == defined.at) {
+								Ok(signature) if same_names(signature) => {
+									kinds = signature.parameters.map(|p| p.kind)
+									$typed = $typed.set(made, kinds)
+										?? crash "LoweringBasics.typed_parameters_of: a code"
+								}
+								_ => {}
+							}
+						}
+					}
+					_ => {}
+				}
+			}
+		}
+		$typed
+	}
+
+	## The kind kava's types prove of each `for ... of`'s items in a code
+	## (its item's binding, by the loop's place), by the hidden slot its walk
+	## keeps its array in: the slot its `IterStart` sets next, as Compile lays
+	## a walk out (`IterStart`, `SetLocal(hidden)`). The lowering's
+	## `proved_after` and LaidOut.roc read it.
+	proved_items : LoweringBasics.ProvedKinds, Bytecode.Code -> Dict(U64, LoweringBasics.Kind)
+	proved_items = |proved_kinds, code| {
+		var $items = Dict.empty()
+		if proved_kinds.bindings.is_empty() {
+			return $items
+		}
+		for at in 0..<code.ops.len() {
+			match (code.ops.get(at), code.ops.get(at + 1)) {
+				(Ok(IterStart({ source: _, at: place })), Ok(SetLocal(hidden))) =>
+					match proved_kinds.bindings.get(place) {
+						Ok(kind) => {
+							$items = $items.insert(hidden, kind)
+						}
+						Err(_) => {}
+					}
+				_ => {}
+			}
+		}
+		$items
+	}
+
 	## A call of a function by its code, with its arguments' kinds.
 	CallKinds : { code : U64, kinds : List(LoweringBasics.Kind) }
 

@@ -120,11 +120,18 @@ has_bytes = |proved| {
 }
 
 ## The kind kava proves an instruction gives, as Lowering's `proved_after`
-## reads it, or none.
-proved_given : LoweringBasics.Proved, Bytecode.Op -> Try(LoweringBasics.Kind, [None])
-proved_given = |proved, instruction| {
+## reads it, or none: `walked_items` are the kinds of the code's walked
+## items (LoweringBasics' `proved_items`), which a `for ... of`'s step gives.
+proved_given :
+	LoweringBasics.Proved,
+	{
+		instruction : Bytecode.Op,
+		walked_items : Dict(U64, LoweringBasics.Kind),
+	} -> Try(LoweringBasics.Kind, [None])
+proved_given = |proved, { instruction, walked_items }| {
 	operation = |node, at| proved.kinds.operations.get({ node, at }).map_err(|_| None)
 	match instruction {
+		IterNext({ slot, exit: _ }) => walked_items.get(slot).map_err(|_| None)
 		MakeArray({ count: _, at }) => operation(ArrayLit, at)
 		Call(call) => operation(Call, call.at)
 		CallMethod({ name: _, site: call }) => operation(Call, call.at)
@@ -166,9 +173,10 @@ first_miss = |program, proved| {
 	for index in 0..<program.codes.len() {
 		code = program.codes.get(index) ?? crash "LaidOut.first_miss: a code"
 		var $sources = []
+		walked_items = LoweringBasics.proved_items(proved.kinds, code)
 		for at in 0..<code.ops.len() {
 			instruction = code.ops.get(at) ?? crash "LaidOut.first_miss: an instruction"
-			if proved_given(proved, instruction) == Ok(Array(Bytes)) {
+			if proved_given(proved, { instruction, walked_items }) == Ok(Array(Bytes)) {
 				match instruction {
 					MakeArray(_) | Call(_) => {
 						$sources = $sources.append(at)
@@ -317,8 +325,12 @@ call_miss = |context, { call, is_carrying }| {
 	} = context
 	depth = sources.len()
 	callee_source = sources.get(depth - 1 - call.count) ?? crash "LaidOut.call_miss: a callee"
+	# A call kava proves gives a `boolean[]` is a source (`first_miss`), so
+	# its callee must be a code the walk knows returns one.
+	gives_array = proved.kinds.operations.get({ node: Call, at: call.at }) == Ok(Array(Bytes))
 	callee = match callee_source.function {
 		Ok(code) if is_carrying(code) => code
+		_ if gives_array => return Ok(AnswerUnproved)
 		_ => return Err(NoMiss)
 	}
 	parameters = typed.get(callee) ?? []
@@ -329,8 +341,9 @@ call_miss = |context, { call, is_carrying }| {
 			return Ok(ArgumentUnproved)
 		}
 	}
-	answer = proved.kinds.operations.get({ node: Call, at: call.at })
-	if returners.contains(callee) and answer != Ok(Array(Bytes)) {
+	# A code that returns a `boolean[]` is called where kava proves the
+	# answer one, and only there.
+	if returners.contains(callee) != gives_array {
 		Ok(AnswerUnproved)
 	} else {
 		Err(NoMiss)
@@ -338,31 +351,13 @@ call_miss = |context, { call, is_carrying }| {
 }
 
 ## Each code's parameters, whether each is a `boolean[]` its signature
-## proves (as Lowering's `typed_parameters_of` finds them, by the
-## definitions).
+## proves, as the lowering types them (LoweringBasics' `typed_parameters_of`,
+## the one home): a rest parameter, a destructured one or a method's is
+## none, so no call is trusted to pass one.
 typed_parameters : Bytecode.Program, LoweringBasics.Proved -> List(List(Bool))
-typed_parameters = |program, proved| {
-	var $typed = List.repeat([], program.codes.len())
-	for code in program.codes {
-		for instruction in code.ops {
-			match instruction {
-				MakeClosure({ code: made, captures: _, definition }) => {
-					defined = Box.unbox(definition)
-					found = proved.signatures.find_first(|signature| signature.at == defined.at)
-					match found {
-						Ok(signature) => {
-							flags = signature.parameters.map(|p| p.kind == Array(Bytes))
-							$typed = $typed.set(made, flags) ?? crash "LaidOut: a code"
-						}
-						_ => {}
-					}
-				}
-				_ => {}
-			}
-		}
-	}
-	$typed
-}
+typed_parameters = |program, proved|
+	LoweringBasics.typed_parameters_of(program, proved.signatures)
+		.map(|kinds| kinds.map(|kind| kind == Array(Bytes)))
 
 ## How many of the stack's top places an instruction reads, as the walk
 ## lays its moves out (Escapes' `step_of`): what it takes, and what it
