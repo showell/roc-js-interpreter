@@ -79,6 +79,7 @@ KavaTypingReasons :: [].{
 			"which has no type",
 		)
 		UnknownItem => "is an item of a value with no known type"
+		EntryTakenApart => "is a part of a typed Map's entry, taken apart past `[key, value]`"
 		GivenBoth(one, other) => {
 			other_text = KavaTypingReasons.description_text(other)
 			"is given both ${KavaTypingReasons.description_text(one)} and ${other_text}"
@@ -114,6 +115,10 @@ KavaTypingReasons :: [].{
 			"comes from `${holder}`, a function value: ${returned}, and ${none}"
 		}
 		ParameterCalled(name) => "is a call of `${name}`, ${KavaTypingReasons.passed_function_why}"
+		UnknownReceiver(receiver) => Str.concat(
+			"is a string's method called on `${receiver}`, ",
+			"which has no known type",
+		)
 	}
 
 	## Why a function value has no type yet (kava/LANGUAGE.md, section 3,
@@ -299,12 +304,25 @@ KavaTypingReasons :: [].{
 						"`const items: ${target}[] = [...]; for (const ${named} of items)`",
 					)
 					UnknownItem => Str.concat(
-						"type the array the loop walks where it is declared: ",
-						"`const items: ${target}[] = ...`",
+						"type the array or the Map the loop walks where it is declared: ",
+						"`const items: ${target}[] = ...`, or `Map<K, V>`",
+					)
+					EntryTakenApart => Str.concat(
+						"name the entry's two parts, `for (const [key, value] of m)`, ",
+						"and read the value's fields",
 					)
 					FitsNoType => "give ${place} a ${target} value on every way there"
 					ClosureMade(_) | ClosureUsed(_) => KavaTypingReasons.closure_fix
 					ParameterCalled(_) => KavaTypingReasons.passed_function_fix
+					UnknownReceiver(receiver) => Str.concat(
+						"type `${receiver}` where it comes from, ",
+						"as `string`",
+					)
+					# A pattern's names take no type (section 2.16), so the fix is the read.
+					TakenApart => Str.concat(
+						"a pattern's names have no type: read it as a field ",
+						"of the typed value, `<value>.${named}`",
+					)
 					_ if convert != "" => Str.concat(
 						"convert it to its type where it comes from: `${convert}(...)` ",
 						"of a number, or annotate its source as `${target}`",

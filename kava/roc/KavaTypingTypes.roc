@@ -71,6 +71,8 @@ KavaTypingTypes :: [].{
 		MathOnI64(Str),
 		LoopHeadItem,
 		UnknownItem,
+		# A typed Map's entry, in a loop's head, taken apart past `[key, value]`.
+		EntryTakenApart,
 		# The two values a local is given.
 		GivenBoth(KavaTypingTypes.Described, KavaTypingTypes.Described),
 		MadeUntyped([Map, Set]),
@@ -100,6 +102,9 @@ KavaTypingTypes :: [].{
 		ClosureUsed({ holder : Str, maker : Str }),
 		# A call of the untyped parameter named: a function passed as a value.
 		ParameterCalled(Str),
+		# A string method with a known answer, called on the value written,
+		# which has no known type.
+		UnknownReceiver(Str),
 	]
 
 	## A value a local is given, as a reason names it.

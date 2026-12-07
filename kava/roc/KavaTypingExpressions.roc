@@ -2333,11 +2333,18 @@ KavaTypingExpressions :: [].{
 				}
 				match (answer, known) {
 					(Answers(scalar), Declared(_)) => (passed, Declared(scalar))
+					# `split`'s pieces are a fresh array nothing else holds, so typed.
+					(Answers(Items(item)), _) => (passed, Declared(Items(item)))
 					(Answers(scalar), _) => (passed, Plain(scalar))
 					# A method of a closure's object, `checksum.value()`.
 					(_, Unknown({ why: ClosureMade(maker), .. })) => {
 						holder = KavaTypingSyntax.text_of(object)
 						(passed, KavaTypingShapes.unknown(text, ClosureUsed({ holder, maker })))
+					}
+					# A string's method on a value of no known type: the value is why.
+					(_, Unknown(_)) if KavaTypingShapes.text_method(method) != Unlisted => {
+						receiver = KavaTypingSyntax.text_of(object)
+						(passed, KavaTypingShapes.unknown(text, UnknownReceiver(receiver)))
 					}
 					_ => (passed, KavaTypingShapes.unknown(text, UnlistedMethod(method)))
 				}

@@ -250,11 +250,47 @@ KavaTypingSyntax :: [].{
 			tried_ends = KavaTypingSyntax.ends(tried.statements)
 			tried_ends and KavaTypingSyntax.ends(clause.body.statements)
 		}
+		# A `switch` with a `default` ends when its last case ends and no
+		# `break` leaves it: every case falls through to the last.
+		Switch(switch) => {
+			has_default = switch.cases.any(|each| each.test == Otherwise)
+			last_ends = match switch.cases.last() {
+				Ok(final_case) => KavaTypingSyntax.ends(final_case.statements)
+				Err(ListWasEmpty) => False
+			}
+			broken = switch.cases.any(|each| each.statements.any(KavaTypingSyntax.breaks_out))
+			has_default and last_ends and !broken
+		}
 		# A `break` to its label leaves it, and the code after it runs.
 		Labelled(label, body) => {
 			KavaTypingSyntax.statement_ends(body) and !KavaTypingSyntax.breaks_to(body, label)
 		}
 		_ => False
+	}
+
+	## Whether an unlabelled `break` in the statement leaves the `switch` or
+	## the loop around it. A loop or a `switch` inside has its own.
+	breaks_out : Ast.Statement -> Bool
+	breaks_out = |code| {
+		inside = |codes| codes.any(KavaTypingSyntax.breaks_out)
+		match code {
+			Break(Unlabelled) => True
+			If(_, yes, no) => KavaTypingSyntax.breaks_out(yes) or KavaTypingSyntax.breaks_out(no)
+			BlockStatement(inner) => inside(inner.statements)
+			Labelled(_, body) => KavaTypingSyntax.breaks_out(body)
+			Try({ block: tried, handler, finalizer }) => {
+				caught = match handler {
+					Caught(clause) => inside(clause.body.statements)
+					Uncaught => False
+				}
+				finally_breaks = match finalizer {
+					Finally(final_block) => inside(final_block.statements)
+					NoFinally => False
+				}
+				inside(tried.statements) or caught or finally_breaks
+			}
+			_ => False
+		}
 	}
 
 	## Whether a `break` inside the statement leaves the statement labelled

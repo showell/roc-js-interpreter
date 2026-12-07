@@ -180,8 +180,10 @@ KavaTypingStatements :: [].{
 					},
 				)
 				(_, pattern) => {
-					why = match loop.iterable {
-						ArrayLit(_, _) => LoopHeadItem
+					why = match (known, loop.iterable) {
+						(_, ArrayLit(_, _)) => LoopHeadItem
+						# A typed Map's entry taken apart further than `[key, value]`.
+						(Declared(Keyed(_, _)), _) => EntryTakenApart
 						_ => UnknownItem
 					}
 					KavaTypingExpressions.pattern_unknown(inside, { pattern, why })
