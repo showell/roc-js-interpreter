@@ -189,41 +189,93 @@ Moves :: [].{
 	## **REGISTERS BUSY**, a prepared fact for Webs: before each statement's
 	## place, the general registers it writes or that are read after it
 	## before being written (by the walk `dead_dropped` makes, labels
-	## settled), as bits. A call, data or any instruction Moves reads as
-	## reading every register makes every register busy, but a `ret`, which
-	## reads only the answer: a register the function uses besides it is
-	## restored before the `ret` (Registers).
+	## settled), as bits. A call reads every register but rsi and rdi, and
+	## of those exactly the ones its own straight run wrote for it (the
+	## lowering writes a call's arguments just before it); a `ret` reads only
+	## the answer, since a register the function uses besides it is restored
+	## before the `ret` (Registers); data, and any instruction Moves reads as
+	## reading every register, read every register.
 	registers_busy : List(Assembly.Statement) -> List(U32)
 	registers_busy = |statements| {
 		named = Assembly.named_labels(statements)
-		labels = settled_labels(statements, { named, beside: alone, walk: 0 })
+		base = settled_labels(statements, { named, beside: alone, walk: 0 })
+		arguments = both(general_unit(Rsi), general_unit(Rdi))
+		others = U32.bitwise_xor(arguments, every_unit)
+		written_by = |statement|
+			match statement {
+				Instruction(instruction) => table_access(instruction).writes
+				Mark(_) | SlowMark(_) | JmpTo(_) | JccTo(_) => 0
+				LeaTo({ to, label: _ }) => general_unit(to)
+				_ => every_unit
+			}
+		# A call reads every register but rsi and rdi, and of those exactly
+		# the ones its own straight run wrote for it.
+		var $run_wrote = 0
+		var $call_reads = Dict.empty()
+		var $forward = 0
+		for statement in statements {
+			match statement {
+				CallTo(_) => {
+					$call_reads = $call_reads.insert($forward, both(others, $run_wrote))
+					$run_wrote = 0
+				}
+				Mark(_) | SlowMark(_) | JmpTo(_) | JccTo(_) => {
+					$run_wrote = 0
+				}
+				_ => {
+					$run_wrote = both($run_wrote, U32.bitwise_and(written_by(statement), arguments))
+				}
+			}
+			$forward = $forward + 1
+		}
+		call_reads = $call_reads
+		read_from = |statement, at, after, labels|
+			match statement {
+				Mark(_) | SlowMark(_) => after
+				Instruction(Ret) => both(general_unit(Rax), frame_units)
+				# A divide or `rep movsb` reads what the table says: its fault ends
+				# the program, which reads no register after.
+				Instruction(Div(_)) | Instruction(Idiv(_)) | Instruction(RepMovsb) =>
+					with_access(table_access(statement_instruction(statement)), after)
+				Instruction(instruction) => read_before(instruction, after)
+				CallTo(_) => call_reads.get(at) ?? every_unit
+				_ => read_before_flow(statement, { after, labels })
+			}
+		var $labels = { ..base, reads: Dict.empty() }
+		var $settled = False
+		while !$settled {
+			$settled = True
+			var $read = every_unit
+			var $at = statements.len()
+			while $at > 0 {
+				$at = $at - 1
+				statement = statements.get($at) ?? crash "Moves.registers_busy: a statement"
+				match statement {
+					Mark(label) | SlowMark({ label, done: _ }) => {
+						walked = !is_addressed($labels, label) and !stop_units.contains(label)
+						if named.contains(label) and walked {
+							known = label_reads($labels, label)
+							now = both(known, $read)
+							if now != known {
+								$labels = { ..$labels, reads: $labels.reads.insert(label, now) }
+								$settled = False
+							}
+						}
+					}
+					_ => {}
+				}
+				$read = read_from(statement, $at, $read, $labels)
+			}
+		}
+		labels = $labels
 		var $busy = []
 		var $read = every_unit
 		var $at = statements.len()
 		while $at > 0 {
 			$at = $at - 1
 			statement = statements.get($at) ?? crash "Moves.registers_busy: a statement"
-			after = $read
-			written = match statement {
-				Instruction(instruction) =>
-					match register_accesses(instruction) {
-						Ok({ reads: _, writes }) => writes
-						Err(Opaque) => every_unit
-					}
-				Mark(_) | SlowMark(_) => 0
-				LeaTo({ to, label: _ }) => general_unit(to)
-				JmpTo(_) | JccTo(_) => 0
-				_ => every_unit
-			}
-			$busy = $busy.append(both(after, written))
-			$read = match statement {
-				Mark(_) | SlowMark(_) => $read
-				# A `ret` reads the answer in rax and what the function restores
-				# before it; every other register it leaves to the caller.
-				Instruction(Ret) => both(general_unit(Rax), frame_units)
-				Instruction(instruction) => read_before(instruction, $read)
-				_ => read_before_flow(statement, { after: $read, labels })
-			}
+			$busy = $busy.append(both($read, written_by(statement)))
+			$read = read_from(statement, $at, $read, labels)
 		}
 		reverse_busy($busy)
 	}
@@ -301,10 +353,18 @@ is_compare = |operation|
 ## `Opaque` for those Moves reads as reading every register
 ## (`reads_every_register`).
 register_accesses : X86.Instruction -> Try(Access, [Opaque])
-register_accesses = |instruction| {
+register_accesses = |instruction|
 	if reads_every_register(instruction) {
-		return Err(Opaque)
+		Err(Opaque)
+	} else {
+		Ok(table_access(instruction))
 	}
+
+## The registers an instruction's operands, memory operands and form's
+## `implicit` read and write, from InstructionTable: what it does on the
+## way that falls through.
+table_access : X86.Instruction -> Access
+table_access = |instruction| {
 	operands = InstructionTable.operands_of(instruction)
 	implicit = InstructionTable.form_of(instruction).implicit
 	unit_bit = |unit|
@@ -315,10 +375,10 @@ register_accesses = |instruction| {
 	units = |list| list.fold(0, |bits, unit| both(bits, unit_bit(unit)))
 	generals = |list| list.fold(0, |bits, register| both(bits, general_unit(register)))
 	based = operands.mems.fold(0, |bits, mem| both(bits, mem_units(mem)))
-	Ok({
+	{
 		reads: both(both(units(operands.reads), based), generals(implicit.reads)),
 		writes: both(units(operands.writes), generals(implicit.writes)),
-	})
+	}
 }
 
 ## The instructions Moves takes to read every register: those that leave
@@ -2088,3 +2148,17 @@ reverse_busy = |backward| {
 	}
 	$out
 }
+
+## The registers read before an instruction whose access is `access`, given
+## those read after it.
+with_access : Access, U32 -> U32
+with_access = |{ reads, writes }, after|
+	both(both(U32.bitwise_and(after, U32.bitwise_xor(writes, every_unit)), reads), frame_units)
+
+## A statement's instruction, for one known to be an instruction.
+statement_instruction : Assembly.Statement -> X86.Instruction
+statement_instruction = |statement|
+	match statement {
+		Instruction(instruction) => instruction
+		_ => crash "Moves.statement_instruction: not an instruction"
+	}

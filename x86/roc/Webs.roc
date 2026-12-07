@@ -22,7 +22,8 @@
 ## 2. **Weights.** Each store, and each load whose register is read before
 ##    it is written (a load Moves would drop as dead weighs nothing),
 ##    weighs 8 to the power of its loop depth, and a web whose store is read
-##    on one way of the first branch after it weighs nothing (in the frame,
+##    on one way of the first branch after it, and by no deeper loop,
+##    weighs nothing (in the frame,
 ##    Sinking computes it on that way alone). A web an innermost loop
 ##    carries (loaded and stored in it) ranks before every web no deeper,
 ##    as the busiest value of a loop must not wait on memory a trip. A web
@@ -236,7 +237,10 @@ Webs :: [].{
 						count = one.stores.len() + one.loads.len()
 						# A web read on one way of a branch weighs nothing: in the frame,
 						# Sinking computes it on that way alone.
-						sunk = one.stores.any(|store| read_one_way(web, store, one.displacement))
+						# Sinking moves a store along its way, never into a loop, so a
+						# value a deeper loop reads isn't sunk.
+						read_deeper = |store| one.loads.any(|load| depth_at(load.at) > depth_at(store))
+						sunk = one.stores.any(|store| read_one_way(web, store, one.displacement) and !read_deeper(store))
 						may =
 							one.displacement < 0
 							and !barred.contains(one.displacement)
