@@ -10,6 +10,16 @@ Each race has its own README, which says what it runs and how (x86/race for fib,
 
 **The method, for every row below:** the median of three runs, on a quiet box (a shared 2-core VM), each run timed from outside the program, from its start to its exit. Times are wall times. The box's load is its load average while the runs went.
 
+## 2026-12-07, 20:57 to 21:00, master 8dcb592b, load 1.00 to 1.01
+
+Nibble alone, after the i64-items lane: a loop whose only calls are kava's conversions is planned, so its walk over `places` is counted, and an inlined callee's typed integer parameters are integer slots in the caller, so `run` stays an integer through the inlined `step` (c41bccde, 6a3f982a, 72cf410d; the port ran 42.6% fewer instructions, 1.80 G to 1.04 G at 300 rounds, counted). Same method: pinned, health bounds held (steal at most 0.3%, others on core 1 at most 0.3%), a warm-up discarded, the median of 3.
+
+| race | KavaScript | Roc | against Roc | the three rounds |
+|---|---|---|---|---|
+| nibble, 21,000 rounds | 21.23 s | 18.57 s | 14% slower | 1.11, 1.19, 1.21 |
+
+From 71% slower that afternoon. The one conversion left in the loop is the `places` item read, a boxed double's `cvttsd2si`, which the Words64 layout would remove (QUEUE.md).
+
 ## 2026-12-07, 15:50 to 15:56, master 97d592cc, load 0.96 to 1.00
 
 City's first race (big daddy's race until today, renamed when its KavaScript port made it its own program): `x86/city/city.kava`, fully typed, compiled by js-x86's kava mode, against `x86/city/city.roc`'s release build (`x86/city.shale runs=3`), 15,000 days of a city of size 10, every run's output held to node's (city.js, untimed). Same method: pinned, health bounds held (steal at most 0.1%, others on core 1 none), a warm-up discarded, the median of 3.
