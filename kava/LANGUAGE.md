@@ -6,6 +6,23 @@ The language was called KavaScript until 2026-12-07; its name is now Kava, the K
 
 This is the reference for Kava as a language. Its main readers are agents porting code into it, so it says what a program may write, what the compiler proves, and what each refusal asks for. How the front end works (its modes, its passes, its tests) is in [README.md](README.md). Where a rule here is built, it names a test that shows it. Test paths are under `kava/tests/`, and `refused/x.kava` means `kava/tests/refused/x.kava`, whose first line is the exact refusal.
 
+## How to read this document
+
+Every claim here has a status. A claim that isn't plainly built carries a tag in one form, `**[Status: ...]**`, so a search for `Status:` lists every one of them:
+
+| Status | Meaning | Its tag |
+|---|---|---|
+| Built | enforced today, and the claim names the test that shows it | none in section 2, where a claim is built unless it is tagged; elsewhere `**[Status: Built]**` |
+| Decided | the maintainer decided it and it isn't built, so the compiler may differ today; the claim says how | `**[Status: Decided 2026-12-07]**`, the decision's date; or `**[Status: Decided by 2026-11-29]**` where the doc gave no date: the day the claim was first written here (`git log -S`), so the decision is no later |
+| In progress | decided and being built | `**[Status: In progress: branch <name>]**`, `**[Status: In progress: tag <name>]**`, or `**[Status: In progress: QUEUE.md, "<words of its item>"]**` |
+| Planned | not decided: an open question or a possibility (QUEUE.md's last table holds the decisions that wait on the maintainer) | `**[Status: Planned]**` |
+| Guidance | advice that no rule enforces, and none is meant to | `**[Status: Guidance]**` |
+| Unverified | this doc can't say whether it is built, decided or in progress | `**[Status: Unverified]**` |
+
+A tag covers what follows it, to the next tag or the end of its paragraph, list item or table cell; a tag on a line of its own under a section 3 heading covers that item to its next tag.
+
+**Before relying on a claim, an agent checks it.** Anything not Built is checked against the code and QUEUE.md first: a decision may be unbuilt, built in part, or changed since it was written. A Built claim that cites no test is suspect: find its test, or treat it as Unverified. `shale kava/language_claims.shale`, run by check.shale, holds every test path cited here to a file git tracks, every tag to its form, and every reference to a section to a heading that exists.
+
 ## 1. What Kava is
 
 Kava is a strict, typed language whose syntax is JavaScript's: the JavaScript subset that `js/` interprets, plus types, ownership, cost claims and contracts. Its files are `.kava`.
@@ -14,8 +31,8 @@ Kava is a strict, typed language whose syntax is JavaScript's: the JavaScript su
 
 | Reader | What it does with a program | What it requires of the program |
 |---|---|---|
-| js-x86 and js-to-wasm | compile it to fast x86-64 and wasm | every fact the code generator would otherwise have to guess, starting with the types of parameters, results and items (decided, section 3, "Targets") |
-| the playground's VM | interprets it, with a garbage collector | no types: every program in the playground runs, typed or not (decided, section 3, "Targets"; today the playground runs a program marked `// KavaScript` through kava first and shows kava's refusal) |
+| js-x86 and js-to-wasm | compile it to fast x86-64 and wasm | every fact the code generator would otherwise have to guess, starting with the types of parameters, results and items (**[Status: Decided 2026-12-07]**, section 3, "Targets") |
+| the playground's VM | interprets it, with a garbage collector | no types: every program in the playground runs, typed or not (**[Status: Decided 2026-12-07]**, section 3, "Targets"; today the playground runs a program marked `// KavaScript` through kava first and shows kava's refusal) |
 | strip mode | writes plain JavaScript that node runs, in nearly every case; node is the oracle that finds bugs, never a speed check | no types; a program that writes an addition must pass every built rule for it |
 | checked mode | the same, with the run-time traps written in | the same as strip mode |
 
@@ -25,13 +42,13 @@ Speed matters more than memory, and the memory a program takes should still be r
 
 **Strict on purpose.** Kava's compiler exists to make bad code hard to get past, whoever wrote it, agent or person. A program that leaves out what a compiler would otherwise have to guess is refused, and the refusal says what to add.
 
-1. **Nothing is guessed.** Where a compiler would have to guess a fact (what type a value is, who owns it, how big it is), it refuses and names the annotation that would state it. It infers only what it can prove. The compiled targets are to refuse code that leaves out a type, while the VM and strip mode run it (decided; wasm does today, x86 doesn't yet: section 3, "Targets").
-2. **A claim pulls in what's below it.** A claim (a cost claim, an ownership hold, a contract, an invariant) is optional where it is written, and once written, everything beneath it must back it: a typed value is strict along every path it takes, and a function with a cost claim needs a claim on every function it calls (decided, section 3, "Claims pull in their callees").
+1. **Nothing is guessed.** Where a compiler would have to guess a fact (what type a value is, who owns it, how big it is), it refuses and names the annotation that would state it. It infers only what it can prove. The compiled targets are to refuse code that leaves out a type, while the VM and strip mode run it (**[Status: Decided 2026-12-07]**; wasm does today, x86 doesn't yet: section 3, "Targets").
+2. **A claim pulls in what's below it.** A claim (a cost claim, an ownership hold, a contract, an invariant) is optional where it is written, and once written, everything beneath it must back it: a typed value is strict along every path it takes, and a function with a cost claim needs a claim on every function it calls (**[Status: Decided 2026-12-07]**, section 3, "Claims pull in their callees").
 3. **A claim is checked, never trusted.** What the compiler can't prove, it refuses, even when the claim is true. "Can't prove" refuses just as "false" does, and nothing falls back to a check at run time.
 4. **A claim is exact.** One looser than the code is refused too, since a loose claim hides what the code really does.
 5. **What isn't built is refused, by name.** A gap in the compiler is never a hole for code to slip through.
-6. **Every refusal teaches.** It says what failed, why that matters when the reason is short, and the fix, last. The compiler carries the facts a message needs forward through its phases, so a refusal can say exactly what it knows rather than something vague. Every refusal will say its kind: a fact the program left out, a part of the compiler not built yet, or code or a claim that is wrong (decided, section 3, "Refusals say their kind").
-7. **Not every corner of JavaScript.** Kava doesn't try to take every well-formed JavaScript program. A construct it doesn't take is to be refused clearly, naming the plain form to write instead, as section 2.18's refusals are; and typed code has no exceptions, since real programs rarely need them (section 2.4).
+6. **Every refusal teaches.** It says what failed, why that matters when the reason is short, and the fix, last. The compiler carries the facts a message needs forward through its phases, so a refusal can say exactly what it knows rather than something vague. Every refusal will say its kind: a fact the program left out, a part of the compiler not built yet, or code or a claim that is wrong (**[Status: Decided 2026-12-07]**, section 3, "Refusals say their kind").
+7. **Not every corner of JavaScript.** Kava doesn't try to take every well-formed JavaScript program. **[Status: Unverified]** A construct it doesn't take is to be refused clearly, naming the plain form to write instead, as section 2.18's refusals are; and typed code has no exceptions, since real programs rarely need them (section 2.4).
 
 Porting starts from plain JavaScript. Write the code as ordinary JavaScript first; the VM and strip mode run it as it is. Then add annotations until the compiled targets take it: a type, an ownership hold, a cost claim. One annotation tends to call for the next. The compiler asks for each one by refusing the program, and every refusal names its fix:
 
@@ -120,7 +137,7 @@ A message names the operator and its line and column, never the operation's text
 
 `i++` on an `i32` is an `i32` and traps past 2^31 - 1. Strip mode writes the plain operators with no trap, since it only feeds node; for the same reason it keeps JavaScript's -0 (section 2.1, "No -0").
 
-A trap can't be caught: in checked mode it writes its message to stderr and ends the program with exit 1 (`process.exit`), and js-x86's compiled trap does the same (`x86/roc/TypedLowering.roc`), so each trap test traps once, at its end. Typed code has no exceptions at all: `try` and `throw` are refused in a typed function's body and at the top level of a program that writes a type (`refused/typed-try.kava`, `refused/typed-throw.kava`); an untyped function may still catch what a checked build's guards throw. This is general policy; the campfire port (`canvas/campfire/campfire.kava`) uses no exceptions. Errors a program handles are values it returns, until tagged unions give them a Result (section 3).
+A trap can't be caught: in checked mode it writes its message to stderr and ends the program with exit 1 (`process.exit`), and js-x86's compiled trap does the same (`x86/roc/TypedLowering.roc`), so each trap test traps once, at its end. Typed code has no exceptions at all: `try` and `throw` are refused in a typed function's body and at the top level of a program that writes a type (`refused/typed-try.kava`, `refused/typed-throw.kava`); an untyped function may still catch what a checked build's guards throw. This is general policy; the campfire port (`canvas/campfire/campfire.kava`) uses no exceptions. Errors a program handles are values it returns, until tagged unions give them a Result (section 3, "Errors and traps"; **[Status: Decided by 2026-11-29]**).
 
 ### 2.5 Where a type goes, and what is proved
 
@@ -221,7 +238,7 @@ On a value of no known type, writing a property or calling a method whose name a
 
 ### 2.8 Type aliases
 
-`type Point = { x: number, y: number };` names a type. An alias is exactly its definition, so `Point` and `{ x: number, y: number }` are one type. Aliases are hoisted: a type may name an alias declared later in the file. `kava/tests/aliases.kava` uses one as a parameter, a result, a `let`, a `const`, a record's field, an array's items and inside another alias. The reader resolves every type it reads (`roc/KavaTypingAliases.roc`), so a class's declared field may name one too, though no test shows that yet.
+`type Point = { x: number, y: number };` names a type. An alias is exactly its definition, so `Point` and `{ x: number, y: number }` are one type. Aliases are hoisted: a type may name an alias declared later in the file. `kava/tests/aliases.kava` uses one as a parameter, a result, a `let`, a `const`, a record's field, an array's items and inside another alias. The reader resolves every type it reads (`roc/KavaTypingAliases.roc`), so **[Status: Unverified]** a class's declared field may name one too, though no test shows that yet.
 
 Each refusal names its fix: a second alias of one name, an alias named as a builtin type or as a class, one naming an unknown type, one naming itself directly or through others, one missing its `;`, and one that isn't at the top level (`refused/alias-*.kava`).
 
@@ -300,7 +317,7 @@ Some sizes are held wherever they are written, not only in a loop. A write of an
 The shapes the cost check reads are an allow-list, refused before any claim is judged (`KavaCostCheck.shapes_held`). In a claimed function, in every function its calls reach, and in every function written inside either (a nested function, a callback), a parameter is a plain name, with its type, and nothing else: a pattern, a default value or a rest parameter is refused, since its copy or its walk runs where the check doesn't look. Port one by taking the parameter by name and destructuring it in the body, or by passing the value at every call (`refused/cost-param-pattern.kava`, `-callback`, `-nested`, `refused/cost-param-default.kava`, `-claimed`, `-walk`). A rest stands only at the top of `const [a, ...r] = name` or `for (const [a, ...r] of name)`, where it is priced as a spread of that name; a rest nested in a pattern, in an object pattern, or in an assignment is refused (`refused/cost-rest-nested.kava`, `-object-pattern`, `-nested-helper`, `-assigned`). Adversarial pass 13 found each shape a lie hid in; `kava/tests/cost/shapes.kava` holds its near misses and the ports.
 
 A default value in a destructuring pattern, anywhere in those functions (a `const`, a `let`, a loop's head, a `catch`, nested), is a literal (a number, a string, a boolean, `null`, `undefined`) or nothing. A default runs each time its pattern is given `undefined`, which in a loop's head is every trip, where the check didn't price it. Port one by reading the item and testing it in the body, `const v = a === undefined ? d : a`, where the check prices `d` on every trip. Adversarial pass 14 found it (`refused/cost-pattern-default-head.kava`, `-object`, `-claimed`, `-body`; `kava/tests/cost/shapes.kava`'s `literal_default` and `tested_default` are the near misses). A fault names what runs again as it runs: a binary search's loop log n times, a sort's comparator n log n times (`refused/cost-halving-walk-message.kava`, `refused/cost-comparator-walk-message.kava`), and a fix names the size a spread or a rest copies (`refused/cost-rest-constant.kava`).
-Code that claims a cost says what each value is: every parameter of a function the cost check reads carries its type, and a value turns into text only when its type is a scalar. Kava traces how big a value is; it no longer guesses what a value is.
+**[Status: Unverified]** Code that claims a cost says what each value is: every parameter of a function the cost check reads carries its type, and a value turns into text only when its type is a scalar. Kava traces how big a value is; it no longer guesses what a value is.
 
 The second half, conversions, holds now. Of the first half, a claim's measured parameters are typed (section 2.11); every other parameter of a function the cost check reads is not yet held to a type. The conversions JavaScript makes by itself are an allow-list in typed code, with one home, `roc/KavaCoercions.roc`, and each refusal names the fix. A coercion's fault is reported only when no other type rule refuses, so an older rule's more precise fix comes first.
 
@@ -361,7 +378,7 @@ Methods, constructors and arrow functions keep their guards at their entry for n
 | `for (const k of m.keys())`, `m.values()`, `for (const x of s)` | each name has the key's, the value's or the item's type; `keys()` and `values()` are walked in place, never kept | `kava/tests/maps.kava` |
 | any other method | refused, naming those the rules know | `refused/map-unknown-method.kava` |
 
-**`get` of a missing key traps**, as an item read outside its array does: the trap is `get`'s meaning, `kava: get of a key the Map doesn't hold: `get` (trap-missing.kava, line 4, column 12)`, and js-x86 compiles the same test. A typed Map holds no `undefined`, so `get` has the value type exactly, never a maybe; a program that can't know the key is there asks `has` first (`counts.has(w) ? counts.get(w) + 1 : 1`). The choice keeps a Map's read as strict as an array's, with no optional type in the language yet; a Result-giving lookup can come with tagged unions.
+**`get` of a missing key traps**, as an item read outside its array does: the trap is `get`'s meaning, `kava: get of a key the Map doesn't hold: `get` (trap-missing.kava, line 4, column 12)`, and js-x86 compiles the same test. A typed Map holds no `undefined`, so `get` has the value type exactly, never a maybe; a program that can't know the key is there asks `has` first (`counts.has(w) ? counts.get(w) + 1 : 1`). The choice keeps a Map's read as strict as an array's, with no optional type in the language yet; **[Status: Planned]** a Result-giving lookup can come with tagged unions.
 
 A Map's values are lent as an array's items are (section 2.10): `m.get(k).balance += 5` changes the value in place. Strip mode writes the plain methods; checked mode wraps each `get` in `$kava_held(...)`. The cost table prices `get`, `set`, `has` and `delete` (and a Set's `has`, `add` and `delete`) at one, hashed.
 
@@ -419,15 +436,17 @@ A construct of the subset that is costly for the compilers and has a cheap rewri
 
 ## 3. Decided, not yet built
 
-Each item below is decided and not yet built. Where today's compiler differs from the decision (accepting what it will refuse, or refusing what it will take), the item says so, since a port written now should already follow the decision.
+Each item below is decided and not yet built. Where today's compiler differs from the decision (accepting what it will refuse, or refusing what it will take), the item says so, since a port written now should already follow the decision. Some items are built in part; each part carries its status ("How to read this document").
 
 ### Errors and traps
 
-Built for checked mode, js-x86 and js-to-wasm (section 2.4; `wasm/tests/traps/`).
+**[Status: Built]** Built for checked mode, js-x86 and js-to-wasm (section 2.4; `wasm/tests/traps/`).
 
-Errors that a program handles go through Result-style tagged unions. Builtins that can fail, such as `JSON.parse`, get versions that return a Result once unions land.
+**[Status: Decided by 2026-11-29]** Errors that a program handles go through Result-style tagged unions. Builtins that can fail, such as `JSON.parse`, get versions that return a Result once unions land.
 
 ### Tagged unions
+
+**[Status: Decided by 2026-11-29]**
 
 ```js
 type Txn = { tag: "deposit", amount: i64 } | { tag: "close" };
@@ -436,6 +455,8 @@ type Txn = { tag: "deposit", amount: i64 } | { tag: "close" };
 A `switch` on `.tag` must name every case. A program drives them, as every feature here is driven: the text race's Roc twin, whose pen, pieces and fits are Roc tag unions (`x86/textrace/README.md`). They come after item loans' part B (`kava/LOANS.md`), by decision (2026-12-07).
 
 ### Functions
+
+**[Status: Decided by 2026-11-29]**
 
 A function type is a function header with its name and body removed:
 
@@ -447,46 +468,50 @@ Closures capture by value. A closure may read a captured variable, and reassigni
 
 ### Maps' `take`
 
+**[Status: Unverified]**
+
 A typed Map's `take(k)` moves a value out, as an untyped Map's does (section 2.10): its key is held to the Map's key type, its answer is the value type, and a key the Map doesn't hold traps as `get`'s does (`kava/tests/trap-take-missing.kava`). `for (const [key, value] of m)` and `of m.entries()` over a typed Map type each name by the Map's (`kava/tests/map-entries.kava`).
 
 ### Field loans
 
-A record update (section 2.6) makes a new record; done in place when `a` is owned is a compiler's choice still to make, and a record with a field that can change waits on it.
+**[Status: Planned]** A record update (section 2.6) makes a new record; done in place when `a` is owned is a compiler's choice still to make, and a record with a field that can change waits on it.
 
-`inout` takes a field path, `helper(inout bank.accounts)`, when the holder is itself owned or `inout`, so a helper borrows only the part it changes. A path never goes through a lent value or an array item. Today only a plain name may be `inout`. Motivated by the bank port, which had to lend the whole record.
+**[Status: Decided by 2026-11-29]** `inout` takes a field path, `helper(inout bank.accounts)`, when the holder is itself owned or `inout`, so a helper borrows only the part it changes. A path never goes through a lent value or an array item. Today only a plain name may be `inout`. Motivated by the bank port, which had to lend the whole record.
 
 ### Modules
+
+**[Status: Decided by 2026-11-29]**
 
 Plain ES `import` and `export` between `.kava` files is the only module system, with no includes and no globals shared across files. Each file is checked with the types, ownership and cost summaries its imports export; x86 and wasm compile the whole program. Motivated by the raster kernel's check, which pastes `canvas/campfire/campfire.kava` and `raster.kava` into one program today.
 
 ### Integer operations
 
-`wrapI32` and `divFloor` are built, and `wrapI64` is refused by decision (section 2.3).
+**[Status: Built]** `wrapI32` and `divFloor` are built, and `wrapI64` is refused by decision (section 2.3).
 
 ### Index reads of arrays and records
 
-An index read of an array of scalars, or of records whose fields are all scalars, is built (section 2.6). One into an array of arrays, or of records with a field that can change, stays refused, since the item would be shared, except in the proved loop-counter pattern: `for (let i = 0; i < xs.length; i++)` over that same array, with `i` not reassigned in the body. Today every such read is refused (`refused/array-item-read.kava`), and queens.kava's events and solutions, and the wasm ports, go through a walk helper instead.
+**[Status: Built]** An index read of an array of scalars, or of records whose fields are all scalars, is built (section 2.6). **[Status: Decided by 2026-11-29]** One into an array of arrays, or of records with a field that can change, stays refused, since the item would be shared, except in the proved loop-counter pattern: `for (let i = 0; i < xs.length; i++)` over that same array, with `i` not reassigned in the body. Today every such read is refused (`refused/array-item-read.kava`), and queens.kava's events and solutions, and the wasm ports, go through a walk helper instead.
 
-The loan of one item, `f(lent xs[i])`, which rocco's port needs, is designed in `kava/LOANS.md`, with its decided questions (2026-12-07): field loans from a plain root come under its root rule, and a bare read of a record whose fields are all scalars, which is a loan (below), will be written as one, `lent`, or as an explicit copy, in a later lane.
+**[Status: In progress: QUEUE.md, "Needs item loans"]** The loan of one item, `f(lent xs[i])`, which rocco's port needs, is designed in `kava/LOANS.md`, with its decided questions (2026-12-07): field loans from a plain root come under its root rule, and a bare read of a record whose fields are all scalars, which is a loan (below), will be written as one, `lent`, or as an explicit copy, in a later lane.
 
-Decided: an item read out of an array of records, even one whose fields are all scalars, is lent, not copied, since in JavaScript `const r = held[i]` names the same object as `held[i]`. Today typing (`KavaTypingShapes.is_read_by_index`) treats such a read as a copy, while ownership (`KavaOwnershipHolds.are_items_values`) treats the item as lent. The rule moves to one home, which both read, and typing follows ownership.
+**[Status: Decided by 2026-12-04]** Decided: an item read out of an array of records, even one whose fields are all scalars, is lent, not copied, since in JavaScript `const r = held[i]` names the same object as `held[i]`. Today typing (`KavaTypingShapes.is_read_by_index`) treats such a read as a copy, while ownership (`KavaOwnershipHolds.are_items_values`) treats the item as lent. The rule moves to one home, which both read, and typing follows ownership.
 
 
 ### Style guidance
 
-This is guidance, and no rule enforces it. A function should be pure from the outside: it changes nothing it didn't create. Owned values are passed in and handed back, as `push(own xs, x): own number[]` does in `refused/own-used-after.kava`. A `break` that only guards the loop's own bound is a loop with the wrong bound: put the real limit in the loop's header (`for (let right = left + 1; right < width; right++)`, not a loop over `side` that breaks when `left + side` reaches `width`).
+**[Status: Guidance]** This is guidance, and no rule enforces it. A function should be pure from the outside: it changes nothing it didn't create. Owned values are passed in and handed back, as `push(own xs, x): own number[]` does in `refused/own-used-after.kava`. A `break` that only guards the loop's own bound is a loop with the wrong bound: put the real limit in the loop's header (`for (let right = left + 1; right < width; right++)`, not a loop over `side` that breaks when `left + side` reaches `width`).
 
 ### Targets
 
-The compiled targets, x86 and wasm, compile only typed Kava: a program that leaves out a type either of them would need is refused, and the refusal can name the target and the type to write (decided 2026-12-07). The playground's VM runs every Kava program, typed or not; strip and checked modes run it under node. Today js-to-wasm already compiles only typed Kava and takes its value kinds from the proved types (`wasm/README.md`); x86 still compiles ordinary JavaScript too (section 4), which the decision retires. wasm's memory will come from ownership, with frees the compiler places, and it will have no tracing collector.
+**[Status: Decided 2026-12-07]** The compiled targets, x86 and wasm, compile only typed Kava: a program that leaves out a type either of them would need is refused, and the refusal can name the target and the type to write (decided 2026-12-07). The playground's VM runs every Kava program, typed or not; strip and checked modes run it under node. Today js-to-wasm already compiles only typed Kava and takes its value kinds from the proved types (`wasm/README.md`); x86 still compiles ordinary JavaScript too (section 4), which the decision retires. **[Status: Decided by 2026-11-29]** wasm's memory will come from ownership, with frees the compiler places, and it will have no tracing collector.
 
 ### Claims pull in their callees
 
-A function with a cost claim needs a cost claim on every function it calls, or the call is to a builtin the cost table prices; the refusal names the callee to claim. A claim is optional where a porter writes it, and once written it pulls in the functions beneath it, as a type pulls in every path its value takes (section 1, rule 2). Today kava instead reads an unclaimed helper's walks and holds them to the caller's claim (section 2.11), which this replaces (decided 2026-12-07). Ownership holds and contracts are to follow it in the same spirit; their rules aren't designed yet.
+**[Status: Decided 2026-12-07]** A function with a cost claim needs a cost claim on every function it calls, or the call is to a builtin the cost table prices; the refusal names the callee to claim. A claim is optional where a porter writes it, and once written it pulls in the functions beneath it, as a type pulls in every path its value takes (section 1, rule 2). Today kava instead reads an unclaimed helper's walks and holds them to the caller's claim (section 2.11), which this replaces (decided 2026-12-07). **[Status: Planned]** Ownership holds and contracts are to follow it in the same spirit; their rules aren't designed yet.
 
 ### Refusals say their kind
 
-Every refusal starts with its kind, so a programmer knows whether to change the program or wait for the compiler: a fact the program left out (an annotation to write), a part of the compiler not built yet (refused by name, rule 5), or code or a claim that is wrong. Built as one sweep over kava's refusals, a test holding each kind (decided 2026-12-07; kava/LOANS.md, open question 5). Today a refusal names its area (`kava: type: ...`, `kava: cost: ...`) and not its kind.
+**[Status: Decided 2026-12-07]** Every refusal starts with its kind, so a programmer knows whether to change the program or wait for the compiler: a fact the program left out (an annotation to write), a part of the compiler not built yet (refused by name, rule 5), or code or a claim that is wrong. Built as one sweep over kava's refusals, a test holding each kind (decided 2026-12-07; kava/LOANS.md, open question 5). Today a refusal names its area (`kava: type: ...`, `kava: cost: ...`) and not its kind.
 
 ## 4. Where each target stands
 
@@ -498,4 +523,4 @@ This table is for orientation and is expected to drift: each lane that moves a t
 | js-x86 | the subset's `.js`, and `.kava` through `js-x86 kava` | the same refusals as kava's own modes; compiles the overflow traps, an item read's bounds trap and a typed Map's `get` trap with checked mode's messages (a typed Map's values reach it as values, with no kind of their own); an implicit widening needs nothing, since every number type is a double's bits to it; compiles `take` (a Map's `get` then `delete`, an Array's `splice(i, 1)[0]`, kava's Error on anything else) and an i32's `Math.abs` trap; refuses a class's declared field until it compiles one; takes proved kinds for typed parameters, operation results, for-of items and cells declared once, so fewer kind guards (typed locals by slot not yet) |
 | kava itself | a program's text as one argument | reading the program from a file is parked: the native platform (native/README.md), which kava runs on, has no way to read one, so a program is held under Linux's 128 KB limit on one argument |
 | wasm | typed `.kava`, through kava's front end (`wasm/README.md`) | compiles only typed Kava; `wasm/programs.shale` compiles each program from its typed port in `kava/tests/wasm/`, held to node and to wasmtime |
-| the playground's VM | the subset's `.js`; a program marked `// KavaScript` goes through kava first | runs untyped code; shows kava's refusal for a marked program (`js/README.md`); running every Kava program, typed or not, is decided (section 3, "Targets") |
+| the playground's VM | the subset's `.js`; a program marked `// KavaScript` goes through kava first | runs untyped code; shows kava's refusal for a marked program (`js/README.md`); running every Kava program, typed or not, is decided (**[Status: Decided 2026-12-07]**, section 3, "Targets") |
