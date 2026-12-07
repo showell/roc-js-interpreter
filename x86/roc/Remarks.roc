@@ -181,7 +181,18 @@ Remarks :: [].{
 		Missed(missed),
 	]
 
-	Pass : [Bounds, Inlining, Invariants, FrameValues, Registers, Widening, Owned, Layout, Sinking, Select]
+	Pass : [
+		Bounds,
+		Inlining,
+		Invariants,
+		FrameValues,
+		Registers,
+		Widening,
+		Owned,
+		Layout,
+		Sinking,
+		Select,
+	]
 
 	## What a pass would change at the place, and how it came out.
 	Act : [
@@ -1491,7 +1502,11 @@ expect {
 		budget: NoBudget,
 		count: Uncounted,
 	}
-	missed = { ..made, act: Select({ outcome: Missed(ArmNotInteger) }), saved: 0 }
+	missed = {
+		..made,
+		act: Select({ outcome: Missed(ArmNotInteger) }),
+		saved: 0,
+	}
 	line = "select code_0_38 - direct integer-select applied:cmov saved=2 budget=- count=-"
 	Remarks.line_of(made) == line
 		and [made, missed].all(|remark| Remarks.remark_of(Remarks.line_of(remark)) == Ok(remark))

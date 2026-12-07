@@ -480,6 +480,11 @@ OpeningCode : [ProgramCode, FunctionCode]
 opening_conversions : List(Str)
 opening_conversions = ["toI32", "toI64", "toNumber"]
 
+## The builtins a code's opening run may call on primitives: `Number`,
+## `String` and kava's conversions.
+opening_callables : List(Str)
+opening_callables = ["Number", "String"].concat(opening_conversions)
+
 ## The slots each way through the opening run has set, where two ways meet:
 ## those both set, each with the value the two make (`meeting_value`), so a
 ## slot one way skips is unset after the meeting.
@@ -606,7 +611,7 @@ opening_step = |{ values, set, instruction, whose }| {
 			}
 		Call({ count, written: _, at: _ }) =>
 			match values.drop_last(count).last() {
-				Ok(Builtin(name)) if name == "Number" or name == "String" or opening_conversions.contains(name) =>
+				Ok(Builtin(name)) if opening_callables.contains(name) =>
 					if all_primitive(values.take_last(count)) {
 						primitive(count + 1)
 					} else {

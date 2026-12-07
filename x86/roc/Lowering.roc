@@ -3064,14 +3064,11 @@ code_walk = |
 					Ok(call) => $calls.append(call)
 					Err(NoCall) => $calls
 				}
-				near = joined_at(at + 1) or joined_at(at + 2) or joined_at(at + 3)
-				ahead = near or joined_at(at + 4) or joined_at(at + 5)
 				fused = fused_jump(
 					site,
 					{
 						instruction,
 						joined,
-						ahead,
 						joined_at,
 						state: valued.state,
 						checked,
@@ -4361,7 +4358,7 @@ loop_targets = |code| {
 ## arm, `Jump(1)`, the other), each arm a number literal or a variable of
 ## the frame holding a known number, with no other way reaching any of the
 ## five places from the `JumpIfFalse` to the instruction after the second
-## arm (`ahead` says whether one does), is lowered as one
+## arm (`joined_at` says whether one does), is lowered as one
 ## (`OperatorLowering.selected_items`): both arms loaded, the `ucomisd`, and
 ## a `cmov` that keeps the first arm's bits when the ordering holds. The
 ## walk passes the four instructions after the ordering by, and the
@@ -4402,13 +4399,14 @@ fused_jump : LoweringBasics.Site,
 {
 	instruction : Bytecode.Op,
 	joined : Bool,
-	ahead : Bool,
 	joined_at : U64 -> Bool,
 	state : LoweringBasics.State,
 	checked : IndexLowering.Checked,
 } -> [Fused({ done : LoweringBasics.Lowered, through : U64 }), Unfused]
-fused_jump = |site, { instruction, joined, ahead, joined_at, state, checked }| {
+fused_jump = |site, { instruction, joined, joined_at, state, checked }| {
 	origins = checked.origins
+	# Whether another way reaches any of the five places after the instruction.
+	ahead = [1, 2, 3, 4, 5].any(|step| joined_at(site.at + step))
 	following = |step| site.code.ops.get(site.at + step)
 	# An item read of a `boolean[]` laid out as bytes.
 	reads_bytes =
@@ -4461,7 +4459,8 @@ fused_jump = |site, { instruction, joined, ahead, joined_at, state, checked }| {
 					Fused({ done, through })
 				}
 				_ => {
-					done = OperatorLowering.integer_jump_items(site, { state, operator, skip, origins })
+					jumped = { state, operator, skip, origins }
+					done = OperatorLowering.integer_jump_items(site, jumped)
 					Fused({ done, through: 1 })
 				}
 			}
@@ -4565,18 +4564,18 @@ integer_select : LoweringBasics.Site,
 	[NoShape, Missed(Remarks.SelectMissed)],
 )
 integer_select = |site, { joined_at, state }| {
-	ops = site.code.ops
-	skip = match ops.get(site.at + 1) {
-		Ok(JumpIfFalse(n)) if n == 2 or n == 3 => n
+	instructions = site.code.ops
+	skip = match instructions.get(site.at + 1) {
+		Ok(JumpIfFalse(distance)) if distance == 2 or distance == 3 => distance
 		_ => return Err(NoShape)
 	}
 	# The arm before the `Jump`, the `Jump`'s length, and the arm after it.
-	chosen = ops.sublist({ start: site.at + 2, len: skip - 1 })
-	length = match ops.get(site.at + 1 + skip) {
-		Ok(Jump(m)) if m == 1 or m == 2 => m
+	chosen = instructions.sublist({ start: site.at + 2, len: skip - 1 })
+	length = match instructions.get(site.at + 1 + skip) {
+		Ok(Jump(distance)) if distance == 1 or distance == 2 => distance
 		_ => return Err(NoShape)
 	}
-	other = ops.sublist({ start: site.at + 2 + skip, len: length })
+	other = instructions.sublist({ start: site.at + 2 + skip, len: length })
 	through = skip + 1 + length
 	short = |arm|
 		match arm {
@@ -4591,10 +4590,9 @@ integer_select = |site, { joined_at, state }| {
 			return Err(Missed(JoinedInside))
 		}
 	}
-	match (
-		integer_arm(site, { arm: chosen, state }),
-		integer_arm(site, { arm: other, state }),
-	) {
+	held_arm = integer_arm(site, { taken: chosen, state })
+	other_arm = integer_arm(site, { taken: other, state })
+	match (held_arm, other_arm) {
 		(Ok(held), Ok(otherwise)) =>
 			Ok({
 				held: held.arm,
@@ -4640,7 +4638,14 @@ select_remarks = |site, { instruction, joined, joined_at, state }| {
 		},
 	]
 	match integer_select(site, { joined_at, state }) {
-		Ok({ held, otherwise, kind: _, through: _ }) =>
+		Ok(
+			{
+				held,
+				otherwise,
+				kind: _,
+				through: _,
+			},
+		) =>
 			match OperatorLowering.integer_select_form(held, otherwise) {
 				Flag => remark(Applied(Flag), 2)
 				Cmov => remark(Applied(Cmov), 2)
@@ -4658,16 +4663,16 @@ select_remarks = |site, { instruction, joined, joined_at, state }| {
 ## an arm that reads anything else, calls or computes keeps the branch.
 integer_arm : LoweringBasics.Site,
 {
-	arm : List(Bytecode.Op),
+	taken : List(Bytecode.Op),
 	state : LoweringBasics.State,
 } -> Try({ arm : OperatorLowering.Arm, kind : LoweringBasics.Kind }, [NoArm])
-integer_arm = |site, { arm, state }| {
+integer_arm = |site, { taken, state }| {
 	literal = |number|
 		match LoweringBasics.integer_of_literal(number) {
 			Ok(Integer(range)) => Ok({ arm: Bits(range.low), kind: Integer(range) })
 			_ => Err(NoArm)
 		}
-	match arm {
+	match taken {
 		[PushNumber(number), Unary(Negate, _)] if number != 0.0 => literal(0.0 - number)
 		[PushNumber(number)] => literal(number)
 		[LoadBoxed({ slot, name: _, at: _ })] =>

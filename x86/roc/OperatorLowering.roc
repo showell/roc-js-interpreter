@@ -1144,10 +1144,14 @@ OperatorLowering :: [].{
 			Instruction(Setcc({ condition, to: Al })),
 			Instruction(MovzxByte({ to: Rax, from: Al })),
 		]
-		chosen = match (held, otherwise) {
-			(Bits(1), Bits(0)) => flag(conditions.holds)
-			(Bits(0), Bits(1)) => flag(conditions.fails)
-			_ => [
+		# Arms 1 and 0 are the answer's flag, 0 and 1 its opposite's.
+		flagged = match held {
+			Bits(1) => conditions.holds
+			_ => conditions.fails
+		}
+		chosen = match integer_select_form(held, otherwise) {
+			Flag => flag(flagged)
+			Cmov => [
 				Instruction(arm_load(held, Rcx)),
 				Instruction(arm_load(otherwise, Rax)),
 				Instruction(
