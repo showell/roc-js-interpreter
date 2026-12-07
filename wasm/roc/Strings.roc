@@ -1062,7 +1062,8 @@ concat3_instructions = |allocate| {
 ## before it, and the units between copied to a new string, sized to its
 ## class (`block_size_instructions`). A string of only ASCII, whose counts
 ## of bytes and units are the same, has a byte a unit; any other is walked
-## from its start, a character at a time, to the byte of each place. A place
+## from its start, a character at a time, to the byte of each place; an
+## empty piece is no walk at all, so it never stops (below). A place
 ## between a surrogate pair's two units, which UTF-8 can't hold apart,
 ## isn't compiled yet: the walk passes it, and the routine stops the run as
 ## a trap of kava's does, Printing.roc's trap routine (`trap`) writing
@@ -1185,7 +1186,8 @@ slice_instructions = |{ allocate, trap, cut }| {
 			Select,
 			LocalSet(to),
 		],
-		# ASCII: a byte a unit.
+		# ASCII, a byte a unit, or an empty piece, which no walk can find inside a
+		# pair: JavaScript's `slice(2, 2)` of "a😀b" is "".
 		[
 			LocalGet(text),
 			I32Load(word),
@@ -1193,6 +1195,10 @@ slice_instructions = |{ allocate, trap, cut }| {
 			I64Load(units_word),
 			I32WrapI64,
 			I32Eq,
+			LocalGet(to),
+			LocalGet(from),
+			I32Eq,
+			I32Or,
 			If(Empty),
 			LocalGet(from),
 			LocalSet(from_byte),

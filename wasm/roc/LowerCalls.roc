@@ -374,20 +374,23 @@ LowerCalls :: [].{
 		taken = LowerStack.operands(low, 3)
 		separator = LowerTypes.item_at(taken.kinds, 2)
 		if separator != Text {
-			return Err("`join` of a separator that is ${LowerTypes.kind_said(separator)}")
+			said = LowerTypes.kind_said(separator)
+			only = "`join` of a string is"
+			return Err("`join` of a separator that is ${said} isn't compiled yet: ${only}")
 		}
-		joined = Call(low.routines + Strings.routines_count + Arrays.join_routine)
+		joined = Call(taken.low.routines + Strings.routines_count + Arrays.join_routine)
 		Ok(LowerStack.push(taken.low, { kind: Text, instructions: [joined] }))
 	}
 
-	## `s.slice(start)` and `s.slice(start, end)` of a string and numbers,
-	## Strings.roc's `slice`, each index a double (an `Integer` made one,
-	## exactly, as `number_at` makes it) and a missing end +Infinity, which
-	## `slice` holds at the end as JavaScript's `undefined` end is.
+	## `s.slice()`, `s.slice(start)` and `s.slice(start, end)` of a string and
+	## numbers, Strings.roc's `slice`, each index a double (an `Integer` made
+	## one, exactly, as `number_at` makes it), a missing start 0 and a missing
+	## end +Infinity, which `slice` holds at the end as JavaScript's
+	## `undefined` end is.
 	slice_lowered : Low, { count : U64 } -> Try(Low, Str)
 	slice_lowered = |low, { count }| {
-		if count != 1 and count != 2 {
-			only = "only `slice` of one or two numbers is"
+		if count > 2 {
+			only = "only `slice` of at most two numbers is"
 			return Err("`slice` of ${count.to_str()} arguments isn't compiled yet: ${only}")
 		}
 		size = low.stack_entries.len()
@@ -398,16 +401,19 @@ LowerCalls :: [].{
 		taken = LowerStack.operands($ready, count + 2)
 		for kind in taken.kinds.drop_first(2) {
 			if kind != Number {
-				return Err("`slice` of an index that is ${LowerTypes.kind_said(kind)}")
+				said = LowerTypes.kind_said(kind)
+				only = "`slice` of numbers is"
+				return Err("`slice` of an index that is ${said} isn't compiled yet: ${only}")
 			}
 		}
-		missing_end = if count == 1 {
-			[F64Const(1.0 / 0.0)]
-		} else {
-			[]
+		# A missing start is 0, and a missing end +Infinity.
+		missing = match count {
+			0 => [F64Const(0.0), F64Const(1.0 / 0.0)]
+			1 => [F64Const(1.0 / 0.0)]
+			_ => []
 		}
-		sliced = Call(low.routines + Strings.slice_routine)
-		Ok(LowerStack.push(taken.low, { kind: Text, instructions: missing_end.append(sliced) }))
+		sliced = Call(taken.low.routines + Strings.slice_routine)
+		Ok(LowerStack.push(taken.low, { kind: Text, instructions: missing.append(sliced) }))
 	}
 
 	## `console.log` of `count` numbers, strings and booleans: each but the

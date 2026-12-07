@@ -202,11 +202,13 @@ Printing :: [].{
 		# A module with a heap gets the free lists' table past the area, then the
 		# scratch string, then `slice`'s stop (Strings.roc's `cut_text`).
 		area_bytes = if heap {
-			numbered_area
-				.concat(List.repeat(0, Strings.free_lists_bytes + Strings.scratch_bytes))
-				.concat(Str.to_utf8(Strings.cut_text))
+			List.join([
+				numbered_area,
+				List.repeat(0, Strings.free_lists_bytes + Strings.scratch_bytes),
+				Str.to_utf8(Strings.cut_text),
 				# Zeros to 8, so the heap after the area starts 8-aligned.
-				.concat(List.repeat(0, (8 - Strings.cut_text.count_utf8_bytes() % 8) % 8))
+				List.repeat(0, (8 - Strings.cut_text.count_utf8_bytes() % 8) % 8),
+			])
 		} else {
 			numbered_area
 		}
