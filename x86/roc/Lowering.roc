@@ -3072,6 +3072,7 @@ code_walk = |
 						instruction,
 						joined,
 						ahead,
+						joined_at,
 						state: valued.state,
 						checked,
 					},
@@ -3083,6 +3084,14 @@ code_walk = |
 					} else {
 						integer_literal(site, pushing)
 					}
+				if !$fused_at.contains(at) and !skipped.contains(at) {
+					$remarks = $remarks.concat(
+						select_remarks(
+							site,
+							{ instruction, joined, joined_at, state: valued.state },
+						),
+					)
+				}
 				lowered_base =
 					if $fused_at.contains(at) {
 						LoweringBasics.falling([], valued.state)
@@ -4394,10 +4403,11 @@ fused_jump : LoweringBasics.Site,
 	instruction : Bytecode.Op,
 	joined : Bool,
 	ahead : Bool,
+	joined_at : U64 -> Bool,
 	state : LoweringBasics.State,
 	checked : IndexLowering.Checked,
 } -> [Fused({ done : LoweringBasics.Lowered, through : U64 }), Unfused]
-fused_jump = |site, { instruction, joined, ahead, state, checked }| {
+fused_jump = |site, { instruction, joined, ahead, joined_at, state, checked }| {
 	origins = checked.origins
 	following = |step| site.code.ops.get(site.at + step)
 	# An item read of a `boolean[]` laid out as bytes.
@@ -4441,10 +4451,20 @@ fused_jump = |site, { instruction, joined, ahead, state, checked }| {
 		(
 			Binary(operator, _),
 			Ok(JumpIfFalse(skip)),
-		) if !joined and is_integer_test(operator) and integers_on_top(state) => {
-			done = OperatorLowering.integer_jump_items(site, { state, operator, skip, origins })
-			Fused({ done, through: 1 })
-		}
+		) if !joined and is_integer_test(operator) and integers_on_top(state) =>
+			match integer_select(site, { joined_at, state }) {
+				Ok({ held, otherwise, kind, through }) => {
+					done = OperatorLowering.integer_selected_items(
+						site,
+						{ state, operator, held, otherwise, kind },
+					)
+					Fused({ done, through })
+				}
+				_ => {
+					done = OperatorLowering.integer_jump_items(site, { state, operator, skip, origins })
+					Fused({ done, through: 1 })
+				}
+			}
 		(Binary(operator, _), Ok(JumpIfFalse(skip))) if !joined and is_ordering(operator) => {
 			kinds = (LoweringBasics.kind_below(state, 1), LoweringBasics.kind_below(state, 0))
 			arms = match (
@@ -4514,6 +4534,154 @@ fused_jump = |site, { instruction, joined, ahead, state, checked }| {
 				Unfused
 			}
 		_ => Unfused
+	}
+}
+
+## **AN INTEGER SELECT HAS NO JUMP.** An ordering, `===` or `!==` of two
+## `Integer`s at `site`, with no other way reaching it, that a conditional
+## of two arms follows (`JumpIfFalse(n)`, one arm, `Jump(m)`, the other),
+## each arm one instruction or a negated literal's two and an integer
+## (`integer_arm`), with no other way reaching any place from the
+## `JumpIfFalse` to the instruction after the second arm (`joined_at`), is
+## lowered as one (`OperatorLowering.integer_selected_items`), `through`
+## the instructions after `site`: the conditional's value is an `Integer`
+## of both arms' ranges, made with no jump, so a branch the values decide
+## (fib's carry, `s >= BASE ? 1 : 0`) can't be mispredicted.
+## `Err(NoShape)` where the instructions aren't a conditional of such
+## short arms (an `if`, or an arm that calls or computes: its branch stays,
+## and it gets no remark); `Err(Missed(_))` where they are and the select
+## isn't made (`select_remarks`).
+integer_select : LoweringBasics.Site,
+{
+	joined_at : U64 -> Bool,
+	state : LoweringBasics.State,
+} -> Try(
+	{
+		held : OperatorLowering.Arm,
+		otherwise : OperatorLowering.Arm,
+		kind : LoweringBasics.Kind,
+		through : U64,
+	},
+	[NoShape, Missed(Remarks.SelectMissed)],
+)
+integer_select = |site, { joined_at, state }| {
+	ops = site.code.ops
+	skip = match ops.get(site.at + 1) {
+		Ok(JumpIfFalse(n)) if n == 2 or n == 3 => n
+		_ => return Err(NoShape)
+	}
+	# The arm before the `Jump`, the `Jump`'s length, and the arm after it.
+	chosen = ops.sublist({ start: site.at + 2, len: skip - 1 })
+	length = match ops.get(site.at + 1 + skip) {
+		Ok(Jump(m)) if m == 1 or m == 2 => m
+		_ => return Err(NoShape)
+	}
+	other = ops.sublist({ start: site.at + 2 + skip, len: length })
+	through = skip + 1 + length
+	short = |arm|
+		match arm {
+			[_] | [PushNumber(_), Unary(Negate, _)] => True
+			_ => False
+		}
+	if other.len() != length or !short(chosen) or !short(other) {
+		return Err(NoShape)
+	}
+	for step in 1..=through + 1 {
+		if joined_at(site.at + step) {
+			return Err(Missed(JoinedInside))
+		}
+	}
+	match (
+		integer_arm(site, { arm: chosen, state }),
+		integer_arm(site, { arm: other, state }),
+	) {
+		(Ok(held), Ok(otherwise)) =>
+			Ok({
+				held: held.arm,
+				otherwise: otherwise.arm,
+				kind: LoweringBasics.integer_hull(held.kind, otherwise.kind),
+				through,
+			})
+		_ => Err(Missed(ArmNotInteger))
+	}
+}
+
+## The remark of an integer select at `site` (Remarks.roc's "SELECTS"): one
+## where an ordering, `===` or `!==` of two `Integer`s that no other way
+## reaches is followed by a conditional of one-instruction arms, none
+## elsewhere.
+select_remarks : LoweringBasics.Site,
+{
+	instruction : Bytecode.Op,
+	joined : Bool,
+	joined_at : U64 -> Bool,
+	state : LoweringBasics.State,
+} -> List(Remarks.Remark)
+select_remarks = |site, { instruction, joined, joined_at, state }| {
+	tested = match instruction {
+		Binary(operator, _) => is_integer_test(operator) and integers_on_top(state) and !joined
+		_ => False
+	}
+	if !tested {
+		return []
+	}
+	remark = |made, saved| [
+		{
+			place: {
+				function: site.context.index,
+				at: Instruction(site.at),
+				source: Unknown,
+				inlined: Direct,
+			},
+			act: Select({ outcome: made }),
+			saved,
+			budget: NoBudget,
+			count: Uncounted,
+		},
+	]
+	match integer_select(site, { joined_at, state }) {
+		Ok({ held, otherwise, kind: _, through: _ }) =>
+			match OperatorLowering.integer_select_form(held, otherwise) {
+				Flag => remark(Applied(Flag), 2)
+				Cmov => remark(Applied(Cmov), 2)
+			}
+		Err(Missed(why)) => remark(Missed(why), 0)
+		Err(NoShape) => []
+	}
+}
+
+## An integer select's arm (`integer_select`) and its `Integer`: a whole
+## number literal within ±2^53 that isn't -0, negated or not (a negated 0
+## is -0, so it is none), or a number held for good
+## (`KnownFunctions.held_numbers`), as its int64; or a load of a slot of the
+## frame (no cell) that holds an `Integer` here, as its place. Nothing else:
+## an arm that reads anything else, calls or computes keeps the branch.
+integer_arm : LoweringBasics.Site,
+{
+	arm : List(Bytecode.Op),
+	state : LoweringBasics.State,
+} -> Try({ arm : OperatorLowering.Arm, kind : LoweringBasics.Kind }, [NoArm])
+integer_arm = |site, { arm, state }| {
+	literal = |number|
+		match LoweringBasics.integer_of_literal(number) {
+			Ok(Integer(range)) => Ok({ arm: Bits(range.low), kind: Integer(range) })
+			_ => Err(NoArm)
+		}
+	match arm {
+		[PushNumber(number), Unary(Negate, _)] if number != 0.0 => literal(0.0 - number)
+		[PushNumber(number)] => literal(number)
+		[LoadBoxed({ slot, name: _, at: _ })] =>
+			match site.context.numbers.get(slot) {
+				Ok(number) => literal(number)
+				Err(_) => Err(NoArm)
+			}
+		[LoadLocal(slot)] =>
+			match state.slots.get(slot) {
+				Ok(Ready(Integer(range))) if !site.context.cells.contains(slot) =>
+					Ok({ arm: Place(LoweringBasics.slot_place(slot)), kind: Integer(range) })
+				_ => Err(NoArm)
+			}
+		_ => Err(NoArm)
 	}
 }
 

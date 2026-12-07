@@ -33,7 +33,9 @@
 -- appends.kava holds the owned-key copy at `seen[s] = i`
 -- (x86/roc/OwnedLowering.roc), so the copy kava's model doesn't show is
 -- seen; the three sinking-*.kava hold a store sunk
--- (x86/roc/Sinking.roc), which no program's output can show. For each program of KAVA_FACTS it prints `js-x86 kava "<program>"
+-- (x86/roc/Sinking.roc), which no program's output can show;
+-- integer-select.kava holds its conditionals made with no jump and its near
+-- misses (Lowering.roc's `integer_select`), which no output can show either. For each program of KAVA_FACTS it prints `js-x86 kava "<program>"
 -- facts`, held to `<name>.kava.facts` beside it: sum_i32.kava's typed
 -- slots and parameter are Integers of the i32 range (x86/INTEGERS.md,
 -- slice 2), and its traps are x86/roc/TypedLowering.roc's, which
@@ -61,6 +63,7 @@ const KAVA = {
   ["kava/tests/sinking-after.kava"] = " applied:sunk ",
   ["kava/tests/sinking-squares.kava"] = " applied:sunk ",
   ["kava/tests/sinking-trap.kava"] = " applied:sunk ",
+  ["kava/tests/integer-select.kava"] = " integer-select applied:cmov ",
 }
 named_files(WHO, "KAVA", keys(KAVA))
 

@@ -774,14 +774,7 @@ OperatorLowering :: [].{
 		depth = state.stack_kinds.len()
 		left = LoweringBasics.stack_place(site.code, depth - 2)
 		right = LoweringBasics.stack_place(site.code, depth - 1)
-		condition = match operator {
-			Less => L
-			LessOrEqual => Le
-			Greater => G
-			GreaterOrEqual => Ge
-			StrictEqual => E
-			_ => Ne
-		}
+		condition = integer_conditions(operator).holds
 		statements = |_|
 			[
 				Emit.load(Rax, left),
@@ -823,14 +816,7 @@ OperatorLowering :: [].{
 		right = LoweringBasics.stack_place(site.code, depth - 1)
 		target = site.at + 2 + skip
 		label = LoweringBasics.place_label(site.context, target)
-		falsy = match operator {
-			Less => Ge
-			LessOrEqual => G
-			Greater => Le
-			StrictEqual => Ne
-			StrictNotEqual => E
-			_ => L
-		}
+		falsy = integer_conditions(operator).fails
 		after = LoweringBasics.without_top(state, 2)
 		side = |down| {
 			kind: LoweringBasics.kind_below(state, down),
@@ -1113,6 +1099,70 @@ OperatorLowering :: [].{
 		LoweringBasics.falling(
 			LoweringBasics.site_items(site, statements),
 			LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Number),
+		)
+	}
+
+	## How an integer select (`integer_selected_items`) makes its answer:
+	## arms 1 and 0, either way round, are the compare's flag (`setcc`,
+	## `movzx`); any other two are a `cmov`.
+	integer_select_form : OperatorLowering.Arm, OperatorLowering.Arm -> [Flag, Cmov]
+	integer_select_form = |held, otherwise|
+		match (held, otherwise) {
+			(Bits(1), Bits(0)) | (Bits(0), Bits(1)) => Flag
+			_ => Cmov
+		}
+
+	## An ordering, `===` or `!==` of the two `Integer`s on top and a
+	## conditional of two integer arms after it, as one with no jump
+	## (Lowering's `integer_select` says when): `held`, an int64, when the
+	## operator's answer is true, `otherwise` when it is false, in the place
+	## of the first operand, an `Integer` of `kind`. A `cmp` of the two, then
+	## arms 1 and 0 are the signed `setcc` (of the answer, or of its
+	## opposite for 0 and 1) and a `movzx`; any other arms are loaded after
+	## the `cmp` (a `mov` leaves the flags) and a `cmov` on the answer keeps
+	## `held`. Each `Integer` is a whole number its double holds exactly, so
+	## the signed compare answers as the doubles' would (`integer_compared_items`).
+	integer_selected_items : LoweringBasics.Site,
+	{
+		state : LoweringBasics.State,
+		operator : Ast.BinaryOperator,
+		held : OperatorLowering.Arm,
+		otherwise : OperatorLowering.Arm,
+		kind : LoweringBasics.Kind,
+	} -> LoweringBasics.Lowered
+	integer_selected_items = |site, { state, operator, held, otherwise, kind }| {
+		depth = state.stack_kinds.len()
+		left = LoweringBasics.stack_place(site.code, depth - 2)
+		right = LoweringBasics.stack_place(site.code, depth - 1)
+		conditions = integer_conditions(operator)
+		compared = [
+			Emit.load(Rax, left),
+			Emit.load(Rcx, right),
+			Emit.cmp(Rax, Rcx),
+		]
+		flag = |condition| [
+			Instruction(Setcc({ condition, to: Al })),
+			Instruction(MovzxByte({ to: Rax, from: Al })),
+		]
+		chosen = match (held, otherwise) {
+			(Bits(1), Bits(0)) => flag(conditions.holds)
+			(Bits(0), Bits(1)) => flag(conditions.fails)
+			_ => [
+				Instruction(arm_load(held, Rcx)),
+				Instruction(arm_load(otherwise, Rax)),
+				Instruction(
+					Cmov({
+						condition: conditions.holds,
+						to: Rax,
+						from: Rcx,
+					}),
+				),
+			]
+		}
+		statements = |_| compared.concat(chosen).append(Emit.store(left, Rax))
+		LoweringBasics.falling(
+			LoweringBasics.site_items(site, statements),
+			LoweringBasics.with_top(LoweringBasics.without_top(state, 2), kind),
 		)
 	}
 
@@ -1792,6 +1842,19 @@ narrowed_apart = |state, { one, other }| {
 	once = trimmed(state.slots, one.origin, other.kind)
 	{ ..state, slots: trimmed(once, other.origin, one.kind) }
 }
+
+## The signed conditions of an ordering, `===` or `!==` of two `Integer`s:
+## where its answer is true, and where it is false.
+integer_conditions : Ast.BinaryOperator -> { holds : X86.Condition, fails : X86.Condition }
+integer_conditions = |operator|
+	match operator {
+		Less => { holds: L, fails: Ge }
+		LessOrEqual => { holds: Le, fails: G }
+		Greater => { holds: G, fails: Le }
+		GreaterOrEqual => { holds: Ge, fails: L }
+		StrictEqual => { holds: E, fails: Ne }
+		_ => { holds: Ne, fails: E }
+	}
 
 ## The load of an arm's bits into `to`.
 arm_load : OperatorLowering.Arm, X86.Register -> X86.Instruction

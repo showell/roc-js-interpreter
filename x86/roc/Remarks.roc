@@ -135,6 +135,17 @@
 ## (`sink:<offset>`, the store's `rbp - offset`), `saved` the instructions
 ## moved, the store's included, which the ways that skip it no longer run.
 ## A function Sinking leaves as it is gets none.
+##
+## **SELECTS.** An ordering, `===` or `!==` of two `Integer`s that a
+## conditional of two one-instruction arms follows (Lowering's
+## `integer_select`) gets one remark, at the ordering's place, its subject
+## `integer-select`: applied `Flag` (the arms 1 and 0, a `setcc` and a
+## `movzx`) or `Cmov` (any other two, a `cmov`), with `saved` the jumps
+## taken out (2); missed `ArmNotInteger` (an arm is neither an integer
+## literal, a number held for good, nor an `Integer` slot of the frame) or
+## `JoinedInside` (another way reaches a place inside), where the branch
+## stays. An arm of more than one instruction (a call, an operator) gets
+## none: the shape isn't told from an `if`'s there.
 Remarks :: [].{
 	Remark : {
 		place : Remarks.Place,
@@ -170,7 +181,7 @@ Remarks :: [].{
 		Missed(missed),
 	]
 
-	Pass : [Bounds, Inlining, Invariants, FrameValues, Registers, Widening, Owned, Layout, Sinking]
+	Pass : [Bounds, Inlining, Invariants, FrameValues, Registers, Widening, Owned, Layout, Sinking, Select]
 
 	## What a pass would change at the place, and how it came out.
 	Act : [
@@ -279,6 +290,18 @@ Remarks :: [].{
 					Remarks.SinkingApplied,
 					Remarks.SinkingDeclined,
 					Remarks.SinkingMissed,
+				),
+			},
+		),
+
+		## A conditional of two integer arms after an integer test, made
+		## with no jump.
+		Select(
+			{
+				outcome : Remarks.Outcome(
+					Remarks.SelectApplied,
+					Remarks.SelectDeclined,
+					Remarks.SelectMissed,
 				),
 			},
 		),
@@ -494,6 +517,20 @@ Remarks :: [].{
 
 	SinkingMissed : []
 
+	## The arms 1 and 0 (`setcc`, `movzx`), or any other two (`cmov`).
+	SelectApplied : [Flag, Cmov]
+
+	SelectDeclined : []
+
+	SelectMissed : [
+		## An arm is neither an integer literal, a number held for good, nor
+		## an `Integer` slot of the frame.
+		ArmNotInteger,
+
+		## Another way reaches a place inside the conditional.
+		JoinedInside,
+	]
+
 	## The pass a remark is of.
 	pass : Remarks.Remark -> Remarks.Pass
 	pass = |remark|
@@ -507,6 +544,7 @@ Remarks :: [].{
 			Owned(_) => Owned
 			Layout(_) => Layout
 			Sinking(_) => Sinking
+			Select(_) => Select
 		}
 
 	## The label of function `function`'s code, as the code marks it and
@@ -652,6 +690,7 @@ pass_word = |pass|
 		Owned => "owned"
 		Layout => "layout"
 		Sinking => "sinking"
+		Select => "select"
 	}
 
 all_passes : List(Remarks.Pass)
@@ -665,6 +704,7 @@ all_passes = [
 	Owned,
 	Layout,
 	Sinking,
+	Select,
 ]
 
 # A pass's words for its outcome's tags, and the tags they read back as.
@@ -757,6 +797,7 @@ act_words = |act|
 			"sink:${offset.to_str()}",
 			outcome_word(outcome, sinking_words),
 		)
+		Select({ outcome }) => ("integer-select", outcome_word(outcome, select_words))
 	}
 
 # The act a pass's word, a subject and an outcome name.
@@ -827,6 +868,10 @@ act_of = |{ pass_text, subject, outcome_text }| {
 			offset = U64.from_str(offset_text).map_err(|_| NoWord)?
 			outcome = outcome_of(outcome_text, sinking_words)?
 			Ok(Sinking({ offset, outcome }))
+		}
+		(Select, ["integer-select"]) => {
+			chosen = outcome_of(outcome_text, select_words)?
+			Ok(Select({ outcome: chosen }))
 		}
 		_ => Err(NoWord)
 	}
@@ -1175,6 +1220,24 @@ sinking_words = {
 	missed_word: never_word,
 }
 
+select_words : Words(Remarks.SelectApplied, Remarks.SelectDeclined, Remarks.SelectMissed)
+select_words = {
+	applied: [Flag, Cmov],
+	applied_word: |how|
+		match how {
+			Flag => "flag"
+			Cmov => "cmov"
+		},
+	declined: [],
+	declined_word: never_word,
+	missed: [ArmNotInteger, JoinedInside],
+	missed_word: |why|
+		match why {
+			ArmNotInteger => "arm-not-integer"
+			JoinedInside => "joined-inside"
+		},
+}
+
 # Whether each word of `tags` reads back as its own tag, and no two are one.
 words_round_trip : List(a), (a -> Str) -> Bool
 words_round_trip = |tags, word_of| {
@@ -1356,6 +1419,7 @@ expect {
 		and outcome_words_round_trip(owned_words)
 		and outcome_words_round_trip(layout_words)
 		and outcome_words_round_trip(sinking_words)
+		and outcome_words_round_trip(select_words)
 }
 
 ## An owned key's copy at an index write round trips.
@@ -1411,6 +1475,26 @@ expect {
 	}
 	line = "sinking code_4 - direct sink:72 applied:sunk saved=3 budget=- count=-"
 	Remarks.line_of(remark) == line and Remarks.remark_of(line) == Ok(remark)
+}
+
+## An integer select made with a `cmov`, and one missed, round trip.
+expect {
+	made = {
+		place: {
+			function: 0,
+			at: Instruction(38),
+			source: Unknown,
+			inlined: Direct,
+		},
+		act: Select({ outcome: Applied(Cmov) }),
+		saved: 2,
+		budget: NoBudget,
+		count: Uncounted,
+	}
+	missed = { ..made, act: Select({ outcome: Missed(ArmNotInteger) }), saved: 0 }
+	line = "select code_0_38 - direct integer-select applied:cmov saved=2 budget=- count=-"
+	Remarks.line_of(made) == line
+		and [made, missed].all(|remark| Remarks.remark_of(Remarks.line_of(remark)) == Ok(remark))
 }
 
 ## The labels are the counter's.
