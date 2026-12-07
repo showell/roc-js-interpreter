@@ -182,3 +182,18 @@ The next refusal, where this stopped: "`residents[stats.oldestAt].job` has no kn
 33. `residents[stats.oldestAt]` is a Resident, and the object it goes in (`{ ...oldest, sector }`, console.log's) has no type -> the oldest's fields written one by one, as city.roc's Fields are (JS too)
 
 **Stopped at a decision (2026-12-07):** "type: `sectors` is Map<string, i32>, and the object it goes in has no type, so untyped code could change it: write it with a type: `const written: <its type> = ...`" (the census's `console.log({ oldest, sectors, flags })`). The object can't be typed as written: `flags` mixes booleans and a number, and kava has no tuple type. The choices are the maintainer's.
+
+34. (decided) the census's object is formatted by hand, `laidOut(parts, open, close, depth)` as city.roc's `laid_out`, in JS and Kava alike, until typed Kava's `print_line`; its parts typed string[]
+35. `residents.map(a function)` hands the items of a Resident[] to untyped code -> the registry filled in a loop, `registry.set(r.id, r)`, typed Map<i64, Resident>
+36. `id` is an item of an array written in the loop's head, which has no type -> `const ids: i64[] = [3, -1, residents.length, 7]` before the loop (JS too)
+37. `refused` is a call of `ageRefusal`, which has no result type -> `function ageRefusal(age: i32): string`
+38. `residents` is a Resident[], and `mergeSort`'s parameters have no type -> `function mergeSort(items: Resident[]): Resident[]`
+39. `items.length / 2` divides i64s: write `divTrunc(items.length, 2)` -> `const middle = divTrunc(items.length, 2)` (the JS's Math.floor of a positive half)
+40. (unclear, fixed) `left[i++]` is a Resident, and "`push` is a method of a value with no known type ... type that value": kava now names the untyped local, `merged`, and where to type it (holes-a22's line follows) -> `const merged: Resident[] = []`
+41. `residents` is a Resident[], and the array it goes in has no type (`[...residents]`) -> `const expected: Resident[] = [...residents].sort(...)`
+42. the same, at `[...residents]` itself (41 typed the sort's answer, not the copy) -> the copy typed, then sorted in place: `const expected: Resident[] = [...residents]; expected.sort(...)` (JS too)
+43. `a` is a Resident, and `byDistrictThenAge`'s parameters have no type -> `byDistrictThenAge(a: Resident, b: Resident): i64`
+44. `left[i]` is an item read at `i`, which has no known type: type the index -> `let i: i64 = 0; let j: i64 = 0` (i64, as the lengths they meet)
+45. (unclear, fixed) "a comparator answers a number ... and `byDistrictThenAge(a, b)` isn't one", for an i64 answer: `sort` reads only the sign, and an i64 is a safe integer, so kava now takes an integer comparator (comparator-integer.kava, its near miss comparator-not-number.kava)
+
+**Stopped at a decision (2026-12-07):** "type: `expected.sort(a function)` hands the items of a { id: i64, name: string, district: string, age: i32, house: i32, job: string }[] to untyped code, which could change them: loop with `for (const item of ...)`, where each item keeps its type" (the sort check, `expected.sort((a, b) => byDistrictThenAge(a, b))`). A comparator over an array of records is refused by rule, and the loop it names is no fix for a sort. The choices are the maintainer's.

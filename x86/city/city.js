@@ -73,6 +73,22 @@ function mergeSort(items) {
   return [...merged, ...left.slice(i), ...right.slice(j)];
 }
 
+// node's layout of a value's parts inside `open` and `close`, as
+// console.log writes them `depth` columns in: on one line when they fit its
+// 80 columns, else a part a line, indented two more. (node also groups an
+// array of more than six items, and keeps only three levels on one line;
+// nothing the race prints is either.) The census prints its object by it.
+function laidOut(parts, open, close, depth) {
+  const count = parts.length;
+  const start = count + depth + open.length + 10;
+  let total = count + start;
+  for (const part of parts) total += part.length;
+  const joined = parts.join(", ");
+  if (count + start + count <= 80 && total <= 80 && !joined.includes("\n")) return `${open} ${joined} ${close}`;
+  const indentation = `\n${" ".repeat(depth)}`;
+  return `${open}${indentation}  ${parts.join(`,${indentation}  `)}${indentation}${close}`;
+}
+
 // Each home turns its lights on at an hour of its own, from 18:00 to 23:00.
 const litIn = (residents, hour) => residents.filter((r) => 18 + (r.house % 6) <= hour).length;
 
@@ -168,11 +184,12 @@ function day(seed, talk) {
   if (talk) {
     const oldest = residents[stats.oldestAt];
     console.log(`census: ${residents.length} residents in ${byDistrict.size} districts, checksum ${checksum.sum}`);
-    console.log({
-      oldest: { id: oldest.id, name: oldest.name, district: oldest.district, age: oldest.age, house: oldest.house, job: oldest.job, sector: sectorOf(oldest.job) },
-      sectors,
-      flags: [stats.anyDoctor, stats.allAdults, stats.perks],
-    });
+    const oldestParts = [`id: ${oldest.id}`, `name: '${oldest.name}'`, `district: '${oldest.district}'`, `age: ${oldest.age}`, `house: ${oldest.house}`, `job: '${oldest.job}'`, `sector: '${sectorOf(oldest.job)}'`];
+    const sectorParts = [];
+    for (const [sector, count] of sectors) sectorParts.push(`'${sector}' => ${count}`);
+    const flagParts = [`${stats.anyDoctor}`, `${stats.allAdults}`, `${stats.perks}`];
+    const shown = [`oldest: ${laidOut(oldestParts, "{", "}", 2)}`, `sectors: ${laidOut(sectorParts, `Map(${sectors.size}) {`, "}", 2)}`, `flags: ${laidOut(flagParts, "[", "]", 2)}`];
+    console.log(laidOut(shown, "{", "}", 0));
   }
 
   // ── Stage 2: the clerk's office, where lookups can miss ──
@@ -187,7 +204,8 @@ function day(seed, talk) {
 
   let lookups = 0;
   let missing = 0;
-  for (const id of [3, -1, residents.length, 7]) {
+  const ids = [3, -1, residents.length, 7];
+  for (const id of ids) {
     lookups++;
     if (registry.has(id)) add(checksum, registry.get(id).name);
     else missing++;
@@ -200,7 +218,8 @@ function day(seed, talk) {
   // ── Stage 3: the residents in order, by merge sort, checked by sort ──
 
   const ordered = mergeSort(residents);
-  const expected = [...residents].sort((a, b) => byDistrictThenAge(a, b));
+  const expected = [...residents];
+  expected.sort((a, b) => byDistrictThenAge(a, b));
   const agrees = ordered.every((r, k) => r === expected[k]);
   for (const [k, r] of ordered.entries()) if (k % 25 === 0) add(checksum, String(r.id));
   const eldest = [];
