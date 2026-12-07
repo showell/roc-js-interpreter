@@ -10,6 +10,16 @@ Each race has its own README, which says what it runs and how (x86/race for fib,
 
 **The method, for every row below:** the median of three runs, on a quiet box (a shared 2-core VM), each run timed from outside the program, from its start to its exit. Times are wall times. The box's load is its load average while the runs went.
 
+## 2026-12-07, 15:50 to 15:56, master 97d592cc, load 0.96 to 1.00
+
+City's first race (big daddy's race until today, renamed when its KavaScript port made it its own program): `x86/city/city.kava`, fully typed, compiled by js-x86's kava mode, against `x86/city/city.roc`'s release build (`x86/city.shale runs=3`), 15,000 days of a city of size 10, every run's output held to node's (city.js, untimed). Same method: pinned, health bounds held (steal at most 0.1%, others on core 1 none), a warm-up discarded, the median of 3.
+
+| race | KavaScript | Roc | against Roc | the three rounds | peak, KavaScript / Roc |
+|---|---|---|---|---|---|
+| city, 15,000 days | 27.06 s | 28.18 s | 4% faster | 0.93, 0.87, 0.99 | 8.8 / 1.4 MiB |
+
+The first race a KavaScript contestant has won against Roc. Its port, made by following kava's refusals, is logged in `x86/city/README.md`, "Porting by refusal".
+
 ## 2026-12-07, 13:02 to 13:05, master 78068e90, load 0.92 to 1.30
 
 Nibble alone, after the inliner saw past `divTrunc` and typed divisions narrowed where ranges prove it (c8dc9e4c and after; the port ran 38% fewer instructions, 2.91 G to 1.80 G at 300 rounds, counted). Same method: pinned, health bounds held (steal at most 0.7%, others on core 1 at most 0.4%), a warm-up discarded, the median of 3.
