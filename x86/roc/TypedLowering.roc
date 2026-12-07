@@ -173,6 +173,7 @@ TypedLowering :: [].{
 		}
 		depth = state.stack_kinds.len()
 		read_throws = TypedLowering.indexed_throw_items(site, { instruction, state }).is_ok()
+		store_throws = TypedLowering.stored_throw_items(site, { instruction, state }).is_ok()
 		after = match lowered.falls {
 			Falls(after_state) => after_state
 			Ends => return Ok(lowered)
@@ -265,6 +266,9 @@ TypedLowering :: [].{
 			# top, so the receiver and the index one deeper than a read's, and
 			# the index tested whole and at most the length (the length
 			# appends), unsigned, so a negative one traps too.
+			# Unless the store's cold way runs this test (`stored_throw_items`),
+			# the one test of both.
+			(SetIndex(_), Stored) if store_throws => Ok(lowered)
 			(SetIndex(_), Stored) => {
 				bounded = bounds_items(
 					site,
@@ -497,7 +501,7 @@ TypedLowering :: [].{
 
 	## The throw of kava's trap at an item read whose own tests are the
 	## trap's (x86/INTEGERS.md, slice 5): the receiver known an array
-	## (`Array(Boxed)`, so no tag test) and the index an `Integer` or a
+	## (`is_in_line`, so no tag test) and the index an `Integer` or a
 	## double, so the in-line read (IndexLowering's `item_address_items`)
 	## leaves for its slow way exactly when the index is no whole number
 	## below the length the read loads, which is when the trap fires. The
@@ -519,12 +523,7 @@ TypedLowering :: [].{
 		if site.context.traps.is_empty() or state.stack_kinds.len() < 2 {
 			return Err(NoTrap)
 		}
-		in_line = match (LoweringBasics.kind_below(state, 1), LoweringBasics.kind_below(state, 0)) {
-			(Array(Boxed), Integer(_)) | (Array(Boxed), Number) => True
-			(Array(Bytes), Integer(_)) | (Array(Bytes), Number) => True
-			_ => False
-		}
-		if !in_line {
+		if !is_in_line(LoweringBasics.kind_below(state, 1), LoweringBasics.kind_below(state, 0)) {
 			return Err(NoTrap)
 		}
 		match trap_at(site, at) {
@@ -533,6 +532,55 @@ TypedLowering :: [].{
 					Emit.address_of(Rsi, LoweringBasics.text_label(site, trap.overflow)),
 					Emit.jmp(TypedLowering.trap_routine),
 				]),
+			)
+			_ => Err(NoTrap)
+		}
+	}
+
+	## kava's trap at an item store, for the cold way of a store whose in-line
+	## write (IndexLowering's `item_write_items`) has a fast way: the receiver
+	## known an array, as `indexed_throw_items` takes a read's, and the index
+	## an `Integer` or a double. The fast way writes only an index that is a
+	## whole number below the length, which kava's test (`bounds_items`, at
+	## most the length) always passes; every other index leaves for the cold
+	## way, which runs kava's test unchanged, its throw included, before the
+	## store's own slow way (the routine's append at the length). So
+	## `trap_lowering` adds no test in front: one test on the fast way, not
+	## two. The places are the store's own, before it writes anything: the
+	## value walked, the receiver and the index where the fast way read them.
+	## Any other store, or one with no trap, keeps `bounds_items` in front:
+	## `NoTrap`.
+	stored_throw_items : LoweringBasics.Site,
+	{
+		instruction : Bytecode.Op,
+		state : LoweringBasics.State,
+	} -> Try(List(Assembly.Statement), [NoTrap])
+	stored_throw_items = |site, { instruction, state }| {
+		at = match instruction {
+			SetIndex(stored_at) => stored_at
+			_ => return Err(NoTrap)
+		}
+		if site.context.traps.is_empty() or state.stack_kinds.len() < 3 {
+			return Err(NoTrap)
+		}
+		index_kind = LoweringBasics.kind_below(state, 1)
+		if !is_in_line(LoweringBasics.kind_below(state, 2), index_kind) {
+			return Err(NoTrap)
+		}
+		depth = state.stack_kinds.len()
+		match trap_at(site, at) {
+			Ok(trap) if trap.kind == Stored => Ok(
+				bounds_items(
+					site,
+					{
+						receiver: LoweringBasics.stack_place(site.code, depth - 3),
+						index: LoweringBasics.stack_place(site.code, depth - 2),
+						index_kind,
+						message: trap.overflow,
+						label: ok_label(site, "store"),
+						reach: AtMost,
+					},
+				),
 			)
 			_ => Err(NoTrap)
 		}
@@ -2173,3 +2221,14 @@ conversion_items = |site, { state, count, name, trap }| {
 ## items, or a `boolean[]`'s bytes.
 is_known_array : LoweringBasics.Kind -> Bool
 is_known_array = |kind| kind == Array(Boxed) or kind == Array(Bytes)
+
+## Whether an item read or store of a receiver and an index of these kinds
+## is lowered in line with no tag test (IndexLowering's `access_of` and
+## `fates_of`): a known array (`is_known_array`), or an array of numbers,
+## taken as `Array(Boxed)`, at an `Integer` or a double index.
+is_in_line : LoweringBasics.Kind, LoweringBasics.Kind -> Bool
+is_in_line = |receiver, index| {
+	known = is_known_array(receiver) or LoweringBasics.holds_numbers(receiver)
+	indexed = LoweringBasics.is_integer(index) or index == Number
+	known and indexed
+}
