@@ -507,7 +507,7 @@ Plain ES `import` and `export` between `.kava` files is the only module system, 
 
 ### Exactly N parameters
 
-**[Status: Decided]** Every function takes exactly the parameters it declares, and every call passes exactly that many: no optional parameters (a default value), no rest parameters, and no API whose meaning changes with how many arguments it is given, since each makes the calling code hard to read. A builtin has one arity, listed once for each target that has it, and a callback written at a call takes exactly the parameters its builtin gives it (a sort's comparator takes two; built). Today kava accepts typed defaults and rest parameters (section 2.5, `kava/tests/rest-parameters.kava`), which this replaces: a rest becomes an array parameter the caller writes out, `add(checksum, texts: string[])`.
+**[Status: Decided]** Every function takes exactly the parameters it declares, and every call passes exactly that many: no optional parameters (a default value), no rest parameters, and no API whose meaning changes with how many arguments it is given, since each makes the calling code hard to read. A builtin has one arity, listed once for each target that has it, and a callback written at a call takes exactly the parameters its builtin gives it (a sort's comparator takes two; built). Today kava accepts typed defaults and rest parameters (section 2.5, `kava/tests/rest-parameters.kava`), which this replaces: a rest becomes an array parameter the caller writes out, `add(checksum, texts: string[])`. The rest part may be revisited: it is optional arguments, one by one, that make calls hard to read.
 
 ### Refusals say their kind
 
