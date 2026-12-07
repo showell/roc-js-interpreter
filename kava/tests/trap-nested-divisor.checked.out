@@ -1,0 +1,4 @@
+5
+10
+kava: i64 division by zero: `divTrunc` (trap-nested-divisor.kava, line 6, column 10)
+[exit 1]
