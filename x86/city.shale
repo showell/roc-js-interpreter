@@ -1,6 +1,7 @@
 -- budget: steps=200000000
--- x86/city.shale: the city race, x86/city/city.js,
--- compiled by js-x86 against x86/city/city.roc, its Roc port,
+-- x86/city.shale: the city race, x86/city/city.kava (city.js in typed
+-- Kava), compiled by js-x86's kava mode against x86/city/city.roc, its Roc
+-- port,
 -- built by Roc's release build (LLVM, --opt=speed, from the shared cache),
 -- as x86/nibble.shale runs the Nibble race. node is no contestant
 -- (x86/RACES.md, 2026-12-06). Each contestant runs ROUNDS days of the
@@ -17,9 +18,10 @@
 -- `size=small`, else the JS file's `const ROUNDS`; SIZE its `const SIZE`),
 -- the JS reading them from process.argv, so nothing of the race is known
 -- when either compiler compiles it. It builds js-x86 on the dev backend and
--- asks it for the executable of city.js as written; until js-x86
--- compiles the race, the script prints the line `compiled: not compiled
--- yet: <js-x86's refusal>` and times nothing. node runs the race once,
+-- asks it for the executable of city.kava as written; should js-x86
+-- refuse it, the script prints the line `compiled: not compiled yet:
+-- <js-x86's refusal>` and times nothing. node runs city.js, the plain
+-- JavaScript twin the .kava is typed from, once,
 -- untimed, as the oracle: its last two lines (the ledgers and midnight's
 -- report) are held to LEDGERS for a count it holds, and each contestant's
 -- whole output is held to node's. The contestants run at nice 0, one after
@@ -30,6 +32,8 @@ use("./executables.shale")
 
 const WHO = "x86/city.shale"
 const RACE = "x86/city/city.js"
+-- The contestant: city.js typed, by refusal (x86/city/README.md).
+const KAVA_RACE = "x86/city/city.kava"
 const ROC_RACE = "x86/city/city.roc"
 const WANT_ROC_RACE = "x86: city.roc's release executable, a contestant"
 const SMALL_ROUNDS = 30
@@ -141,7 +145,7 @@ function main()
   local exe = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
   local dir = executables_dir()
   local path = dir .. "/city-race"
-  local made = driver_run(exe, race.text)
+  local made = driver_run(exe, kava_text(read(KAVA_RACE), basename(KAVA_RACE)))
   local compiled = made.code == 0
   local bytes = 0
   if compiled then

@@ -96,7 +96,7 @@ const RACES = {
   fib = {path = "x86/race/fib_race.kava", line = "N", rung1 = "100000", script = "x86/race.shale", grows = "square", label = "fib F(%s)", compile_budget_ms = 600, args = {"N"}},
   bank = {path = "x86/bank/bank_race.js", line = "TRANSFERS", rung1 = "2000000", script = "x86/bank.shale", grows = "line", label = "bank, %s transfers", compile_budget_ms = 1500},
   nibble = {path = "x86/nibble/nibble.kava", line = "ROUNDS", rung1 = "300", script = "x86/nibble.shale", grows = "line", label = "nibble, %s rounds", compile_budget_ms = 650, args = {"ROUNDS"}},
-  city = {path = "x86/city/city.js", line = "ROUNDS", rung1 = "300", script = "x86/city.shale", grows = "line", label = "city, %s rounds", compile_budget_ms = 11500, args = {"ROUNDS", "SIZE"}},
+  city = {path = "x86/city/city.kava", line = "ROUNDS", rung1 = "300", script = "x86/city.shale", grows = "line", label = "city, %s rounds", compile_budget_ms = 11500, args = {"ROUNDS", "SIZE"}},
   rocco = {path = "x86/rocco/rocco.js", line = "ROUNDS", rung1 = "40", script = "x86/rocco.shale", grows = "line", label = "rocco, %s rounds", compile_budget_ms = 7700},
   textrace = {path = "x86/textrace/textrace.js", line = "ROUNDS", rung1 = "20", script = "x86/textrace.shale", grows = "line", label = "text, %s rounds", compile_budget_ms = 12000},
 }
