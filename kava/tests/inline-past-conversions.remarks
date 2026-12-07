@@ -5,8 +5,10 @@ bounds code_1_14 18:14 direct in-range applied:by-proof saved=3 budget=- count=-
 division code_1_22 - direct narrow-divide missed:divisor-signed saved=0 budget=- count=-
 division code_1_24 - direct narrow-divide missed:dividend-signed saved=0 budget=- count=-
 inlining code_1_25 18:41 direct inline-call:0 applied:within-share saved=0 budget=16/256 count=-
+division code_1_33 - direct narrow-divide missed:dividend-signed saved=0 budget=- count=-
 division code_2_13 - direct narrow-divide applied:and-mask saved=0 budget=- count=-
 inlining code_2_14 24:46 direct inline-call:0 applied:within-share saved=0 budget=16/256 count=-
+division code_2_22 - direct narrow-divide applied:and-mask saved=0 budget=- count=-
 inlining code_4_9 34:57 direct inline-call:3 applied:within-share saved=0 budget=1/256 count=-
 select code_5_12 - direct integer-select missed:double-destination saved=0 budget=- count=-
 inlining code_5_17 41:46 direct inline-call:- missed:callee-not-found saved=0 budget=- count=-

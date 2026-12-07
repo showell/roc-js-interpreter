@@ -96,6 +96,7 @@ const CHECKED = {
   ["kava/tests/trap-hoisted-product.kava"] = true,
   ["kava/tests/trap-hoisted-product-alone.kava"] = true,
   ["kava/tests/trap-index.kava"] = true,
+  ["kava/tests/trap-inlined-integer.kava"] = true,
   ["kava/tests/trap-index-called.kava"] = true,
   ["kava/tests/trap-index-difference-below.kava"] = true,
   ["kava/tests/trap-index-edges.kava"] = true,
