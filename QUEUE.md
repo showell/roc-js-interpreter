@@ -121,7 +121,6 @@ Every removed check moves weight onto a proof. These keep the fast code honest.
 - **squares: a deeper analysis on a clean box** of the 11% left (5.45 s against 4.91 s on 2026-12-07; rounds 1.12, 1.11, 1.10). *Not run.*
 - **rocco, part 2 of its gap analysis:** counts per frame step at 1 and 40 rounds per contestant, and Roc twins of the point loop and compose kernels (approved). Waits on the port.
 - **queens as a race,** later. *Not designed.*
-- **Branch `x86-views`** (2 commits, 2026-12-04): js-x86's `views` mode, every view of one lowering, so the gates lower each program fewer times. *Being rebased onto master* for the next batch.
 
 ## Decisions waiting on the maintainer
 
