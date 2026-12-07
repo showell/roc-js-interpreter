@@ -22,8 +22,11 @@
 ## 2. **Weights.** Each store, and each load whose register is read before
 ##    it is written (a load Moves would drop as dead weighs nothing),
 ##    weighs 8 to the power of its loop depth, and a web whose store is read
-##    on one way of the first branch after it weighs nothing (in the frame,
-##    Sinking computes it on that way alone). A web an innermost loop
+##    on one way of a branch before its first load weighs nothing (in the frame,
+##    Sinking computes it on that way alone), and so does a web whose every
+##    store copies a value just loaded from the frame (FrameValues reads it
+##    from where it was copied, and Moves folds that load into its user).
+##    A web an innermost loop
 ##    carries (loaded and stored in it) ranks before every web no deeper,
 ##    as the busiest value of a loop must not wait on memory a trip. A web
 ##    may be colored when it is below `rbp`, its place isn't barred, it
@@ -176,9 +179,22 @@ Webs :: [].{
 				Ok(_) => live_after(web, at)
 				Err(_) => False
 			}
-		# Whether a store's value is read on one way of the first branch after
-		# it and not the other: Sinking moves such a store, and what computes
-		# it, onto the way that reads it, which only the frame allows.
+		var $copy_stores = Set.empty()
+		var $previous = Err(NoMove)
+		for one in moves {
+			match $previous {
+				Ok(load) if !load.stores and one.stores and one.at == load.at + 1 and same_unit(load.moved, one.moved) => {
+					$copy_stores = $copy_stores.insert(one.at)
+				}
+				_ => {}
+			}
+			$previous = Ok(one)
+		}
+		copy_stores = $copy_stores
+		# Whether a store's value is read on one way of a branch between it
+		# and its first load, and not the other: Sinking moves such a store,
+		# and what computes it, onto the way that reads it, which only the
+		# frame allows.
 		read_one_way = |web, store, displacement| {
 			var $at = store + 1
 			var $answer = False
@@ -199,8 +215,10 @@ Webs :: [].{
 							Err(_) => True
 						}
 						falls = live_before(web, $at + 1, displacement)
-						$answer = taken != falls
-						$going = False
+						if taken != falls {
+							$answer = True
+							$going = False
+						}
 					}
 					_ => {
 						$going = False
@@ -235,6 +253,11 @@ Webs :: [].{
 						# A web read on one way of a branch weighs nothing: in the frame,
 						# Sinking computes it on that way alone.
 						sunk = one.stores.any(|store| read_one_way(web, store, one.displacement))
+						# A web whose every store copies a value just loaded from the
+						# frame weighs nothing: in the frame, FrameValues reads it from
+						# the place it was copied from, and Moves folds that load into
+						# its user.
+						copied = !one.stores.is_empty() and one.stores.all(|store| copy_stores.contains(store))
 						may =
 							one.displacement < 0
 							and !barred.contains(one.displacement)
@@ -253,7 +276,7 @@ Webs :: [].{
 							},
 						)
 						deepest = one.stores.concat(one.loads.map(|load| load.at)).fold(0, |most, at| U64.max(most, depth_at(at)))
-						weight = if sunk { 0 } else { store_weight + load_weight }
+						weight = if sunk or copied { 0 } else { store_weight + load_weight }
 						{ web, displacement: one.displacement, weight, count, may, carried_depth, deepest, rank: 0 }
 					},
 				)
