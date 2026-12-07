@@ -16,9 +16,9 @@
 --     `x.kava`, the doc's placeholder for a test's name, is not read, nor is
 --     a continuation that names only a suffix (`-a05_pattern_length`) or a
 --     bare file name;
---   - every tag is well formed: Built, Planned, Guidance or Unverified alone;
---     Decided with a date (`Decided 2026-12-07`, or `Decided by 2026-11-29`
---     where the doc gave none); In progress naming a branch, a tag or a
+--   - every tag is well formed: Built, Decided, Planned, Guidance or
+--     Unverified alone (no dates: git log says when a line came); In
+--     progress naming a branch, a tag or a
 --     QUEUE.md item whose words QUEUE.md holds. Every `Status:` outside a
 --     code span is such a tag;
 --   - every reference to a section, `section 2.6` or `section 3,
@@ -28,8 +28,8 @@
 --     right after another doc's name (`x86/INTEGERS.md`, section 1) is that
 --     doc's, and not read.
 --
--- Each run first holds its plants to their findings (a missing path, an
--- undated Decided, a broken reference and four more) and a clean text to
+-- Each run first holds its plants to their findings (a missing path, a
+-- dated Decided, a broken reference and four more) and a clean text to
 -- none. It prints one line, PASS or FAIL, and exits nonzero on FAIL.
 
 const WHO = "kava/language_claims.shale"
@@ -113,11 +113,8 @@ end
 
 -- Whether a tag's words are one of the forms.
 function tag_fault(body, queue)
-  if body == "Built" or body == "Planned" or body == "Guidance" or body == "Unverified" then return "" end
-  if starts_with(body, "Decided") then
-    if re_find(body, "^Decided (by )?20[0-9][0-9]-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$") ~= nil then return "" end
-    return "a Decided tag needs its date, `Decided 2026-12-07` or `Decided by 2026-11-29`"
-  end
+  if body == "Built" or body == "Decided" or body == "Planned" or body == "Guidance" or body == "Unverified" then return "" end
+  if starts_with(body, "Decided") then return "a Decided tag is `Decided` alone: git log says when its line came" end
   if starts_with(body, "In progress") then
     if re_find(body, "^In progress: (branch|tag) [A-Za-z0-9._/-]+$") ~= nil then return "" end
     local q = re_find(body, "^In progress: QUEUE\\.md, \"([^\"]+)\"$")
@@ -245,7 +242,7 @@ function planted(t, queue)
   local head = "# Plant\n\n## 1. One\n\n### Targets\n\n## 2. Two\n\n### 2.1 Scalars\n\n#### No -0\n\n"
   local plants = {
     {want = 1, why = "a missing path", text = head .. "Shown (`refused/no-such-plant.kava`).\n"},
-    {want = 1, why = "an undated Decided", text = head .. "**[Status: Decided]** A rule.\n"},
+    {want = 1, why = "a dated Decided", text = head .. "**[Status: Decided 2026-12-07]** A rule.\n"},
     {want = 1, why = "a broken reference", text = head .. "As section 9 says.\n"},
     {want = 1, why = "a name in the wrong section", text = head .. "As section 2, \"Targets\" says.\n"},
     {want = 1, why = "a tag out of form", text = head .. "**Status: Built.** A rule.\n"},
@@ -257,7 +254,7 @@ function planted(t, queue)
     local got = #findings(p.text, get(p, "others", {}), t, queue)
     if got ~= p.want then push(wrong, "the plant of " .. p.why .. " gave " .. got .. " findings, not " .. p.want) end
   end
-  local clean = head .. "Shown (`refused/type-mixed.kava`, `roc/KavaContracts.roc`, `kava/tests/trap-*.kava`, `wasm/tests/traps/`). As section 2.1, \"No -0\", and section 1, \"Targets\", say; not `x86/INTEGERS.md`, section 7. **[Status: Decided by 2026-11-29]** A. **[Status: In progress: branch item-read]** B. `**[Status: <name>]**` is quoted.\n"
+  local clean = head .. "Shown (`refused/type-mixed.kava`, `roc/KavaContracts.roc`, `kava/tests/trap-*.kava`, `wasm/tests/traps/`). As section 2.1, \"No -0\", and section 1, \"Targets\", say; not `x86/INTEGERS.md`, section 7. **[Status: Decided]** A. **[Status: In progress: branch item-read]** B. `**[Status: <name>]**` is quoted.\n"
   local other = {{path = "plant", text = "See LANGUAGE.md, section 2.1, and [LANGUAGE.md](LANGUAGE.md), \"Targets\".\n"}}
   local got = findings(clean, other, t, queue)
   if #got ~= 0 then push(wrong, "the clean text gave " .. join(got, "; ")) end
