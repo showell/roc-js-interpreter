@@ -10,6 +10,18 @@ Each race has its own README, which says what it runs and how (x86/race for fib,
 
 **The method, for every row below:** the median of three runs, on a quiet box (a shared 2-core VM), each run timed from outside the program, from its start to its exit. Times are wall times. The box's load is its load average while the runs went.
 
+## 2026-12-07, 10:39 to 10:51, master 9a72991, load 0.95 to 1.16
+
+The same three races, after the branch-free integer select merged (972dfef and after: `s >= BASE ? 1 : 0` and the like compile to a compare and `setcc`, or a `cmov` into an integer slot; fib's port ran 26.5% fewer instructions, 10.98 G to 8.07 G at N = 100,000, counted). Same method as the section below: pinned to core 1, health bounds held (steal at most 0.4%, others on core 1 at most 0.9%), a warm-up round discarded, the median of 3.
+
+| race | KavaScript | Roc | against Roc | the three rounds | peak, KavaScript / Roc |
+|---|---|---|---|---|---|
+| fib F(740,000) | 49.13 s | 48.69 s | 1% slower | 1.01, 1.02, 0.93 | 3.3 / 1.1 MiB |
+| nibble, 21,000 rounds | 52.90 s | 18.31 s | 2.89x slower | 2.85, 2.97, 2.99 | 0.3 / 0.3 MiB |
+| squares, 400 maps | 5.53 s | 4.99 s | 11% slower | | 8.0 / 0.3 MiB |
+
+Fib's port went from 124.08 s to 49.13 s, 2.53x faster, on 26.5% fewer instructions: the carry's branch, which the data makes unpredictable, was most of its time. Nibble and squares hold no integer select on their hot paths, and their rows match the morning's within the box's noise. Nibble's remaining causes (the inliner past `divTrunc`, i64 items and indices held as doubles) are next in QUEUE.md.
+
 ## 2026-12-07, 07:43 to 08:00, master c2d03af, load 0.52 to 1.15
 
 The first verdict with KavaScript contestants in fib and nibble: `fib_race.kava` and `nibble.kava`, each compiled by js-x86's kava mode, against the same Roc ports as before. Squares raced its KavaScript contestant (`race.program` by js-x86's kava mode) against Roc alone (`x86/squares.shale contestants=roc,kava-x86 runs=3`); fib and nibble ran `x86/race.shale runs=3` and `x86/nibble.shale runs=3`. Bank, text, rocco and big daddy have no KavaScript contestant yet, so they didn't race (QUEUE.md says what each port waits on). The compiled executables came from the dev build of js-x86 at c2d03af, which holds the bounds-check, argv-constants and nibble fixes merged the same night.
