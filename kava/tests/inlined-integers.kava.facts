@@ -1,0 +1,610 @@
+rule any-items
+main 10
+statics 0,1,2,3,4,5,6,7,8,9
+escaped -
+called 1,3,5,7,9
+f0 code name=step returns=number parameters=number,number
+f0 cells -
+f0 skipped -
+f0 fused 3,9,13,19,27
+f0 demoted -
+f0 slot 0 kinds=int range=-9007199254740991..9007199254740991
+f0 slot 1 kinds=int range=-9007199254740991..9007199254740991
+f0 at 0 slots=int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991] stack=-
+f0 at 1 slots=int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991] stack=int[-9007199254740991..9007199254740991]
+f0 at 2 slots=int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991] stack=int[-9007199254740991..9007199254740991],int[3..3]
+f0 at 3 slots=int[4..9007199254740991],int[-9007199254740991..9007199254740991] stack=-
+f0 at 4 slots=int[4..9007199254740991],int[-9007199254740991..9007199254740991] stack=-
+f0 arrived 5 slots=int[4..9007199254740991],int[-9007199254740991..9007199254740991] stack=int[4..9007199254740991]
+f0 at 5 slots=int[4..9007199254740991],int[-9007199254740991..9007199254740991] stack=number
+f0 at 6 slots=int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991] stack=-
+f0 at 7 slots=int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991] stack=int[-9007199254740991..9007199254740991]
+f0 at 8 slots=int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991] stack=int[-9007199254740991..9007199254740991],int[1..1]
+f0 at 9 slots=int[-9007199254740991..9007199254740991],int[1..1] stack=-
+f0 at 10 slots=int[-9007199254740991..9007199254740991],int[1..1] stack=-
+f0 at 11 slots=int[-9007199254740991..9007199254740991],int[1..1] stack=int[-9007199254740991..9007199254740991]
+f0 at 12 slots=int[-9007199254740991..9007199254740991],int[1..1] stack=int[-9007199254740991..9007199254740991],int[0..0]
+f0 at 13 slots=int[0..0],int[1..1] stack=-
+f0 at 14 slots=int[0..0],int[1..1] stack=-
+f0 at 15 slots=int[0..0],int[1..1] stack=number
+f0 at 16 slots=int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991] stack=-
+f0 at 17 slots=int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991] stack=int[-9007199254740991..9007199254740991]
+f0 at 18 slots=int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991] stack=int[-9007199254740991..9007199254740991],int[2..2]
+f0 at 19 slots=int[-9007199254740991..9007199254740991],int[2..2] stack=-
+f0 at 20 slots=int[-9007199254740991..9007199254740991],int[2..2] stack=-
+f0 at 21 slots=int[-9007199254740991..9007199254740991],int[2..2] stack=int[-9007199254740991..9007199254740991]
+f0 at 22 slots=int[-9007199254740991..9007199254740991],int[2..2] stack=int[-9007199254740991..9007199254740991],int[1..1]
+f0 arrived 23 slots=int[-9007199254740991..9007199254740991],int[2..2] stack=int[-9007199254740991..9007199254740990]
+f0 at 23 slots=int[-9007199254740991..9007199254740991],int[2..2] stack=number
+f0 at 24 slots=int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991] stack=-
+f0 at 25 slots=int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991] stack=int[-9007199254740991..9007199254740991]
+f0 at 26 slots=int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991] stack=int[-9007199254740991..9007199254740991],int[3..3]
+f0 at 27 slots=int[-9007199254740991..9007199254740991],int[3..3] stack=-
+f0 at 28 slots=int[-9007199254740991..9007199254740991],int[3..3] stack=-
+f0 at 29 slots=int[-9007199254740991..9007199254740991],int[3..3] stack=int[-9007199254740991..9007199254740991]
+f0 at 30 slots=int[-9007199254740991..9007199254740991],int[3..3] stack=int[-9007199254740991..9007199254740991],int[2..2]
+f0 arrived 31 slots=int[-9007199254740991..9007199254740991],int[3..3] stack=int[-1..1]
+f0 at 31 slots=int[-9007199254740991..9007199254740991],int[3..3] stack=number
+f0 at 32 slots=int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991] stack=-
+f0 arrived 33 slots=int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991] stack=int[-9007199254740991..9007199254740991]
+f0 at 33 slots=int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991] stack=number
+f1 code name=walked returns=number parameters=array,int[5..4095],int[-2..9]
+f1 cells -
+f1 skipped -
+f1 fused 12,31,38,42,49,58,74,93,100,104,111,120
+f1 demoted 5,11
+f1 slot 0 kinds=array range=-
+f1 slot 1 kinds=int range=5..4095
+f1 slot 2 kinds=int range=-2..9
+f1 slot 3 kinds=unready,int range=-9007199254740991..9007199254740991
+f1 slot 4 kinds=unready,array range=-
+f1 slot 5 kinds=unready,number,unsure range=-
+f1 slot 6 kinds=unready,unsure,int range=-9007199254740991..9007199254740991
+f1 slot 7 kinds=function:0 range=-
+f1 slot 8 kinds=unready,unsure,int range=-9007199254740991..9007199254740991
+f1 slot 9 kinds=unready,unsure,int range=-9007199254740991..9007199254740991
+f1 slot 10 kinds=unready range=-
+f1 slot 11 kinds=unready,number,unsure range=-
+f1 slot 12 kinds=unready,unsure,int range=-2147483648..2147483647
+f1 slot 13 kinds=unready,unsure,int range=-3..3
+f1 slot 14 kinds=unready,unsure,int range=-9007199254740991..9
+f1 slot 15 kinds=unready,int,unsure range=-9007199254740991..9
+f1 slot 16 kinds=unready,int32-items,unsure range=-
+f1 slot 17 kinds=unready range=-
+f1 slot 18 kinds=unready range=-
+f1 slot 19 kinds=unready range=-
+f1 guard 7 checked=- arrays=4>16 copied=5>11,3>15 generic=70
+f1 exit 132 copies=15>3 dead=5,6,8,9
+f1 fast 8 generic=70 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 9 generic=71 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 10 generic=72 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 11 generic=73 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 12 generic=74 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 13 generic=75 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 14 generic=76 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 15 generic=77 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 16 generic=78 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 17 generic=79 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 18 generic=80 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 19 generic=81 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 20 generic=82 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 21 generic=83 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 22 generic=84 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 23 generic=85 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 24 generic=86 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 25 generic=87 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 26 generic=88 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 27 generic=89 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 28 generic=90 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 29 generic=91 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 30 generic=92 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 31 generic=93 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 32 generic=94 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 33 generic=95 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 34 generic=96 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 35 generic=97 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 36 generic=98 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 37 generic=99 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 38 generic=100 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 39 generic=101 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 40 generic=102 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 41 generic=103 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 42 generic=104 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 43 generic=105 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 44 generic=106 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 45 generic=107 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 46 generic=108 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 47 generic=109 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 48 generic=110 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 49 generic=111 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 50 generic=112 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 51 generic=113 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 52 generic=114 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 53 generic=115 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 54 generic=116 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 55 generic=117 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 56 generic=118 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 57 generic=119 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 58 generic=120 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 59 generic=121 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 60 generic=122 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 61 generic=123 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 62 generic=124 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 63 generic=125 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 64 generic=126 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 65 generic=127 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 66 generic=128 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 67 generic=129 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 68 generic=130 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 fast 69 generic=131 copies=11>5,12>6,13>9,14>8,15>3 arrays=16
+f1 plan head=8 back=69 arrays=16:17/18/19 fields=-
+f1 head 8 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,unsure,unsure,unsure,int[-9007199254740991..9],int32-items,unready,unready,unready stack=-
+f1 head 70 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,unsure,function:0,unsure,unsure,unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=-
+f1 at 0 slots=array,int[5..4095],int[-2..9],unready,unready,unready,unready,function:0,unready,unready,unready,unready,unready,unready,unready,unready,unready,unready,unready,unready stack=-
+f1 at 1 slots=array,int[5..4095],int[-2..9],unready,unready,unready,unready,function:0,unready,unready,unready,unready,unready,unready,unready,unready,unready,unready,unready,unready stack=int[-2..9]
+f1 at 2 slots=array,int[5..4095],int[-2..9],int[-2..9],unready,unready,unready,function:0,unready,unready,unready,unready,unready,unready,unready,unready,unready,unready,unready,unready stack=-
+f1 at 3 slots=array,int[5..4095],int[-2..9],int[-2..9],unready,unready,unready,function:0,unready,unready,unready,unready,unready,unready,unready,unready,unready,unready,unready,unready stack=array
+f1 at 4 slots=array,int[5..4095],int[-2..9],int[-2..9],unready,unready,unready,function:0,unready,unready,unready,unready,unready,unready,unready,unready,unready,unready,unready,unready stack=array
+f1 at 5 slots=array,int[5..4095],int[-2..9],int[-2..9],array,unready,unready,function:0,unready,unready,unready,unready,unready,unready,unready,unready,unready,unready,unready,unready stack=-
+f1 at 6 slots=array,int[5..4095],int[-2..9],int[-2..9],array,unready,unready,function:0,unready,unready,unready,unready,unready,unready,unready,unready,unready,unready,unready,unready stack=number
+f1 at 7 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,unready,unready,unready,unready,unready,unready,unready,unready,unready stack=-
+f1 at 8 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,unsure,unsure,unsure,int[-9007199254740991..9],int32-items,unready,unready,unready stack=-
+f1 at 9 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,unsure,unsure,unsure,int[-9007199254740991..9],int32-items,unready,unready,unready stack=number
+f1 at 10 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,unsure,unsure,unsure,int[-9007199254740991..9],int32-items,unready,unready,unready stack=number,array
+f1 arrived 11 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,unsure,unsure,unsure,int[-9007199254740991..9],int32-items,unready,unready,unready stack=number,int[0..4294967296]
+f1 at 11 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,unsure,unsure,unsure,int[-9007199254740991..9],int32-items,unready,unready,unready stack=number,number
+f1 at 12 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,unsure,unsure,unsure,int[-9007199254740991..9],int32-items,unready,unready,unready stack=-
+f1 at 13 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,unsure,unsure,unsure,int[-9007199254740991..9],int32-items,unready,unready,unready stack=-
+f1 at 14 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,unsure,unsure,unsure,int[-9007199254740991..9],int32-items,unready,unready,unready stack=int32-items
+f1 at 15 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,unsure,unsure,unsure,int[-9007199254740991..9],int32-items,unready,unready,unready stack=int32-items,number
+f1 at 16 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,unsure,unsure,unsure,int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-2147483648..2147483647]
+f1 at 17 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,unsure,unsure,unsure,int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-2147483648..2147483647],number
+f1 at 18 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,unsure,unsure,unsure,int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-2147483648..2147483647]
+f1 at 19 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],unsure,unsure,int[-9007199254740991..9],int32-items,unready,unready,unready stack=-
+f1 at 20 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],unsure,unsure,int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-9007199254740991..9]
+f1 at 21 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],unsure,unsure,int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-9007199254740991..9],conversion:divTrunc
+f1 at 22 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],unsure,unsure,int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-9007199254740991..9],conversion:divTrunc,int[5..4095]
+f1 at 23 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],unsure,unsure,int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-9007199254740991..9],conversion:divTrunc,int[5..4095],int[-2147483648..2147483647]
+f1 at 24 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],unsure,unsure,int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-9007199254740991..9],int[-4095..4095]
+f1 at 25 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],unsure,unsure,int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-9007199254740991..9],int[-4095..4095],int[4..4]
+f1 at 26 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],unsure,unsure,int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-9007199254740991..9],int[-3..3]
+f1 at 27 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[-3..3],unsure,int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-9007199254740991..9]
+f1 at 28 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[-3..3],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=-
+f1 at 29 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[-3..3],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-9007199254740991..9]
+f1 at 30 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[-3..3],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-9007199254740991..9],int[3..3]
+f1 at 31 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[-3..3],int[4..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=-
+f1 at 32 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[-3..3],int[4..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=-
+f1 at 33 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[-3..3],int[4..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[4..9]
+f1 at 34 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[-3..3],int[4..9],int[4..9],int32-items,unready,unready,unready stack=-
+f1 at 35 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[-3..3],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=-
+f1 at 36 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[-3..3],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-3..3]
+f1 at 37 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[-3..3],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-3..3],int[1..1]
+f1 at 38 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[1..1],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=-
+f1 at 39 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[1..1],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=-
+f1 at 40 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[1..1],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-9007199254740991..9]
+f1 at 41 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[1..1],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-9007199254740991..9],int[0..0]
+f1 at 42 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[1..1],int[0..0],int[-9007199254740991..9],int32-items,unready,unready,unready stack=-
+f1 at 43 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[1..1],int[0..0],int[-9007199254740991..9],int32-items,unready,unready,unready stack=-
+f1 at 44 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[1..1],int[0..0],int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[4..4]
+f1 at 45 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[1..1],int[0..0],int[4..4],int32-items,unready,unready,unready stack=-
+f1 at 46 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[-3..3],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=-
+f1 at 47 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[-3..3],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-3..3]
+f1 at 48 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[-3..3],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-3..3],int[2..2]
+f1 at 49 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[2..2],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=-
+f1 at 50 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[2..2],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=-
+f1 at 51 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[2..2],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-9007199254740991..9]
+f1 at 52 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[2..2],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-9007199254740991..9],int[1..1]
+f1 at 53 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[2..2],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-9007199254740991..8]
+f1 at 54 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[2..2],int[-9007199254740991..9],int[-9007199254740991..8],int32-items,unready,unready,unready stack=-
+f1 at 55 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[-3..3],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=-
+f1 at 56 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[-3..3],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-3..3]
+f1 at 57 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[-3..3],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-3..3],int[3..3]
+f1 at 58 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[3..3],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=-
+f1 at 59 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[3..3],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=-
+f1 at 60 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[3..3],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-9007199254740991..9]
+f1 at 61 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[3..3],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-9007199254740991..9],int[2..2]
+f1 at 62 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[3..3],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-1..1]
+f1 at 63 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[3..3],int[-9007199254740991..9],int[-1..1],int32-items,unready,unready,unready stack=-
+f1 at 64 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[-3..2],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=-
+f1 at 65 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[-3..2],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-9007199254740991..9]
+f1 at 66 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[-3..3],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=-
+f1 at 67 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[-3..3],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-9007199254740991..9]
+f1 at 68 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[-3..3],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=int[-9007199254740991..9]
+f1 at 69 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,int[-2147483648..2147483647],int[-3..3],int[-9007199254740991..9],int[-9007199254740991..9],int32-items,unready,unready,unready stack=-
+f1 at 70 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,unsure,function:0,unsure,unsure,unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=-
+f1 at 71 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,unsure,function:0,unsure,unsure,unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=number
+f1 at 72 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,unsure,function:0,unsure,unsure,unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=number,array
+f1 arrived 73 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,unsure,function:0,unsure,unsure,unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=number,int[0..4294967296]
+f1 at 73 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,unsure,function:0,unsure,unsure,unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=number,number
+f1 at 74 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,unsure,function:0,unsure,unsure,unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=-
+f1 at 75 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,unsure,function:0,unsure,unsure,unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=-
+f1 at 76 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,unsure,function:0,unsure,unsure,unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=array
+f1 at 77 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,unsure,function:0,unsure,unsure,unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=array,number
+f1 at 78 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,unsure,function:0,unsure,unsure,unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=value
+f1 at 79 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,unsure,function:0,unsure,unsure,unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=value,number
+f1 at 80 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,unsure,function:0,unsure,unsure,unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=value
+f1 at 81 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,unsure,unsure,unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=-
+f1 at 82 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,unsure,unsure,unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=int[-9007199254740991..9007199254740991]
+f1 at 83 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,unsure,unsure,unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=number,conversion:divTrunc
+f1 at 84 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,unsure,unsure,unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=number,conversion:divTrunc,int[5..4095]
+f1 at 85 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,unsure,unsure,unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=number,conversion:divTrunc,int[5..4095],int[-9007199254740991..9007199254740991]
+f1 at 86 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,unsure,unsure,unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=number,number
+f1 at 87 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,unsure,unsure,unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=number,number,number
+f1 at 88 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,unsure,unsure,unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=number,int[-9007199254740991..9007199254740991]
+f1 at 89 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,unsure,int[-9007199254740991..9007199254740991],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=number
+f1 at 90 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=-
+f1 at 91 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=int[-9007199254740991..9007199254740991]
+f1 at 92 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=int[-9007199254740991..9007199254740991],int[3..3]
+f1 at 93 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[4..9007199254740991],int[-9007199254740991..9007199254740991],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=-
+f1 at 94 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[4..9007199254740991],int[-9007199254740991..9007199254740991],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=-
+f1 at 95 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[4..9007199254740991],int[-9007199254740991..9007199254740991],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=int[4..9007199254740991]
+f1 at 96 slots=array,int[5..4095],int[-2..9],int[4..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[4..9007199254740991],int[-9007199254740991..9007199254740991],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=-
+f1 at 97 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=-
+f1 at 98 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=int[-9007199254740991..9007199254740991]
+f1 at 99 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=int[-9007199254740991..9007199254740991],int[1..1]
+f1 at 100 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[1..1],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=-
+f1 at 101 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[1..1],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=-
+f1 at 102 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[1..1],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=int[-9007199254740991..9007199254740991]
+f1 at 103 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[1..1],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=int[-9007199254740991..9007199254740991],int[0..0]
+f1 at 104 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[0..0],int[1..1],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=-
+f1 at 105 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[0..0],int[1..1],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=-
+f1 at 106 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[0..0],int[1..1],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=int[4..4]
+f1 at 107 slots=array,int[5..4095],int[-2..9],int[4..4],array,number,int[-9007199254740991..9007199254740991],function:0,int[0..0],int[1..1],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=-
+f1 at 108 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=-
+f1 at 109 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=int[-9007199254740991..9007199254740991]
+f1 at 110 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=int[-9007199254740991..9007199254740991],int[2..2]
+f1 at 111 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[2..2],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=-
+f1 at 112 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[2..2],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=-
+f1 at 113 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[2..2],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=int[-9007199254740991..9007199254740991]
+f1 at 114 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[2..2],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=int[-9007199254740991..9007199254740991],int[1..1]
+f1 at 115 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[2..2],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=int[-9007199254740991..9007199254740990]
+f1 at 116 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740990],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[2..2],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=-
+f1 at 117 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=-
+f1 at 118 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=int[-9007199254740991..9007199254740991]
+f1 at 119 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=int[-9007199254740991..9007199254740991],int[3..3]
+f1 at 120 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[3..3],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=-
+f1 at 121 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[3..3],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=-
+f1 at 122 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[3..3],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=int[-9007199254740991..9007199254740991]
+f1 at 123 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[3..3],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=int[-9007199254740991..9007199254740991],int[2..2]
+f1 at 124 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[3..3],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=int[-1..1]
+f1 at 125 slots=array,int[5..4095],int[-2..9],int[-1..1],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[3..3],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=-
+f1 at 126 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=-
+f1 at 127 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=int[-9007199254740991..9007199254740991]
+f1 at 128 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=-
+f1 at 129 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=int[-9007199254740991..9007199254740991]
+f1 at 130 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=int[-9007199254740991..9007199254740991]
+f1 at 131 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,number,int[-9007199254740991..9007199254740991],function:0,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=-
+f1 at 132 slots=array,int[5..4095],int[-2..9],int[-2..9],array,number,unready,function:0,unready,unready,unready,number,unsure,unsure,unsure,int[-9007199254740991..9],int32-items,unready,unready,unready stack=-
+f1 at 133 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,unsure,unsure,function:0,unsure,unsure,unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=-
+f1 arrived 134 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,unsure,unsure,function:0,unsure,unsure,unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=int[-9007199254740991..9007199254740991]
+f1 at 134 slots=array,int[5..4095],int[-2..9],int[-9007199254740991..9007199254740991],array,unsure,unsure,function:0,unsure,unsure,unready,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready stack=number
+f2 code name=narrow returns=number parameters=number,number
+f2 cells -
+f2 skipped -
+f2 fused -
+f2 demoted -
+f2 slot 0 kinds=int range=-2147483648..2147483647
+f2 slot 1 kinds=int range=-2147483648..2147483647
+f2 at 0 slots=int[-2147483648..2147483647],int[-2147483648..2147483647] stack=-
+f2 at 1 slots=int[-2147483648..2147483647],int[-2147483648..2147483647] stack=int[-2147483648..2147483647]
+f2 at 2 slots=int[-2147483648..2147483647],int[-2147483648..2147483647] stack=int[-2147483648..2147483647],int[-2147483648..2147483647]
+f2 at 3 slots=int[-2147483648..2147483647],int[-2147483648..2147483647] stack=int[-2147483648..2147483647]
+f2 at 4 slots=int[-2147483648..2147483647],int[-2147483648..2147483647] stack=int[-2147483648..2147483647],int[-2147483648..2147483647]
+f2 arrived 5 slots=int[-2147483648..2147483647],int[-2147483648..2147483647] stack=int[-2147483648..2147483647]
+f2 at 5 slots=int[-2147483648..2147483647],int[-2147483648..2147483647] stack=number
+f3 code name=narrowed returns=number parameters=int[0..46340]
+f3 cells -
+f3 skipped -
+f3 fused 7
+f3 demoted -
+f3 slot 0 kinds=int range=0..46340
+f3 slot 1 kinds=unready,int range=-2147483648..2147483647
+f3 slot 2 kinds=unready,int range=0..2147483647
+f3 slot 3 kinds=function:2 range=-
+f3 slot 4 kinds=unready,unsure,int range=-2147483648..2147483647
+f3 slot 5 kinds=unready,unsure,int range=1..1
+f3 slot 6 kinds=unready,unsure,int range=0..46339
+f3 slot 7 kinds=unready,unsure,int range=2..2
+f3 head 4 slots=int[0..46340],int[-2147483648..2147483647],int[0..2147483647],function:2,unsure,unsure,unsure,unsure stack=-
+f3 at 0 slots=int[0..46340],unready,unready,function:2,unready,unready,unready,unready stack=-
+f3 at 1 slots=int[0..46340],unready,unready,function:2,unready,unready,unready,unready stack=int[0..0]
+f3 at 2 slots=int[0..46340],int[0..0],unready,function:2,unready,unready,unready,unready stack=-
+f3 at 3 slots=int[0..46340],int[0..0],unready,function:2,unready,unready,unready,unready stack=int[0..0]
+f3 at 4 slots=int[0..46340],int[-2147483648..2147483647],int[0..2147483647],function:2,unsure,unsure,unsure,unsure stack=-
+f3 at 5 slots=int[0..46340],int[-2147483648..2147483647],int[0..2147483647],function:2,unsure,unsure,unsure,unsure stack=int[0..2147483647]
+f3 at 6 slots=int[0..46340],int[-2147483648..2147483647],int[0..2147483647],function:2,unsure,unsure,unsure,unsure stack=int[0..2147483647],int[0..46340]
+f3 at 7 slots=int[1..46340],int[-2147483648..2147483647],int[0..46339],function:2,unsure,unsure,unsure,unsure stack=-
+f3 at 8 slots=int[1..46340],int[-2147483648..2147483647],int[0..46339],function:2,unsure,unsure,unsure,unsure stack=-
+f3 at 9 slots=int[1..46340],int[-2147483648..2147483647],int[0..46339],function:2,unsure,unsure,unsure,unsure stack=int[-2147483648..2147483647]
+f3 at 10 slots=int[1..46340],int[-2147483648..2147483647],int[0..46339],function:2,unsure,unsure,unsure,unsure stack=int[-2147483648..2147483647],int[1..1]
+f3 at 11 slots=int[1..46340],int[-2147483648..2147483647],int[0..46339],function:2,unsure,int[1..1],unsure,unsure stack=int[-2147483648..2147483647]
+f3 at 12 slots=int[1..46340],int[-2147483648..2147483647],int[0..46339],function:2,int[-2147483648..2147483647],int[1..1],unsure,unsure stack=-
+f3 at 13 slots=int[1..46340],int[-2147483648..2147483647],int[0..46339],function:2,int[-2147483648..2147483647],int[1..1],unsure,unsure stack=int[-2147483648..2147483647]
+f3 at 14 slots=int[1..46340],int[-2147483648..2147483647],int[0..46339],function:2,int[-2147483648..2147483647],int[1..1],unsure,unsure stack=int[-2147483648..2147483647],int[1..1]
+f3 at 15 slots=int[1..46340],int[-2147483648..2147483647],int[0..46339],function:2,int[-2147483648..2147483647],int[1..1],unsure,unsure stack=int[-2147483648..2147483647]
+f3 at 16 slots=int[1..46340],int[-2147483648..2147483647],int[0..46339],function:2,int[-2147483648..2147483647],int[1..1],unsure,unsure stack=int[-2147483648..2147483647],int[-2147483648..2147483647]
+f3 at 17 slots=int[1..46340],int[-2147483648..2147483647],int[0..46339],function:2,int[-2147483648..2147483647],int[1..1],unsure,unsure stack=int[-2147483648..2147483647]
+f3 at 18 slots=int[1..46340],int[-2147483648..2147483647],int[0..46339],function:2,int[-2147483648..2147483647],int[1..1],unsure,unsure stack=int[-2147483648..2147483647],int[0..46339]
+f3 at 19 slots=int[1..46340],int[-2147483648..2147483647],int[0..46339],function:2,int[-2147483648..2147483647],int[1..1],unsure,unsure stack=int[-2147483648..2147483647],int[0..46339],int[2..2]
+f3 at 20 slots=int[1..46340],int[-2147483648..2147483647],int[0..46339],function:2,int[-2147483648..2147483647],int[1..1],unsure,int[2..2] stack=int[-2147483648..2147483647],int[0..46339]
+f3 at 21 slots=int[1..46340],int[-2147483648..2147483647],int[0..46339],function:2,int[-2147483648..2147483647],int[1..1],int[0..46339],int[2..2] stack=int[-2147483648..2147483647]
+f3 at 22 slots=int[1..46340],int[-2147483648..2147483647],int[0..46339],function:2,int[-2147483648..2147483647],int[1..1],int[0..46339],int[2..2] stack=int[-2147483648..2147483647],int[0..46339]
+f3 at 23 slots=int[1..46340],int[-2147483648..2147483647],int[0..46339],function:2,int[-2147483648..2147483647],int[1..1],int[0..46339],int[2..2] stack=int[-2147483648..2147483647],int[0..46339],int[2..2]
+f3 at 24 slots=int[1..46340],int[-2147483648..2147483647],int[0..46339],function:2,int[-2147483648..2147483647],int[1..1],int[0..46339],int[2..2] stack=int[-2147483648..2147483647],int[0..92678]
+f3 at 25 slots=int[1..46340],int[-2147483648..2147483647],int[0..46339],function:2,int[-2147483648..2147483647],int[1..1],int[0..46339],int[2..2] stack=int[-2147483648..2147483647],int[0..92678],int[0..46339]
+f3 at 26 slots=int[1..46340],int[-2147483648..2147483647],int[0..46339],function:2,int[-2147483648..2147483647],int[1..1],int[0..46339],int[2..2] stack=int[-2147483648..2147483647],int[-46339..92678]
+f3 at 27 slots=int[1..46340],int[-2147483648..2147483647],int[0..46339],function:2,int[-2147483648..2147483647],int[1..1],int[0..46339],int[2..2] stack=int[-2147483648..2147483647]
+f3 at 28 slots=int[1..46340],int[-2147483648..2147483647],int[0..46339],function:2,int[-2147483648..2147483647],int[1..1],int[0..46339],int[2..2] stack=int[-2147483648..2147483647]
+f3 at 29 slots=int[1..46340],int[-2147483648..2147483647],int[0..46339],function:2,int[-2147483648..2147483647],int[1..1],int[0..46339],int[2..2] stack=-
+f3 at 30 slots=int[1..46340],int[-2147483648..2147483647],int[1..46340],function:2,int[-2147483648..2147483647],int[1..1],int[0..46339],int[2..2] stack=int[0..46339]
+f3 at 31 slots=int[1..46340],int[-2147483648..2147483647],int[1..46340],function:2,int[-2147483648..2147483647],int[1..1],int[0..46339],int[2..2] stack=-
+f3 at 32 slots=int[0..46340],int[-2147483648..2147483647],int[0..2147483647],function:2,unsure,unsure,unsure,unsure stack=-
+f3 arrived 33 slots=int[0..46340],int[-2147483648..2147483647],int[0..2147483647],function:2,unsure,unsure,unsure,unsure stack=int[-2147483648..2147483647]
+f3 at 33 slots=int[0..46340],int[-2147483648..2147483647],int[0..2147483647],function:2,unsure,unsure,unsure,unsure stack=number
+f4 code name=edge returns=number parameters=number
+f4 cells -
+f4 skipped -
+f4 fused -
+f4 demoted -
+f4 slot 0 kinds=int range=-9007199254740991..9007199254740991
+f4 at 0 slots=int[-9007199254740991..9007199254740991] stack=-
+f4 at 1 slots=int[-9007199254740991..9007199254740991] stack=int[-9007199254740991..9007199254740991]
+f4 at 2 slots=int[-9007199254740991..9007199254740991] stack=int[-9007199254740991..9007199254740991],int[1..1]
+f4 arrived 3 slots=int[-9007199254740991..9007199254740991] stack=int[-9007199254740991..9007199254740990]
+f4 at 3 slots=int[-9007199254740991..9007199254740991] stack=number
+f5 code name=edges returns=number parameters=int[0..2],int[-9007199254740990..9007199254740991]
+f5 cells -
+f5 skipped -
+f5 fused 7
+f5 demoted -
+f5 slot 0 kinds=int range=0..2
+f5 slot 1 kinds=int range=-9007199254740990..9007199254740991
+f5 slot 2 kinds=unready,int range=-9007199254740991..9007199254740991
+f5 slot 3 kinds=unready,int range=0..9007199254740991
+f5 slot 4 kinds=function:4 range=-
+f5 slot 5 kinds=unready,unsure,int range=-9007199254740991..9007199254740991
+f5 slot 6 kinds=unready,unsure,int range=-9007199254740990..9007199254740991
+f5 head 4 slots=int[0..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[0..9007199254740991],function:4,unsure,unsure stack=-
+f5 at 0 slots=int[0..2],int[-9007199254740990..9007199254740991],unready,unready,function:4,unready,unready stack=-
+f5 at 1 slots=int[0..2],int[-9007199254740990..9007199254740991],unready,unready,function:4,unready,unready stack=int[0..0]
+f5 at 2 slots=int[0..2],int[-9007199254740990..9007199254740991],int[0..0],unready,function:4,unready,unready stack=-
+f5 at 3 slots=int[0..2],int[-9007199254740990..9007199254740991],int[0..0],unready,function:4,unready,unready stack=int[0..0]
+f5 at 4 slots=int[0..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[0..9007199254740991],function:4,unsure,unsure stack=-
+f5 at 5 slots=int[0..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[0..9007199254740991],function:4,unsure,unsure stack=int[0..9007199254740991]
+f5 at 6 slots=int[0..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[0..9007199254740991],function:4,unsure,unsure stack=int[0..9007199254740991],int[0..2]
+f5 at 7 slots=int[1..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[0..1],function:4,unsure,unsure stack=-
+f5 at 8 slots=int[1..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[0..1],function:4,unsure,unsure stack=-
+f5 at 9 slots=int[1..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[0..1],function:4,unsure,unsure stack=int[-9007199254740990..9007199254740991]
+f5 at 10 slots=int[1..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[0..1],function:4,unsure,unsure stack=int[-9007199254740990..9007199254740991],int[0..1]
+f5 at 11 slots=int[1..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[0..1],function:4,unsure,unsure stack=int[-9007199254740991..9007199254740991]
+f5 at 12 slots=int[1..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[0..1],function:4,int[-9007199254740991..9007199254740991],unsure stack=-
+f5 at 13 slots=int[1..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[0..1],function:4,int[-9007199254740991..9007199254740991],unsure stack=int[-9007199254740991..9007199254740991]
+f5 at 14 slots=int[1..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[0..1],function:4,int[-9007199254740991..9007199254740991],unsure stack=int[-9007199254740991..9007199254740991],int[1..1]
+f5 at 15 slots=int[1..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[0..1],function:4,int[-9007199254740991..9007199254740991],unsure stack=int[-9007199254740991..9007199254740990]
+f5 at 16 slots=int[1..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[0..1],function:4,int[-9007199254740991..9007199254740991],unsure stack=int[-9007199254740991..9007199254740990],int[-9007199254740990..9007199254740991]
+f5 at 17 slots=int[1..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[0..1],function:4,int[-9007199254740991..9007199254740991],unsure stack=int[-9007199254740991..9007199254740990],int[-9007199254740991..9007199254740990]
+f5 at 18 slots=int[1..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[0..1],function:4,int[-9007199254740991..9007199254740991],unsure stack=int[-9007199254740991..9007199254740990],int[-9007199254740991..9007199254740990],int[1..1]
+f5 at 19 slots=int[1..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[0..1],function:4,int[-9007199254740991..9007199254740991],unsure stack=int[-9007199254740991..9007199254740990],int[-9007199254740990..9007199254740991]
+f5 at 20 slots=int[1..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[0..1],function:4,int[-9007199254740991..9007199254740991],int[-9007199254740990..9007199254740991] stack=int[-9007199254740991..9007199254740990]
+f5 at 21 slots=int[1..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[0..1],function:4,int[-9007199254740991..9007199254740991],int[-9007199254740990..9007199254740991] stack=int[-9007199254740991..9007199254740990],int[-9007199254740990..9007199254740991]
+f5 at 22 slots=int[1..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[0..1],function:4,int[-9007199254740991..9007199254740991],int[-9007199254740990..9007199254740991] stack=int[-9007199254740991..9007199254740990],int[-9007199254740990..9007199254740991],int[1..1]
+f5 at 23 slots=int[1..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[0..1],function:4,int[-9007199254740991..9007199254740991],int[-9007199254740990..9007199254740991] stack=int[-9007199254740991..9007199254740990],int[-9007199254740991..9007199254740990]
+f5 at 24 slots=int[1..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[0..1],function:4,int[-9007199254740991..9007199254740991],int[-9007199254740990..9007199254740991] stack=int[-9007199254740991..9007199254740991]
+f5 at 25 slots=int[1..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[0..1],function:4,int[-9007199254740991..9007199254740991],int[-9007199254740990..9007199254740991] stack=int[-9007199254740991..9007199254740991]
+f5 at 26 slots=int[1..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[0..1],function:4,int[-9007199254740991..9007199254740991],int[-9007199254740990..9007199254740991] stack=-
+f5 at 27 slots=int[1..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[1..2],function:4,int[-9007199254740991..9007199254740991],int[-9007199254740990..9007199254740991] stack=int[0..1]
+f5 at 28 slots=int[1..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[1..2],function:4,int[-9007199254740991..9007199254740991],int[-9007199254740990..9007199254740991] stack=-
+f5 at 29 slots=int[0..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[0..9007199254740991],function:4,unsure,unsure stack=-
+f5 arrived 30 slots=int[0..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[0..9007199254740991],function:4,unsure,unsure stack=int[-9007199254740991..9007199254740991]
+f5 at 30 slots=int[0..2],int[-9007199254740990..9007199254740991],int[-9007199254740991..9007199254740991],int[0..9007199254740991],function:4,unsure,unsure stack=number
+f6 code name=half returns=number parameters=number
+f6 cells -
+f6 skipped -
+f6 fused -
+f6 demoted -
+f6 slot 0 kinds=number range=-
+f6 at 0 slots=number stack=-
+f6 at 1 slots=number stack=number
+f6 at 2 slots=number stack=number,number
+f6 at 3 slots=number stack=number
+f7 code name=halves returns=number parameters=int[0..3]
+f7 cells -
+f7 skipped -
+f7 fused 7
+f7 demoted -
+f7 slot 0 kinds=int range=0..3
+f7 slot 1 kinds=unready,number range=-
+f7 slot 2 kinds=unready,int range=0..9007199254740991
+f7 slot 3 kinds=function:6 range=-
+f7 slot 4 kinds=unready,unsure,number range=-
+f7 head 4 slots=int[0..3],number,int[0..9007199254740991],function:6,unsure stack=-
+f7 at 0 slots=int[0..3],unready,unready,function:6,unready stack=-
+f7 at 1 slots=int[0..3],unready,unready,function:6,unready stack=number
+f7 at 2 slots=int[0..3],number,unready,function:6,unready stack=-
+f7 at 3 slots=int[0..3],number,unready,function:6,unready stack=int[0..0]
+f7 at 4 slots=int[0..3],number,int[0..9007199254740991],function:6,unsure stack=-
+f7 at 5 slots=int[0..3],number,int[0..9007199254740991],function:6,unsure stack=int[0..9007199254740991]
+f7 at 6 slots=int[0..3],number,int[0..9007199254740991],function:6,unsure stack=int[0..9007199254740991],int[0..3]
+f7 at 7 slots=int[1..3],number,int[0..2],function:6,unsure stack=-
+f7 at 8 slots=int[1..3],number,int[0..2],function:6,unsure stack=-
+f7 at 9 slots=int[1..3],number,int[0..2],function:6,unsure stack=number
+f7 at 10 slots=int[1..3],number,int[0..2],function:6,number stack=-
+f7 at 11 slots=int[1..3],number,int[0..2],function:6,number stack=number
+f7 at 12 slots=int[1..3],number,int[0..2],function:6,number stack=number,number
+f7 at 13 slots=int[1..3],number,int[0..2],function:6,number stack=number
+f7 at 14 slots=int[1..3],number,int[0..2],function:6,number stack=number,number
+f7 at 15 slots=int[1..3],number,int[0..2],function:6,number stack=number
+f7 at 16 slots=int[1..3],number,int[0..2],function:6,number stack=number
+f7 at 17 slots=int[1..3],number,int[0..2],function:6,number stack=-
+f7 at 18 slots=int[1..3],number,int[1..3],function:6,number stack=int[0..2]
+f7 at 19 slots=int[1..3],number,int[1..3],function:6,number stack=-
+f7 at 20 slots=int[0..3],number,int[0..9007199254740991],function:6,unsure stack=-
+f7 at 21 slots=int[0..3],number,int[0..9007199254740991],function:6,unsure stack=number
+f8 code name=scaled returns=number parameters=number
+f8 cells -
+f8 skipped -
+f8 fused -
+f8 demoted -
+f8 slot 0 kinds=number range=-
+f8 at 0 slots=number stack=-
+f8 at 1 slots=number stack=number
+f8 at 2 slots=number stack=number,number
+f8 at 3 slots=number stack=number
+f9 code name=wholes returns=number parameters=int[0..4]
+f9 cells -
+f9 skipped -
+f9 fused 7
+f9 demoted 1
+f9 slot 0 kinds=int range=0..4
+f9 slot 1 kinds=unready,number range=-
+f9 slot 2 kinds=unready,int range=0..9007199254740991
+f9 slot 3 kinds=function:8 range=-
+f9 slot 4 kinds=unready,unsure,int range=0..3
+f9 head 4 slots=int[0..4],number,int[0..9007199254740991],function:8,unsure stack=-
+f9 at 0 slots=int[0..4],unready,unready,function:8,unready stack=-
+f9 at 1 slots=int[0..4],unready,unready,function:8,unready stack=number
+f9 at 2 slots=int[0..4],number,unready,function:8,unready stack=-
+f9 at 3 slots=int[0..4],number,unready,function:8,unready stack=int[0..0]
+f9 at 4 slots=int[0..4],number,int[0..9007199254740991],function:8,unsure stack=-
+f9 at 5 slots=int[0..4],number,int[0..9007199254740991],function:8,unsure stack=int[0..9007199254740991]
+f9 at 6 slots=int[0..4],number,int[0..9007199254740991],function:8,unsure stack=int[0..9007199254740991],int[0..4]
+f9 at 7 slots=int[1..4],number,int[0..3],function:8,unsure stack=-
+f9 at 8 slots=int[1..4],number,int[0..3],function:8,unsure stack=-
+f9 at 9 slots=int[1..4],number,int[0..3],function:8,unsure stack=conversion:toNumber
+f9 at 10 slots=int[1..4],number,int[0..3],function:8,unsure stack=conversion:toNumber,int[0..3]
+f9 at 11 slots=int[1..4],number,int[0..3],function:8,unsure stack=int[0..3]
+f9 at 12 slots=int[1..4],number,int[0..3],function:8,int[0..3] stack=-
+f9 at 13 slots=int[1..4],number,int[0..3],function:8,int[0..3] stack=int[0..3]
+f9 at 14 slots=int[1..4],number,int[0..3],function:8,int[0..3] stack=int[0..3],int[3..3]
+f9 at 15 slots=int[1..4],number,int[0..3],function:8,int[0..3] stack=int[0..9]
+f9 arrived 16 slots=int[1..4],number,int[0..3],function:8,int[0..3] stack=int[0..9],number
+f9 at 16 slots=int[1..4],number,int[0..3],function:8,int[0..3] stack=number,number
+f9 at 17 slots=int[1..4],number,int[0..3],function:8,int[0..3] stack=number
+f9 at 18 slots=int[1..4],number,int[0..3],function:8,int[0..3] stack=number
+f9 at 19 slots=int[1..4],number,int[0..3],function:8,int[0..3] stack=-
+f9 at 20 slots=int[1..4],number,int[1..4],function:8,int[0..3] stack=int[0..3]
+f9 at 21 slots=int[1..4],number,int[1..4],function:8,int[0..3] stack=-
+f9 at 22 slots=int[0..4],number,int[0..9007199254740991],function:8,unsure stack=-
+f9 at 23 slots=int[0..4],number,int[0..9007199254740991],function:8,unsure stack=number
+f10 code name=<main> returns=number parameters=-
+f10 cells -
+f10 skipped 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19
+f10 fused -
+f10 demoted -
+f10 slot 0 kinds=function:0 range=-
+f10 slot 1 kinds=function:1 range=-
+f10 slot 2 kinds=function:2 range=-
+f10 slot 3 kinds=function:3 range=-
+f10 slot 4 kinds=function:4 range=-
+f10 slot 5 kinds=function:5 range=-
+f10 slot 6 kinds=function:6 range=-
+f10 slot 7 kinds=function:7 range=-
+f10 slot 8 kinds=function:8 range=-
+f10 slot 9 kinds=function:9 range=-
+f10 slot 10 kinds=unready,array range=-
+f10 at 0 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=-
+f10 at 1 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=-
+f10 at 2 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=-
+f10 at 3 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=-
+f10 at 4 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=-
+f10 at 5 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=-
+f10 at 6 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=-
+f10 at 7 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=-
+f10 at 8 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=-
+f10 at 9 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=-
+f10 at 10 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=-
+f10 at 11 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=-
+f10 at 12 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=-
+f10 at 13 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=-
+f10 at 14 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=-
+f10 at 15 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=-
+f10 at 16 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=-
+f10 at 17 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=-
+f10 at 18 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=-
+f10 at 19 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=-
+f10 at 20 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=-
+f10 at 21 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=number
+f10 at 22 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=number,number
+f10 at 23 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=number,number,number
+f10 at 24 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=number,number,number,number
+f10 at 25 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=number,number,number,number,number
+f10 at 26 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=number,number,number,number,number,number
+f10 at 27 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,unready stack=array
+f10 at 28 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=-
+f10 at 29 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console
+f10 at 30 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log
+f10 at 31 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,function:1
+f10 at 32 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,function:1,array
+f10 at 33 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,function:1,array,int[2730..2730]
+f10 at 34 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,function:1,array,int[2730..2730],int[0..0]
+f10 at 35 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-9007199254740991..9007199254740991]
+f10 at 36 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-9007199254740991..9007199254740991],function:1
+f10 at 37 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-9007199254740991..9007199254740991],function:1,array
+f10 at 38 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-9007199254740991..9007199254740991],function:1,array,int[4095..4095]
+f10 at 39 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-9007199254740991..9007199254740991],function:1,array,int[4095..4095],int[3..3]
+f10 at 40 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991]
+f10 at 41 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],function:1
+f10 at 42 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],function:1,array
+f10 at 43 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],function:1,array,int[1365..1365]
+f10 at 44 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],function:1,array,int[1365..1365],int[9..9]
+f10 at 45 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991]
+f10 arrived 46 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],function:1
+f10 at 46 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,number,number,number,function:1
+f10 at 47 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,number,number,number,function:1,array
+f10 at 48 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,number,number,number,function:1,array,int[5..5]
+f10 at 49 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,number,number,number,function:1,array,int[5..5],int[2..2]
+f10 at 50 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,number,number,number,function:1,array,int[5..5],int[-2..-2]
+f10 arrived 51 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,number,number,number,int[-9007199254740991..9007199254740991]
+f10 at 51 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,number,number,number,number
+f10 at 52 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=undefined
+f10 at 53 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=-
+f10 at 54 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console
+f10 at 55 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log
+f10 at 56 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,function:3
+f10 at 57 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,function:3,int[0..0]
+f10 at 58 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-2147483648..2147483647]
+f10 at 59 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-2147483648..2147483647],function:3
+f10 at 60 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-2147483648..2147483647],function:3,int[3..3]
+f10 at 61 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-2147483648..2147483647],int[-2147483648..2147483647]
+f10 at 62 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-2147483648..2147483647],int[-2147483648..2147483647],function:3
+f10 at 63 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-2147483648..2147483647],int[-2147483648..2147483647],function:3,int[46340..46340]
+f10 arrived 64 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-2147483648..2147483647],int[-2147483648..2147483647],int[-2147483648..2147483647]
+f10 at 64 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,number,number,number
+f10 at 65 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=undefined
+f10 at 66 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=-
+f10 at 67 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console
+f10 at 68 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log
+f10 at 69 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,function:5
+f10 at 70 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,function:5,int[0..0]
+f10 at 71 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,function:5,int[0..0],int[9007199254740991..9007199254740991]
+f10 at 72 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-9007199254740991..9007199254740991]
+f10 at 73 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-9007199254740991..9007199254740991],function:5
+f10 at 74 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-9007199254740991..9007199254740991],function:5,int[2..2]
+f10 at 75 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-9007199254740991..9007199254740991],function:5,int[2..2],int[9007199254740991..9007199254740991]
+f10 at 76 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991]
+f10 at 77 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],function:5
+f10 at 78 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],function:5,int[1..1]
+f10 at 79 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],function:5,int[1..1],int[9007199254740990..9007199254740990]
+f10 at 80 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],function:5,int[1..1],int[-9007199254740990..-9007199254740990]
+f10 arrived 81 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991],int[-9007199254740991..9007199254740991]
+f10 at 81 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,number,number,number
+f10 at 82 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=undefined
+f10 at 83 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=-
+f10 at 84 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console
+f10 at 85 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log
+f10 at 86 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,function:7
+f10 at 87 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,function:7,int[0..0]
+f10 at 88 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,number
+f10 at 89 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,number,function:7
+f10 at 90 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,number,function:7,int[3..3]
+f10 at 91 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,number,number
+f10 at 92 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,number,number,function:9
+f10 at 93 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,number,number,function:9,int[0..0]
+f10 at 94 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,number,number,number
+f10 at 95 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,number,number,number,function:9
+f10 at 96 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,number,number,number,function:9,int[4..4]
+f10 at 97 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=console,log,number,number,number,number
+f10 at 98 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=undefined
+f10 at 99 slots=function:0,function:1,function:2,function:3,function:4,function:5,function:6,function:7,function:8,function:9,array stack=-
+f10 alloc 26 array escapes captured
+f10 alloc 46 array passed-down to=f1

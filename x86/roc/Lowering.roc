@@ -356,9 +356,11 @@ inlined_lowering : Bytecode.Program,
 	proved : LoweringBasics.Proved,
 	recount : Bool,
 } -> Try(Tried, [Refused(Str), Uncountable])
-inlined_lowering = |threaded, { flip, limits, proved, recount }| {
+inlined_lowering = |threaded, { flip, limits, proved: as_given, recount }| {
 	inlining = Inlining.inlined_program(threaded)
 	if inlining.sites > 0 {
+		# The inlined bodies' parameters' slots, for `inlined_integers`.
+		proved = { ..as_given, inlined_parameters: inlining.parameters }
 		# The walks counted again once the calls are in line: a walk whose
 		# loop held a call LoopInvariants can't plan may keep its facts now.
 		# The inlined program is taken as it was when that one is refused.
@@ -405,6 +407,7 @@ inlined_lowering = |threaded, { flip, limits, proved, recount }| {
 			Err(Refused(_)) => {}
 		}
 	}
+	proved = as_given
 	replaced_rules(threaded, { limits, proved, remarks: inlining.plain_remarks }).map_ok(
 		|replaced| versions_tried(
 			replaced.program,
@@ -928,7 +931,12 @@ items_setup = |program, { versions, limits, proved }| {
 					typed = IntegerSlots.integer_locals(
 						code,
 						{
-							wholes: wholes.get(index) ?? [],
+							wholes: (wholes.get(index) ?? []).concat(
+								inlined_integers(
+									proved.inlined_parameters,
+									{ typed_by_code, index },
+								),
+							),
 							boxed: Set.from_list(cells),
 							parameters: parameter_count(code),
 						},
@@ -1626,6 +1634,33 @@ integer_parameter = |context, { code, slot }| {
 		_ => Err(NotInteger)
 	}
 }
+
+## The slots of code `index` that an inlined body's parameter took
+## (Inlining.roc, `LoweringBasics.InlinedParameter`) whose parameter kava
+## proves an `i32` or an `i64`, each with its type's range: integer slots,
+## as a typed `let`'s are (x86/INTEGERS.md, §6). The argument set into one
+## is a value kava held to the parameter's type, as at a direct call (kava
+## refuses an untyped argument to a typed parameter), so its store's
+## truncation is exact; without this the slot met its first pass's
+## `undefined` at the loop's head and the parameter was a double all
+## through the body.
+inlined_integers : List(LoweringBasics.InlinedParameter),
+{
+	typed_by_code : List(List(LoweringBasics.Kind)),
+	index : U64,
+} -> List(IntegerSlots.Whole)
+inlined_integers = |parameters, { typed_by_code, index }|
+	parameters.keep_oks(
+		|{ code, slot, callee, parameter }|
+			if code != index {
+				Err(OtherCode)
+			} else {
+				match (typed_by_code.get(callee) ?? []).get(parameter) {
+					Ok(Integer(range)) => Ok({ slot, range })
+					_ => Err(NotInteger)
+				}
+			},
+	)
 
 ## Each code's parameters' proved kinds (LoweringBasics.Signature), by the
 ## definition each `MakeClosure` makes it from: a signature at the
@@ -5640,7 +5675,8 @@ integers_stepped = |state, { slot, step }|
 
 ## Which of the stack's places, bottom first, an instruction keeps as
 ## `Integer`s; the rest are made doubles. An instruction that reads none of
-## the stack (a push, a load, a builtin's load, a step of a slot) keeps them
+## the stack (a push, a load, a builtin's load, a conversion's name, a step
+## of a slot) keeps them
 ## all, and `Pop` drops its own. Of those that read the top, each keeps the
 ## places below what it reads (a property's read and a method's lookup
 ## among them, so an argument waiting under `Math.floor(...)` stays one),
@@ -5682,6 +5718,12 @@ integers_kept = |site, { instruction, state, demoted, joined }| {
 	match instruction {
 		LoadLocal(_) | PushNumber(_) | PushText(_) | PushBoolean(_) => keeping(0, [])
 		PushNull | PushUndefined | LoadBoxed(_) | LoadBuiltin(_) | UpdateLocal(_) => keeping(0, [])
+		# A conversion's name (`divTrunc`, one of TypedLowering's
+		# `conversion_names`) pushes its `Conversion` and reads nothing, so an
+		# argument waiting under `step(run, divTrunc(a, b))` stays an
+		# `Integer`. Any other missing name keeps none.
+		MissingName({ name, at: _ }) if TypedLowering.conversion_names.contains(name) =>
+			keeping(0, [])
 		Pop | Duplicate => keeping(0, [])
 		StoreLocal(slot) | SetLocal(slot) => keeping(1, [integer_storable(site, { slot, demoted })])
 		SetBoxed(slot) => keeping(1, [is_integer_box(site, slot)])

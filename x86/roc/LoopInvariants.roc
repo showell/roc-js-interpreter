@@ -18,7 +18,9 @@
 ##   address and no key, and whose slow ways find every fact again
 ##   (`refresh_items`, below); no call, no method but a pure one of the
 ##   global `Math` (`is_pure_math`: `Math.floor(a / b)` runs no code of the
-##   program), no `++` of an item or a property, no `for ... of`, no spread,
+##   program) or a conversion kava reserves (`is_conversion_call`:
+##   `divTrunc(a, b)` runs none either), no `++` of an item or a property,
+##   no `for ... of`, no spread,
 ##   no closure, no `try`;
 ## - no jump from outside it lands in it, its head included: the head is
 ##   reached by the fall from before, where the facts are loaded, and by
@@ -72,6 +74,7 @@ import LoweringBasics
 import Runtime
 import RuntimeBuilders
 import ShapeGuards
+import TypedLowering
 import Versioning
 import X86
 
@@ -382,15 +385,19 @@ LoopInvariants :: [].{
 	is_builtin_call = |instructions, { at, landed, owner, names }|
 		match instructions.get(at) {
 			Ok(CallMethod({ name, site: { count, written: _, at: _ } })) =>
-				match lookup_of_call(instructions, { at, count }) {
+				match callee_of_call(instructions, { at, count }) {
 					Ok(lookup) =>
-						lookup > 0
-							and is_builtin_load(instructions, { at: lookup - 1, owner })
-							and names.contains(name)
-							and !landed.sublist({
-								start: lookup,
-								len: at - lookup + 1,
-							}).any(|lands| lands)
+						match instructions.get(lookup) {
+							Ok(MethodLookup(_, _)) =>
+								lookup > 0
+									and is_builtin_load(instructions, { at: lookup - 1, owner })
+									and names.contains(name)
+									and !landed.sublist({
+										start: lookup,
+										len: at - lookup + 1,
+									}).any(|lands| lands)
+							_ => False
+						}
 					Err(_) => False
 				}
 			_ => False
@@ -573,7 +580,11 @@ is_planned = |code, { head, back, excluded, landed }| {
 		return False
 	}
 	for (instruction, at) in code.ops.map_with_index(|instruction, at| (instruction, at)) {
-		if inside(at) and !keeps_facts_of(instruction) and !is_pure_math(code.ops, { at, landed }) {
+		keeps =
+			keeps_facts_of(instruction)
+			or is_pure_math(code.ops, { at, landed })
+			or is_conversion_call(code.ops, { at, landed })
+		if inside(at) and !keeps {
 			return False
 		}
 		crossing = match Successors.target_of(Successors.of(instruction, at)) {
@@ -658,6 +669,61 @@ is_pure_math = |instructions, { at, landed }|
 		_ => False
 	}
 
+## Whether the instruction at `at` is a `Call` of a conversion kava
+## reserves (TypedLowering's `conversion_names`: `divTrunc`, `toI64`, ...),
+## its callee the `MissingName` of that name found back through the straight
+## run of instructions that make its arguments, where no jump lands. Such a
+## call runs no code of the program and keeps every fact: in a program with
+## kava's traps it is lowered in line (TypedLowering's `conversion_way`), its
+## arguments numbers kava proved, and its only way out is a trap's stop; in
+## one without, the `MissingName` throws node's ReferenceError first, so the
+## call is never reached. A program's own function of that name is no
+## `MissingName`: kava refuses the name, and plain code loads it as a local.
+is_conversion_call : List(Bytecode.Op), { at : U64, landed : List(Bool) } -> Bool
+is_conversion_call = |instructions, { at, landed }|
+	match instructions.get(at) {
+		Ok(Call({ count, written: _, at: _ })) =>
+			match callee_of_call(instructions, { at, count }) {
+				Ok(callee) =>
+					match instructions.get(callee) {
+						Ok(MissingName({ name, at: _ })) =>
+							TypedLowering.conversion_names.contains(name)
+								and !landed.sublist({
+									start: callee + 1,
+									len: at - callee,
+								}).any(|lands| lands)
+						_ => False
+					}
+				Err(_) => False
+			}
+		_ => False
+	}
+
+## The place of the instruction that pushed the function a call at `at`
+## calls, `count` arguments above it (a `CallMethod`'s `MethodLookup`, a
+## `Call`'s `MissingName`), followed back through the straight run of
+## instructions that make the arguments: the first whose value is the one
+## at that depth, as the first value it pushes.
+callee_of_call : List(Bytecode.Op), { at : U64, count : U64 } -> Try(U64, [NotFound])
+callee_of_call = |instructions, { at, count }| {
+	var $depth = count
+	var $place = at
+	while $place > 0 {
+		$place = $place - 1
+		instruction = instructions.get($place) ?? crash "LoopInvariants.callee_of_call: a place"
+		effect = straight_effect(instruction)?
+		if $depth < effect.given {
+			return if $depth == 0 {
+				Ok($place)
+			} else {
+				Err(NotFound)
+			}
+		}
+		$depth = $depth - effect.given + effect.taken
+	}
+	Err(NotFound)
+}
+
 ## Whether the instruction at `at` reads the global `owner`.
 is_builtin_load : List(Bytecode.Op), { at : U64, owner : Str } -> Bool
 is_builtin_load = |instructions, { at, owner }|
@@ -666,29 +732,6 @@ is_builtin_load = |instructions, { at, owner }|
 		_ => False
 	}
 
-## The place of the `MethodLookup` whose function the `CallMethod` at `at`
-## calls, `count` arguments above it: followed back through the straight
-## run of instructions that make the arguments, the first whose value is
-## the one at that depth.
-lookup_of_call : List(Bytecode.Op), { at : U64, count : U64 } -> Try(U64, [NotFound])
-lookup_of_call = |instructions, { at, count }| {
-	var $depth = count
-	var $place = at
-	while $place > 0 {
-		$place = $place - 1
-		instruction = instructions.get($place) ?? crash "LoopInvariants.lookup_of_call: a place"
-		effect = straight_effect(instruction)?
-		if $depth < effect.given {
-			return match instruction {
-				MethodLookup(_, _) if $depth == 0 => Ok($place)
-				_ => Err(NotFound)
-			}
-		}
-		$depth = $depth - effect.given + effect.taken
-	}
-	Err(NotFound)
-}
-
 ## How an instruction that may make a call's arguments moves the stack, for
 ## straight instructions alone: no jump.
 straight_effect : Bytecode.Op -> Try({ taken : U64, given : U64 }, [NotFound])
@@ -696,7 +739,7 @@ straight_effect = |instruction| {
 	pushed = Ok({ taken: 0, given: 1 })
 	match instruction {
 		PushNumber(_) | PushText(_) | PushBoolean(_) | PushNull | PushUndefined => pushed
-		LoadLocal(_) | LoadBoxed(_) | LoadBuiltin(_) => pushed
+		LoadLocal(_) | LoadBoxed(_) | LoadBuiltin(_) | MissingName(_) => pushed
 		Unary(_, _) | GetProperty(_, _) => Ok({ taken: 1, given: 1 })
 		Binary(_, _) | GetIndex(_) => Ok({ taken: 2, given: 1 })
 		Duplicate => Ok({ taken: 1, given: 2 })

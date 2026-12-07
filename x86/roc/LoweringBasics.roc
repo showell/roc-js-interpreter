@@ -187,7 +187,9 @@ LoweringBasics :: [].{
 	## function's parameters (`Signature`), the kinds of the values its
 	## operations, cells and items give (`ProvedKinds`), and the declaration
 	## places kava proves an integer, each with its type's range
-	## (`kava_integers`; IntegerSlots.roc reads them).
+	## (`kava_integers`; IntegerSlots.roc reads them); and the slots inlined
+	## bodies' parameters took (`InlinedParameter`), which Inlining.roc
+	## finds, for the lowering to give each its proved integer type.
 	Proved : {
 		appends : List(Ast.Where),
 		takes : List(Ast.Where),
@@ -195,6 +197,20 @@ LoweringBasics :: [].{
 		signatures : List(LoweringBasics.Signature),
 		kinds : LoweringBasics.ProvedKinds,
 		integers : Dict(Ast.Where, IntegerSlots.TypeRange),
+		inlined_parameters : List(LoweringBasics.InlinedParameter),
+	}
+
+	## A slot of a caller's frame that an inlined body's parameter took
+	## (Inlining.roc): the caller's code, the slot, the callee's code and
+	## which of its parameters. The lowering makes it an integer slot of
+	## the parameter's type when kava proves one (Lowering's
+	## `inlined_integers`): the argument set into it is one kava held to
+	## that type, as a direct call's is.
+	InlinedParameter : {
+		code : U64,
+		slot : U64,
+		callee : U64,
+		parameter : U64,
 	}
 
 	## A program's facts when it is JavaScript.
@@ -206,6 +222,7 @@ LoweringBasics :: [].{
 		signatures: [],
 		kinds: LoweringBasics.nothing_proved,
 		integers: Dict.empty(),
+		inlined_parameters: [],
 	}
 
 	## The kinds of values kava's types prove (kava/README.md's "What the

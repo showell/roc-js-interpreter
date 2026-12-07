@@ -107,6 +107,7 @@ Inlining :: [].{
 		instructions : U64,
 		remarks : List(Remarks.Remark),
 		plain_remarks : List(Remarks.Remark),
+		parameters : List(LoweringBasics.InlinedParameter),
 	}
 
 	## The program with each site the budget allows inlined.
@@ -118,6 +119,7 @@ Inlining :: [].{
 			instructions: 0,
 			remarks: [],
 			plain_remarks: [],
+			parameters: [],
 		}
 		makers = match KnownFunctions.makers_of(program) {
 			Ok(found) => found
@@ -135,6 +137,7 @@ Inlining :: [].{
 		var $instructions = 0
 		var $remarks = []
 		var $plain_remarks = []
+		var $parameters = []
 		for index in 0..<program.codes.len() {
 			code = program.codes.get(index) ?? crash "Inlining.inlined_program: a code's index"
 			done = code_inlined(known, { code, index, trying })
@@ -143,6 +146,7 @@ Inlining :: [].{
 			$instructions = $instructions + done.instructions
 			$remarks = $remarks.concat(done.remarks)
 			$plain_remarks = $plain_remarks.concat(done.plain_remarks)
+			$parameters = $parameters.concat(done.parameters)
 		}
 		if trying {
 			return { ..unchanged, remarks: $remarks, plain_remarks: $plain_remarks }
@@ -153,6 +157,7 @@ Inlining :: [].{
 			instructions: $instructions,
 			remarks: $remarks,
 			plain_remarks: $plain_remarks,
+			parameters: $parameters,
 		}
 	}
 
@@ -209,11 +214,12 @@ Placed : { instruction : Bytecode.Op, target : [Toward(U64), Nowhere] }
 
 ## A site chosen: the place of the instruction that loads the callee, the
 ## call's place, the slot of the caller's frame where the callee's start,
-## and the callee's body.
+## the callee's code and its body.
 InlineSite : {
 	load : U64,
 	call : U64,
 	base : U64,
+	callee : U64,
 	body : Body,
 }
 
@@ -289,6 +295,7 @@ code_inlined : LoweringBasics.Known,
 	instructions : U64,
 	remarks : List(Remarks.Remark),
 	plain_remarks : List(Remarks.Remark),
+	parameters : List(LoweringBasics.InlinedParameter),
 }
 code_inlined = |known, { code, index, trying }| {
 	quarter = code.ops.len() * Inlining.most_growth_percent // 100
@@ -366,6 +373,7 @@ code_inlined = |known, { code, index, trying }| {
 											load,
 											call: at,
 											base: $frame,
+											callee: made,
 											body,
 										})
 										$frame = $frame + body.frame_size
@@ -414,6 +422,7 @@ code_inlined = |known, { code, index, trying }| {
 			instructions: 0,
 			remarks: plain_remarks,
 			plain_remarks,
+			parameters: [],
 		}
 	}
 	placed = placed_instructions(code, $chosen)
@@ -423,12 +432,26 @@ code_inlined = |known, { code, index, trying }| {
 			site_remark({ function: index, place, seen: one })
 		},
 	)
+	# Each chosen site's parameters, by the slots of the caller's frame they
+	# took (`LoweringBasics.InlinedParameter`).
+	var $parameters = []
+	for site in $chosen {
+		for parameter in 0..<site.body.parameters {
+			$parameters = $parameters.append({
+				code: index,
+				slot: site.base + parameter,
+				callee: site.callee,
+				parameter,
+			})
+		}
+	}
 	{
 		code: { ..code, ops: placed.instructions, frame_size: $frame },
 		sites: $chosen.len(),
 		instructions: $grown,
 		remarks,
 		plain_remarks,
+		parameters: $parameters,
 	}
 }
 

@@ -48,7 +48,7 @@ Ranked by the estimated gain on a KavaScript contestant. The estimates are read 
 |---|---|---|---|
 | A branch-free select for an integer result (`s >= BASE ? 1 : 0`, fib's carry): the facts' fused list drops it for i64 | fib | likely fib's largest item in time; a data-dependent branch would explain time growing 4.6x where instructions grow 2.36x (inferred; the box has no counters) | not built |
 | The inliner sees past `divTrunc` in a call's argument, and a site whose callee it can't find gets a remark | nibble | about 20% of nibble's port (measured by hand: `op` on its own line) | built (lane nibble-div): `step` inlined; a call of no arguments found too; with the item below, nibble 300 counted 2,912,438,285 to 1,803,857,885 instructions |
-| i64[] items and loop indices kept as integers, not doubles | fib, nibble | 5 to 6 instructions a limb or a line | not built |
+| i64[] items and loop indices kept as integers, not doubles | fib, nibble | 5 to 6 instructions a limb or a line | loop indices: built (lane i64-items): a loop calling a kava conversion is planned, so nibble's walk is counted and its place an Integer, nibble 300 counted 1,803,857,878 to 1,405,534,678 (x86/INTEGERS.md); fib's indices were Integers already. Then an inlined callee's typed parameters are integer slots (`inlined_integers`), so nibble's `run` stays an Integer through `step`: 1,035,685,078 (-42.6% in all). An inlined callee's typed `let`s are not carried yet. Items: blocked on a decision: an `i64[]` is boxed doubles, so a read converts once and a store once until a `Words64` layout (the typed-array design) |
 | Proven ranges in `%` and `divTrunc` (`and 3`, a 32-bit `div`) | nibble | about 12 instructions a line, plus the 64-bit divide's latency | not built; DECIDED 2026-12-07: narrow divides where ranges prove them safe (a 32-bit `div`, `and` for `%` of a non-negative by a power of 2), each refused case with a remark; built (lane nibble-div): Lowering's `division_remarks`, x86/INTEGERS.md §3 |
 | `divTrunc` by a constant power of two of a dividend at least 0 as a `shr` (today the magic multiply) | nibble (`divTrunc(bits, 4096)`) | about 4 instructions a point | not built |
 | A signed 32-bit `idiv` where both ranges lie within the i32's and -2^31 by -1 is ruled out by them | none yet | not estimated | not built; wait for a contestant that divides signed values |
@@ -57,6 +57,7 @@ Ranked by the estimated gain on a KavaScript contestant. The estimates are read 
 | `callee-not-found` also lands on top-level calls outside any loop (`console.log(run(2))`), beside `call-not-in-loop` for others: noisy remarks goldens, output unaffected (nibble-div's review) | remarks only | none | not built |
 | Typed divisions inside class methods get no `narrow-divide` remark (nibble-div's review, `C.m`) | remarks only | none | not built |
 | The ±2^53 range test after each i64 `+ - *` | fib, squares | 24 of fib's 95.5 instructions a limb | decision |
+| An i64 item's conversion fused with its load and store: `cvttsd2si r64, m64` on a read and `movsd m64, xmm` on a store, in place of a `movq` through a register; with the dead copies before fib's store (`movsd [rbp-0x90]`, `mov r8, r11`, `mov rdi, [rbp-0x50]`) | fib, nibble | 2 to 3 instructions a limb, 1 a line (read from the listings, not measured) | not built; a memory form of the conversions touches X86, InstructionTable, Moves and Registers |
 
 **nibble's listing** (the gap against Roc at d8b70e0, 252.1 instructions a point against 92.6; ±25%). The copy chain at the division and the inlined step's result slot are merged (336a6e5, 24e90b5, ec670a3, in master c2d03af; nibble's `.js` at rung 1 went from 1,239 M to 1,108 M instructions against master's compiler, as ec670a3's message counts it). Neither is measured on the KavaScript port yet. What is left:
 
@@ -66,7 +67,7 @@ Ranked by the estimated gain on a KavaScript contestant. The estimates are read 
 | Register homes for `program`, `op`, the walk's items and length | about 28 | parked as branch `parked/loop-homes-wip`: the slice made nibble 3.6% worse (127.0 M to 131.6 M, cachegrind, 30 rounds), not diagnosed |
 | Compare against an immediate, no copies (`mov rbx,2; mov rax,r11; cmp r11,rbx` to `cmp r11,2`) | about 18 | not built |
 | A setcc and movzx rule for a compare whose answer is a boolean value | not estimated | not built |
-| `places` items read as integers (no `cvttsd2si`) | 12 | not built; the i64[] item above covers the port |
+| `places` items read as integers (no `cvttsd2si`) | 12 | the walk's place round trip is gone (lane i64-items); the item's one `cvttsd2si` waits for a `Words64` layout |
 | `run === ACCEPTED` as an integer compare | about 8 | not built; inlining `f` subsumes it |
 | Jump threading and tail duplication (`op === 2` tested again) | 4 to 6 | not built |
 | `count` as an Integer | about 1.4 | not built |

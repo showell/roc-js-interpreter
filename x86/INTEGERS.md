@@ -134,6 +134,34 @@ that may pass int64 keeps its `jo` in line. Its decision reads only facts
 the same at every instruction of the chain, so either every test moves
 or none does. Tests: kava/tests/corner-chain, corner-kept (the shapes and
 facts it refuses) and the trap-corner-* programs.
+**i64 items and loop indices (lane i64-items, 2026-12-07).** An `i64[]`
+is stored as boxed values (ItemLayouts' `laid_out_items` is `boolean`
+alone), so each item is a double's bits: a read takes one `cvttsd2si` and
+a store one `cvtsi2sd`, and only a `Words64` layout (the typed-array
+design) removes them; that is a decision, not built. What was a round
+trip is gone in one place: a loop whose one call is a conversion kava
+reserves (`divTrunc`, `toI64`) is now planned (LoopInvariants'
+`is_conversion_call`), so a walk around one is counted and its place is
+an `Integer` counter, where the in-line walk step kept it in a frame slot
+as a double (`cvttsd2si` and `cvtsi2sd` a step). nibble's
+`for (const place of places)` is one: rung 1, 300 rounds, 1,803,857,878
+to 1,405,534,678 instructions (-22.1%). kava/tests/conversion-walks.kava
+(its facts held by x86/remarks.shale: the two walks planned, the near
+misses not), trap-walk-conversion.kava and x86/tests/conversion-named.js
+(a program's own `divTrunc`, no conversion) hold it.
+
+Then the inlined callee's parameters: Inlining.roc reports the slots each
+inlined body's parameters took (`LoweringBasics.InlinedParameter`, carried
+on `Proved`'s `inlined_parameters`), and one whose parameter kava proves an
+`i32` or an `i64` is an integer slot of the caller (Lowering's
+`inlined_integers`), so nibble's inlined `step` keeps `run` an Integer:
+its compares, `run - 1` and `run % 2` in int64, where they were doubles.
+A conversion's name (`MissingName`) no longer makes the stack's Integers
+doubles (`integers_kept`), so `run`, waiting under `divTrunc(...)`, stays
+one. nibble at rung 1: 1,803,857,878 to 1,035,685,078 instructions
+(-42.6%, both steps); its hot loop's one conversion left is the item
+read's. kava/tests/inlined-integers.kava (facts held) and
+trap-inlined-integer.kava hold it; fib's bytes don't move.
 
 ## 0. What is there already
 
@@ -510,6 +538,12 @@ ranges show that an index in range means the product was in range. The
   own. It is not an integer slot, so it loses the ceiling and stays a
   double where it isn't proved an Integer otherwise. That is slower but
   still correct. Carrying the fact into inlined slots is a follow-up.
+  An inlined callee's typed parameter is carried (lane i64-items,
+  Lowering's `inlined_integers`); its typed `let`s are not yet. Unlike
+  `integer_parameter`, it asks neither `escaped_codes` nor
+  `integer_arguments`: it trusts kava alone, which is sound only while
+  kava lets a typed function be called by its name alone (it refuses a
+  typed function as a value), so a function type would re-open it.
 - **LoopInvariants:** no rule changes. `bounds_items` reads a kept
   array's length and items through `hoisted_receiver` (slice 5). The
   check is that the trap's jump to a stop isn't counted as a call.

@@ -1,0 +1,5 @@
+9007199254740991
+9007199254740990
+9007199254740989
+kava: i64 overflow: `*` (trap-inlined-i64-edge.kava, line 9, column 12)
+[exit 1]
