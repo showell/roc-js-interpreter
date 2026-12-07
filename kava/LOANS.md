@@ -223,11 +223,11 @@ Under A1, each store in the frame is a T3 transfer, and each value stored is a c
 
 ## Open questions
 
-Each waits on the maintainer (QUEUE.md, "Decisions waiting on the maintainer"); the design's lean is given where it had one.
+Questions 1 to 4 were decided on 2026-12-07, each as the design leaned; 5 still waits on the maintainer.
 
-1. **Records and arrays of scalars stay out of A1's T5.** A `lent` or `inout` argument of a Vec3, a Quat or an i32[] may still be a Plain value that shares with another name. Closing it would refuse `canvas/corner/kava_scene.kava`'s `inout NEXT` and every Plain Vec3 passed to a `lent` helper. Lean: leave them out for now.
-2. **Field loans with a Plain root,** such as `lent p.pos` with `p` Plain, are not frozen. Should B's root rule cover them? The corpus's only field loans, `lent bank.accounts`, already have a held root, so the cost is zero. Lean: yes, in B's build.
-3. **Bare reads of records whose fields are all scalars** stay accepted (queens has 4). Should they need `lent` or a copy, in a later lane? Lean: yes.
-4. **A4 as its own lane.** Lean: yes; it unlocks a loop's item as a root.
+1. **Records and arrays of scalars stay out of A1's T5.** A `lent` or `inout` argument of a Vec3, a Quat or an i32[] may still be a Plain value that shares with another name. Closing it would refuse `canvas/corner/kava_scene.kava`'s `inout NEXT` and every Plain Vec3 passed to a `lent` helper. *Decided:* left out for now.
+2. **Field loans with a Plain root,** such as `lent p.pos` with `p` Plain, are not frozen. Should B's root rule cover them? The corpus's only field loans, `lent bank.accounts`, already have a held root, so the cost is zero. *Decided:* yes, in B's build.
+3. **Bare reads of records whose fields are all scalars** stay accepted (queens has 4). *Decided:* they need `lent` or a copy, in a later lane.
+4. **A4 as its own lane.** *Decided:* yes; it unlocks a loop's item as a root.
 5. **Should every refusal print its kind?** No lean.
 6. **A class field of record type can't be declared,** and its message's suggested fix doesn't compile. Outside this design; fix it as a plain bug (QUEUE.md, "Correctness").
