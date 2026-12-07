@@ -43,6 +43,7 @@ KnownFunctions :: [].{
 								captures,
 								name: definition.unbox().name,
 								form: definition.unbox().form,
+								at: definition.unbox().at,
 							},
 						)
 					}

@@ -309,7 +309,7 @@ end
 -- taken out, so programs that fail alike group.
 function reason_group(why)
   local r = re_replace(why, "^js-x86 exited 1: js-x86: refused: ", "refused: ")
-  r = re_replace(r, "^refused: (the program|the function `[^`]*`)(, instruction [0-9]+)?: ", "refused: ")
+  r = re_replace(r, "^refused: (the program|the function `[^`]*`|the function written at line [0-9]+, column [0-9]+)(, instruction [0-9]+)?: ", "refused: ")
   r = re_replace(r, "^js-x86 exited 1: js-x86: ", "front end: ")
   if starts_with(r, "node exited ") then r = "node exits nonzero (an error the program doesn't catch)" end
   if starts_with(r, "the executable ended exit 1: ") then
