@@ -104,12 +104,14 @@
 ## its code is laid out by), Lowering's walk keeps those of the walk whose
 ## kinds settled, and `js-x86 "<program>" remarks` prints their text.
 ##
-## **INLINING.** Each direct call of a function the walk knows gets one
-## remark, from the rule that decided it (Inlining.roc's header, "THE
-## REMARKS"): applied `WithinShare` or `SmallLeaf`; declined by the leaf
-## rule, the size, the loop rule, a call of the caller itself, or the
-## growth's share or cap; missed by each rule of "when in doubt", and
-## `InlinedProgramRefused` where the lowering took the program as it was.
+## **INLINING.** Each direct call gets one remark, but a call of a builtin
+## or of a name kava reserves (`divTrunc`), from the rule that decided it
+## (Inlining.roc's header, "THE REMARKS"): applied `WithinShare` or
+## `SmallLeaf`; declined by the leaf rule, the size, the loop rule, a call
+## of the caller itself, or the growth's share or cap; missed by each rule of
+## "when in doubt", `InlinedProgramRefused` where the lowering took the
+## program as it was, and `CalleeNotFound`, its callee `Unfound`
+## (`inline-call:-`), where the walk found no function of the program.
 ## Its `budget` is the body's growth against what the caller's limit had
 ## left (the callee's reached instructions against the size limit, for
 ## `CalleeTooBig`), and `saved` is 0. Its place is the call's in the
@@ -209,10 +211,11 @@ Remarks :: [].{
 			},
 		),
 
-		## A direct call of the function `callee`, put in line or not.
+		## A direct call of the function `callee`, put in line or not; `Unfound`
+		## where the walk couldn't find the function it calls.
 		Inlining(
 			{
-				callee : U64,
+				callee : [Callee(U64), Unfound],
 				outcome : Remarks.Outcome(
 					Remarks.InliningApplied,
 					Remarks.InliningDeclined,
@@ -414,6 +417,12 @@ Remarks :: [].{
 
 		## The lowering refused the inlined program and took it as it was.
 		InlinedProgramRefused,
+
+		## The walk back from the call found no load of a function of the
+		## program: an argument made by an instruction it doesn't know, or a
+		## callee that is a value (a parameter, a call's result) and no
+		## function known before the program runs.
+		CalleeNotFound,
 	]
 
 	# The unions below are sketched; each pass's lane trims its union to
@@ -779,7 +788,10 @@ act_words = |act|
 	match act {
 		Bounds({ check, outcome }) => (check_word(check), outcome_word(outcome, bounds_words))
 		Inlining({ callee, outcome }) => (
-			"inline-call:${callee.to_str()}",
+			match callee {
+				Callee(made) => "inline-call:${made.to_str()}"
+				Unfound => "inline-call:-"
+			},
 			outcome_word(outcome, inlining_words),
 		)
 		Invariants({ kept, outcome }) => {
@@ -835,8 +847,12 @@ act_of = |{ pass_text, subject, outcome_text }| {
 			outcome = outcome_of(outcome_text, bounds_words)?
 			Ok(Bounds({ check, outcome }))
 		}
+		(Inlining, ["inline-call", "-"]) => {
+			outcome = outcome_of(outcome_text, inlining_words)?
+			Ok(Inlining({ callee: Unfound, outcome }))
+		}
 		(Inlining, ["inline-call", callee_text]) => {
-			callee = U64.from_str(callee_text).map_err(|_| NoWord)?
+			callee = U64.from_str(callee_text).map_ok(|made| Callee(made)).map_err(|_| NoWord)?
 			outcome = outcome_of(outcome_text, inlining_words)?
 			Ok(Inlining({ callee, outcome }))
 		}
@@ -1049,6 +1065,7 @@ inlining_words = {
 		ArgumentsNotStraight,
 		JumpIntoArguments,
 		InlinedProgramRefused,
+		CalleeNotFound,
 	],
 	missed_word: |reason|
 		match reason {
@@ -1064,6 +1081,7 @@ inlining_words = {
 			ArgumentsNotStraight => "arguments-not-straight"
 			JumpIntoArguments => "jump-into-arguments"
 			InlinedProgramRefused => "inlined-program-refused"
+			CalleeNotFound => "callee-not-found"
 		},
 }
 
@@ -1323,7 +1341,7 @@ expect {
 			source: Unknown,
 			inlined: Direct,
 		},
-		act: Inlining({ callee: 5, outcome: Declined(OverGrowthCap) }),
+		act: Inlining({ callee: Callee(5), outcome: Declined(OverGrowthCap) }),
 		saved: 0,
 		budget: Budget({ used: 300, most: 256 }),
 		count: Counted(1),
@@ -1332,6 +1350,30 @@ expect {
 		[
 			"inlining code_2 - direct inline-call:5",
 			"declined:over-growth-cap saved=0 budget=300/256 count=1",
+		],
+		" ",
+	)
+	Remarks.line_of(remark) == line and Remarks.remark_of(line) == Ok(remark)
+}
+
+## A call whose callee the walk couldn't find, round trip.
+expect {
+	remark = {
+		place: {
+			function: 1,
+			at: Instruction(40),
+			source: At({ line: 40, column: 33 }),
+			inlined: Direct,
+		},
+		act: Inlining({ callee: Unfound, outcome: Missed(CalleeNotFound) }),
+		saved: 0,
+		budget: NoBudget,
+		count: Uncounted,
+	}
+	line = Str.join_with(
+		[
+			"inlining code_1_40 40:33 direct inline-call:-",
+			"missed:callee-not-found saved=0 budget=- count=-",
 		],
 		" ",
 	)

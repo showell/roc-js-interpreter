@@ -1,3 +1,4 @@
 bounds code_0_40 12:16 direct array-tag applied:by-kind saved=5 budget=- count=-
 bounds code_0_40 12:16 direct whole applied:by-kind saved=4 budget=- count=-
 bounds code_0_40 12:16 direct in-range applied:by-proof saved=3 budget=- count=-
+inlining code_1_7 17:5 direct inline-call:0 declined:call-not-in-loop saved=0 budget=- count=-

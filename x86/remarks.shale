@@ -35,7 +35,9 @@
 -- seen; the three sinking-*.kava hold a store sunk
 -- (x86/roc/Sinking.roc), which no program's output can show;
 -- integer-select.kava holds its conditionals made with no jump and its near
--- misses (Lowering.roc's `integer_select`), which no output can show either. For each program of KAVA_FACTS it prints `js-x86 kava "<program>"
+-- misses (Lowering.roc's `integer_select`), which no output can show either;
+-- inline-past-conversions.kava holds calls inlined past an argument's
+-- `divTrunc` and the calls whose callee the walk can't find (Inlining.roc). For each program of KAVA_FACTS it prints `js-x86 kava "<program>"
 -- facts`, held to `<name>.kava.facts` beside it: sum_i32.kava's typed
 -- slots and parameter are Integers of the i32 range (x86/INTEGERS.md,
 -- slice 2), and its traps are x86/roc/TypedLowering.roc's, which
@@ -64,6 +66,7 @@ const KAVA = {
   ["kava/tests/sinking-squares.kava"] = " applied:sunk ",
   ["kava/tests/sinking-trap.kava"] = " applied:sunk ",
   ["kava/tests/integer-select.kava"] = " integer-select applied:cmov ",
+  ["kava/tests/inline-past-conversions.kava"] = " inline-call:0 applied:within-share ",
 }
 named_files(WHO, "KAVA", keys(KAVA))
 

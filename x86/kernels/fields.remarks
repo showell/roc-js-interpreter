@@ -1,0 +1,3 @@
+inlining code_0_3 14:13 direct inline-call:- missed:callee-not-found saved=0 budget=- count=-
+inlining code_2_7 6:1 direct inline-call:- missed:callee-not-found saved=0 budget=- count=-
+inlining code_3_11 22:5 direct inline-call:- missed:callee-not-found saved=0 budget=- count=-

@@ -26,3 +26,4 @@ bounds code_4_112 36:30 direct whole missed:kinds-untested saved=0 budget=- coun
 bounds code_4_112 36:30 direct in-range missed:kinds-untested saved=0 budget=- count=-
 inlining code_4_136 41:17 direct inline-call:0 declined:call-not-in-loop saved=0 budget=- count=-
 inlining code_4_156 45:18 direct inline-call:1 declined:call-not-in-loop saved=0 budget=- count=-
+inlining code_5_9 52:5 direct inline-call:4 declined:call-not-in-loop saved=0 budget=- count=-

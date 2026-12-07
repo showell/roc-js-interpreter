@@ -81,8 +81,12 @@
 ## program's (an applied site's place is where its body starts), or the
 ## program's as it was, where an applied site is missed
 ## `InlinedProgramRefused` (`Inlined`'s `plain_remarks`). A call whose
-## callee isn't known gets none: a remark names its callee. `saved` is 0:
-## the bytecode doesn't say what a call costs.
+## callee the walk can't find (an argument made by an instruction
+## `window_effect` doesn't know, or a load of no function known before the
+## program runs) is missed `CalleeNotFound`, its callee `Unfound`, so a
+## call the walk loses is seen; a call of a builtin or of a name kava
+## reserves (`divTrunc`) gets none, since it calls no function of the
+## program. `saved` is 0: the bytecode doesn't say what a call costs.
 import js.Bytecode
 import js.Successors
 import KnownFunctions
@@ -227,7 +231,7 @@ Refusal : { outcome : InliningOutcome, budget : Remarks.Budget }
 ## where in the JavaScript it is, its outcome and the budget weighed.
 Seen : {
 	call : U64,
-	callee : U64,
+	callee : [Callee(U64), Unfound],
 	source : Remarks.Source,
 	outcome : InliningOutcome,
 	budget : Remarks.Budget,
@@ -316,7 +320,7 @@ code_inlined = |known, { code, index, trying }| {
 					Ok({ load, made, looped }) =>
 						if trying {
 							$seen = $seen.append(
-								seen(made, { outcome: Missed(ProgramHasTry), budget: NoBudget }),
+								seen(Callee(made), { outcome: Missed(ProgramHasTry), budget: NoBudget }),
 							)
 						} else {
 							# Outside a loop, only a constructor is inlined; any
@@ -353,7 +357,7 @@ code_inlined = |known, { code, index, trying }| {
 											WithinShare
 										}
 										$seen = $seen.append(
-											seen(made, { outcome: Applied(how), budget }),
+											seen(Callee(made), { outcome: Applied(how), budget }),
 										)
 										$chosen = $chosen.append({
 											load,
@@ -370,19 +374,24 @@ code_inlined = |known, { code, index, trying }| {
 											OverGrowthShare
 										}
 										$seen = $seen.append(
-											seen(made, { outcome: Declined(over), budget }),
+											seen(Callee(made), { outcome: Declined(over), budget }),
 										)
 									}
 								}
 								Err(NotLeaf(refusal)) => {
-									$seen = $seen.append(seen(made, refusal))
+									$seen = $seen.append(seen(Callee(made), refusal))
 								}
 							}
 						}
 					Err(Refused({ made, outcome })) => {
-						$seen = $seen.append(seen(made, { outcome, budget: NoBudget }))
+						$seen = $seen.append(seen(Callee(made), { outcome, budget: NoBudget }))
 					}
-					Err(NoSite) => {}
+					Err(Unfound) => {
+						$seen = $seen.append(
+							seen(Unfound, { outcome: Missed(CalleeNotFound), budget: NoBudget }),
+						)
+					}
+					Err(Builtin) => {}
 				}
 			}
 			_ => {}
@@ -555,31 +564,35 @@ slots_moved = |instruction, base|
 ## the call's `count` arguments on top of it, which no other jump lands in,
 ## and whether it sits inside a loop. Once the load is found and its
 ## function known, a rule that refuses the site says which (`Refused`);
-## before then, `NoSite`.
+## before then, `Builtin` for a load of a builtin or of a name declared
+## nowhere (kava's `divTrunc`, which calls no function of the program), and
+## `Unfound` for any other: a run of arguments the walk doesn't know, or a
+## load of no function known before the program runs.
 site_at : LoweringBasics.Known,
 {
 	code : Bytecode.Code,
 	index : U64,
 	call : U64,
 	count : U64,
-} -> Try(FoundSite, [NoSite, Refused({ made : U64, outcome : InliningOutcome })])
+} -> Try(FoundSite, [Builtin, Unfound, Refused({ made : U64, outcome : InliningOutcome })])
 site_at = |known, { code, index, call, count }| {
 	# Walk back from the call until the run from here on leaves `count`
 	# values: the first such place is where the arguments start, since the
 	# instruction before them pushes, and a run that started later would
-	# take from below its start.
+	# take from below its start. A call of no arguments has none: its load
+	# is the instruction before it.
 	var $at = call
 	var $left = 0
-	var $looking = True
+	var $looking = count > 0
 	while $looking {
 		if $at == 0 {
-			return Err(NoSite)
+			return Err(Unfound)
 		}
 		$at = $at - 1
 		instruction = code.ops.get($at) ?? crash "Inlining.site_at: a place before the call"
 		effect = match window_effect(instruction) {
 			Ok(known_effect) => known_effect
-			Err(Unknown) => return Err(NoSite)
+			Err(Unknown) => return Err(Unfound)
 		}
 		$left = $left + effect.given.to_i64_wrap() - effect.taken.to_i64_wrap()
 		if $left == count.to_i64_wrap() {
@@ -587,7 +600,7 @@ site_at = |known, { code, index, call, count }| {
 		}
 	}
 	if $at == 0 {
-		return Err(NoSite)
+		return Err(Unfound)
 	}
 	load = $at - 1
 	slot = match code.ops.get(load) {
@@ -601,11 +614,12 @@ site_at = |known, { code, index, call, count }| {
 				},
 			),
 		) => held
-		_ => return Err(NoSite)
+		Ok(LoadBuiltin(_)) | Ok(MissingName(_)) => return Err(Builtin)
+		_ => return Err(Unfound)
 	}
 	made = match KnownFunctions.held_function(known, { code: index, slot }) {
 		Ok(found) => found
-		_ => return Err(NoSite)
+		_ => return Err(Unfound)
 	}
 	refused = |outcome| Err(Refused({ made, outcome }))
 	# Each instruction of the run must find what it takes above the load.
@@ -950,13 +964,14 @@ body_effect = |instruction|
 	}
 
 ## How an instruction that may make a call's arguments moves the stack:
-## a leaf's straight instructions, and the builtins, methods, calls,
-## properties and array literals an argument is made of.
+## a leaf's straight instructions, and the builtins, names declared nowhere
+## (kava's `divTrunc` and its kin, which a call after them takes), methods,
+## calls, properties and array literals an argument is made of.
 window_effect : Bytecode.Op -> Try(Effect, [Unknown])
 window_effect = |instruction|
 	match instruction {
 		JumpIfFalse(_) | SkipIfFalsy(_) | SkipIfTruthy(_) | Return | Jump(_) => Err(Unknown)
-		LoadBuiltin(_) => Ok({ taken: 0, given: 1 })
+		LoadBuiltin(_) | MissingName(_) => Ok({ taken: 0, given: 1 })
 		MethodLookup(_, _) => Ok({ taken: 1, given: 2 })
 		CallMethod(
 			{ name: _, site: { count, written: _, at: _ } },
