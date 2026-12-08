@@ -60,7 +60,7 @@ Named before any number is read:
 - **Sizes:** the compiled program sees ROUNDS, NODES and POINTS as `const`s in the source; Roc gets them as arguments. js-x86 may use the constants (a loop bound known at compile time). This is the races' usual arrangement (nibble and bank have it), chosen so that Roc can't run the race at compile time.
 - **Printing:** two lines at the end, once. Negligible.
 - **Warm-up:** none for the compiled program or Roc, which are ahead-of-time compiled.
-- **node** is no contestant: it left the benchmarks on 2026-12-06 (x86/RACES.md), and node rows and ratios below that date are history. It runs rocco.js once, untimed, as the oracle the outputs are held to.
+- **node** is no contestant: it left the benchmarks on 2026-12-06 (RACES.md), and node rows and ratios below that date are history. It runs rocco.js once, untimed, as the oracle the outputs are held to.
 - **Float type:** doubles in all three (JS numbers; Roc F64). Rocco itself is F32; see the F32 row below.
 - **Records:** a Rocco record is an unboxed value in Roc (on the stack or in registers, and in a list's own memory). In JS each `{x, y, z}` is an object on the heap: js-x86 allocates every one and its collector frees them; V8 may take a short-lived one out by escape analysis. That is each language's own way with the same code, and so part of the race, not removable without writing the JS other than as Rocco's code is.
 - **Lists:** the JS overwrites the `locals` and `worlds` arrays in place. The Roc writes its lists with `List.set`, in place when the list has one reference. Its first frame copies the locals and the worlds once (each starts out shared with the scene), and no frame after does.

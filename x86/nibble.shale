@@ -26,7 +26,7 @@
 -- so nothing of the race is known when either is compiled; the file's
 -- `const ROUNDS` is the full size, the count when none is given
 -- (2026-12-06: before, js-x86 compiled a copy of nibble.js with the count
--- written in). node is no contestant (x86/RACES.md, 2026-12-06).
+-- written in). node is no contestant (RACES.md, 2026-12-06).
 -- The two run at nice 0, one after the other,
 -- each pinned to core 1, with its CPU time and peak memory beside its wall
 -- time (x86/executables.shale's `pinned_run`). Each

@@ -21,7 +21,7 @@
 -- when Roc compiles it. The two run at nice 0, one after the other, each
 -- pinned to core 1, with its CPU time and peak memory beside its wall time
 -- (x86/executables.shale's `pinned_run`). node is no contestant
--- (x86/RACES.md, 2026-12-06): it runs the copy once, untimed, before the
+-- (RACES.md, 2026-12-06): it runs the copy once, untimed, before the
 -- races, as the oracle. Its output must be two lines, the sizes and the
 -- checksum, the first naming the sizes asked for, and each contestant's
 -- output must be node's.
