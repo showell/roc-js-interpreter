@@ -1,0 +1,5 @@
+// trap: kava: i64 remainder by zero: `%`
+// An i64's `%` by a literal 0 traps as by any 0 (a literal divisor that
+// isn't 0 skips the test, LowerTraps.roc's `zero_guarded`).
+function r(a: i64): i64 { return a % 4 + a % 0; }
+console.log(r(7));
