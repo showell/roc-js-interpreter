@@ -71,6 +71,12 @@
 --     x86/fib.js, its executable's output held to node's, and
 --     x86/programs.shale, which holds each program in x86/tests/ to node and
 --     each in x86/tests/refused/ to its refusal;
+--   - x86/kernels.shale, which compiles each kernel of x86/kernels/ and
+--     holds its executable's checksum to node's and its Roc twin's (the
+--     twins' release builds come from the shared cache, so a run is about
+--     30 s; a kernel's Roc change costs its rebuild once). A register-
+--     allocation miscompile once crashed dot.js and passed every other gate
+--     (2026-12-08);
 --   - x86/cost.shale proof=1, which holds js-x86's `counted` mode to a
 --     loop's counts worked out by hand (the kernels' remarks goldens,
 --     x86/remarks.shale, are the benchmark ladder's rung 1, not this gate's:
@@ -383,6 +389,7 @@ function all()
   -- Ten minutes on a quiet box; with lanes running it has passed the
   -- default 10-minute limit twice (2026-11-29), so it gets 30.
   script_check("x86/programs.shale", "the compiled programs held to node, and the refused to their refusals", nil, 1800000)
+  script_check("x86/kernels.shale", "the kernels compiled, each held to node's checksum and its Roc twin's")
   script_check("x86/cost.shale", "the counter held to a loop's counts, worked out by hand", {"proof=1"})
   -- About four minutes alone, but 14 to 15 with lanes running, so the
   -- default 10-minute limit failed it three times under load (2026-12-05);
