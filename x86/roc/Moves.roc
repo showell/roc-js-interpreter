@@ -226,8 +226,8 @@ Moves :: [].{
 	## before being written (by the walk `dead_dropped` makes, labels
 	## settled), as bits, no way falling off the function's end (every way
 	## out is a `ret` or a jump). A call reads every register but rsi and rdi, and
-	## of those exactly the ones its own straight run wrote for it (the
-	## lowering writes a call's arguments just before it); a `ret` reads only
+	## of those the ones written since the call before it (the lowering
+	## writes a call's arguments before it); a `ret` reads only
 	## the answer, since a register the function uses besides it is restored
 	## before the `ret` (Registers); data, and any instruction Moves reads as
 	## reading every register, read every register.
@@ -244,8 +244,10 @@ Moves :: [].{
 				LeaTo({ to, label: _ }) => general_unit(to)
 				_ => every_unit
 			}
-		# A call reads every register but rsi and rdi, and of those exactly
-		# the ones its own straight run wrote for it.
+		# A call reads every register but rsi and rdi, and of those the ones
+		# written since the call before it: the lowering writes a call's
+		# arguments before it, and labels nothing names (each bytecode
+		# instruction's) lie between, so no label ends the count.
 		var $run_wrote = 0
 		var $call_reads = Dict.empty()
 		var $forward = 0
@@ -253,9 +255,6 @@ Moves :: [].{
 			match statement {
 				CallTo(_) => {
 					$call_reads = $call_reads.insert($forward, both(others, $run_wrote))
-					$run_wrote = 0
-				}
-				Mark(_) | SlowMark(_) | JmpTo(_) | JccTo(_) => {
 					$run_wrote = 0
 				}
 				_ => {
