@@ -539,7 +539,8 @@ Webs :: [].{
 				Ok(one) => U32.bitwise_and(one.read_after, bit_of(register)) != 0
 				Err(_) => True
 			}
-			if !clashes.is_empty() and !before.is_empty() and none_loaded_before and straight and !read_on {
+			reload_free = none_loaded_before and straight and !read_on
+			if !clashes.is_empty() and !before.is_empty() and reload_free {
 				Ok(point)
 			} else {
 				Err(NoSplit)
