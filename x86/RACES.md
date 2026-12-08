@@ -10,6 +10,16 @@ Each race has its own README, which says what it runs and how (x86/race for fib,
 
 **The method, for every row below:** the median of three runs, on a quiet box (a shared 2-core VM), each run timed from outside the program, from its start to its exit. Times are wall times. The box's load is its load average while the runs went.
 
+## 2026-12-08, 08:55 to 09:06, master 9ed39eff, load 0.9 to 1.2, a quiet box
+
+Nibble's first race on wasm (`x86/nibble.shale runs=3 contestants=roc-wasm,kava-wasm`): nibble_machine.kava compiled by js-to-wasm against nibble_wasm.roc on the Roc wasm races' platform, both under one node and host. Every output matched; the same method; nothing else ran.
+
+| race | KavaScript | Roc | against Roc | the three rounds |
+|---|---|---|---|---|
+| nibble on wasm (kava-wasm, roc-wasm) | 123.29 s | 28.66 s | 4.30x slower | 4.38, 3.98, 4.31 |
+
+The first race the KavaScript loses on wasm, and by far. Nibble's x86 gains (integer walks, inlining past `divTrunc`, narrowed divides, ranged words) were js-x86's alone; js-to-wasm has none of them yet (QUEUE).
+
 ## 2026-12-08, 08:54 to 08:56, master 9ed39eff, load 1.2
 
 Squares on wasm alone (`x86/squares.shale runs=3 contestants=roc-wasm,kava-wasm`), after js-to-wasm computes `divTrunc` and `%` of the same operands with one division (wasm/roc/LowerDivisions.roc; count_squares had a div_s and a rem_s, now the div_s alone). Every output matched; the same method; nothing else ran.
