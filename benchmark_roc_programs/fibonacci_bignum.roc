@@ -1,9 +1,9 @@
 # The Fibonacci race, x86/race/fib_race.js, in Roc, as an executable:
-# compute F(N), the Nth Fibonacci number, and print it (FibonacciRace.roc,
-# which fibonacci_race_wasm.roc shares, holds the race). It prints the same
+# compute F(N), the Nth Fibonacci number, and print it (FibonacciBignum.roc,
+# which fibonacci_bignum_wasm.roc shares, holds the race). It prints the same
 # lines as the JS, so x86/race.shale's checks hold it the same way. Built
 # with --opt=speed for the race.
-import FibonacciRace
+import FibonacciBignum
 
 # N comes from the command line, so that nothing of the race is known when
 # the program is compiled: Roc runs at compile time any call whose arguments
@@ -17,24 +17,24 @@ main! = |arguments| {
 			}
 		Err(_) => crash "usage: fib_race N, N at least 1000"
 	}
-	done = FibonacciRace.race(count)
-	digits100 = FibonacciRace.text(done.digits100)
-	digits = FibonacciRace.digits_of(done.larger_limbs)
+	done = FibonacciBignum.race(count)
+	digits100 = FibonacciBignum.text(done.digits100)
+	digits = FibonacciBignum.digits_of(done.larger_limbs)
 	length = digits.len()
-	f100 = FibonacciRace.f100
+	f100 = FibonacciBignum.f100
 	if digits100 == f100 {
 		echo!("F(100) is ${f100}, as expected\n")
 	} else {
 		echo!("F(100) is ${digits100}, not ${f100}\n")
 	}
-	ends1000 = FibonacciRace.text(
+	ends1000 = FibonacciBignum.text(
 		done.digits1000.sublist({ start: done.digits1000.len() - 12, len: 12 }),
 	)
 	echo!("F(1000) ends ${ends1000}\n")
 	echo!("F(${count.to_str()}): ${length.to_str()} digits\n")
-	first = FibonacciRace.text(digits.sublist({ start: 0, len: 20 }))
-	last = FibonacciRace.text(digits.sublist({ start: length - 20, len: 20 }))
+	first = FibonacciBignum.text(digits.sublist({ start: 0, len: 20 }))
+	last = FibonacciBignum.text(digits.sublist({ start: length - 20, len: 20 }))
 	echo!("first digits ${first}, last digits ${last}\n")
-	echo!("${FibonacciRace.text(digits)}\n")
+	echo!("${FibonacciBignum.text(digits)}\n")
 	Ok({})
 }

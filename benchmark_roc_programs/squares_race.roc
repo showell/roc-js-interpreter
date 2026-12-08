@@ -1,9 +1,9 @@
 # The squares race in Roc as an executable: an app that counts the squares in
 # MAPS seeded maps, SIZE by SIZE at DENSITY% trees, the k-th from the seed
-# SEED + k (k from 0), and prints one line, their total (Race.roc, which
-# race_wasm.roc shares). Its four numbers are its arguments: `race MAPS SIZE
-# DENSITY SEED`.
-import Race
+# SEED + k (k from 0), and prints one line, their total (SquaresRace.roc,
+# which squares_race_wasm.roc shares). Its four numbers are its arguments:
+# `race MAPS SIZE DENSITY SEED`.
+import SquaresRace
 
 ## The race's number at `place` of its arguments.
 race_number : List(Str), U64 -> U64
@@ -27,6 +27,6 @@ main! = |arguments| {
 		density: race_number(arguments, 2),
 		seed: race_number(arguments, 3),
 	}
-	echo!("${Race.race_line(race)}\n")
+	echo!("${SquaresRace.race_line(race)}\n")
 	Ok({})
 }

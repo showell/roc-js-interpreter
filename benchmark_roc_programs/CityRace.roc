@@ -1,7 +1,7 @@
 ## The city race, x86/city/city.js, in Roc, shared by its two entries:
 ## city.roc, an app on Roc's default platform built to an executable, and
-## city_wasm.roc, an app on x86/roc_wasm_race_platform/ built to a
-## WebAssembly module. Each reads ROUNDS and SIZE where it runs and runs
+## city_wasm.roc, an app on wasm_platform/ beside it built to a WebAssembly
+## module. Each reads ROUNDS and SIZE where it runs and runs
 ## `day` for each round, so the two run every day alike. A day in a little
 ## simulated city: its six stages and the evening's count, each day with the
 ## seed 2026 + its round. The same seeded source, the same checksums, the
@@ -11,7 +11,7 @@
 ## ledgers and the midnight report.
 ##
 ## Where the JS changes a value in place (a district's count, a corner's
-## streets), the port builds the new value and inserts it back. README.md's
+## streets), the port builds the new value and inserts it back. x86/city/README.md's
 ## "The Roc contestant" lists each difference the languages force.
 CityRace :: [].{
 

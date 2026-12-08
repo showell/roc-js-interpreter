@@ -1,7 +1,7 @@
 -- budget: steps=500000000 arena_bytes=1000000000
 -- x86/textrace.shale: the text race, x86/textrace/textrace.js (Rocco's text
 -- layout over Rocco's text corpus, in doubles), compiled by js-x86 against
--- x86/textrace/textrace.roc, its Roc twin over Rocco's own
+-- benchmark_roc_programs/textrace.roc, its Roc twin over Rocco's own
 -- Ui.roc text routines, Font.roc and TextCorpus.roc in F64, built by Roc's
 -- release build (LLVM, --opt=speed, from the shared cache), as
 -- x86/nibble.shale runs the Nibble machine race. Each contestant wraps, measures
@@ -36,7 +36,7 @@ use("./heavy_lock.shale")
 
 const WHO = "x86/textrace.shale"
 const RACE = "x86/textrace/textrace.js"
-const ROC_RACE = "x86/textrace/textrace.roc"
+const ROC_RACE = "benchmark_roc_programs/textrace.roc"
 const WANT_ROC_RACE = "x86: textrace.roc's release executable, a contestant"
 const SMALL_ROUNDS = 20
 const MEDIUM_ROUNDS = 300

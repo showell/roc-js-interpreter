@@ -1,6 +1,6 @@
 -- budget: steps=200000000
 -- x86/city.shale: the city race, benchmark_kava_programs/city.kava (city.js in typed
--- Kava), compiled by js-x86's kava mode against x86/city/city.roc, its Roc
+-- Kava), compiled by js-x86's kava mode against benchmark_roc_programs/city.roc, its Roc
 -- port,
 -- built by Roc's release build (LLVM, --opt=speed, from the shared cache),
 -- as x86/nibble.shale runs the Nibble race. node is no contestant
@@ -17,9 +17,9 @@
 --
 -- `contestants=` names those that race, a comma list of CONTESTANTS' names;
 -- only theirs are built. Unless given, the race is `compiled` against `roc`,
--- as x86/ladder.shale reads it. `roc-wasm` is x86/city/city_wasm.roc
+-- as x86/ladder.shale reads it. `roc-wasm` is benchmark_roc_programs/city_wasm.roc
 -- (CityRace.roc, which city.roc shares) built by Roc's release build for
--- wasm32 on x86/roc_wasm_race_platform/, and `kava-wasm` is city.kava
+-- wasm32 on benchmark_roc_programs/wasm_platform/, and `kava-wasm` is city.kava
 -- compiled by js-to-wasm; both are WASI commands run by wasm/host.mjs, given
 -- `ROUNDS SIZE` as their arguments (x86/wasm_contestants.shale), as
 -- x86/squares.shale races its own. A contestant whose compiler refuses the
@@ -48,9 +48,9 @@ const WHO = "x86/city.shale"
 const RACE = "x86/city/city.js"
 -- The contestant: city.js typed, by refusal (x86/city/README.md).
 const KAVA_RACE = "benchmark_kava_programs/city.kava"
-const ROC_RACE = "x86/city/city.roc"
+const ROC_RACE = "benchmark_roc_programs/city.roc"
 const WANT_ROC_RACE = "x86: city.roc's release executable, a contestant"
-const ROC_WASM_RACE = "x86/city/city_wasm.roc"
+const ROC_WASM_RACE = "benchmark_roc_programs/city_wasm.roc"
 const SMALL_ROUNDS = 30
 const TIMEOUT_MS = 600000
 -- The contestants, in the order they race: js-x86's executable of the

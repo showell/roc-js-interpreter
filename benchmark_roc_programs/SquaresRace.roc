@@ -1,12 +1,12 @@
-import Squares
+import SquaresSolution
 
-## The squares race in Roc, shared by its two entries: race.roc, an app on
-## Roc's default platform built to an executable, and race_wasm.roc, an app
-## on x86/roc_wasm_race_platform/ built to a WebAssembly module. Each reads the race's four
-## numbers where it runs and hands them to `race_line`, so the two run every
+## The squares race in Roc, shared by its two entries: squares_race.roc, an
+## app on Roc's default platform built to an executable, and
+## squares_race_wasm.roc, an app on wasm_platform/ beside it built to a
+## WebAssembly module. Each reads the race's four numbers where it runs and hands them to `race_line`, so the two run every
 ## line of the race alike. The map is MAPS seeded maps, SIZE by SIZE at
 ## DENSITY% trees, the k-th from the seed SEED + k (k from 0).
-Race :: [].{
+SquaresRace :: [].{
 
 	## A seeded map's cells, `size` by `size`, row by row: each a tree when the
 	## Park-Miller generator's next draw (seed * 48271 mod 2^31 - 1), mod 100, is
@@ -38,7 +38,7 @@ Race :: [].{
 	race_line = |{ maps, size, density, seed }| {
 		var $total = 0
 		for k in 0..<maps {
-			$total = $total + Squares.count_squares(
+			$total = $total + SquaresSolution.count_squares(
 				seeded_cells({ size, density, seed: seed + k }),
 				size,
 			)
@@ -51,7 +51,7 @@ Race :: [].{
 	}
 
 	## At 100% every draw is a tree, so a seeded 5 by 5 map is full: 30 squares.
-	expect Squares.count_squares(
+	expect SquaresSolution.count_squares(
 		seeded_cells({
 			size: 5,
 			density: 100,

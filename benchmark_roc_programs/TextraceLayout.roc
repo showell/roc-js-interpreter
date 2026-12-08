@@ -3,19 +3,19 @@
 # layout library, in F64, restyled to this repository's lints with every
 # expression kept (x86/textrace/README.md lists each change). Ui.roc's
 # panels, colours and trees are left out: the race uses none of them.
-import Font
+import TextraceFont
 
 ## Measures, cuts and wraps text as Rocco's host draws it. Sizes are in
 ## logical pixels.
-TextLayout := [].{
+TextraceLayout := [].{
 
 	## The size of one line of `text` at `size`, in logical pixels, as the host
 	## measures it. A newline measures as `?`, so use `wrapped_lines` for more
 	## than one line.
 	measure : Str, F64 -> { width : F64, height : F64 }
 	measure = |text, size| {
-		scale = size / Font.bake_size
-		{ width: pen_width(Str.to_utf8(text)) * scale, height: Font.line_height * scale }
+		scale = size / TextraceFont.bake_size
+		{ width: pen_width(Str.to_utf8(text)) * scale, height: TextraceFont.line_height * scale }
 	}
 
 	## Cuts one line of `text` to `width` at `size` and ends it with `...`. A
@@ -23,7 +23,7 @@ TextLayout := [].{
 	## before the `...`. With no room for `...`, it gives `""`.
 	fit : Str, { size : F64, width : F64 } -> Str
 	fit = |text, { size, width }| {
-		scale = size / Font.bake_size
+		scale = size / TextraceFont.bake_size
 		bytes = Str.to_utf8(text)
 		if pen_width(bytes) * scale <= width {
 			return text
@@ -55,7 +55,7 @@ TextLayout := [].{
 			Prefix(length) =>
 				match Str.from_utf8(bytes.sublist({ start: 0, len: length })) {
 					Ok(prefix) => "${prefix}..."
-					Err(_) => crash "TextLayout.fit: a cut at a character start is valid UTF-8"
+					Err(_) => crash "TextraceLayout.fit: a cut at a character start is valid UTF-8"
 				}
 		}
 	}
@@ -69,7 +69,7 @@ TextLayout := [].{
 	wrapped_lines : Str, { size : F64, width : F64 } -> List(Str)
 	wrapped_lines = |text, { size, width }| {
 		bytes = Str.to_utf8(text)
-		{ pieces, min_width, preferred } = split_pieces(bytes, size / Font.bake_size)
+		{ pieces, min_width, preferred } = split_pieces(bytes, size / TextraceFont.bake_size)
 		# Clay shrinks a Text in a narrow parent, but not below its widest word,
 		# and not at all when the overflow is within its epsilon of 0.01.
 		overflow = width - preferred
@@ -154,7 +154,7 @@ TextLayout := [].{
 }
 
 # The pen walks a line the way font_pen_next does in engine/font.odin. x is in
-# pixels at Font.bake_size.
+# pixels at TextraceFont.bake_size.
 Pen : { x : F64, previous : [LineStart, After(U8)] }
 
 pen_start : Pen
@@ -168,7 +168,7 @@ pen_byte = |pen, byte|
 	if byte.bitwise_and(0xC0) == 0x80 {
 		pen
 	} else {
-		char = if byte >= Font.first and byte <= Font.last {
+		char = if byte >= TextraceFont.first and byte <= TextraceFont.last {
 			byte
 		} else {
 			'?'
@@ -271,7 +271,7 @@ line_text = |bytes, { start, length, trim }| {
 	}
 	match Str.from_utf8(bytes.sublist({ start, len: kept })) {
 		Ok(line) => line
-		Err(_) => crash "TextLayout.wrapped_lines: a cut at a space or a newline is valid UTF-8"
+		Err(_) => crash "TextraceLayout.wrapped_lines: a cut at a space or a newline is valid UTF-8"
 	}
 }
 
@@ -279,26 +279,26 @@ pen_width : List(U8) -> F64
 pen_width = |bytes| bytes.fold(pen_start, pen_byte).x
 
 advance : U8 -> F64
-advance = |char| match Font.advances.get((char - Font.first).to_u64()) {
+advance = |char| match TextraceFont.advances.get((char - TextraceFont.first).to_u64()) {
 	Ok(found) => found
-	Err(_) => crash "TextLayout.advance: a font character is inside the table"
+	Err(_) => crash "TextraceLayout.advance: a font character is inside the table"
 }
 
 kerning : U8, U8 -> F64
-kerning = |first, second| match Font.kerning_pairs.get((first - Font.first).to_u64()) {
+kerning = |first, second| match TextraceFont.kerning_pairs.get((first - TextraceFont.first).to_u64()) {
 	Ok(row) => row.find_first(|pair| pair.second == second).map_ok(|pair| pair.advance) ?? 0.0
-	Err(_) => crash "TextLayout.kerning: a font character is inside the table"
+	Err(_) => crash "TextraceLayout.kerning: a font character is inside the table"
 }
 
-## Not Rocco's: a character's advance is its row of Font.advances, from the
+## Not Rocco's: a character's advance is its row of TextraceFont.advances, from the
 ## first character on.
 expect advance(' ') == 7.225806 and advance('~') == 14.32258
 
 ## One glyph at the bake size measures its advance and one line height.
-expect TextLayout.measure("A", 32.0) == { width: 16.154839, height: 32.0 }
+expect TextraceLayout.measure("A", 32.0) == { width: 16.154839, height: 32.0 }
 
 ## The width and the height scale with the size.
-expect TextLayout.measure("A", 16.0) == { width: 16.154839 / 2.0, height: 16.0 }
+expect TextraceLayout.measure("A", 16.0) == { width: 16.154839 / 2.0, height: 16.0 }
 
 ## A kerning pair moves the next glyph. A pair with no kerning adds nothing.
 expect {
@@ -306,91 +306,91 @@ expect {
 	a_advance = 16.154839
 	a_to_v_kerning : F64
 	a_to_v_kerning = -1.7290323
-	kerned = TextLayout.measure("AV", 32.0).width == a_advance + a_to_v_kerning + 15.2
-	kerned and TextLayout.measure("AB", 32.0).width == a_advance + 15.974194
+	kerned = TextraceLayout.measure("AV", 32.0).width == a_advance + a_to_v_kerning + 15.2
+	kerned and TextraceLayout.measure("AB", 32.0).width == a_advance + 15.974194
 }
 
 ## An empty string is zero wide and one line high.
-expect TextLayout.measure("", 32.0) == { width: 0.0, height: 32.0 }
+expect TextraceLayout.measure("", 32.0) == { width: 0.0, height: 32.0 }
 
 ## A character outside the font measures as a question mark.
 expect {
-	question = TextLayout.measure("?", 32.0)
+	question = TextraceLayout.measure("?", 32.0)
 	[
-		TextLayout.measure("é", 32.0),
-		TextLayout.measure("\t", 32.0),
-		TextLayout.measure("\u(7f)", 32.0),
+		TextraceLayout.measure("é", 32.0),
+		TextraceLayout.measure("\t", 32.0),
+		TextraceLayout.measure("\u(7f)", 32.0),
 	] == [question, question, question]
-		and TextLayout.measure("A€", 32.0) == TextLayout.measure("A?", 32.0)
+		and TextraceLayout.measure("A€", 32.0) == TextraceLayout.measure("A?", 32.0)
 }
 
 ## A string that fits comes back unchanged.
-expect TextLayout.fit("Hello", { size: 18.0, width: 1000.0 }) == "Hello"
+expect TextraceLayout.fit("Hello", { size: 18.0, width: 1000.0 }) == "Hello"
 
 ## A cut drops the space before the dots.
-expect TextLayout.fit(
+expect TextraceLayout.fit(
 	"Hello world",
-	{ size: 18.0, width: TextLayout.measure("Hello ...", 18.0).width },
+	{ size: 18.0, width: TextraceLayout.measure("Hello ...", 18.0).width },
 ) == "Hello..."
 
 ## A width with room for the dots only gives the dots.
-expect TextLayout.fit(
+expect TextraceLayout.fit(
 	"Hello",
-	{ size: 18.0, width: TextLayout.measure("...", 18.0).width },
+	{ size: 18.0, width: TextraceLayout.measure("...", 18.0).width },
 ) == "..."
 
 ## A width with no room for the dots gives an empty string.
-expect TextLayout.fit("Hello", { size: 18.0, width: 1.0 }) == ""
+expect TextraceLayout.fit("Hello", { size: 18.0, width: 1.0 }) == ""
 
 ## A cut keeps a character outside ASCII whole.
-expect TextLayout.fit(
+expect TextraceLayout.fit(
 	"héllo wörld",
-	{ size: 18.0, width: TextLayout.measure("h?llo...", 18.0).width },
+	{ size: 18.0, width: TextraceLayout.measure("h?llo...", 18.0).width },
 ) == "héllo..."
 
 ## The Agent Town feed line fits the width it is cut to.
 expect {
 	head = "04:41 owner.report owner-P2 if the reviewer finds a problem"
 	summary = "${head} in the diff, fix it on branch phase3-hud-cut in a new commit"
-	cut = TextLayout.fit(summary, { size: 18.0, width: 420.0 })
-	Str.ends_with(cut, "...") and TextLayout.measure(cut, 18.0).width <= 420.0
+	cut = TextraceLayout.fit(summary, { size: 18.0, width: 420.0 })
+	Str.ends_with(cut, "...") and TextraceLayout.measure(cut, 18.0).width <= 420.0
 }
 
 ## An empty string is one empty line.
-expect TextLayout.wrapped_lines("", { size: 20.0, width: 100.0 }) == [""]
+expect TextraceLayout.wrapped_lines("", { size: 20.0, width: 100.0 }) == [""]
 
 ## A string that fits is one line, trailing space included.
-expect TextLayout.wrapped_lines("one two ", { size: 20.0, width: 1000.0 }) == ["one two "]
+expect TextraceLayout.wrapped_lines("one two ", { size: 20.0, width: 1000.0 }) == ["one two "]
 
 ## A newline breaks the line, two newlines give an empty line, and a last newline adds none.
 expect [
-	TextLayout.wrapped_lines("a\n\nb", { size: 20.0, width: 1000.0 }),
-	TextLayout.wrapped_lines("ab\n", { size: 20.0, width: 1000.0 }),
+	TextraceLayout.wrapped_lines("a\n\nb", { size: 20.0, width: 1000.0 }),
+	TextraceLayout.wrapped_lines("ab\n", { size: 20.0, width: 1000.0 }),
 ] == [["a", "", "b"], ["ab"]]
 
 ## A word wider than the box takes a line of its own, with its space, and the box widens to it.
-expect TextLayout.wrapped_lines("aaa aaa", { size: 20.0, width: 1.0 }) == ["aaa ", "aaa"]
+expect TextraceLayout.wrapped_lines("aaa aaa", { size: 20.0, width: 1.0 }) == ["aaa ", "aaa"]
 
 ## A word in the middle of a line needs room for its trailing space.
-expect TextLayout.wrapped_lines(
+expect TextraceLayout.wrapped_lines(
 	"aa aa aa",
-	{ size: 20.0, width: TextLayout.measure("aa aa", 20.0).width + 1.0 },
+	{ size: 20.0, width: TextraceLayout.measure("aa aa", 20.0).width + 1.0 },
 ) == ["aa", "aa aa"]
 
 ## A wide word before a newline gives an empty line where Clay gives length -1.
-expect TextLayout.wrapped_lines("Wide \nx", { size: 20.0, width: 1.0 }) == ["Wide ", "", "x"]
+expect TextraceLayout.wrapped_lines("Wide \nx", { size: 20.0, width: 1.0 }) == ["Wide ", "", "x"]
 
 ## A second space between two words becomes a line that is empty after its space drops.
-expect TextLayout.wrapped_lines(
+expect TextraceLayout.wrapped_lines(
 	"aa  aa",
-	{ size: 20.0, width: TextLayout.measure("aa", 20.0).width + 1.0 },
+	{ size: 20.0, width: TextraceLayout.measure("aa", 20.0).width + 1.0 },
 ) == ["aa ", "", "aa"]
 
 ## A text wider than the box by less than Clay's epsilon of 0.01 stays on one line.
 expect {
-	width = TextLayout.measure("one two", 20.0).width
-	kept = TextLayout.wrapped_lines("one two", { size: 20.0, width: width - 0.005 }) == ["one two"]
-	kept and TextLayout.wrapped_lines(
+	width = TextraceLayout.measure("one two", 20.0).width
+	kept = TextraceLayout.wrapped_lines("one two", { size: 20.0, width: width - 0.005 }) == ["one two"]
+	kept and TextraceLayout.wrapped_lines(
 		"one two",
 		{ size: 20.0, width: width - 0.02 },
 	) == ["one", "two"]

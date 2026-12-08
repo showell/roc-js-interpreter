@@ -1,13 +1,13 @@
 # The text race, x86/textrace/textrace.js, in Roc: Rocco's text layout over
-# Rocco's own corpus, in F64. TextLayout.roc, Font.roc and TextCorpus.roc
-# beside it are Rocco's packages/ui/ files (Ui.roc's text part, Font.roc and
-# TextCorpus.roc at b1194ae) in F64, restyled to this repository's lints
-# with every expression kept (README.md). This file is the race's loop,
+# Rocco's own corpus, in F64. TextraceLayout.roc, TextraceFont.roc and
+# TextraceCorpus.roc beside it are Rocco's packages/ui/ files (Ui.roc's text
+# part, Font.roc and TextCorpus.roc at b1194ae) in F64, restyled to this
+# repository's lints with every expression kept (x86/textrace/README.md). This file is the race's loop,
 # written as textrace.js writes it, its loops as `var` and `while` so their
 # shapes match. Built with --opt=speed for the race.
 
-import TextLayout
-import TextCorpus
+import TextraceLayout
+import TextraceCorpus
 
 ## The modulus of the cut texts' hash, as textrace.js's.
 hash_modulus : U64
@@ -22,9 +22,9 @@ hash_text = |hash, text| Str.to_utf8(text).fold(
 )
 
 ## The corpus's texts and sizes that are ASCII, in its order: every one but
-## "naïve café über", which js-x86 refuses (README.md).
-ascii_cases : List(TextCorpus.Case)
-ascii_cases = TextCorpus.cases.keep_if(|case| Str.to_utf8(case.text).all(|byte| byte < 128))
+## "naïve café über", which js-x86 refuses (x86/textrace/README.md).
+ascii_cases : List(TextraceCorpus.Case)
+ascii_cases = TextraceCorpus.cases.keep_if(|case| Str.to_utf8(case.text).all(|byte| byte < 128))
 
 ## The three checksums, as textrace.js's `lineCount`, `widthSum` and
 ## `byteSum`.
@@ -36,18 +36,18 @@ Sums : {
 
 ## One text wrapped at `width`: its lines counted, each measured and cut,
 ## and the whole text cut, all added to the sums.
-text_sums : Sums, { case : TextCorpus.Case, width : F64 } -> Sums
+text_sums : Sums, { case : TextraceCorpus.Case, width : F64 } -> Sums
 text_sums = |sums, { case, width }| {
-	lines = TextLayout.wrapped_lines(case.text, { size: case.size, width })
+	lines = TextraceLayout.wrapped_lines(case.text, { size: case.size, width })
 	var $width_sum = sums.width_sum
 	var $byte_sum = sums.byte_sum
 	for line in lines {
 		# Truncated toward zero, as the JS's Math.trunc: far below 2^53 here.
-		$width_sum = $width_sum + (TextLayout.measure(line, case.size).width * 1000.0).to_i64_wrap()
-		cut = TextLayout.fit(line, { size: case.size, width })
+		$width_sum = $width_sum + (TextraceLayout.measure(line, case.size).width * 1000.0).to_i64_wrap()
+		cut = TextraceLayout.fit(line, { size: case.size, width })
 		$byte_sum = hash_text($byte_sum, cut)
 	}
-	whole = TextLayout.fit(case.text, { size: case.size, width })
+	whole = TextraceLayout.fit(case.text, { size: case.size, width })
 	{
 		line_count: sums.line_count + lines.len(),
 		width_sum: $width_sum,

@@ -1,7 +1,7 @@
 -- budget: steps=500000000 arena_bytes=1000000000
 -- x86/rocco.shale: the rocco race, x86/rocco/rocco.js (a frame's 3D math
 -- from Rocco, in doubles), compiled by js-x86 against
--- x86/rocco/rocco.roc, its Roc twin over Rocco's own Vec3.roc, Quat.roc and
+-- benchmark_roc_programs/rocco.roc, its Roc twin over Rocco's own Vec3.roc, Quat.roc and
 -- Pose.roc in F64, built by Roc's release build (LLVM, --opt=speed, from the
 -- shared cache), as x86/nibble.shale runs the Nibble machine race. Each
 -- contestant runs ROUNDS frames of NODES poses and POINTS points; the race
@@ -35,7 +35,7 @@ use("./heavy_lock.shale")
 
 const WHO = "x86/rocco.shale"
 const RACE = "x86/rocco/rocco.js"
-const ROC_RACE = "x86/rocco/rocco.roc"
+const ROC_RACE = "benchmark_roc_programs/rocco.roc"
 const WANT_ROC_RACE = "x86: rocco.roc's release executable, a contestant"
 const SMALL_ROUNDS = 40
 const MEDIUM_ROUNDS = 3000

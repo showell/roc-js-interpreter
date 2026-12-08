@@ -1,6 +1,6 @@
 // host.c: the Roc wasm races' host, the door onto a race's Roc (an app on
-// main.roc, such as x86/squares/race_wasm.roc), and the memory and crash
-// functions.
+// main.roc, such as benchmark_roc_programs/squares_race_wasm.roc), and the
+// memory and crash functions.
 //
 // Each race's script compiles it with clang (--target=wasm32-unknown-unknown)
 // to an object, targets/wasm32/host.wasm, and Roc links that with the app.

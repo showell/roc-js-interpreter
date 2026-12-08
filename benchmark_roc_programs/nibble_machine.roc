@@ -1,9 +1,9 @@
 # The Nibble machine race, x86/nibble/nibble.js, in Roc, as an executable
-# (NibbleRace.roc, which nibble_wasm.roc shares, holds f): it runs f
-# over all 16,384 points N times and prints the same three lines as the JS,
+# (NibbleMachine.roc, which nibble_machine_wasm.roc shares, holds f): it runs
+# f over all 16,384 points N times and prints the same three lines as the JS,
 # so x86/nibble.shale holds it the same way. Built with --opt=speed for the
 # race.
-import NibbleRace
+import NibbleMachine
 
 # N comes from the command line, so that nothing of the race is known when
 # the program is compiled: Roc runs at compile time any call whose arguments
@@ -22,20 +22,20 @@ main! = |arguments| {
 	var $first = 0
 	for round in 0..<rounds {
 		var $count = 0
-		for bits in 0..<NibbleRace.point_count {
-			if NibbleRace.is_accepted(bits) {
+		for bits in 0..<NibbleMachine.point_count {
+			if NibbleMachine.is_accepted(bits) {
 				$count = $count + 1
 			}
 		}
 		if round == 0 {
 			$first = $count
 		}
-		if $count != NibbleRace.wanted_count {
+		if $count != NibbleMachine.wanted_count {
 			$wrong = $wrong + 1
 		}
 		$total = $total + $count
 	}
-	echo!("f is 1 at ${$first.to_str()} of ${NibbleRace.point_count.to_str()} points\n")
+	echo!("f is 1 at ${$first.to_str()} of ${NibbleMachine.point_count.to_str()} points\n")
 	echo!("${rounds.to_str()} rounds, ${$total.to_str()} points where f is 1 in all\n")
 	verdict = if $wrong == 0 {
 		"PASS"

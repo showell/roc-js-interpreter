@@ -7,7 +7,7 @@
 //
 // The module's WASI arguments are the file's path and the arguments after
 // it: js-to-wasm's modules read none, and Roc's squares race
-// (x86/squares/race_wasm.roc) reads its four numbers there.
+// (benchmark_roc_programs/squares_race_wasm.roc) reads its four numbers there.
 //
 // The module is a WASI command, started by node's WASI, which calls its
 // `_start`. A module that fails to load, lacks an export or traps ends node

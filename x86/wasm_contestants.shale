@@ -1,7 +1,7 @@
 -- This library builds a race's two wasm contestants, for the races'
 -- scripts (x86/squares.shale, x86/race.shale, x86/nibble.shale,
 -- x86/city.shale): `roc-wasm`, the race's Roc built for wasm32 on the Roc
--- wasm races' platform (x86/roc_wasm_race_platform/), and `kava-wasm`, the
+-- wasm races' platform (benchmark_roc_programs/wasm_platform/), and `kava-wasm`, the
 -- race's KavaScript compiled by js-to-wasm. Both are WASI commands, run by
 -- wasm/host.mjs under node with the race's numbers as their arguments
 -- (`wasm_argv`), so V8 writes both one's machine code and nothing of the
@@ -9,8 +9,8 @@
 --
 -- Each script names it as `use("./wasm_contestants.shale")`.
 
-const ROC_WASM_HOST_C = "x86/roc_wasm_race_platform/host.c"
-const ROC_WASM_HOST_DIR = "x86/roc_wasm_race_platform/targets/wasm32"
+const ROC_WASM_HOST_C = "benchmark_roc_programs/wasm_platform/host.c"
+const ROC_WASM_HOST_DIR = "benchmark_roc_programs/wasm_platform/targets/wasm32"
 const WANT_WASM_DRIVER = "wasm: js-to-wasm, built here, compiles the race's KavaScript"
 const WANT_WASM = "node: wasm/host.mjs runs the race's WebAssembly module, a contestant"
 

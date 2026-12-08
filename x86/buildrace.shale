@@ -56,9 +56,9 @@ const JS_X86_APP = "x86/roc/JsToX86.roc"
 -- its argument; js-x86's is compiled from a copy of the JavaScript with its
 -- `const <knob>` line set to it, as the race scripts' copies are.
 const RACES = {
-  {name = "fib", js = "x86/race/fib_race.js", roc = "x86/race/fibonacci_race.roc", exe = "fib-race-roc", knob = "N", arg = "100000"},
-  {name = "bank", js = "x86/bank/bank_race.js", roc = "x86/bank/bank_race.roc", exe = "bank-race-roc", knob = "TRANSFERS", arg = "2000000"},
-  {name = "nibble", js = "x86/nibble/nibble.js", roc = "x86/nibble/nibble.roc", exe = "nibble-roc", knob = "ROUNDS", arg = "300"},
+  {name = "fib", js = "x86/race/fib_race.js", roc = "benchmark_roc_programs/fibonacci_bignum.roc", exe = "fib-race-roc", knob = "N", arg = "100000"},
+  {name = "bank", js = "x86/bank/bank_race.js", roc = "benchmark_roc_programs/bank_race.roc", exe = "bank-race-roc", knob = "TRANSFERS", arg = "2000000"},
+  {name = "nibble", js = "x86/nibble/nibble.js", roc = "benchmark_roc_programs/nibble_machine.roc", exe = "nibble-roc", knob = "ROUNDS", arg = "300"},
   {name = "city", js = "x86/city/city.js", roc = "", exe = "", knob = "ROUNDS", arg = "30"},
 }
 local race_paths = {} for r in RACES do push(race_paths, r.js) if r.roc ~= "" then push(race_paths, r.roc) end end named_files(WHO, "RACES", race_paths)

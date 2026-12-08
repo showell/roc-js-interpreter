@@ -133,12 +133,12 @@ const ROUND_S = {fib = 80, bank = 44, nibble = 46, city = 34, rocco = 31, textra
 -- checks the box's tools against it first and refuses on a mismatch; a
 -- tool that moves moves here, in the commit that says so.
 const MANIFESTS = {
-  fib = {roc = "0.1.0_RC1", roc_app = "x86/race/fibonacci_race.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
-  bank = {roc = "0.1.0_RC1", roc_app = "x86/bank/bank_race.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
-  nibble = {roc = "0.1.0_RC1", roc_app = "x86/nibble/nibble.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
-  city = {roc = "0.1.0_RC1", roc_app = "x86/city/city.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
-  rocco = {roc = "0.1.0_RC1", roc_app = "x86/rocco/rocco.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
-  textrace = {roc = "0.1.0_RC1", roc_app = "x86/textrace/textrace.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
+  fib = {roc = "0.1.0_RC1", roc_app = "benchmark_roc_programs/fibonacci_bignum.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
+  bank = {roc = "0.1.0_RC1", roc_app = "benchmark_roc_programs/bank_race.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
+  nibble = {roc = "0.1.0_RC1", roc_app = "benchmark_roc_programs/nibble_machine.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
+  city = {roc = "0.1.0_RC1", roc_app = "benchmark_roc_programs/city.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
+  rocco = {roc = "0.1.0_RC1", roc_app = "benchmark_roc_programs/rocco.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
+  textrace = {roc = "0.1.0_RC1", roc_app = "benchmark_roc_programs/textrace.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
 }
 local manifest_paths = {} for k in keys(MANIFESTS) do if MANIFESTS[k].roc_app ~= "" then push(manifest_paths, MANIFESTS[k].roc_app) end end named_files(WHO, "MANIFESTS", manifest_paths)
 
