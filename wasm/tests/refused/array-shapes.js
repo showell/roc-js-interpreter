@@ -1,4 +1,4 @@
-// refused: refused: `points` has no type kava proves: type it (`points: number`, or the type it holds) (line 4, column 7)
+// refused: refused: a `push`: an array of objects given one of another shape (code 0, instruction 18)
 // Objects of two shapes in one array: each item's shape would be known only
 // as the program runs.
 const points = [];

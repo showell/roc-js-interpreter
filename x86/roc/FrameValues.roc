@@ -818,22 +818,29 @@ load_step = |numbering, { unit, offset, next, load, made_of }|
 					)
 				Err(_) => False
 			}
-			numbered = with_number(numbering, { unit, number })
 			# A number whose home no longer holds it, or holds it unread (a home no
-			# load trusts), moves its home to the place this load reads it from, so a copy of it pushed later is read from
+			# load trusts), moves its home to the place this load reads it from,
+			# so a copy of it pushed later is read from
 			# here (a variable's value pushed onto the bytecode's stack after the
 			# stack place it was first made in was reused).
 			home_lost = match numbering.homes.get(number) {
 				Ok(home) => numbering.places.get(home) != Ok(number)
 				Err(_) => True
 			}
+			home_untrusted = home_lost or numbering.unread.contains(number)
+			numbered = with_number(numbering, { unit, number })
 			made_load = match made {
-				[MovRegMem({ to: _, from })] | [MovsdLoad({ to: _, from })] => frame_offset(from) == Ok(offset)
+				[MovRegMem({ to: _, from })]
+				| [MovsdLoad({ to: _, from })] => frame_offset(from) == Ok(offset)
 				_ => False
 			}
 			rehomed =
-				if (home_lost or numbering.unread.contains(number)) and made_load {
-					{ ..numbered, homes: numbered.homes.insert(number, offset), unread: numbered.unread.remove(number) }
+				if home_untrusted and made_load {
+					{
+						..numbered,
+						homes: numbered.homes.insert(number, offset),
+						unread: numbered.unread.remove(number),
+					}
 				} else {
 					numbered
 				}
@@ -870,13 +877,14 @@ store_step : Numbering,
 	store : X86.Instruction,
 } -> Step
 store_step = |numbering, { unit, offset, next, store }| {
+	held = numbering.places.get(offset)
 	given = copied_number(numbering, { from: unit, next })
 	# A store of the number the place already holds writes nothing new: only
 	# plain moves write a place (the frame rule), so every way here left the
 	# place holding these very bits, for any later reader, a call's, a slow
 	# way's, the collector's or a guard's.
-	if given.next == next and numbering.places.get(offset) == Ok(given.number) {
-		return { made: [], numbering, next }
+	if given.next == next and held == Ok(given.number) {
+		return { made: [], numbering: given.numbering, next }
 	}
 	placed = with_place(given.numbering, { offset, number: given.number })
 	# A number no load gave a home (one a register made) takes the first
@@ -1759,7 +1767,13 @@ expect {
 	side = slot(-72)
 	statements = [
 		Assembly.Statement.Instruction(MovRegReg({ to: Rax, from: R9 })),
-		Instruction(Alu({ operation: Sub, to: Rax, from: Rdi })),
+		Instruction(
+			Alu({
+				operation: Sub,
+				to: Rax,
+				from: Rdi,
+			}),
+		),
 		Instruction(MovMemReg({ to: stack, from: Rax })),
 		Instruction(MovRegMem({ to: Rax, from: stack })),
 		Instruction(MovMemReg({ to: side, from: Rax })),
@@ -1771,10 +1785,20 @@ expect {
 		Instruction(MovMemReg({ to: stack, from: Rax })),
 		Instruction(MovRegReg({ to: Rax, from: R11 })),
 		Instruction(MovRegMem({ to: Rcx, from: stack })),
-		Instruction(Alu({ operation: Add, to: Rax, from: Rcx })),
+		Instruction(
+			Alu({
+				operation: Add,
+				to: Rax,
+				from: Rcx,
+			}),
+		),
 		Instruction(Ret),
 	]
-	trimmed = FrameValues.trim_frame_statements({ statements: framed_body(statements), outside: |_| False, stops: |_| False })
+	trimmed = FrameValues.trim_frame_statements({
+		statements: framed_body(statements),
+		outside: |_| False,
+		stops: |_| False,
+	})
 	stack_loads = trimmed.keep_if(
 		|statement|
 			match statement {
@@ -1930,7 +1954,13 @@ expect {
 	pushes = |between| [
 		[
 			Assembly.Statement.Instruction(MovRegReg({ to: Rax, from: R9 })),
-			Instruction(Alu({ operation: Sub, to: Rax, from: Rdi })),
+			Instruction(
+				Alu({
+					operation: Sub,
+					to: Rax,
+					from: Rdi,
+				}),
+			),
 			Instruction(MovMemReg({ to: stack, from: Rax })),
 			Instruction(MovRegMem({ to: Rax, from: stack })),
 			Instruction(MovMemReg({ to: side, from: Rax })),
@@ -1942,7 +1972,13 @@ expect {
 			Instruction(MovMemReg({ to: stack, from: Rax })),
 			Instruction(MovRegReg({ to: Rax, from: R11 })),
 			Instruction(MovRegMem({ to: Rcx, from: stack })),
-			Instruction(Alu({ operation: Add, to: Rax, from: Rcx })),
+			Instruction(
+				Alu({
+					operation: Add,
+					to: Rax,
+					from: Rcx,
+				}),
+			),
 			CallTo("routine"),
 			Instruction(MovRegMem({ to: Rdx, from: stack })),
 			Instruction(MovRegMem({ to: Rcx, from: side })),
@@ -1952,7 +1988,11 @@ expect {
 		],
 	].join()
 	stores_to_stack = |statements|
-		FrameValues.trim_frame_statements({ statements: framed_body(statements), outside: |_| False, stops: |_| False })
+		FrameValues.trim_frame_statements({
+			statements: framed_body(statements),
+			outside: |_| False,
+			stops: |_| False,
+		})
 			.keep_if(
 				|statement|
 					match statement {
@@ -1967,11 +2007,16 @@ expect {
 	]
 	# The near miss: no later read of the stack place reads the other value.
 	stale_reads =
-		FrameValues.trim_frame_statements({ statements: framed_body(pushes(reused)), outside: |_| False, stops: |_| False })
+		FrameValues.trim_frame_statements({
+			statements: framed_body(pushes(reused)),
+			outside: |_| False,
+			stops: |_| False,
+		})
 			.keep_if(
 				|statement|
 					match statement {
-						Instruction(MovRegMem({ to: Rcx, from })) | Instruction(MovRegMem({ to: Rdx, from })) => frame_offset(from) == Ok(-48)
+						Instruction(MovRegMem({ to: Rcx, from }))
+						| Instruction(MovRegMem({ to: Rdx, from })) => frame_offset(from) == Ok(-48)
 						_ => False
 					},
 			)

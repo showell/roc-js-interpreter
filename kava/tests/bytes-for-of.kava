@@ -1,6 +1,7 @@
 // A `boolean[]` walked by `for ... of`, which x86/roc/LaidOut.roc's
-// allow-list doesn't hold: js-x86 keeps the program's `boolean[]`s boxed
-// (its `layout` remark: ReadOffList) and prints what node prints.
+// allow-list holds since slice W1b (x86/ARRAY_LAYOUTS.md): js-x86 keeps its
+// bytes, the walk's step reads each by the layout's lowering, and it prints
+// what node prints.
 function grown(n: i64): boolean[] {
   const flags: boolean[] = [true];
   for (let i: i64 = 0; i < n; i++) flags.push(i % 3 === 0);

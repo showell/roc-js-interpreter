@@ -1,0 +1,14 @@
+// An `i64[]` walked out of an `i64[][]` (a walked item that is itself a
+// laid-out array): its rows are stored into the outer array, which
+// x86/roc/LaidOut.roc's rule doesn't follow, and a walked item is made
+// elsewhere: js-x86 keeps the program's `i64[]`s boxed and prints what node
+// prints.
+function main(): void {
+  const rows: i64[][] = [[1, 2], [3]];
+  let sum: i64 = 0;
+  for (const row of rows) {
+    for (const x of row) sum = sum + x;
+  }
+  console.log(sum, rows.length);
+}
+main();

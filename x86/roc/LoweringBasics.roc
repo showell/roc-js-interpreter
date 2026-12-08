@@ -51,9 +51,17 @@ LoweringBasics :: [].{
 		# `NUMBER-ONLY ARRAYS`): its items read as numbers.
 		Numbers,
 		# An array of numbers whose items are whole numbers between `low` and
-		# `high` for good, kept as doubles (`Lowering`'s `INTEGER ARRAYS`): its
-		# items read as `Integer`s.
-		Integers({ low : I64, high : I64 }),
+		# `high` for good (`Lowering`'s `INTEGER ARRAYS`, the one home of an
+		# array's item range), its items `laid` as doubles in a boxed array
+		# (`Boxed`) or as an `i64[]`'s words (`Words64`, x86/ARRAY_LAYOUTS.md,
+		# §4a): its items read as `Integer`s.
+		Integers(
+			{
+				low : I64,
+				high : I64,
+				laid : [Boxed, Words64],
+			},
+		),
 		# An array, in a versioned loop's fast copy alone, whose header said
 		# Int32 when the fast copy last tested it, and that nothing since could
 		# have lowered (`Versioning`'s header): its items read as `Integer`s of
@@ -475,6 +483,13 @@ LoweringBasics :: [].{
 		match kind {
 			Array(Boxed) => Err(NotRaw)
 			Array(layout) => Ok(layout)
+			Integers(
+				{
+					low: _,
+					high: _,
+					laid: Words64,
+				},
+			) => Ok(Words64)
 			_ => Err(NotRaw)
 		}
 
@@ -611,6 +626,13 @@ LoweringBasics :: [].{
 	array_layout = |kind|
 		match kind {
 			Array(layout) => Ok(layout)
+			Integers(
+				{
+					low: _,
+					high: _,
+					laid: Words64,
+				},
+			) => Ok(Words64)
 			Numbers | Integers(_) | Int32Items => Ok(Boxed)
 			_ => Err(NotAnArray)
 		}
@@ -1979,7 +2001,14 @@ expect {
 		and LoweringBasics.proved_top(Value, bytes) == Ok(bytes)
 		and LoweringBasics.proved_top(String, bytes) == Err(Kept)
 		and LoweringBasics.proved_top(Numbers, Array(Words32)) == Ok(Value)
-		and LoweringBasics.proved_top(Integers({ low: 0, high: 9 }), bytes) == Ok(Value)
+		and LoweringBasics.proved_top(
+			Integers({
+				low: 0,
+				high: 9,
+				laid: Boxed,
+			}),
+			bytes,
+		) == Ok(Value)
 		and LoweringBasics.proved_top(Int32Items, bytes) == Ok(Value)
 		and LoweringBasics.proved_top(Numbers, boxed) == Err(Kept)
 }
