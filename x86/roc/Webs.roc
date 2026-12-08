@@ -345,12 +345,17 @@ Webs :: [].{
 							place_moves_of.get(one.displacement) ?? crash "Webs: a place's moves"
 						place_moved_often = moves_of_place >= 4
 						loaded_innermost = one.loads.any(|load| in_innermost(load.at))
+						# In a function with a loop, a web no loop moves stays in the frame:
+						# there a register only trades a frame move for a register move,
+						# while FrameValues forwards the frame's and drops its dead stores.
+						in_a_loop = one.stores.any(|at| depth_at(at) > 0) or one.loads.any(|load| depth_at(load.at) > 0)
 						may =
 							one.displacement < 0
 								and !barred.contains(one.displacement)
 								and !unknown_roots.contains(web)
 								and !unknown_places.contains(one.displacement)
 								and (place_moved_often or loaded_innermost)
+								and (innermost.is_empty() or in_a_loop)
 						carried_depth = innermost.fold(
 							Err(NotCarried),
 							|found, loop| {
