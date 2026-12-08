@@ -128,7 +128,7 @@ Webs :: [].{
 				}
 				first = node(stores.first() ?? unknown)
 				for store in stores {
-					$parents = joined($parents, { first, other: node(store) })
+					$parents = union_of($parents, { first, other: node(store) })
 				}
 				if stores.contains(unknown) {
 					$unknown_roots = $unknown_roots.append(first)
@@ -346,7 +346,8 @@ Webs :: [].{
 						# In a function with a loop, a web no loop moves stays in the frame:
 						# there a register only trades a frame move for a register move,
 						# while FrameValues forwards the frame's and drops its dead stores.
-						in_a_loop = one.stores.any(|at| depth_at(at) > 0) or one.loads.any(|load| depth_at(load.at) > 0)
+						stored_in_a_loop = one.stores.any(|at| depth_at(at) > 0)
+						in_a_loop = stored_in_a_loop or one.loads.any(|load| depth_at(load.at) > 0)
 						may =
 							one.displacement < 0
 								and !barred.contains(one.displacement)
@@ -360,8 +361,13 @@ Webs :: [].{
 								inside = |at| loop.head <= at and at <= loop.back
 								# Carried: loaded in the loop before its first store there,
 								# so the load reads the last trip's store.
-								first_store = one.stores.keep_if(inside).fold(loop.back + 1, |least, at| U64.min(least, at))
-								loaded_first = one.loads.any(|load| inside(load.at) and load.at < first_store)
+								first_store = one.stores.keep_if(inside).fold(
+									loop.back + 1,
+									|least, at| U64.min(least, at),
+								)
+								loaded_first = one.loads.any(
+									|load| inside(load.at) and load.at < first_store,
+								)
 								if first_store <= loop.back and loaded_first {
 									Ok(depth_at(loop.head))
 								} else {
@@ -520,7 +526,8 @@ Webs :: [].{
 							_ => False
 						},
 				)
-			if !clashes.is_empty() and !before.is_empty() and loads.all(|load| load.at >= point) and straight {
+			none_loaded_before = loads.all(|load| load.at >= point)
+			if !clashes.is_empty() and !before.is_empty() and none_loaded_before and straight {
 				Ok(point)
 			} else {
 				Err(NoSplit)
@@ -764,8 +771,8 @@ unknown_node = |
 | unknown + 1 + (displacement.to_i64() + 2147483648).to_u64_wrap()
 
 ## The sets with two nodes' sets made one, the first's root the root.
-joined : Dict(U64, U64), { first : U64, other : U64 } -> Dict(U64, U64)
-joined = |parents, { first, other }| {
+union_of : Dict(U64, U64), { first : U64, other : U64 } -> Dict(U64, U64)
+union_of = |parents, { first, other }| {
 	first_root = root_of(parents, first)
 	other_root = root_of(parents, other)
 	if first_root == other_root {
@@ -773,6 +780,12 @@ joined = |parents, { first, other }| {
 	} else {
 		parents.insert(other_root, first_root)
 	}
+}
+
+## Joining 1 and 2, then 3 and 2, gives all three 3's root.
+expect {
+	parents = union_of(union_of(Dict.empty(), { first: 1, other: 2 }), { first: 3, other: 2 })
+	root_of(parents, 1) == 3 and root_of(parents, 2) == 3 and root_of(parents, 3) == 3
 }
 
 ## The root of a node's set.

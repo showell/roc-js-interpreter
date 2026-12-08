@@ -564,8 +564,8 @@ numbering_after = |numbering, instruction|
 ## register after the ways meet (a slow way's call result and the fast
 ## way's load, joined at `done`). A new number's home is a place of its
 ## group.
-meet : Numbering, Numbering, U64 -> { numbering : Numbering, next : U64 }
-meet = |one, other, next| {
+meet : Numbering, { other : Numbering, next : U64 } -> { numbering : Numbering, next : U64 }
+meet = |one, { other, next }| {
 	var $pairs = Dict.empty()
 	var $next = next
 	# A while loop over the 32 units, not a `for` over a range, whose every
@@ -1132,7 +1132,17 @@ numbering_at_label : Numbering,
 	waiting : Dict(Str, Numbering),
 	next : U64,
 } -> { numbering : Numbering, next : U64 }
-numbering_at_label = |numbering, { label, metable, reached, falls, waiting, next }| {
+numbering_at_label = |
+	numbering,
+	{
+		label,
+		metable,
+		reached,
+		falls,
+		waiting,
+		next,
+	},
+| {
 	if !metable {
 		return if reached {
 			{ numbering: fresh_numbering, next }
@@ -1142,7 +1152,7 @@ numbering_at_label = |numbering, { label, metable, reached, falls, waiting, next
 	}
 	brought = waiting.get(label) ?? fresh_numbering
 	if falls {
-		meet(brought, numbering, next)
+		meet(brought, { other: numbering, next })
 	} else {
 		{ numbering: brought, next }
 	}
@@ -1150,11 +1160,16 @@ numbering_at_label = |numbering, { label, metable, reached, falls, waiting, next
 
 ## The numberings labels wait with, a jump to `label` with `numbering` met
 ## into what every jump to it so far knew.
-waiting_with : Dict(Str, Numbering), { label : Str, numbering : Numbering, next : U64 } -> { waiting : Dict(Str, Numbering), next : U64 }
+waiting_with : Dict(Str, Numbering),
+{
+	label : Str,
+	numbering : Numbering,
+	next : U64,
+} -> { waiting : Dict(Str, Numbering), next : U64 }
 waiting_with = |waiting, { label, numbering, next }|
 	match waiting.get(label) {
 		Ok(before) => {
-			met = meet(before, numbering, next)
+			met = meet(before, { other: numbering, next })
 			{ waiting: waiting.insert(label, met.numbering), next: met.next }
 		}
 		Err(_) => { waiting: waiting.insert(label, numbering), next }
@@ -2036,7 +2051,13 @@ expect {
 	side = slot(-72)
 	statements = [
 		Assembly.Statement.Instruction(MovRegReg({ to: Rax, from: R9 })),
-		Instruction(Alu({ operation: Sub, to: Rax, from: Rdi })),
+		Instruction(
+			Alu({
+				operation: Sub,
+				to: Rax,
+				from: Rdi,
+			}),
+		),
 		Instruction(MovMemReg({ to: first, from: Rax })),
 		Instruction(MovRegMem({ to: Rax, from: first })),
 		Instruction(MovMemReg({ to: side, from: Rax })),
@@ -2047,10 +2068,20 @@ expect {
 		Instruction(MovMemReg({ to: stack, from: Rax })),
 		Instruction(MovRegReg({ to: Rax, from: R11 })),
 		Instruction(MovRegMem({ to: Rcx, from: stack })),
-		Instruction(Alu({ operation: Add, to: Rax, from: Rcx })),
+		Instruction(
+			Alu({
+				operation: Add,
+				to: Rax,
+				from: Rcx,
+			}),
+		),
 		Instruction(Ret),
 	]
-	trimmed = FrameValues.trim_frame_statements({ statements: framed_body(statements), outside: |_| False, stops: |_| False })
+	trimmed = FrameValues.trim_frame_statements({
+		statements: framed_body(statements),
+		outside: |_| False,
+		stops: |_| False,
+	})
 	trimmed.all(
 		|statement|
 			match statement {
@@ -2068,7 +2099,16 @@ expect {
 	stack = slot(-128)
 	statements = [
 		Assembly.Statement.JccTo({ condition: E, label: "slow" }),
-		Instruction(MovRegMem({ to: Rax, from: Based({ base: Rdi, index: NoIndex, displacement: 0 }) })),
+		Instruction(
+			MovRegMem({
+				to: Rax,
+				from: Based({
+					base: Rdi,
+					index: NoIndex,
+					displacement: 0,
+				}),
+			}),
+		),
 		Instruction(MovMemReg({ to: stack, from: Rax })),
 		JmpTo("done"),
 		SlowMark({ label: "slow", done: "done" }),
@@ -2082,7 +2122,11 @@ expect {
 		Mark("routine"),
 		Instruction(Ret),
 	]
-	trimmed = FrameValues.trim_frame_statements({ statements: framed_body(statements), outside: |_| False, stops: |_| False })
+	trimmed = FrameValues.trim_frame_statements({
+		statements: framed_body(statements),
+		outside: |_| False,
+		stops: |_| False,
+	})
 	trimmed.all(
 		|statement|
 			match statement {
