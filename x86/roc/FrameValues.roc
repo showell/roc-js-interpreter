@@ -556,27 +556,70 @@ numbering_after = |numbering, instruction|
 		Err(Opaque) => registers_forgotten(numbering)
 	}
 
-## What two ways both know.
-meet : Numbering, Numbering -> Numbering
-meet = |one, other| {
+## What two ways both know. A register or place that holds one number on
+## both ways keeps it. Registers and places that hold different numbers on
+## the two ways, but the same pair of numbers (a value in `rax` and its
+## copy in a place, on each way its own), hold one value here: they share a
+## new number, `next` on, so a load of the place is a move from the
+## register after the ways meet (a slow way's call result and the fast
+## way's load, joined at `done`). A new number's home is a place of its
+## group.
+meet : Numbering, Numbering, U64 -> { numbering : Numbering, next : U64 }
+meet = |one, other, next| {
+	var $pairs = Dict.empty()
+	var $next = next
 	# A while loop over the 32 units, not a `for` over a range, whose every
 	# step cost the dev build thousands of instructions.
 	var $units = List.with_capacity(32)
 	var $unit = 0
 	while $unit < 32 {
 		mine = number_of(one, $unit)
-		kept = if mine == number_of(other, $unit) {
-			mine
-		} else {
-			0
-		}
+		theirs = number_of(other, $unit)
+		kept =
+			if mine == theirs {
+				mine
+			} else if mine == 0 or theirs == 0 {
+				0
+			} else {
+				key = "${mine.to_str()},${theirs.to_str()}"
+				match $pairs.get(key) {
+					Ok(number) => number
+					Err(_) => {
+						$pairs = $pairs.insert(key, $next)
+						$next = $next + 1
+						$next - 1
+					}
+				}
+			}
 		$units = $units.append(kept)
 		$unit = $unit + 1
 	}
 	var $places = Dict.empty()
+	var $homes = other.homes
+	for (number, home) in one.homes.to_list() {
+		$homes = $homes.insert(number, home)
+	}
 	for (offset, number) in one.places.to_list() {
-		if other.places.get(offset) == Ok(number) {
-			$places = $places.insert(offset, number)
+		match other.places.get(offset) {
+			Ok(theirs) if theirs == number => {
+				$places = $places.insert(offset, number)
+			}
+			Ok(theirs) => {
+				key = "${number.to_str()},${theirs.to_str()}"
+				joined = match $pairs.get(key) {
+					Ok(found) => found
+					Err(_) => {
+						$pairs = $pairs.insert(key, $next)
+						$next = $next + 1
+						$next - 1
+					}
+				}
+				$places = $places.insert(offset, joined)
+				if !$homes.contains(joined) {
+					$homes = $homes.insert(joined, offset)
+				}
+			}
+			Err(_) => {}
 		}
 	}
 	var $immediates = one.immediates
@@ -584,18 +627,15 @@ meet = |one, other| {
 		$immediates = $immediates.insert(number, value)
 	}
 	unread = one.unread.union(other.unread)
-	# A home is only a place to look: a load trusts it when the place still
-	# holds the number there, so either way's home will do.
-	var $homes = other.homes
-	for (number, home) in one.homes.to_list() {
-		$homes = $homes.insert(number, home)
-	}
 	{
-		units: $units,
-		places: $places,
-		immediates: $immediates,
-		homes: $homes,
-		unread,
+		numbering: {
+			units: $units,
+			places: $places,
+			immediates: $immediates,
+			homes: $homes,
+			unread,
+		},
+		next: $next,
 	}
 }
 
@@ -1006,7 +1046,7 @@ forward_frame_loads = |statements, outside| {
 		match statement {
 			Mark(label) | SlowMark({ label, done: _ }) => {
 				$out = $out.append(statement)
-				$numbering = numbering_at_label(
+				at_label = numbering_at_label(
 					$numbering,
 					{
 						label,
@@ -1014,21 +1054,28 @@ forward_frame_loads = |statements, outside| {
 						reached: named.contains(label) or outside(label),
 						falls: $falls,
 						waiting: $waiting,
+						next: $next,
 					},
 				)
+				$numbering = at_label.numbering
+				$next = at_label.next
 				$falls = True
 			}
 			JmpTo(label) => {
 				$out = $out.append(statement)
 				if metable.contains(label) {
-					$waiting = waiting_with($waiting, { label, numbering: $numbering })
+					waited = waiting_with($waiting, { label, numbering: $numbering, next: $next })
+					$waiting = waited.waiting
+					$next = waited.next
 				}
 				$falls = False
 			}
 			JccTo({ condition: _, label }) => {
 				$out = $out.append(statement)
 				if metable.contains(label) {
-					$waiting = waiting_with($waiting, { label, numbering: $numbering })
+					waited = waiting_with($waiting, { label, numbering: $numbering, next: $next })
+					$waiting = waited.waiting
+					$next = waited.next
 				}
 			}
 			Instruction(Ret) | Instruction(Jmp(_)) => {
@@ -1073,33 +1120,35 @@ numbering_at_label : Numbering,
 	reached : Bool,
 	falls : Bool,
 	waiting : Dict(Str, Numbering),
-} -> Numbering
-numbering_at_label = |numbering, { label, metable, reached, falls, waiting }| {
+	next : U64,
+} -> { numbering : Numbering, next : U64 }
+numbering_at_label = |numbering, { label, metable, reached, falls, waiting, next }| {
 	if !metable {
 		return if reached {
-			fresh_numbering
+			{ numbering: fresh_numbering, next }
 		} else {
-			numbering
+			{ numbering, next }
 		}
 	}
 	brought = waiting.get(label) ?? fresh_numbering
 	if falls {
-		meet(brought, numbering)
+		meet(brought, numbering, next)
 	} else {
-		brought
+		{ numbering: brought, next }
 	}
 }
 
 ## The numberings labels wait with, a jump to `label` with `numbering` met
 ## into what every jump to it so far knew.
-waiting_with : Dict(Str, Numbering), { label : Str, numbering : Numbering } -> Dict(Str, Numbering)
-waiting_with = |waiting, { label, numbering }| {
-	met = match waiting.get(label) {
-		Ok(before) => meet(before, numbering)
-		Err(_) => numbering
+waiting_with : Dict(Str, Numbering), { label : Str, numbering : Numbering, next : U64 } -> { waiting : Dict(Str, Numbering), next : U64 }
+waiting_with = |waiting, { label, numbering, next }|
+	match waiting.get(label) {
+		Ok(before) => {
+			met = meet(before, numbering, next)
+			{ waiting: waiting.insert(label, met.numbering), next: met.next }
+		}
+		Err(_) => { waiting: waiting.insert(label, numbering), next }
 	}
-	waiting.insert(label, met)
-}
 
 ## The value number a copy from `from` carries, one made for it when it has
 ## none.
@@ -1959,6 +2008,39 @@ expect {
 		|statement|
 			match statement {
 				Instruction(MovRegMem({ to: _, from })) => frame_offset(from) != Ok(-136)
+				_ => True
+			},
+	)
+}
+
+## A value pushed on two ways that meet (fib's `a.length`: the fast way's
+## load and a slow way's call, each its result in `rax`, each stored to the
+## stack place): at `done` `rax` and the stack place hold one value, so the
+## pop is no load of the stack place, and both pushes' stores go.
+expect {
+	stack = slot(-128)
+	statements = [
+		Assembly.Statement.JccTo({ condition: E, label: "slow" }),
+		Instruction(MovRegMem({ to: Rax, from: Based({ base: Rdi, index: NoIndex, displacement: 0 }) })),
+		Instruction(MovMemReg({ to: stack, from: Rax })),
+		JmpTo("done"),
+		SlowMark({ label: "slow", done: "done" }),
+		CallTo("routine"),
+		Instruction(MovMemReg({ to: stack, from: Rax })),
+		Mark("done"),
+		Instruction(MovRegMem({ to: Rax, from: stack })),
+		Instruction(MovMemReg({ to: slot(-24), from: Rax })),
+		Instruction(MovRegMem({ to: Rcx, from: slot(-24) })),
+		Instruction(Ret),
+		Mark("routine"),
+		Instruction(Ret),
+	]
+	trimmed = FrameValues.trim_frame_statements({ statements: framed_body(statements), outside: |_| False, stops: |_| False })
+	trimmed.all(
+		|statement|
+			match statement {
+				Instruction(MovRegMem({ to: _, from })) => frame_offset(from) != Ok(-128)
+				Instruction(MovMemReg({ to, from: _ })) => frame_offset(to) != Ok(-128)
 				_ => True
 			},
 	)
