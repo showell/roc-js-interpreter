@@ -734,7 +734,7 @@ itself, so its printing's instructions count too; they are measured from
 `check.shale` runs wasm/programs.shale, wasm/counted.shale and
 wasm/pages.shale, builds JsToWasm.roc and runs its `roc test` (whose
 expects include all of WasmStructure.roc's), and runs `roc check` of
-WasmStructure.roc. wasm/lints.shale gives the Roc lints
+WasmStructure.roc. quality_assurance/lint_roc_files.shale's SETTINGS gives the Roc lints
 the specification's short words (wasm/accepted_terms.txt: `eqz`, `tee`,
 `rotl`), which they would otherwise read as abbreviations.
 

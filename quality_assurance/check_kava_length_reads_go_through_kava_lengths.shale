@@ -1,7 +1,7 @@
 -- **A `.length` TRUSTED OUTSIDE ITS HOME, HELD** over kava's Roc
 -- (kava/roc/*.roc). From the repository's root:
 --
---   shale tools/length_reads.shale
+--   shale quality_assurance/check_kava_length_reads_go_through_kava_lengths.shale
 --
 -- `e.length` is a length (a whole number from 0 up, a loop's floor, a
 -- number, a bound) only when `e` is an array or a string; a record's or an
@@ -18,7 +18,7 @@
 -- each, and the clean lines to none. It prints one line, PASS or FAIL, and
 -- exits nonzero on FAIL.
 
-const WHO = "tools/length_reads.shale"
+const WHO = "quality_assurance/check_kava_length_reads_go_through_kava_lengths.shale"
 const DIR = "kava/roc"
 const HOME = "KavaLengths.roc"
 

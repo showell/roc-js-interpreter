@@ -1031,7 +1031,8 @@ spread_items = {
 			.concat(leave)
 	# An object's entries are copied below; an array or a string goes to
 	# `${label}_listed`, boxed; a number, a constant, a function or a Map or
-	# a Set has no properties; any other tag stops (x86/tag_dispatch.shale).
+	# a Set has no properties; any other tag stops
+	# (quality_assurance/check_x86_tag_tests_send_unnamed_tags_to_a_stop.shale).
 	keyed = |label|
 		RuntimeBuilders.tag_load_items(Rsi)
 			.concat([

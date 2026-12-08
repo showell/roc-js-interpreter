@@ -2,7 +2,7 @@
 -- **kava/LANGUAGE.md'S VERIFIABLE CLAIMS, HELD AT ZERO.** From the
 -- repository's root:
 --
---   shale kava/language_claims.shale
+--   shale quality_assurance/check_kava_language_md_claims.shale
 --
 -- LANGUAGE.md tags every claim that isn't plainly built with its status, in
 -- one form, `**[Status: ...]**` ("How to read this document" there), and
@@ -11,8 +11,9 @@
 --
 --   - every test path the doc cites is a file git tracks: a path that starts
 --     with `refused/` (kava/tests/refused/), `roc/` (kava/roc/), `kava/`,
---     `canvas/`, `x86/`, `wasm/`, `js/` or `native/`; one ending in `/` is a
---     folder holding a tracked file, and one with a `*` matches at least one.
+--     `canvas/`, `x86/`, `wasm/`, `js/`, `native/` or `quality_assurance/`;
+--     one ending in `/` is a folder holding a tracked file, and one with a
+--     `*` matches at least one.
 --     `x.kava`, the doc's placeholder for a test's name, is not read, nor is
 --     a continuation that names only a suffix (`-a05_pattern_length`) or a
 --     bare file name;
@@ -32,7 +33,7 @@
 -- dated Decided, a broken reference and four more) and a clean text to
 -- none. It prints one line, PASS or FAIL, and exits nonzero on FAIL.
 
-const WHO = "kava/language_claims.shale"
+const WHO = "quality_assurance/check_kava_language_md_claims.shale"
 const DOC = "kava/LANGUAGE.md"
 const OTHERS = {"kava/README.md", "QUEUE.md"}
 named_files(WHO, "OTHERS", OTHERS)
@@ -98,7 +99,7 @@ function path_findings(doc, t)
   local n = 0
   for l in lines(doc) do
     n = n + 1
-    for m in matches(l, "(^|[^A-Za-z0-9_./:-])((refused|kava|canvas|x86|wasm|roc|js|native)/[A-Za-z0-9_./*-]*)") do
+    for m in matches(l, "(^|[^A-Za-z0-9_./:-])((refused|kava|canvas|x86|wasm|roc|js|native|quality_assurance)/[A-Za-z0-9_./*-]*)") do
       local p = m.groups[2]
       while ends_with(p, ".") do p = sub(p, 1, #p - 1) end
       -- `x.kava` is the doc's placeholder for a test's name, cited by no claim.

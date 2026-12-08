@@ -1,7 +1,7 @@
 /*
  * native/glue/layout.c: the sizes and field offsets of host.c's Roc layouts
  * (native/platform/roc_abi.h), one per line, in the form layout.zig prints
- * glue's; tools/native_glue.shale holds the two outputs equal.
+ * glue's; quality_assurance/check_native_host_matches_roc_glue.shale holds the two outputs equal.
  */
 #include <stdio.h>
 

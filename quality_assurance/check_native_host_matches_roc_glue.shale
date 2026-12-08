@@ -1,11 +1,11 @@
--- tools/native_glue.shale: the native platform's seam held to `roc glue`.
+-- quality_assurance/check_native_host_matches_roc_glue.shale: the native platform's seam held to `roc glue`.
 -- host.c mirrors two Roc layouts by hand (native/platform/roc_abi.h), and a
 -- mirror that swaps two same-sized fields still compiles and reads the
 -- wrong one. So this runs `roc glue` with Roc's Zig glue spec on
 -- native/platform/main.roc and holds, from the repository's root:
 --
---   shale tools/native_glue.shale                 the pinned Roc
---   shale tools/native_glue.shale roc=<path>      another compiler (buildrace)
+--   shale quality_assurance/check_native_host_matches_roc_glue.shale                 the pinned Roc
+--   shale quality_assurance/check_native_host_matches_roc_glue.shale roc=<path>      another compiler (buildrace)
 --
 -- - the layouts: native/glue/layout.zig, beside glue's
 --   roc_platform_abi.zig, prints the size and every field's offset of
@@ -26,7 +26,7 @@
 -- whose source isn't checked out there, or whose glue fails or differs is
 -- refused, named.
 
-const WHO = "tools/native_glue.shale"
+const WHO = "quality_assurance/check_native_host_matches_roc_glue.shale"
 const WANT_GLUE = "native: roc glue and the layout programs, the seam held to glue"
 -- A release's pin names no commit; the commit its binaries were built from.
 const RELEASE_COMMITS = {["0.1.0_RC1"] = "15177e9"}

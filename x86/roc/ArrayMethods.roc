@@ -862,7 +862,7 @@ search_items = {
 				Emit.cmp_imm(Rcx, Boxing.array_tag),
 				Emit.jcc(E, "runtime_concat_items"),
 				# Any other value of a tag named here is one item; any other tag
-				# stops (x86/tag_dispatch.shale).
+				# stops (quality_assurance/check_x86_tag_tests_send_unnamed_tags_to_a_stop.shale).
 				Emit.cmp_imm(Rcx, Boxing.first_tag),
 				Emit.jcc(B, "runtime_push_item"),
 				Emit.cmp_imm(Rcx, Boxing.first_tag),

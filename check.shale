@@ -10,7 +10,7 @@
 --
 -- The default run fails unless every line passed:
 --   - Shale's Roc recipes over every .roc file git tracks, each count held
---     exact (tools/lints.shale, whose lines this takes);
+--     exact (quality_assurance/lint_roc_files.shale, whose lines this takes);
 --   - the roots, each a Roc file that is an app (an `app [` header, or a
 --     `main! =` on the default platform), held exactly to ROOTS, so a root
 --     that stops being found fails as surely as one that stops compiling;
@@ -24,7 +24,7 @@
 --     expects passing: one root for each set of expects, since the other
 --     roots' are subsets of these (TESTED's comment says whose);
 --   - js/dump.shale, which holds the bytecode dumper's output for one
---     program exactly, and tools/machine_size.shale, which holds the VM's
+--     program exactly, and tools/check_js_vm_machine_size.shale, which holds the VM's
 --     machine to its size inline exactly (past 256 bytes every instruction
 --     calls memcpy), and tools/roc_build_cache_test.shale, which holds the
 --     shared build cache's prune to never removing a build in use, and
@@ -33,25 +33,25 @@
 --     holder go on, and x86/timing_rules_test.shale, which holds a
 --     timing's rules (the box's health bounds, the interleaved order, the
 --     spread and the contestants' manifest) to planted numbers;
---   - tools/consumed_read.shale, which holds at zero a record read after a
+--   - quality_assurance/check_roc_reads_no_record_after_a_call_took_it.shale, which holds at zero a record read after a
 --     call that returns its update took it (the Lexer's and KavaTokens'
 --     quadratic), its plants caught each run, and
---     tools/unplaced_faults.shale, which holds at zero a fault placed at
+--     quality_assurance/check_kava_faults_have_places.shale, which holds at zero a fault placed at
 --     line 0, column 0 in kava/roc, its plants caught each run, and
---     tools/text_read_back.shale, which holds kava/roc's string tests to
+--     quality_assurance/check_kava_reads_no_facts_from_messages.shale, which holds kava/roc's string tests to
 --     the values they may read, so no fact is read back out of a message's
---     words, its plants caught each run, and tools/length_reads.shale,
+--     words, its plants caught each run, and quality_assurance/check_kava_length_reads_go_through_kava_lengths.shale,
 --     which holds kava/roc's `.length` reads to KavaLengths.roc, the one
 --     home of whether one is a length, its plants caught each run,
---     x86/tag_dispatch.shale, which reads every tag test x86/roc writes, by
+--     quality_assurance/check_x86_tag_tests_send_unnamed_tags_to_a_stop.shale, which reads every tag test x86/roc writes, by
 --     what the code does, and holds where an unnamed tag goes to a stop or
 --     to one allowed place, its plants caught each run,
---     tools/named_files.shale, which holds every script's table that names
+--     quality_assurance/check_shale_file_tables_call_named_files.shale, which holds every script's table that names
 --     files to the prelude's `named_files`, so a file a module split moved
 --     stops its script at load, its plants caught each run, and
---     tools/expects_reached.shale, which holds at zero a tracked .roc file
+--     tools/check_every_expect_is_reached.shale, which holds at zero a tracked .roc file
 --     whose top-level expects no tested root reaches, its plant caught each
---     run, and kava/language_claims.shale, which holds kava/LANGUAGE.md's
+--     run, and quality_assurance/check_kava_language_md_claims.shale, which holds kava/LANGUAGE.md's
 --     cited test paths to files git tracks, its status tags to their form
 --     and its section references to headings, its plants caught each run;
 --   - js/oracle.shale, which grades the bytecode VM against node on every
@@ -107,7 +107,7 @@
 -- holding a known failure at its ratio; and wasm/lowering_scaling.shale
 -- holds js-to-wasm's lowering, its instructions counted under valgrind at
 -- n, 2n, 4n and 8n functions whose traps and text constants grow with it,
--- to each doubling's bound. tools/scaling_counted.shale, first, holds each
+-- to each doubling's bound. quality_assurance/check_scaling_scripts_count_with_valgrind.shale, first, holds each
 -- of the tier's scripts to counting with valgrind, never timing CPU.
 --
 -- `counts=1` is run after every merge, beside the default run on the merged
@@ -141,7 +141,7 @@ named_files("check.shale", "ROOTS", ROOTS)
 -- The book's app and the Roc races' contestants (rocco, squares' examples,
 -- textrace, and city's, a root of its own since city-roc) hold
 -- expects of their own, which no other root reaches.
--- tools/expects_reached.shale holds every expect to a root here or one an
+-- tools/check_every_expect_is_reached.shale holds every expect to a root here or one an
 -- x86 script tests.
 const TESTED = {"js/roc/JsApp.roc", "wasm/roc/JsToWasm.roc", "js-book/app/main.roc", "benchmark_roc_programs/rocco.roc", "benchmark_roc_programs/squares_examples.roc", "benchmark_roc_programs/textrace.roc", "benchmark_roc_programs/city.roc"}
 named_files("check.shale", "TESTED", TESTED)
@@ -212,12 +212,12 @@ function marks(out)
   return n
 end
 
--- Shale's Roc recipes: tools/lints.shale prints a `PASS` or `FAIL` line a
+-- Shale's Roc recipes: quality_assurance/lint_roc_files.shale prints a `PASS` or `FAIL` line a
 -- recipe, each a line here. A run that printed none, or failed with every
 -- line passing, is a line of its own, and so is a run its limit stopped
 -- (ten minutes, a hang guard: about 90 s alone, past 300 s on a busy box).
 function lints()
-  local r = run({"shale", "--root", ".", "tools/lints.shale"}, {timeout_ms = 600000, tail = 60})
+  local r = run({"shale", "--root", ".", "quality_assurance/lint_roc_files.shale"}, {timeout_ms = 600000, tail = 60})
   if not has_key(r, "code") then r.code = -1 end
   local count = 0
   local any_failed = false
@@ -229,7 +229,7 @@ function lints()
     end
   end
   if count == 0 or (r.code ~= 0 and not any_failed) then
-    say(false, "tools/lints.shale exited " .. r.code .. ": " .. trim(r.out))
+    say(false, "quality_assurance/lint_roc_files.shale exited " .. r.code .. ": " .. trim(r.out))
   end
   return nil
 end
@@ -364,21 +364,21 @@ function all()
     say(r.code == 0 and passed ~= nil and tonumber(passed.group) > 0, "roc test " .. root .. ": " .. (passed == nil and ("exit " .. r.code .. ": " .. trim(r.out)) or ("all " .. passed.group .. " expects passed")))
     yield()
   end
-  script_check("tools/consumed_read.shale", "no record read after a call took it, its plants caught")
-  script_check("tools/unplaced_faults.shale", "no kava fault placed at line 0, its plants caught")
-  script_check("tools/text_read_back.shale", "no kava fact read back out of a message's words, its plants caught")
-  script_check("tools/length_reads.shale", "no kava `.length` trusted outside KavaLengths.roc, its plants caught")
-  script_check("x86/tag_dispatch.shale", "every tag dispatch in x86/roc names each tag or stops, its plants caught")
-  script_check("tools/named_files.shale", "every table that names files checks them at load, its plants caught")
-  script_check("tools/expects_reached.shale", "every expect reached by a root a gate tests, its plant caught")
-  script_check("kava/language_claims.shale", "LANGUAGE.md's cited tests tracked, its status tags well formed, its references headings, its plants caught")
+  script_check("quality_assurance/check_roc_reads_no_record_after_a_call_took_it.shale", "no record read after a call took it, its plants caught")
+  script_check("quality_assurance/check_kava_faults_have_places.shale", "no kava fault placed at line 0, its plants caught")
+  script_check("quality_assurance/check_kava_reads_no_facts_from_messages.shale", "no kava fact read back out of a message's words, its plants caught")
+  script_check("quality_assurance/check_kava_length_reads_go_through_kava_lengths.shale", "no kava `.length` trusted outside KavaLengths.roc, its plants caught")
+  script_check("quality_assurance/check_x86_tag_tests_send_unnamed_tags_to_a_stop.shale", "every tag dispatch in x86/roc names each tag or stops, its plants caught")
+  script_check("quality_assurance/check_shale_file_tables_call_named_files.shale", "every table that names files checks them at load, its plants caught")
+  script_check("tools/check_every_expect_is_reached.shale", "every expect reached by a root a gate tests, its plant caught")
+  script_check("quality_assurance/check_kava_language_md_claims.shale", "LANGUAGE.md's cited tests tracked, its status tags well formed, its references headings, its plants caught")
   script_check("js/oracle.shale", "the JavaScript subset against node")
   script_check("js/canvas.shale", "the canvas samples against their logs")
   script_check("js/dump.shale", "the bytecode dumper's output for one program")
-  script_check("tools/machine_size.shale", "the VM's machine held to its size inline")
+  script_check("tools/check_js_vm_machine_size.shale", "the VM's machine held to its size inline")
   script_check("tools/roc_build_cache_test.shale", "the shared build cache's prune never removing a build in use")
-  script_check("tools/native_glue.shale", "the native host's Roc layouts and seam held to roc glue's, field by field")
-  script_check("tools/native_parity.shale", "the native platform held to Roc's default platform byte for byte, its seam's allocations to its frees")
+  script_check("quality_assurance/check_native_host_matches_roc_glue.shale", "the native host's Roc layouts and seam held to roc glue's, field by field")
+  script_check("quality_assurance/check_native_platform_parity.shale", "the native platform held to Roc's default platform byte for byte, its seam's allocations to its frees")
   script_check("x86/heavy_lock_test.shale", "the heavy tiers' lock: a wait, a stale lock, a nested run and a wait's limit")
   script_check("x86/timing_rules_test.shale", "a timing's rules: the box's health bounds, the interleaved order, the spread and the contestants' manifest")
   script_check("wasm/programs.shale", "the WebAssembly target's programs held to node, and the refused to their refusals")
@@ -444,7 +444,7 @@ if COUNTS then
 else
   local held = heavy_lock("check.shale")
   if SCALING then
-    script_check("tools/scaling_counted.shale", "each scaling script counts with valgrind, not CPU time, its plant caught")
+    script_check("quality_assurance/check_scaling_scripts_count_with_valgrind.shale", "each scaling script counts with valgrind, not CPU time, its plant caught")
     script_check("kava/compile_scaling.shale", "the compiler's own cost on each kernel of kava/tests/compile/, held to its growth", nil, 2700000, "kava compile scaling: ")
     -- Over 11 minutes at a load of about 1 (2026-12-05, still running
     -- then), so the 10 minutes it had failed it under load; 60 is a hang

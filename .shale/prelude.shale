@@ -244,7 +244,7 @@ end
 -- flags, and the hash of every file the link opens (the C start-up files,
 -- libc.a, libgcc.a, libgcc_eh.a), so an apt upgrade of glibc, gcc or
 -- binutils is a new key. linked_files_fault holds native_linked_files() to
--- what a real link opens (`-Wl,--trace`; tools/native_parity.shale runs
+-- what a real link opens (`-Wl,--trace`; quality_assurance/check_native_platform_parity.shale runs
 -- it), so the list can't go stale.
 
 -- The want of every program a native build runs.
@@ -441,7 +441,7 @@ end
 -- path that names no file (or no folder) stops the run there, named for
 -- `who` and the table. Without it a module
 -- split leaves an entry that allows nothing, or fails as a count that no
--- longer matches. tools/named_files.shale holds every such table to a call.
+-- longer matches. quality_assurance/check_shale_file_tables_call_named_files.shale holds every such table to a call.
 function named_files(who, table_name, paths)
   local missing = {}
   for p in paths do

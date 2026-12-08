@@ -60,14 +60,16 @@ Boxing :: [].{
 	## The highest tag a value has today: a tag above it is one no routine
 	## knows (the typed-array design's raw 0xFFFF), which a test that answers
 	## for every tag (a `setcc`) sends to a stop first
-	## (x86/tag_dispatch.shale).
+	## (quality_assurance/check_x86_tag_tests_send_unnamed_tags_to_a_stop.shale).
 	last_tag : I64
 	last_tag = Boxing.collection_tag
 
 	## A `boolean[]` laid out as bytes (ItemLayouts' `Bytes`, HeapKinds'
 	## `BooleanBytes`): the typed-array design's raw tag. Only code that knows
 	## the layout reads its items; every other routine that tests tags stops
-	## on it by name (x86/tag_dispatch.shale), but for `console.log`'s and
+	## on it by name
+	## (quality_assurance/check_x86_tag_tests_send_unnamed_tags_to_a_stop.shale),
+	## but for `console.log`'s and
 	## `join`'s, which read a boxed copy (RawArrays.roc).
 	raw_array_tag : I64
 	raw_array_tag = 0xFFFF

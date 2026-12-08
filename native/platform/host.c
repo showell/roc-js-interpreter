@@ -10,7 +10,7 @@
  *
  * Everything else is the default platform's, word for word, so a program
  * can't tell the two apart (native/README.md says what is held, and
- * tools/native_parity.shale holds it): the crash text, `dbg`'s and a failed
+ * quality_assurance/check_native_platform_parity.shale holds it): the crash text, `dbg`'s and a failed
  * expect's, an expect's exit status, the stack-overflow and signal texts,
  * and argv[0] dropped from the arguments.
  *

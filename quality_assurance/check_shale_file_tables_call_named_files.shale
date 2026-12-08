@@ -2,7 +2,7 @@
 -- **EVERY TABLE THAT NAMES FILES HANDS ITSELF TO `named_files`, HELD AT
 -- ZERO** over every .shale file git tracks. From the repository's root:
 --
---   shale tools/named_files.shale
+--   shale quality_assurance/check_shale_file_tables_call_named_files.shale
 --
 -- A script's `const` table that names files (an allow-list, a held list, a
 -- race's sources, a gate's roots) goes stale when a module split moves one:
@@ -27,7 +27,7 @@
 -- folder and passing present ones. It prints one line, PASS or FAIL, and
 -- exits nonzero on FAIL.
 
-const WHO = "tools/named_files.shale"
+const WHO = "quality_assurance/check_shale_file_tables_call_named_files.shale"
 
 -- Texts of scripts, each with the tables it leaves unheld.
 const PLANTS = {

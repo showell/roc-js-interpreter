@@ -192,4 +192,4 @@ Tools no tier runs, by hand from the root (each header says more):
 
 The races' and the ladder's scripts are in [LADDER.md](LADDER.md) and [RACES.md](../RACES.md), the cost tools in [COST.md](COST.md), and each race's in its folder's README. How js-x86 allocates less, the lanes built and those left, is [ALLOCATION.md](ALLOCATION.md); the repository's [QUEUE.md](../QUEUE.md) lists all pending compiler work.
 
-`x86/lints.shale` and `x86/accepted_terms.txt` give Shale's Roc lints the manuals' short words (`rax`, `lea`, `rex`), which they would otherwise read as abbreviations.
+`x86/accepted_terms.txt`, named in quality_assurance/lint_roc_files.shale's SETTINGS, gives Shale's Roc lints the manuals' short words (`rax`, `lea`, `rex`), which they would otherwise read as abbreviations.

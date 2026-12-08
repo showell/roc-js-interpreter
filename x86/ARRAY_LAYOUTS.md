@@ -44,7 +44,7 @@ since the layout is part of `LoweringBasics.Kind` (`Array(layout)`) and two
 layouts meet as `Value`. The one run-time reader that must tell bytes from
 words is `Inspect.runtime_inspect`'s raw arm, which reads the record's
 header kind and stops on a kind it doesn't know. Every other tag dispatch
-stops on 0xFFFF (x86/tag_dispatch.shale holds them).
+stops on 0xFFFF (quality_assurance/check_x86_tag_tests_send_unnamed_tags_to_a_stop.shale holds them).
 
 **The collector.** A raw record traces only its items' address (`Trace`'s
 one pointer, `values: NoValues`); outgrown items are `RawItems`, never

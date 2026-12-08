@@ -652,9 +652,9 @@ function main()
   -- js-x86's host mirrors Roc's layouts and runtime functions by hand: each
   -- compiler is held to them by its own commit's glue before it builds
   -- anything, and one whose glue differs, or whose commit's source isn't
-  -- checked out at tools:roc-<commit>, is refused (tools/native_glue.shale).
+  -- checked out at tools:roc-<commit>, is refused (quality_assurance/check_native_host_matches_roc_glue.shale).
   for c in compilers do
-    local glue = run({"shale", "--root", ".", "tools/native_glue.shale", "roc=" .. c.path}, {timeout_ms = 600000, tail = 30})
+    local glue = run({"shale", "--root", ".", "quality_assurance/check_native_host_matches_roc_glue.shale", "roc=" .. c.path}, {timeout_ms = 600000, tail = 30})
     if glue.code ~= 0 then fail(WHO .. ": " .. c.label .. "'s glue differs from what js-x86's C host mirrors, so its builds can't be raced:\n" .. trim(glue.out)) end
   end
   local names = {}

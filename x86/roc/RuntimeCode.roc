@@ -185,7 +185,9 @@ is_stopped = |start, tag|
 
 ## `String(x)`'s text names each tag: a string, an array and an object go
 ## to their own arms, and a tag it doesn't know stops, never read as an
-## object (it was, before x86/tag_dispatch.shale held every dispatch).
+## object (it was, before
+## quality_assurance/check_x86_tag_tests_send_unnamed_tags_to_a_stop.shale
+## held every dispatch).
 expect {
 	arm = |tag| tag_arm(RuntimeCode.items, { start: "runtime_text_of", tag })
 	arm(Boxing.string_tag) == Arm("runtime_text_of_string")

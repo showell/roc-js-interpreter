@@ -2,7 +2,8 @@ app [main!] { pf: platform "../platform/main.roc" }
 
 ## The parity app: one program, built twice, on Roc's default platform and on
 ## the native platform, whose every mode must behave the same on both, byte
-## for byte (stdout, stderr and exit status). tools/native_parity.shale builds
+## for byte (stdout, stderr and exit status).
+## quality_assurance/check_native_platform_parity.shale builds
 ## it both ways (the default platform's copy is this file with the header and
 ## the import taken out and `Echo.write!` written `echo!`) and holds each
 ## mode; built on the counting host, the seam modes also hold the host's
@@ -82,7 +83,7 @@ run_mode! = |mode, arguments| {
 		Echo.write!("deep ${deep(count_of(arguments)).to_str()}\n")
 		Ok({})
 	} else if mode == "spin" {
-		# Runs until a signal stops it (native_parity.shale's timeout sends one).
+		# Runs until a signal stops it (check_native_platform_parity.shale's timeout sends one).
 		limit = count_of(arguments)
 		var $i = 0
 		var $sum = 0

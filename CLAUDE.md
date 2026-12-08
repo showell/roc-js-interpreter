@@ -23,7 +23,7 @@ Shale for every shell step. This file adds only what is particular here.
   exact (the static scripts' classes, the Roc recipes' zeros), and so are
   the corpus's outputs to node, the refusal texts, the controls'
   (`js/controls/expected*.txt`) and ROOTS. The Roc recipes' non-zero counts
-  in `tools/lints.shale`'s `HELD` are exact too, a debt from roc-apps'
+  in `quality_assurance/lint_roc_files.shale`'s `HELD` are exact too, a debt from roc-apps'
   quality baseline: when one falls, HELD moves down in the same commit, so
   a fixed finding can't hide a new one at the same number.
 - **The Roc is the pin** in `roc-version`, at `tools:roc-<pin>/roc`. It

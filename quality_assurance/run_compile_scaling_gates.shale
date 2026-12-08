@@ -4,7 +4,7 @@
 --
 --   shale quality_assurance/run_compile_scaling_gates.shale
 --
--- tools/scaling_counted.shale, first, holds each of the tier's scripts to
+-- quality_assurance/check_scaling_scripts_count_with_valgrind.shale, first, holds each of the tier's scripts to
 -- counting with valgrind, never timing CPU. kava/compile_scaling.shale
 -- counts kava checked's instructions under valgrind on each kernel of
 -- kava/tests/compile/ at n, 2n, 4n and 8n, and holds each doubling's ratio
@@ -23,7 +23,7 @@ const WHO = "quality_assurance/run_compile_scaling_gates.shale"
 const board = {lines = {}, failed = 0}
 
 local held = heavy_lock(WHO)
-script_check(board, "tools/scaling_counted.shale", "each scaling script counts with valgrind, not CPU time, its plant caught")
+script_check(board, "quality_assurance/check_scaling_scripts_count_with_valgrind.shale", "each scaling script counts with valgrind, not CPU time, its plant caught")
 script_check(board, "kava/compile_scaling.shale", "the compiler's own cost on each kernel of kava/tests/compile/, held to its growth", nil, 2700000, "kava compile scaling: ")
 -- Over 11 minutes at a load of about 1 (2026-12-05, still running
 -- then), so the 10 minutes it had failed it under load; 60 is a hang

@@ -3,12 +3,12 @@
 -- js-book/ while they were roc-apps' folders, with the same arguments and in
 -- the same shape, so the counts line up with what roc-apps reported: each
 -- recipe runs over each project (a top-level folder holding .roc files) on
--- its own, and a folder with settings of its own (js/lints.shale's and
--- x86/lints.shale's, which stay their one home) runs on its own with them,
--- its findings left out of its project's run. check.shale runs this and takes its lines; on its own,
--- from the repository's root:
+-- its own, and a folder with settings of its own (SETTINGS, their one home)
+-- runs on its own with them, its findings left out of its project's run.
+-- quality_assurance/run_default_gates.shale runs this and takes its lines;
+-- on its own, from the repository's root:
 --
---   shale tools/lints.shale
+--   shale quality_assurance/lint_roc_files.shale
 --
 -- It prints one line a recipe and project, `PASS` or `FAIL` with its counts,
 -- and exits nonzero when any failed. Each run's files are held to the number
@@ -27,8 +27,18 @@
 --
 -- budget: steps=400000000 arena_bytes=1000000000 output_bytes=1000000
 
-const SETTINGS_SOURCES = {"js/lints.shale", "kava/lints.shale", "wasm/lints.shale", "x86/lints.shale"}
-named_files("tools/lints.shale", "SETTINGS_SOURCES", SETTINGS_SOURCES)
+-- The folders with settings of their own: each judged with the terms of its
+-- accepted_terms.txt, its backend's or its language's own words (`null`,
+-- `kava`, `eqz`, `rax`) that find_names_and_docs_that_say_too_little would
+-- read as abbreviations. Each folder is a project's Roc, inside the project,
+-- since a project's run can leave out only a folder inside it.
+const SETTINGS = {
+  {recipe = "find_names_and_docs_that_say_too_little", folder = "js/roc", args = {"accepted=js/accepted_terms.txt"}},
+  {recipe = "find_names_and_docs_that_say_too_little", folder = "kava/roc", args = {"accepted=kava/accepted_terms.txt"}},
+  {recipe = "find_names_and_docs_that_say_too_little", folder = "wasm/roc", args = {"accepted=wasm/accepted_terms.txt"}},
+  {recipe = "find_names_and_docs_that_say_too_little", folder = "x86/roc", args = {"accepted=x86/accepted_terms.txt"}},
+}
+local settings_paths = {} for s in SETTINGS do for a in s.args do push(settings_paths, split(a, "=")[2]) end end named_files("quality_assurance/lint_roc_files.shale", "SETTINGS", settings_paths)
 const FINDING_RE = "^([^ :]+\\.roc):[0-9]+(?::[0-9]+)?: ([a-z_]+(?: [a-z_]+)?): "
 
 -- Each recipe, with each count's name in its summary and the name its
@@ -224,32 +234,6 @@ function count_under(files, folder)
   return n
 end
 
--- The settings of SETTINGS_SOURCES: `{recipe, folder, args, source}` a
--- recipe and folder.
-function settings()
-  local by = {}
-  local out = {}
-  for source in SETTINGS_SOURCES do
-    local r = must(run({"shale", "--root", ".", source, "reads=settings"}, {timeout_ms = 60000, whole = 100000}))
-    local found = 0
-    for l in lines(r.out) do
-      if starts_with(l, "SETTING\t") then
-        local f = split(l, "\t")
-        if #f ~= 4 then fail("lints: " .. source .. " printed a setting that is not four fields: " .. l) end
-        local k = f[2] .. "@" .. f[3]
-        if not has_key(by, k) then
-          by[k] = {recipe = f[2], folder = f[3], args = {}, source = source}
-          push(out, by[k])
-        end
-        push(by[k].args, f[4])
-        found = found + 1
-      end
-    end
-    if found == 0 then fail("lints: " .. source .. " printed no settings") end
-  end
-  return out
-end
-
 -- One run of a recipe over `place`: `{wrong, counts}`, the counts by each
 -- check's summary name, from its finding lines, with the findings under
 -- `leave_out` (a folder that runs on its own) not counted.
@@ -328,7 +312,7 @@ function main()
     if #split(f, "/") == 1 then fail("lints: " .. f .. " is a .roc file at the root, in no project") end
   end
   sort(projects)
-  local own_runs = settings()
+  local own_runs = SETTINGS
   local failed = 0
   local judged = {}
   for lint in LINTS do
@@ -357,7 +341,7 @@ function main()
     end
     if not known then
       failed = failed + 1
-      print("FAIL  " .. s.source .. " has settings for " .. s.recipe .. ", which this gate doesn't run")
+      print("FAIL  SETTINGS has " .. s.folder .. "'s settings for " .. s.recipe .. ", which this gate doesn't run")
     end
   end
   for key in keys(HELD) do

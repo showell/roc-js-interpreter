@@ -1098,7 +1098,8 @@ string_items = {
 			Emit.jcc(E, "runtime_text_of_array"),
 			Emit.cmp_imm(Rcx, Boxing.object_tag),
 			Emit.jcc(E, "runtime_text_of_object"),
-			# Every tag is named: any other stops (x86/tag_dispatch.shale).
+			# Every tag is named: any other stops
+			# (quality_assurance/check_x86_tag_tests_send_unnamed_tags_to_a_stop.shale).
 			Emit.cmp_imm(Rcx, Boxing.first_tag),
 			Emit.jcc(Ne, "runtime_text_of_unknown"),
 		])
@@ -1489,7 +1490,7 @@ operator_items = {
 			Emit.cmp_imm(Rcx, Boxing.first_tag),
 			Emit.jcc(B, "runtime_to_number_done"),
 			# A constant's number is its payload's; any other tag stops
-			# (x86/tag_dispatch.shale).
+			# (quality_assurance/check_x86_tag_tests_send_unnamed_tags_to_a_stop.shale).
 			Emit.cmp_imm(Rcx, Boxing.first_tag),
 			Emit.jcc(Ne, "runtime_to_number_unknown"),
 			Emit.mov(Rcx, Rdi),
@@ -2670,7 +2671,8 @@ loop_items = {
 		.concat([
 			Emit.cmp_imm(Rcx, Boxing.collection_tag),
 			Emit.jcc(E, "runtime_next_item_collection"),
-			# Any tag but an array's stops (x86/tag_dispatch.shale).
+			# Any tag but an array's stops
+			# (quality_assurance/check_x86_tag_tests_send_unnamed_tags_to_a_stop.shale).
 			Emit.cmp_imm(Rcx, Boxing.array_tag),
 			Emit.jcc(Ne, "runtime_next_item_unknown"),
 		])

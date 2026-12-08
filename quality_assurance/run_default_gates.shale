@@ -9,7 +9,7 @@
 -- The other tiers are their own scripts beside this one (README.md says
 -- when each runs). This run fails unless every line passed:
 --   - Shale's Roc recipes over every .roc file git tracks, each count held
---     exact (tools/lints.shale, whose lines this takes);
+--     exact (quality_assurance/lint_roc_files.shale, whose lines this takes);
 --   - the roots, each a Roc file that is an app (an `app [` header, or a
 --     `main! =` on the default platform), held exactly to ROOTS, so a root
 --     that stops being found fails as surely as one that stops compiling;
@@ -25,7 +25,7 @@
 --   - the static checks, each holding a class at zero with its plants
 --     caught each run (each script's header says its class);
 --   - js/dump.shale, which holds the bytecode dumper's output for one
---     program exactly, and tools/machine_size.shale, which holds the VM's
+--     program exactly, and tools/check_js_vm_machine_size.shale, which holds the VM's
 --     machine to its size inline exactly (past 256 bytes every instruction
 --     calls memcpy), and tools/roc_build_cache_test.shale, which holds the
 --     shared build cache's prune to never removing a build in use, and
@@ -105,7 +105,7 @@ named_files(WHO, "ROOTS", ROOTS)
 -- The book's app and the Roc races' contestants (rocco, squares' examples,
 -- textrace, and city's, a root of its own since city-roc) hold
 -- expects of their own, which no other root reaches.
--- tools/expects_reached.shale holds every expect to a root here or one an
+-- tools/check_every_expect_is_reached.shale holds every expect to a root here or one an
 -- x86 script tests.
 const TESTED = {"js/roc/JsApp.roc", "wasm/roc/JsToWasm.roc", "js-book/app/main.roc", "benchmark_roc_programs/rocco.roc", "benchmark_roc_programs/squares_examples.roc", "benchmark_roc_programs/textrace.roc", "benchmark_roc_programs/city.roc"}
 named_files(WHO, "TESTED", TESTED)
@@ -168,12 +168,12 @@ function marks(out)
   return n
 end
 
--- Shale's Roc recipes: tools/lints.shale prints a `PASS` or `FAIL` line a
+-- Shale's Roc recipes: quality_assurance/lint_roc_files.shale prints a `PASS` or `FAIL` line a
 -- recipe, each a line here. A run that printed none, or failed with every
 -- line passing, is a line of its own, and so is a run its limit stopped
 -- (ten minutes, a hang guard: about 90 s alone, past 300 s on a busy box).
 function lints()
-  local r = run({"shale", "--root", ".", "tools/lints.shale"}, {timeout_ms = 600000, tail = 60})
+  local r = run({"shale", "--root", ".", "quality_assurance/lint_roc_files.shale"}, {timeout_ms = 600000, tail = 60})
   if not has_key(r, "code") then r.code = -1 end
   local count = 0
   local any_failed = false
@@ -185,7 +185,7 @@ function lints()
     end
   end
   if count == 0 or (r.code ~= 0 and not any_failed) then
-    say(board, false, "tools/lints.shale exited " .. r.code .. ": " .. trim(r.out))
+    say(board, false, "quality_assurance/lint_roc_files.shale exited " .. r.code .. ": " .. trim(r.out))
   end
   return nil
 end
@@ -240,14 +240,14 @@ end
 
 -- The static checks: each holds a class at zero, its plants caught each run.
 function static_checks()
-  script_check(board, "tools/consumed_read.shale", "no record read after a call took it, its plants caught")
-  script_check(board, "tools/unplaced_faults.shale", "no kava fault placed at line 0, its plants caught")
-  script_check(board, "tools/text_read_back.shale", "no kava fact read back out of a message's words, its plants caught")
-  script_check(board, "tools/length_reads.shale", "no kava `.length` trusted outside KavaLengths.roc, its plants caught")
-  script_check(board, "x86/tag_dispatch.shale", "every tag dispatch in x86/roc names each tag or stops, its plants caught")
-  script_check(board, "tools/named_files.shale", "every table that names files checks them at load, its plants caught")
-  script_check(board, "tools/expects_reached.shale", "every expect reached by a root a gate tests, its plant caught")
-  script_check(board, "kava/language_claims.shale", "LANGUAGE.md's cited tests tracked, its status tags well formed, its references headings, its plants caught")
+  script_check(board, "quality_assurance/check_roc_reads_no_record_after_a_call_took_it.shale", "no record read after a call took it, its plants caught")
+  script_check(board, "quality_assurance/check_kava_faults_have_places.shale", "no kava fault placed at line 0, its plants caught")
+  script_check(board, "quality_assurance/check_kava_reads_no_facts_from_messages.shale", "no kava fact read back out of a message's words, its plants caught")
+  script_check(board, "quality_assurance/check_kava_length_reads_go_through_kava_lengths.shale", "no kava `.length` trusted outside KavaLengths.roc, its plants caught")
+  script_check(board, "quality_assurance/check_x86_tag_tests_send_unnamed_tags_to_a_stop.shale", "every tag dispatch in x86/roc names each tag or stops, its plants caught")
+  script_check(board, "quality_assurance/check_shale_file_tables_call_named_files.shale", "every table that names files checks them at load, its plants caught")
+  script_check(board, "tools/check_every_expect_is_reached.shale", "every expect reached by a root a gate tests, its plant caught")
+  script_check(board, "quality_assurance/check_kava_language_md_claims.shale", "LANGUAGE.md's cited tests tracked, its status tags well formed, its references headings, its plants caught")
   return nil
 end
 
@@ -257,11 +257,11 @@ function program_suites()
   script_check(board, "js/oracle.shale", "the JavaScript subset against node")
   script_check(board, "js/canvas.shale", "the canvas samples against their logs")
   script_check(board, "js/dump.shale", "the bytecode dumper's output for one program")
-  script_check(board, "tools/machine_size.shale", "the VM's machine held to its size inline")
+  script_check(board, "tools/check_js_vm_machine_size.shale", "the VM's machine held to its size inline")
   script_check(board, "tools/roc_build_cache_test.shale", "the shared build cache's prune never removing a build in use")
   script_check(board, "tools/elf_loads_test.shale", "tools/elf_loads.shale's join of adjacent writable loads, held to a planted ELF")
-  script_check(board, "tools/native_glue.shale", "the native host's Roc layouts and seam held to roc glue's, field by field")
-  script_check(board, "tools/native_parity.shale", "the native platform held to Roc's default platform byte for byte, its seam's allocations to its frees")
+  script_check(board, "quality_assurance/check_native_host_matches_roc_glue.shale", "the native host's Roc layouts and seam held to roc glue's, field by field")
+  script_check(board, "quality_assurance/check_native_platform_parity.shale", "the native platform held to Roc's default platform byte for byte, its seam's allocations to its frees")
   script_check(board, "x86/heavy_lock_test.shale", "the heavy tiers' lock: a wait, a stale lock, a nested run and a wait's limit")
   script_check(board, "x86/timing_rules_test.shale", "a timing's rules: the box's health bounds, the interleaved order, the spread and the contestants' manifest")
   script_check(board, "wasm/programs.shale", "the WebAssembly target's programs held to node, and the refused to their refusals")

@@ -1,5 +1,5 @@
 -- budget: steps=200000000 arena_bytes=1000000000
--- tools/expects_reached.shale: every top-level `expect` in a tracked .roc
+-- tools/check_every_expect_is_reached.shale: every top-level `expect` in a tracked .roc
 -- file is reached by a `roc test` some gate runs, held at zero unreached.
 -- check.shale runs `roc test` of each root in its TESTED, and the x86
 -- scripts run it through x86/executables.shale's `expects_passed` (x86/roc/
@@ -11,7 +11,7 @@
 -- top-level `expect` that no walk reaches is a finding. From the
 -- repository's root:
 --
---   shale tools/expects_reached.shale
+--   shale tools/check_every_expect_is_reached.shale
 --
 -- Its plant runs each time: JsApp.roc without its `import kava.KavaOutput`
 -- must leave KavaOutput.roc's expects unreached, since no other tested
@@ -19,7 +19,7 @@
 
 use("./roc_imports.shale")
 
-const WHO = "tools/expects_reached.shale"
+const WHO = "tools/check_every_expect_is_reached.shale"
 const PLANT_ROOT = "js/roc/JsApp.roc"
 const PLANT_IMPORT = "import kava.KavaOutput\n"
 const PLANT_UNREACHED = "kava/roc/KavaOutput.roc"

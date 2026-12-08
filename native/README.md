@@ -55,7 +55,7 @@ glibc maps memory, and it maps big blocks anyway.
   - the exit status, an `I8`.
 - **The structs are held to glue, not by hand.** host.c mirrors Str and List
   in `platform/roc_abi.h`, as two structs: their field orders differ.
-  `tools/native_glue.shale` holds both to what `roc glue` (RC1's Zig spec)
+  `quality_assurance/check_native_host_matches_roc_glue.shale` holds both to what `roc glue` (RC1's Zig spec)
   makes of `platform/main.roc`: each size and field offset, the two
   functions' declarations, and that `Echo.write!` owns its Str.
 - **The hosted function releases its argument.** A small Str has no
@@ -68,7 +68,7 @@ glibc maps memory, and it maps big blocks anyway.
 - **Out of memory under an address-space limit.** The native host prints
   the crash text "out of memory" and exits 1. RC1's default platform dies of
   a bare SIGSEGV with no message (exit 139), so there is nothing to match.
-  `tools/native_parity.shale` holds those two cases on the native platform
+  `quality_assurance/check_native_platform_parity.shale` holds those two cases on the native platform
   alone.
 - **A release build's crash.** The default platform prints a Backtrace of
   Roc procedures after a crash's text when the build emits the table it
@@ -101,7 +101,7 @@ So every counted run goes through the prelude's `counted_argv`: `env -i -C`
 with one constant folder as both the working folder and `TMPDIR` (the same
 path from every checkout, which valgrind needs), `GLIBC_TUNABLES` pinned to
 the SSE2 baseline, and nothing else.
-`tools/scaling_counted.shale` holds the scaling scripts to it. Measured on
+`quality_assurance/check_scaling_scripts_count_with_valgrind.shale` holds the scaling scripts to it. Measured on
 kava's checked mode of `kava/tests/appends.kava`:
 
 - **Two outer environments:** one with `A=1`, one with `A=1` plus a
@@ -142,7 +142,7 @@ traced link).
 
 ## Tests
 
-- **`tools/native_parity.shale`** builds `parity/Parity.roc` on both
+- **`quality_assurance/check_native_platform_parity.shale`** builds `parity/Parity.roc` on both
   platforms, and holds each case's output and exit status equal, byte for
   byte. The cases cover:
   - arguments, including invalid UTF-8, empty ones and argc 0
@@ -157,7 +157,7 @@ traced link).
   On the counting host (`-DROC_HOST_COUNT`), each Str kind echoed fifty
   times must free every allocation, and a planted leak
   (`-DROC_HOST_PLANT_ECHO_LEAK`) must show.
-- **`tools/native_glue.shale`** holds the seam to glue. A planted swap of
+- **`quality_assurance/check_native_host_matches_roc_glue.shale`** holds the seam to glue. A planted swap of
   List's two last fields turns it red.
 - **`kava/compile_scaling.shale`**'s stress check runs `methods` at n = 320,
   its heap well past 8 MiB, under valgrind.

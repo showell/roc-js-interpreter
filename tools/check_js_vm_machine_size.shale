@@ -1,5 +1,5 @@
 -- The VM's machine (`Machine.Machine`) held to its size inline, in bytes,
--- exactly: `shale tools/machine_size.shale`, from the repository's root.
+-- exactly: `shale tools/check_js_vm_machine_size.shale`, from the repository's root.
 -- Planted, HELD at 247 went red naming 248 (2026-11-25).
 --
 -- **WHY IT IS HELD:** every instruction hands the machine back, and LLVM
@@ -22,7 +22,7 @@
 use("./alloc_trace.shale")
 
 const HELD = 248
-const WHO = "tools/machine_size.shale"
+const WHO = "tools/check_js_vm_machine_size.shale"
 
 -- The bytes one pass's list asked for, with room for `room` machines.
 function asked(trace, exe, room)

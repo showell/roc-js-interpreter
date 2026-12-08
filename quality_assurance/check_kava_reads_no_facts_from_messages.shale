@@ -1,7 +1,7 @@
 -- **A FACT READ BACK OUT OF TEXT, HELD** over kava's Roc (kava/roc/*.roc).
 -- From the repository's root:
 --
---   shale tools/text_read_back.shale
+--   shale quality_assurance/check_kava_reads_no_facts_from_messages.shale
 --
 -- A fact a pass knows (why a value's type isn't known, which rule refused a
 -- program, where a typed value goes) is carried as a tag with its data, and
@@ -22,7 +22,7 @@
 -- each, so a pattern that stops matching fails here as surely as a new
 -- finding does. It prints one line, PASS or FAIL, and exits nonzero on FAIL.
 
-const WHO = "tools/text_read_back.shale"
+const WHO = "quality_assurance/check_kava_reads_no_facts_from_messages.shale"
 const DIR = "kava/roc"
 const LINES = {
   "starts_with(", "ends_with(", "split_first(", "split_last(", "split_on(",

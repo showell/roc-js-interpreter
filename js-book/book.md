@@ -566,7 +566,7 @@ Since every write re-boxes, a box suits a part that is rarely written after it i
 
 ### Stay under 256 bytes
 
-LLVM copies a record of up to 256 bytes with eight vector moves, and calls `memcpy` for a bigger one. The machine is 248 bytes, with the event queue, the turtle, the builtins, the collector's schedule and count, and the step and effect budgets boxed (`js/README.md`). `tools/machine_size.shale` holds that size exactly, so a change that moves it fails the gate until its commit says why. A field added inline counts against the 256, and boxing one part pays off only once the whole machine is under the line. The line is a cliff: a machine past it pays the whole `memcpy` at every instruction.
+LLVM copies a record of up to 256 bytes with eight vector moves, and calls `memcpy` for a bigger one. The machine is 248 bytes, with the event queue, the turtle, the builtins, the collector's schedule and count, and the step and effect budgets boxed (`js/README.md`). `tools/check_js_vm_machine_size.shale` holds that size exactly, so a change that moves it fails the gate until its commit says why. A field added inline counts against the 256, and boxing one part pays off only once the whole machine is under the line. The line is a cliff: a machine past it pays the whole `memcpy` at every instruction.
 
 ## A canvas in the browser
 

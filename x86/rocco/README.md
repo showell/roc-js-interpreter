@@ -32,7 +32,7 @@ All from rocco-engine at `b1194ae` (Steve's fork's checkout), `packages/linalg/`
 
 The JS functions are Rocco's expressions in Rocco's order, a record a plain object, with Rocco's names.
 
-**The Roc copies are restyled** (Steve's call, 2026-11-28), so that they pass this repository's lints (tools/lints.shale runs over every .roc file git tracks) and no folder is held apart from them. Each of benchmark_roc_programs/RoccoVector.roc, RoccoRotation.roc and RoccoPose.roc is the whole of Rocco's file, every routine and all 30 of its expects (`roc test benchmark_roc_programs/RoccoPose.roc` runs them), with:
+**The Roc copies are restyled** (Steve's call, 2026-11-28), so that they pass this repository's lints (quality_assurance/lint_roc_files.shale runs over every .roc file git tracks) and no folder is held apart from them. Each of benchmark_roc_programs/RoccoVector.roc, RoccoRotation.roc and RoccoPose.roc is the whole of Rocco's file, every routine and all 30 of its expects (`roc test benchmark_roc_programs/RoccoPose.roc` runs them), with:
 
 - every `F32` made `F64`;
 - the modules and their types renamed: `Vec3` is the module `RoccoVector` with its type `Vector`, `Quat` is `RoccoRotation` with `Rotation`, and `Pose` is `RoccoPose` with `Pose` (each module's name says its race, since every Roc race program shares benchmark_roc_programs/);

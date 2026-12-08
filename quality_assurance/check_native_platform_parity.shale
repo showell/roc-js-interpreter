@@ -1,5 +1,5 @@
 -- budget: steps=100000000
--- tools/native_parity.shale: the native platform held to Roc's default platform,
+-- quality_assurance/check_native_platform_parity.shale: the native platform held to Roc's default platform,
 -- byte for byte. It builds native/parity/Parity.roc twice, on the default
 -- platform (a copy with the header and the import taken out and
 -- `Echo.write!` written `echo!`) and on the native platform (the prelude's
@@ -11,7 +11,7 @@
 -- on the counting host (-DROC_HOST_COUNT), each Str kind echoed fifty
 -- times, its allocations held to its frees. From the repository's root:
 --
---   shale tools/native_parity.shale
+--   shale quality_assurance/check_native_platform_parity.shale
 --
 -- The cases: the arguments (invalid UTF-8, empty, multi-byte, argc 0),
 -- crash, overflow and division by zero, dbg (one line and two), a failed
@@ -22,7 +22,7 @@
 -- (natively, under a small address-space limit), and exit codes.
 
 
-const WHO = "tools/native_parity.shale"
+const WHO = "quality_assurance/check_native_platform_parity.shale"
 const WANT_PARITY = "native: the parity app, run on both platforms to compare them"
 const WANT_ROC = "roc-pin: roc-js-interpreter's pinned nightly, and the app it builds"
 const WANT_SHELL = "native: a parity case needs a pipe, a redirection or a limit only a shell gives"

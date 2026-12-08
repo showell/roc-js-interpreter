@@ -1,5 +1,5 @@
 -- budget: steps=400000000 arena_bytes=3000000000
--- x86/tag_dispatch.shale: every place x86/roc's Roc writes code that tests
+-- quality_assurance/check_x86_tag_tests_send_unnamed_tags_to_a_stop.shale: every place x86/roc's Roc writes code that tests
 -- a value's tag is held to one rule: where a tag its tests don't name goes
 -- (its "else") is a stop, or a place ALLOWED names, by itself, with the
 -- reason it is safe for any tag. Naming every tag known today is not
@@ -7,7 +7,7 @@
 -- named by no chain, so it must meet a stop too. From the repository's
 -- root:
 --
---   shale x86/tag_dispatch.shale
+--   shale quality_assurance/check_x86_tag_tests_send_unnamed_tags_to_a_stop.shale
 --
 -- It prints PASS or FAIL, one line, with each finding above it.
 --
@@ -47,7 +47,7 @@
 --
 -- The plants below must each be right, every run.
 
-const WHO = "x86/tag_dispatch.shale"
+const WHO = "quality_assurance/check_x86_tag_tests_send_unnamed_tags_to_a_stop.shale"
 
 -- The declared stop routines (RuntimeBuilders.stop_routines), and the three
 -- stops that name what they met (Runtime's `not_compiled_items`), which

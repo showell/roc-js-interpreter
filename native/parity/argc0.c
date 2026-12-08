@@ -1,5 +1,5 @@
 /* native/parity/argc0.c: runs the program named by its one argument with
- * an empty argv (argc 0), which a shell can't do, for tools/native_parity.shale's
+ * an empty argv (argc 0), which a shell can't do, for quality_assurance/check_native_platform_parity.shale's
  * `argc 0` case. */
 #include <stdio.h>
 #include <unistd.h>

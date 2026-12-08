@@ -1,7 +1,7 @@
 -- **A FAULT PLACED AT LINE 0, COLUMN 0, HELD AT ZERO** over kava's Roc
 -- (kava/roc/*.roc). From the repository's root:
 --
---   shale tools/unplaced_faults.shale
+--   shale quality_assurance/check_kava_faults_have_places.shale
 --
 -- Every fault kava reports names the source place of what it complains
 -- about, `(line <n>, column <n>)`, lines and columns counted from 1. A
@@ -16,7 +16,7 @@
 -- a new finding does. It prints one line, PASS or FAIL, and exits nonzero
 -- on FAIL.
 
-const WHO = "tools/unplaced_faults.shale"
+const WHO = "quality_assurance/check_kava_faults_have_places.shale"
 const DIR = "kava/roc"
 const PATTERN = "\\b(?:line|column):\\s*0\\b"
 

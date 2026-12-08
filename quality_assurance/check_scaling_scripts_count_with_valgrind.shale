@@ -1,4 +1,4 @@
--- tools/scaling_counted.shale: each script of check.shale's scaling tier
+-- quality_assurance/check_scaling_scripts_count_with_valgrind.shale: each script of check.shale's scaling tier
 -- counts instructions with valgrind (cachegrind), never times CPU, and
 -- counts them under the pinned environment. A count is exact on a busy box;
 -- a CPU time held to a ratio flaked (the first form of
@@ -7,7 +7,7 @@
 -- prelude's `counted_argv` differs from checkout to checkout. From the
 -- repository's root:
 --
---   shale tools/scaling_counted.shale
+--   shale quality_assurance/check_scaling_scripts_count_with_valgrind.shale
 --
 -- A script passes when a line outside a comment names valgrind's argv,
 -- `"valgrind", "--tool=cachegrind"`, and every line outside a comment that
@@ -16,7 +16,7 @@
 -- nothing: a script that times CPU, one that runs valgrind without the pin,
 -- and one that pins one valgrind argv and leaves another unpinned.
 
-const WHO = "tools/scaling_counted.shale"
+const WHO = "quality_assurance/check_scaling_scripts_count_with_valgrind.shale"
 -- The scaling tier's scripts (check.shale's `scaling=1`).
 const SCRIPTS = {"kava/compile_scaling.shale", "wasm/lowering_scaling.shale"}
 named_files(WHO, "SCRIPTS", SCRIPTS)
