@@ -193,7 +193,11 @@ Moves :: [].{
 	reads_after = |statements| {
 		labels = settled_labels(
 			statements,
-			{ named: Assembly.named_labels(statements), beside: alone, walk: 0 },
+			{
+				named: Assembly.named_labels(statements),
+				beside: alone,
+				walk: 0,
+			},
 		)
 		var $backward = List.with_capacity(statements.len())
 		var $read = every_unit

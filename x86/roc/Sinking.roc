@@ -258,7 +258,7 @@ sink_of : FunctionCode,
 		to : U64,
 		end : U64,
 		seen : Set(U64),
-		offset : Home,
+		offset : ValueHome,
 	},
 	[NoSink],
 )
@@ -290,13 +290,13 @@ sink_of = |context, { store, floor }| {
 
 ## Where a value lives: a place of the frame, by its offset, or a register,
 ## by its bit (a place Registers keeps there, its store a move).
-Home : [Place(I32), Register(U32)]
+ValueHome : [Place(I32), Register(U32)]
 
 ## **A VALUE'S LAST WRITE**, what a sink moves with its chain: a store of a
 ## register to a place at `rbp`, or a move of a register into another (not
 ## `rsp` or `rbp`), the value's home either way, with the register the
 ## value comes from.
-value_home : X86.Instruction -> Try({ home : Home, unit : U32 }, [NoSink])
+value_home : X86.Instruction -> Try({ home : ValueHome, unit : U32 }, [NoSink])
 value_home = |instruction|
 	match instruction {
 		MovRegReg({ to, from }) => {
@@ -310,12 +310,18 @@ value_home = |instruction|
 		}
 		MovMemReg({ to: _, from }) =>
 			match FrameValues.place_of(instruction) {
-				Ok({ offset, stores: True }) => Ok({ home: Place(offset), unit: Moves.register_bit(from) })
+				Ok({ offset, stores: True }) => Ok({
+					home: Place(offset),
+					unit: Moves.register_bit(from),
+				})
 				_ => Err(NoSink)
 			}
 		MovsdStore({ to: _, from }) =>
 			match FrameValues.place_of(instruction) {
-				Ok({ offset, stores: True }) => Ok({ home: Place(offset), unit: Moves.xmm_bit(from) })
+				Ok({ offset, stores: True }) => Ok({
+					home: Place(offset),
+					unit: Moves.xmm_bit(from),
+				})
 				_ => Err(NoSink)
 			}
 		_ => Err(NoSink)
@@ -439,7 +445,7 @@ chain_step = |instruction, need| {
 region_of : FunctionCode,
 {
 	store : U64,
-	home : Home,
+	home : ValueHome,
 	chain : Chain,
 	flagged : Bool,
 } -> Try({ to : U64, walked : U64 }, [NoSink])
@@ -489,7 +495,7 @@ region_found = |to, walked|
 region_step : FunctionCode,
 {
 	statement : Assembly.Statement,
-	home : Home,
+	home : ValueHome,
 	chain : Chain,
 	pending : U32,
 	flags : Bool,
@@ -514,11 +520,11 @@ region_step = |context, { statement, home, chain, pending, flags }|
 				Ok(at) =>
 					match home {
 						Place(offset) => {
-							live = context.live_sets.get(at) ?? crash "Sinking.region_step: live places"
+							live = context.live_sets.get(at) ?? crash "Sinking: live places"
 							!FrameValues.may_be_live(live, offset)
 						}
 						Register(unit) => {
-							reads = context.register_reads.get(at) ?? crash "Sinking.region_step: reads"
+							reads = context.register_reads.get(at) ?? crash "Sinking: reads"
 							U32.bitwise_and(reads, unit) == 0
 						}
 					}
