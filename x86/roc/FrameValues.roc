@@ -1679,7 +1679,11 @@ expect {
 
 ## Two ways' reaching stores met at a label: each place's stores from
 ## both, a place one way doesn't name being unknown on it.
-ways_met : [Reached(FrameValues.Reaching), Unreached], [Reached(FrameValues.Reaching), Unreached] -> [Reached(FrameValues.Reaching), Unreached]
+ways_met : [
+	Reached(FrameValues.Reaching),
+	Unreached,
+],
+[Reached(FrameValues.Reaching), Unreached] -> [Reached(FrameValues.Reaching), Unreached]
 ways_met = |one, other|
 	match (one, other) {
 		(Unreached, _) => other
@@ -1707,7 +1711,15 @@ stores_joined = |one, other| {
 			$joined = $joined.append(store)
 		}
 	}
-	$joined.sort_with(|a, b| if a < b { Before } else if a > b { After } else { Same })
+	$joined.sort_with(
+		|a, b| if a < b {
+			Before
+		} else if a > b {
+			After
+		} else {
+			Same
+		},
+	)
 }
 
 ## A store reaches the load after it; two ways' stores meet at a label; a

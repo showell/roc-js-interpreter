@@ -137,7 +137,12 @@ Registers :: [].{
 		stops : Str -> Bool,
 	} -> Registers.Choice
 	choice_of = |{ statements, worth_renaming, stops }| {
-		nothing = { moves: Dict.empty(), around: Dict.empty(), registers: [], colored: [] }
+		nothing = {
+			moves: Dict.empty(),
+			around: Dict.empty(),
+			registers: [],
+			colored: [],
+		}
 		if !worth_renaming {
 			return { outcome: NotWorth, named_spares: [], answer: nothing }
 		}
@@ -167,12 +172,18 @@ Registers :: [].{
 			}
 		}
 		named_here = $named_spares
-		named_spares = spare_registers.keep_if(|spare| named_here.any(|named| same_register(named, spare)))
-		free = spare_registers.drop_if(|spare| named_spares.any(|named| same_register(named, spare)))
+		named_spares = spare_registers.keep_if(
+			|spare| named_here.any(|named| same_register(named, spare)),
+		)
+		free = spare_registers.drop_if(
+			|spare| named_spares.any(|named| same_register(named, spare)),
+		)
 		loops = backward_jumps(statements)
 		holds = |outer, inner| outer.head < inner.head and inner.back < outer.back
 		innermost = loops.drop_if(|outer| loops.any(|inner| holds(outer, inner)))
-		spoiled_by = |written| free.keep_if(|register| written.any(|one| same_register(one, register)))
+		spoiled_by = |written| free.keep_if(
+			|register| written.any(|one| same_register(one, register)),
+		)
 		spoils = statements.map(
 			|statement|
 				match statement {
@@ -228,7 +239,11 @@ Registers :: [].{
 	## that spoils its register while it is live (Webs' `around`), and the
 	## registers it uses saved below the frame at its entries and put back
 	## before its `ret`.
-	promoted_with : List(Assembly.Statement), { frame_bytes : U64, answer : Webs.Answer } -> List(Assembly.Statement)
+	promoted_with : List(Assembly.Statement),
+	{
+		frame_bytes : U64,
+		answer : Webs.Answer,
+	} -> List(Assembly.Statement)
 	promoted_with = |statements, { frame_bytes, answer }| {
 		if answer.registers.is_empty() {
 			return statements
@@ -509,10 +524,11 @@ expect InstructionTable.forms.all(
 ## A call, either form, spoils all four spare registers, by the convention.
 expect [Call(0), CallReg(Rax)].all(
 	|call| spare_registers.all(
-		|spare| InstructionTable.form_of(call).implicit.writes.any(|written| same_register(written, spare)),
+		|spare| InstructionTable.form_of(call).implicit.writes.any(
+			|written| same_register(written, spare),
+		),
 	),
 )
-
 
 ## A place whose address is taken stays in the frame.
 expect {

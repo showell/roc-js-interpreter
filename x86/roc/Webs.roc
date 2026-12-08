@@ -74,7 +74,12 @@ Webs :: [].{
 	}
 
 	## A colored web, for js-x86's `registers` text.
-	Colored : { displacement : I32, register : X86.Register, weight : U64, moves : U64 }
+	Colored : {
+		displacement : I32,
+		register : X86.Register,
+		weight : U64,
+		moves : U64,
+	}
 
 	Answer : {
 		moves : Dict(U64, X86.Register),
@@ -86,7 +91,18 @@ Webs :: [].{
 	## The answer for one function's prepared facts, by the four steps above.
 	colored : Webs.Prepared -> Webs.Answer
 	colored = |prepared| {
-		{ statements, live, reaching, depths, innermost, free, extra, busy, barred, spoils } = prepared
+		{
+			statements,
+			live,
+			reaching,
+			depths,
+			innermost,
+			free,
+			extra,
+			busy,
+			barred,
+			spoils,
+		} = prepared
 		unknown = FrameValues.unknown_store(statements)
 		moves = place_moves(statements)
 		# 1. Webs: each load joins the stores reaching it.
@@ -95,7 +111,11 @@ Webs :: [].{
 		for one in moves {
 			if !one.stores {
 				stores = reaching_at(reaching, one.at, one.displacement, unknown)
-				node = |store| if store == unknown { unknown_node(unknown, one.displacement) } else { store }
+				node = |store| if store == unknown {
+					unknown_node(unknown, one.displacement)
+				} else {
+					store
+				}
 				first = node(stores.first() ?? unknown)
 				for store in stores {
 					$parents = joined($parents, first, node(store))
@@ -109,14 +129,28 @@ Webs :: [].{
 		unknown_roots = $unknown_roots.map(|node| root_of(parents, node))
 		# A place any load reads an unknown value of stays in the frame, every
 		# web of it: the frame is where that value is.
-		unknown_places = moves.keep_if(|one| !one.stores and reaching_at(reaching, one.at, one.displacement, unknown).contains(unknown)).map(|one| one.displacement)
+		unknown_places = moves.keep_if(
+			|one| !one.stores and reaching_at(
+				reaching,
+				one.at,
+				one.displacement,
+				unknown,
+			).contains(unknown),
+		).map(|one| one.displacement)
 		web_of = |one|
 			if one.stores {
 				root_of(parents, one.at)
 			} else {
 				stores = reaching_at(reaching, one.at, one.displacement, unknown)
 				first = stores.first() ?? unknown
-				root_of(parents, if first == unknown { unknown_node(unknown, one.displacement) } else { first })
+				root_of(
+					parents,
+					if first == unknown {
+						unknown_node(unknown, one.displacement)
+					} else {
+						first
+					},
+				)
 			}
 		var $webs = Dict.empty()
 		for one in moves {
@@ -215,7 +249,10 @@ Webs :: [].{
 		}
 		var $place_moves = Dict.empty()
 		for one in moves {
-			$place_moves = $place_moves.insert(one.displacement, ($place_moves.get(one.displacement) ?? 0) + 1)
+			$place_moves = $place_moves.insert(
+				one.displacement,
+				($place_moves.get(one.displacement) ?? 0) + 1,
+			)
 		}
 		place_moves_of = $place_moves
 		depth_at = |at| depths.get(at) ?? 0
@@ -224,7 +261,10 @@ Webs :: [].{
 				.to_list()
 				.map(
 					|(web, one)| {
-						store_weight = one.stores.fold(0, |sum, at| sum + depth_weight(depth_at(at)))
+						store_weight = one.stores.fold(
+							0,
+							|sum, at| sum + depth_weight(depth_at(at)),
+						)
 						load_weight = one.loads.fold(
 							0,
 							|sum, load|
@@ -240,13 +280,19 @@ Webs :: [].{
 						# Sinking moves a store along its way, never into a loop, so a
 						# value a deeper loop reads isn't sunk.
 						read_deeper = |store| one.loads.any(|load| depth_at(load.at) > depth_at(store))
-						sunk = one.stores.any(|store| read_one_way(web, store, one.displacement) and !read_deeper(store))
+						sunk = one.stores.any(
+							|store| read_one_way(
+								web,
+								store,
+								one.displacement,
+							) and !read_deeper(store),
+						)
 						may =
 							one.displacement < 0
-							and !barred.contains(one.displacement)
-							and !unknown_roots.contains(web)
-							and !unknown_places.contains(one.displacement)
-							and ((place_moves_of.get(one.displacement) ?? 0) >= 4 or one.loads.any(|load| in_innermost(load.at)))
+								and !barred.contains(one.displacement)
+								and !unknown_roots.contains(web)
+								and !unknown_places.contains(one.displacement)
+								and ((place_moves_of.get(one.displacement) ?? 0) >= 4 or one.loads.any(|load| in_innermost(load.at)))
 						carried_depth = innermost.fold(
 							Err(NotCarried),
 							|found, loop| {
@@ -258,9 +304,25 @@ Webs :: [].{
 								}
 							},
 						)
-						deepest = one.stores.concat(one.loads.map(|load| load.at)).fold(0, |most, at| U64.max(most, depth_at(at)))
-						weight = if sunk { 0 } else { store_weight + load_weight }
-						{ web, displacement: one.displacement, weight, count, may, carried_depth, deepest, rank: 0 }
+						deepest = one.stores.concat(one.loads.map(|load| load.at)).fold(
+							0,
+							|most, at| U64.max(most, depth_at(at)),
+						)
+						weight = if sunk {
+							0
+						} else {
+							store_weight + load_weight
+						}
+						{
+							web,
+							displacement: one.displacement,
+							weight,
+							count,
+							may,
+							carried_depth,
+							deepest,
+							rank: 0,
+						}
 					},
 				)
 				.keep_if(|one| one.may)
@@ -271,7 +333,13 @@ Webs :: [].{
 						rank = match one.carried_depth {
 							Ok(depth) => {
 								shallower = weighed.keep_if(|other| !is_carried(other.carried_depth) and other.deepest <= depth)
-								U64.max(one.weight, shallower.fold(0, |most, other| U64.max(most, other.weight + 1)))
+								U64.max(
+									one.weight,
+									shallower.fold(
+										0,
+										|most, other| U64.max(most, other.weight + 1),
+									),
+								)
 							}
 							Err(_) => one.weight
 						}
@@ -287,11 +355,13 @@ Webs :: [].{
 		interferes = |one, other| {
 			copied = |web| copies.keep_if(|pair| pair.from == web).map(|pair| pair.to)
 			!apart(one, other)
-			or copied(one).any(|copy| copy != other and !apart(copy, other))
-			or copied(other).any(|copy| copy != one and !apart(one, copy))
+				or copied(one).any(|copy| copy != other and !apart(copy, other))
+				or copied(other).any(|copy| copy != one and !apart(one, copy))
 		}
 		# 4. Coloring.
-		spoiling = spoils.map_with_index(|spoiled, at| { at, spoiled }).keep_if(|one| !one.spoiled.is_empty())
+		spoiling = spoils.map_with_index(
+			|spoiled, at| { at, spoiled },
+		).keep_if(|one| !one.spoiled.is_empty())
 		spill_cost = |web|
 			spoiling.fold(
 				0,
@@ -310,7 +380,12 @@ Webs :: [].{
 			stores = (webs.get(web) ?? crash "Webs.colored: a web").stores
 			busy
 				.map_with_index(|bits, at| { bits, at })
-				.all(|one| U32.bitwise_and(one.bits, bit_of(register)) == 0 or !(live_after(web, one.at) or stores.contains(one.at)))
+				.all(
+					|one| U32.bitwise_and(
+						one.bits,
+						bit_of(register),
+					) == 0 or !(live_after(web, one.at) or stores.contains(one.at)),
+				)
 		}
 		var $chosen = []
 		for one in ranked {
@@ -321,18 +396,32 @@ Webs :: [].{
 				# loop inside a loop moves takes one.
 				extra_worth = one.deepest >= 2
 
-				candidates = free.concat(if extra_worth { extra } else { [] })
+				candidates = free.concat(
+					if extra_worth {
+						extra
+					} else {
+						[]
+					},
+				)
 				for register in candidates {
 					if $given.is_empty() {
 						holders = $chosen.keep_if(|pick| X86.register_index(pick.register) == X86.register_index(register))
 						precolored = extra.any(|other| X86.register_index(other) == X86.register_index(register))
-						if holders.all(|pick| !interferes(pick.web, one.web)) and (!precolored or free_along(one.web, register)) {
+						if holders.all(
+							|pick| !interferes(pick.web, one.web),
+						) and (!precolored or free_along(one.web, register)) {
 							$given = [register]
 						}
 					}
 				}
 				for register in $given {
-					$chosen = $chosen.append({ web: one.web, displacement: one.displacement, register, weight: one.weight, count: one.count })
+					$chosen = $chosen.append({
+						web: one.web,
+						displacement: one.displacement,
+						register,
+						weight: one.weight,
+						count: one.count,
+					})
 				}
 			}
 		}
@@ -354,9 +443,16 @@ Webs :: [].{
 			if !one.stores {
 				home = renamed.get(one.at)
 				for store in reaching_at(reaching, one.at, one.displacement, unknown) {
-					store_home = if store == unknown { Err(Frame) } else { renamed.get(store) }
+					store_home = if store == unknown {
+						Err(Frame)
+					} else {
+						renamed.get(store)
+					}
 					same_home = match (home, store_home) {
-						(Ok(left), Ok(right)) => X86.register_index(left) == X86.register_index(right)
+						(
+							Ok(left),
+							Ok(right),
+						) => X86.register_index(left) == X86.register_index(right)
 						(Err(_), Err(_)) => True
 						_ => False
 					}
@@ -371,10 +467,13 @@ Webs :: [].{
 			kept = chosen.keep_if(
 				|pick|
 					one.spoiled.any(|register| X86.register_index(register) == X86.register_index(pick.register))
-					and live_after(pick.web, one.at),
+						and live_after(pick.web, one.at),
 			)
 			if !kept.is_empty() {
-				$around = $around.insert(one.at, kept.map(|pick| { displacement: pick.displacement, register: pick.register }))
+				$around = $around.insert(
+					one.at,
+					kept.map(|pick| { displacement: pick.displacement, register: pick.register }),
+				)
 			}
 		}
 		var $registers = []
@@ -387,7 +486,14 @@ Webs :: [].{
 			moves: renamed,
 			around: $around,
 			registers: $registers,
-			colored: chosen.map(|pick| { displacement: pick.displacement, register: pick.register, weight: pick.weight, moves: pick.count }),
+			colored: chosen.map(
+				|pick| {
+					displacement: pick.displacement,
+					register: pick.register,
+					weight: pick.weight,
+					moves: pick.count,
+				},
+			),
 		}
 	}
 }
@@ -406,7 +512,12 @@ Ranked : {
 
 ## One plain move of a place: its statement, its place, whether it stores,
 ## and the register it moves (a general one or an xmm one).
-PlaceMove : { at : U64, displacement : I32, stores : Bool, moved : InstructionTable.OperandRegister }
+PlaceMove : {
+	at : U64,
+	displacement : I32,
+	stores : Bool,
+	moved : InstructionTable.OperandRegister,
+}
 
 ## Every plain move of a place at `rbp`, in order.
 place_moves : List(Assembly.Statement) -> List(PlaceMove)
@@ -420,16 +531,36 @@ place_moves = |statements| {
 			Instruction(instruction) =>
 				match (FrameValues.place_of(instruction), instruction) {
 					(Ok({ offset, stores }), MovRegMem({ to, from: _ })) => {
-						$moves = $moves.append({ at, displacement: offset, stores, moved: General(to) })
+						$moves = $moves.append({
+							at,
+							displacement: offset,
+							stores,
+							moved: General(to),
+						})
 					}
 					(Ok({ offset, stores }), MovMemReg({ to: _, from })) => {
-						$moves = $moves.append({ at, displacement: offset, stores, moved: General(from) })
+						$moves = $moves.append({
+							at,
+							displacement: offset,
+							stores,
+							moved: General(from),
+						})
 					}
 					(Ok({ offset, stores }), MovsdLoad({ to, from: _ })) => {
-						$moves = $moves.append({ at, displacement: offset, stores, moved: Xmm(to) })
+						$moves = $moves.append({
+							at,
+							displacement: offset,
+							stores,
+							moved: Xmm(to),
+						})
 					}
 					(Ok({ offset, stores }), MovsdStore({ to: _, from })) => {
-						$moves = $moves.append({ at, displacement: offset, stores, moved: Xmm(from) })
+						$moves = $moves.append({
+							at,
+							displacement: offset,
+							stores,
+							moved: Xmm(from),
+						})
 					}
 					_ => {}
 				}
@@ -451,7 +582,10 @@ reaching_at = |reaching, at, displacement, unknown|
 
 ## The union-find node standing for an unknown value of a place.
 unknown_node : U64, I32 -> U64
-unknown_node = |unknown, displacement| unknown + 1 + (displacement.to_i64() + 2147483648).to_u64_wrap()
+unknown_node = |
+	unknown,
+	displacement,
+| unknown + 1 + (displacement.to_i64() + 2147483648).to_u64_wrap()
 
 ## The root of a node's set.
 root_of : Dict(U64, U64), U64 -> U64
@@ -536,7 +670,16 @@ same_unit = |one, other|
 mem_names : X86.Mem, InstructionTable.OperandRegister -> Bool
 mem_names = |mem, unit|
 	match (mem, unit) {
-		(Based({ base, index: Scaled({ reg, scale: _ }), displacement: _ }), General(register)) =>
+		(
+			Based(
+				{
+					base,
+					index: Scaled({ reg, scale: _ }),
+					displacement: _,
+				},
+			),
+			General(register),
+		) =>
 			X86.register_index(base) == X86.register_index(register) or X86.register_index(reg) == X86.register_index(register)
 		(Based({ base, index: NoIndex, displacement: _ }), General(register)) =>
 			X86.register_index(base) == X86.register_index(register)
@@ -545,13 +688,20 @@ mem_names = |mem, unit|
 
 ## Each copy of one web's value into another place: a load of the first
 ## right before a store of the same register to the second.
-copies_of : List(Assembly.Statement), List(PlaceMove), (PlaceMove -> U64) -> List({ from : U64, to : U64 })
+copies_of : List(Assembly.Statement),
+List(PlaceMove),
+(PlaceMove -> U64) -> List(
+	{ from : U64, to : U64 },
+)
 copies_of = |_, moves, web_of| {
 	var $copies = []
 	var $before = Err(NoMove)
 	for one in moves {
 		match $before {
-			Ok(load) if !load.stores and one.stores and one.at == load.at + 1 and same_unit(load.moved, one.moved) => {
+			Ok(load) if !load.stores and one.stores and one.at == load.at + 1 and same_unit(
+				load.moved,
+				one.moved,
+			) => {
 				from = web_of(load)
 				to = web_of(one)
 				if from != to {
@@ -581,13 +731,29 @@ depth_weight = |depth| {
 rank_order : Ranked, Ranked -> [Before, Same, After]
 rank_order = |one, other|
 	if one.rank != other.rank {
-		if one.rank > other.rank { Before } else { After }
+		if one.rank > other.rank {
+			Before
+		} else {
+			After
+		}
 	} else if one.weight != other.weight {
-		if one.weight > other.weight { Before } else { After }
+		if one.weight > other.weight {
+			Before
+		} else {
+			After
+		}
 	} else if one.displacement != other.displacement {
-		if one.displacement > other.displacement { Before } else { After }
+		if one.displacement > other.displacement {
+			Before
+		} else {
+			After
+		}
 	} else if one.web != other.web {
-		if one.web < other.web { Before } else { After }
+		if one.web < other.web {
+			Before
+		} else {
+			After
+		}
 	} else {
 		Same
 	}
@@ -610,7 +776,13 @@ promoted_body = |body| {
 		[
 			Assembly.Statement.Instruction(Push(Rbp)),
 			Instruction(MovRegReg({ to: Rbp, from: Rsp })),
-			Instruction(AluImm({ operation: Sub, to: Rsp, value: 48 })),
+			Instruction(
+				AluImm({
+					operation: Sub,
+					to: Rsp,
+					value: 48,
+				}),
+			),
 		],
 		body,
 		[
@@ -648,11 +820,39 @@ promoted_body = |body| {
 		at = $at
 		$at = $at + 1
 		around = answer.around.get(at) ?? []
-		stores = around.map(|kept| Assembly.Statement.Instruction(MovMemReg({ to: Based({ base: Rbp, index: NoIndex, displacement: kept.displacement }), from: kept.register })))
-		loads = around.map(|kept| Assembly.Statement.Instruction(MovRegMem({ to: kept.register, from: Based({ base: Rbp, index: NoIndex, displacement: kept.displacement }) })))
+		stores = around.map(
+			|kept| Assembly.Statement.Instruction(
+				MovMemReg({
+					to: Based({
+						base: Rbp,
+						index: NoIndex,
+						displacement: kept.displacement,
+					}),
+					from: kept.register,
+				}),
+			),
+		)
+		loads = around.map(
+			|kept| Assembly.Statement.Instruction(
+				MovRegMem({
+					to: kept.register,
+					from: Based({
+						base: Rbp,
+						index: NoIndex,
+						displacement: kept.displacement,
+					}),
+				}),
+			),
+		)
 		renamed = match (statement, answer.moves.get(at)) {
-			(Instruction(MovRegMem({ to, from: _ })), Ok(register)) => Instruction(MovRegReg({ to, from: register }))
-			(Instruction(MovMemReg({ to: _, from })), Ok(register)) => Instruction(MovRegReg({ to: register, from }))
+			(
+				Instruction(MovRegMem({ to, from: _ })),
+				Ok(register),
+			) => Instruction(MovRegReg({ to, from: register }))
+			(
+				Instruction(MovMemReg({ to: _, from })),
+				Ok(register),
+			) => Instruction(MovRegReg({ to: register, from }))
 			_ => statement
 		}
 		$out = $out.concat(stores).append(renamed).concat(loads)
@@ -690,7 +890,12 @@ loops_of = |statements| {
 ## Each statement's loop depth, for the expects.
 depths_of : List(Assembly.Statement), List({ head : U64, back : U64 }) -> List(U64)
 depths_of = |statements, loops|
-	statements.map_with_index(|_, at| loops.keep_if(|loop| loop.head <= at and at <= loop.back).len())
+	statements.map_with_index(
+		|
+			_,
+			at,
+		| loops.keep_if(|loop| loop.head <= at and at <= loop.back).len(),
+	)
 
 ## The moves of the frame's place at `displacement` in `statements`.
 frame_moves : List(Assembly.Statement), I32 -> U64
@@ -712,16 +917,32 @@ frame_moves = |statements, displacement|
 ## A loop's counter is kept in a register, stored before a call it is live
 ## across and loaded after: its only two moves of the frame.
 expect {
-	counter = Based({ base: Rbp, index: NoIndex, displacement: -8 })
+	counter = Based({
+		base: Rbp,
+		index: NoIndex,
+		displacement: -8,
+	})
 	promoted = promoted_body([
 		Assembly.Statement.Instruction(MovMemReg({ to: counter, from: Rax })),
 		Mark("head"),
 		Instruction(MovRegMem({ to: Rcx, from: counter })),
-		Instruction(AluImm({ operation: Add, to: Rcx, value: 1 })),
+		Instruction(
+			AluImm({
+				operation: Add,
+				to: Rcx,
+				value: 1,
+			}),
+		),
 		Instruction(MovMemReg({ to: counter, from: Rcx })),
 		CallTo("routine"),
 		Instruction(MovRegMem({ to: Rax, from: counter })),
-		Instruction(AluImm({ operation: Cmp, to: Rax, value: 9 })),
+		Instruction(
+			AluImm({
+				operation: Cmp,
+				to: Rax,
+				value: 9,
+			}),
+		),
 		JccTo({ condition: L, label: "head" }),
 		Instruction(MovRegMem({ to: Rax, from: counter })),
 	])
@@ -730,31 +951,78 @@ expect {
 
 ## A value dead after a call is neither stored nor loaded around it.
 expect {
-	value = Based({ base: Rbp, index: NoIndex, displacement: -8 })
-	read = [Assembly.Statement.Instruction(MovRegMem({ to: Rcx, from: value })), Instruction(Alu({ operation: Add, to: Rax, from: Rcx }))]
-	promoted = promoted_body([
-		[Assembly.Statement.Instruction(MovMemReg({ to: value, from: Rax })), Mark("head")],
-		read,
-		read,
-		read,
-		[Instruction(AluImm({ operation: Cmp, to: Rax, value: 9 })), JccTo({ condition: L, label: "head" }), CallTo("routine")],
-	].join())
+	value = Based({
+		base: Rbp,
+		index: NoIndex,
+		displacement: -8,
+	})
+	read = [
+		Assembly.Statement.Instruction(MovRegMem({ to: Rcx, from: value })),
+		Instruction(
+			Alu({
+				operation: Add,
+				to: Rax,
+				from: Rcx,
+			}),
+		),
+	]
+	promoted = promoted_body(
+		[
+			[Assembly.Statement.Instruction(MovMemReg({ to: value, from: Rax })), Mark("head")],
+			read,
+			read,
+			read,
+			[
+				Instruction(
+					AluImm({
+						operation: Cmp,
+						to: Rax,
+						value: 9,
+					}),
+				),
+				JccTo({ condition: L, label: "head" }),
+				CallTo("routine"),
+			],
+		].join(),
+	)
 	frame_moves(promoted, -8) == 0
 }
 
 ## Two temporaries of one stack place, one after the other, are two webs,
 ## each kept in a register: the place is never moved through the frame.
 expect {
-	temporary = Based({ base: Rbp, index: NoIndex, displacement: -24 })
+	temporary = Based({
+		base: Rbp,
+		index: NoIndex,
+		displacement: -24,
+	})
 	promoted = promoted_body([
 		Assembly.Statement.Mark("head"),
 		Instruction(MovMemReg({ to: temporary, from: Rax })),
 		Instruction(MovRegMem({ to: Rcx, from: temporary })),
-		Instruction(Alu({ operation: Add, to: Rax, from: Rcx })),
+		Instruction(
+			Alu({
+				operation: Add,
+				to: Rax,
+				from: Rcx,
+			}),
+		),
 		Instruction(MovMemReg({ to: temporary, from: Rdx })),
 		Instruction(MovRegMem({ to: Rcx, from: temporary })),
-		Instruction(Alu({ operation: Add, to: Rax, from: Rcx })),
-		Instruction(AluImm({ operation: Cmp, to: Rax, value: 9 })),
+		Instruction(
+			Alu({
+				operation: Add,
+				to: Rax,
+				from: Rcx,
+			}),
+		),
+		Instruction(
+			AluImm({
+				operation: Cmp,
+				to: Rax,
+				value: 9,
+			}),
+		),
 		JccTo({ condition: L, label: "head" }),
 	])
 	frame_moves(promoted, -24) == 0
@@ -762,13 +1030,29 @@ expect {
 
 ## A place read before any store (an unknown value) stays in the frame.
 expect {
-	value = Based({ base: Rbp, index: NoIndex, displacement: -8 })
+	value = Based({
+		base: Rbp,
+		index: NoIndex,
+		displacement: -8,
+	})
 	body = [
 		Assembly.Statement.Mark("head"),
 		Instruction(MovRegMem({ to: Rcx, from: value })),
-		Instruction(Alu({ operation: Add, to: Rax, from: Rcx })),
+		Instruction(
+			Alu({
+				operation: Add,
+				to: Rax,
+				from: Rcx,
+			}),
+		),
 		Instruction(MovMemReg({ to: value, from: Rax })),
-		Instruction(AluImm({ operation: Cmp, to: Rax, value: 9 })),
+		Instruction(
+			AluImm({
+				operation: Cmp,
+				to: Rax,
+				value: 9,
+			}),
+		),
 		JccTo({ condition: L, label: "head" }),
 	]
 	frame_moves(promoted_body(body), -8) == 2
@@ -777,15 +1061,31 @@ expect {
 ## A value read on one way of the branch after its store stays in the
 ## frame, where Sinking moves its store onto that way.
 expect {
-	value = Based({ base: Rbp, index: NoIndex, displacement: -8 })
+	value = Based({
+		base: Rbp,
+		index: NoIndex,
+		displacement: -8,
+	})
 	body = [
 		Assembly.Statement.Mark("head"),
 		Instruction(MovMemReg({ to: value, from: Rax })),
 		JccTo({ condition: E, label: "skip" }),
 		Instruction(MovRegMem({ to: Rcx, from: value })),
-		Instruction(Alu({ operation: Add, to: Rdx, from: Rcx })),
+		Instruction(
+			Alu({
+				operation: Add,
+				to: Rdx,
+				from: Rcx,
+			}),
+		),
 		Mark("skip"),
-		Instruction(AluImm({ operation: Cmp, to: Rdx, value: 9 })),
+		Instruction(
+			AluImm({
+				operation: Cmp,
+				to: Rdx,
+				value: 9,
+			}),
+		),
 		JccTo({ condition: L, label: "head" }),
 	]
 	frame_moves(promoted_body(body), -8) == 2
@@ -797,14 +1097,36 @@ expect {
 expect {
 	places = [-8, -16, -24, -32].map(|displacement| Based({ base: Rbp, index: NoIndex, displacement }))
 	stored = places.map(|one| Assembly.Statement.Instruction(MovMemReg({ to: one, from: Rax })))
-	read = places.join_map(|one| [Assembly.Statement.Instruction(MovRegMem({ to: Rcx, from: one })), Instruction(Alu({ operation: Add, to: Rax, from: Rcx }))])
-	promoted = promoted_body([
-		stored,
-		[Assembly.Statement.Mark("head")],
-		read,
-		[Instruction(Syscall)],
-		read,
-		[Instruction(AluImm({ operation: Cmp, to: Rax, value: 9 })), JccTo({ condition: L, label: "head" })],
-	].join())
+	read = places.join_map(
+		|one| [
+			Assembly.Statement.Instruction(MovRegMem({ to: Rcx, from: one })),
+			Instruction(
+				Alu({
+					operation: Add,
+					to: Rax,
+					from: Rcx,
+				}),
+			),
+		],
+	)
+	promoted = promoted_body(
+		[
+			stored,
+			[Assembly.Statement.Mark("head")],
+			read,
+			[Instruction(Syscall)],
+			read,
+			[
+				Instruction(
+					AluImm({
+						operation: Cmp,
+						to: Rax,
+						value: 9,
+					}),
+				),
+				JccTo({ condition: L, label: "head" }),
+			],
+		].join(),
+	)
 	[-8, -16, -24, -32].map(|displacement| frame_moves(promoted, displacement)).fold(0, |sum, moves| sum + moves) == 2
 }
