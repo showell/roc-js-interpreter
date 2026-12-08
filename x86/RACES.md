@@ -10,6 +10,16 @@ Each race has its own README, which says what it runs and how (x86/race for fib,
 
 **The method, for every row below:** the median of three runs, on a quiet box (a shared 2-core VM), each run timed from outside the program, from its start to its exit. Times are wall times. The box's load is its load average while the runs went.
 
+## 2026-12-08, 09:06 to 09:24, master 9ed39eff, load 0.7 to 1.1, a quiet box
+
+Fib's first race on wasm (`x86/race.shale runs=3 contestants=roc-wasm,kava-wasm`): fibonacci_bignum.kava compiled by js-to-wasm against fibonacci_race_wasm.roc on the Roc wasm races' platform. F(740000), every output matched (sha256); the same method; nothing else ran.
+
+| race | KavaScript | Roc | against Roc | the three rounds |
+|---|---|---|---|---|
+| fib on wasm (kava-wasm, roc-wasm) | 160.78 s | 101.79 s | 1.58x slower | 1.62, 1.57, 1.54 |
+
+On x86 the same KavaScript is 32% faster than Roc; js-to-wasm has none of js-x86's Words64 layout or integer work yet (QUEUE).
+
 ## 2026-12-08, 08:55 to 09:06, master 9ed39eff, load 0.9 to 1.2, a quiet box
 
 Nibble's first race on wasm (`x86/nibble.shale runs=3 contestants=roc-wasm,kava-wasm`): nibble_machine.kava compiled by js-to-wasm against nibble_wasm.roc on the Roc wasm races' platform, both under one node and host. Every output matched; the same method; nothing else ran.
