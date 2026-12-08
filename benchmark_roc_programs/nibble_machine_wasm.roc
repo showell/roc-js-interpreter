@@ -4,7 +4,7 @@ app [race_bytes] { pf: platform "wasm_platform/main.roc" }
 # which nibble_machine.roc shares), on the Roc wasm races' platform. Its host
 # reads N, the count of rounds, from the module's WASI arguments, so nothing of
 # the race is known when Roc compiles it, and writes the bytes this answers
-# to stdout: the lines nibble_machine.roc prints, as x86/nibble.shale checks.
+# to stdout: the lines nibble_machine.roc prints, as benchmark_races/run_nibble_race.shale checks.
 import NibbleMachine
 
 ## The race's lines as the bytes the host writes.

@@ -20,7 +20,7 @@
 -- last two read from rocco.js's own lines), so nothing of the race is known
 -- when Roc compiles it. The two run at nice 0, one after the other, each
 -- pinned to core 1, with its CPU time and peak memory beside its wall time
--- (x86/executables.shale's `pinned_run`). node is no contestant
+-- (benchmark_races/pinned_runs_and_box_health.shale's `pinned_run`). node is no contestant
 -- (RACES.md, 2026-12-06): it runs the copy once, untimed, before the
 -- races, as the oracle. Its output must be two lines, the sizes and the
 -- checksum, the first naming the sizes asked for, and each contestant's
@@ -148,7 +148,7 @@ function main()
   local want = oracle(copy, race)
   local times = {compiled = {}, roc = {}}
   if runs > 1 then
-    -- A warm-up round first, discarded (x86/executables.shale's `warm_up_text`).
+    -- A warm-up round first, discarded (benchmark_races/pinned_runs_and_box_health.shale's `warm_up_text`).
     local wc = raced("compiled", {real(path)}, want_x86_binary(), true)
     local wr = raced("roc", {roc_exe, "" .. race.n, "" .. race.nodes, "" .. race.points}, WANT_ROC_RACE, true)
     print(warm_up_text("compiled", wc.ms, wc.cpu_ms, wc.rss_kb) .. "; " .. warm_up_text("roc", wr.ms, wr.cpu_ms, wr.rss_kb))

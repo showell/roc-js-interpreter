@@ -1,4 +1,4 @@
-# The city race, x86/city/city.js, in Roc, as an executable (CityRace.roc,
+# The city race, benchmark_races/city/city.js, in Roc, as an executable (CityRace.roc,
 # which city_wasm.roc shares, holds the day): ROUNDS days in a little
 # simulated city, each day with the seed 2026 + its round, and the same
 # output as the JS, byte for byte: the first day's transcript, the finale's

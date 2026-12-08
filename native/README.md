@@ -74,7 +74,7 @@ glibc maps memory, and it maps big blocks anyway.
   Roc procedures after a crash's text when the build emits the table it
   reads; the dev backend emits none, so a dev build prints none on either
   platform. A release build on the native platform prints no Backtrace (the
-  scripts build these apps dev, but for x86/buildrace.shale's release build
+  scripts build these apps dev, but for benchmark_races/run_build_race.shale's release build
   of js-x86).
 - **Memory.** glibc's malloc keeps less than RC1's power-of-two classes:
   kava's checked mode of methods, natively, peaked at 11,580 kB at n = 160

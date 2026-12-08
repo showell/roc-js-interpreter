@@ -16,9 +16,9 @@ shale x86/cost.shale native=<Roc's executable>                  # its jumps back
 shale x86/cost.shale native=<Roc's executable> range=14c0-14e1  # one loop, read by llvm-mca
 ```
 
-- **Remarks:** each kernel's optimization remarks (x86/README.md, "Optimization remarks") are its `<kernel>.remarks`, held by `shale x86/remarks.shale`, which the ladder's rung 1 runs (x86/LADDER.md).
+- **Remarks:** each kernel's optimization remarks (x86/README.md, "Optimization remarks") are its `<kernel>.remarks`, held by `shale x86/remarks.shale`, which the ladder's rung 1 runs (benchmark_races/LADDER.md).
 - **Our side:** `cost.shale counted=1 loop=1` runs the counted executable (x86/COST.md, "The counter") and finds its hottest loop: the jump back whose target ran the most times. The **hot path** is the loop's instructions whose block ran at least half as often as the loop's head.
-- **Roc's side:** `native=` lists the jumps back in the Roc executable's own `roc__` function, and `range=` reads one loop with llvm-mca; valgrind counts Roc's dynamic instructions (x86/LADDER.md, "Rung 1's counts").
+- **Roc's side:** `native=` lists the jumps back in the Roc executable's own `roc__` function, and `range=` reads one loop with llvm-mca; valgrind counts Roc's dynamic instructions (benchmark_races/LADDER.md, "Rung 1's counts").
 
 ## The kernels
 

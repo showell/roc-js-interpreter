@@ -19,7 +19,7 @@ Branch `item-read` was cut from 279a64f, before the kava reader was split into m
 
 ## Why
 
-Rocco's frame reads a pose out of an array by any index: a parent's pose, `worlds[(i - 1) / 2]`, and a point's node, `worlds[j % NODES]`. kava refuses that read today, because the item would be shared and it can change (LANGUAGE.md section 2.6), and a `for ... of` can't reach a parent. The loan lets a program write `f(lent worlds[k])`: the item goes to `f` with no copy, and kava proves that nothing changes it while `f` runs. Without it, rocco's port would have to flatten its poses into parallel arrays, a change kava forces that rocco.roc doesn't make (x86/rocco/README.md, "A KavaScript port").
+Rocco's frame reads a pose out of an array by any index: a parent's pose, `worlds[(i - 1) / 2]`, and a point's node, `worlds[j % NODES]`. kava refuses that read today, because the item would be shared and it can change (LANGUAGE.md section 2.6), and a `for ... of` can't reach a parent. The loan lets a program write `f(lent worlds[k])`: the item goes to `f` with no copy, and kava proves that nothing changes it while `f` runs. Without it, rocco's port would have to flatten its poses into parallel arrays, a change kava forces that rocco.roc doesn't make (benchmark_races/rocco/README.md, "A KavaScript port").
 
 ## Terms
 

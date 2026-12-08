@@ -1,7 +1,7 @@
 # Rocco's text layout: the part of packages/ui/Ui.roc (rocco-engine
 # b1194ae) that measures, cuts and wraps a line of text, matching the Clay
 # layout library, in F64, restyled to this repository's lints with every
-# expression kept (x86/textrace/README.md lists each change). Ui.roc's
+# expression kept (benchmark_races/text/README.md lists each change). Ui.roc's
 # panels, colours and trees are left out: the race uses none of them.
 import TextraceFont
 

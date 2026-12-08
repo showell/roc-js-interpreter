@@ -1,5 +1,5 @@
 -- benchmark_races/test_timing_rules.shale: the rules a timing keeps held to planted
--- numbers, none of them the box's: x86/executables.shale's health bounds
+-- numbers, none of them the box's: benchmark_races/pinned_runs_and_box_health.shale's health bounds
 -- (`box_health`, `health_breaches`) and benchmark_races/timing_rules.shale's order,
 -- spread, manifest and read-backs. From the repository's root:
 --

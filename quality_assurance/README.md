@@ -68,6 +68,7 @@ writes into the box's dev channel.
   kava/tests/, playground_canvas_goldens/ and the canvas demos' folders.
 - **The Roc coding standard** is roc-apps': its `CLAUDE.md`,
   `docs/roc-style.md` and `docs/roc-notes.md`.
-- **The benchmarks** are not gates. The races' scripts are in x86/ for now,
-  and RACES.md says where each race stands against Roc. QUADRATIC.md is the
+- **The benchmarks** are not gates. The races against Roc are in
+  benchmark_races/ (its README), and RACES.md says where each race stands
+  against Roc; the default gates run only its test_timing_rules.shale. QUADRATIC.md is the
   ledger of the compiler's own slowdowns that the static checks hold.

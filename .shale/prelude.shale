@@ -215,7 +215,7 @@ end
 -- becomes an executable, in two steps: `roc build --target=x64musl` makes
 -- the app an archive, then clang compiles host.c and links it with the
 -- archive, statically, against glibc.
--- tools/roc_build.shale (the cache), x86/buildrace.shale (which times the
+-- tools/roc_build.shale (the cache), benchmark_races/run_build_race.shale (which times the
 -- build) and the native tests all build through these functions, so the
 -- link line has one home; they are in the prelude because those scripts
 -- live in three folders. roc-apps has no such path: when an app there

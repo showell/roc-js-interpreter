@@ -14,7 +14,7 @@ The tier can only use what is installed on the box. On 2026-11-27 that was:
 
 | tool | on the box | works | what it would give |
 |---|---|---|---|
-| valgrind (cachegrind, callgrind) | yes, 3.22.0 since 2026-11-29 (none on 2026-11-27) | yes | an exact dynamic count of any contestant, simulated cache misses: x86/LADDER.md, "Rung 1's counts" |
+| valgrind (cachegrind, callgrind) | yes, 3.22.0 since 2026-11-29 (none on 2026-11-27) | yes | an exact dynamic count of any contestant, simulated cache misses: benchmark_races/LADDER.md, "Rung 1's counts" |
 | `perf` 6.8.12 | yes | no counters | `perf stat` refuses: `perf_event_paranoid` is 4. The VM's CPU flags have no `arch_perfmon`, so KVM exposes no PMU, and root would get no cycles or instructions either |
 | llvm-mca (LLVM 18, `llvm-mca-18`) | yes | yes | a static model of a block: micro-ops, port pressure, throughput, one pass's latency |
 | uiCA | no | no | the same kind of model, more exact for Intel |

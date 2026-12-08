@@ -44,12 +44,12 @@ const WHO = "x86/buildtime.shale"
 const JS_X86_APP = "x86/roc/JsToX86.roc"
 
 const RACES = {
-  {name = "fib", js = "x86/race/fib_race.js"},
-  {name = "bank", js = "x86/bank/bank_race.js"},
-  {name = "nibble", js = "x86/nibble/nibble.js"},
-  {name = "city", js = "x86/city/city.js"},
-  {name = "rocco", js = "x86/rocco/rocco.js"},
-  {name = "text", js = "x86/textrace/textrace.js"},
+  {name = "fib", js = "benchmark_races/fib/fib_race.js"},
+  {name = "bank", js = "benchmark_races/bank/bank_race.js"},
+  {name = "nibble", js = "benchmark_races/nibble/nibble.js"},
+  {name = "city", js = "benchmark_races/city/city.js"},
+  {name = "rocco", js = "benchmark_races/rocco/rocco.js"},
+  {name = "text", js = "benchmark_races/text/textrace.js"},
 }
 local race_paths = {} for r in RACES do push(race_paths, r.js) end named_files(WHO, "RACES", race_paths)
 

@@ -1,7 +1,7 @@
-# The Fibonacci race, x86/race/fib_race.js, in Roc, as an executable:
+# The Fibonacci race, benchmark_races/fib/fib_race.js, in Roc, as an executable:
 # compute F(N), the Nth Fibonacci number, and print it (FibonacciBignum.roc,
 # which fibonacci_bignum_wasm.roc shares, holds the race). It prints the same
-# lines as the JS, so x86/race.shale's checks hold it the same way. Built
+# lines as the JS, so benchmark_races/run_fib_race.shale's checks hold it the same way. Built
 # with --opt=speed for the race.
 import FibonacciBignum
 

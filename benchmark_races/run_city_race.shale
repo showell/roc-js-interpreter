@@ -40,7 +40,7 @@
 -- report) are held to LEDGERS for a count it holds, and each contestant's
 -- whole output is held to node's. The contestants run at nice 0, one after
 -- the other, each pinned to core 1, with its CPU time and peak memory
--- beside its wall time (x86/executables.shale's `pinned_run`).
+-- beside its wall time (benchmark_races/pinned_runs_and_box_health.shale's `pinned_run`).
 
 use("./pinned_runs_and_box_health.shale")
 use("./wasm_contestants.shale")
@@ -234,7 +234,7 @@ function main()
   local times = {}
   for c in contestants do times[c.who] = {} end
   if runs > 1 then
-    -- A warm-up round first, discarded (x86/executables.shale's `warm_up_text`).
+    -- A warm-up round first, discarded (benchmark_races/pinned_runs_and_box_health.shale's `warm_up_text`).
     local warm = {}
     for c in contestants do
       local w = raced(c.who, c.argv, c.want, true)

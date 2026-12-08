@@ -21,7 +21,7 @@ Shale for every shell step. This file adds only what is particular here.
   any merge that touches kava/, `run_playground_programs_on_x86_gates.shale`
   holds the playground's programs on x86, and `js/build.shale` and
   `js-book/book.shale` are the page's and the book's own gates. The benchmark ladder's rung 1
-  (x86/LADDER.md) holds the kernels' optimization remarks to their goldens.
+  (benchmark_races/LADDER.md) holds the kernels' optimization remarks to their goldens.
 - **Hold a count exactly only where it is a fact.** Each `roc test` holds
   all its expects passing, never their number. A count held at zero is
   exact (the static scripts' classes, the Roc recipes' zeros), and so are

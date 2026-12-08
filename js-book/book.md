@@ -207,9 +207,9 @@ The races run on a shared two-core virtual machine, where every timing moves wit
 
 ## The races
 
-The races are ordinary JavaScript programs, each run long enough to time well against node and against a line-for-line port to Roc built by LLVM. A change to the compiler counts only if it would help other programs too. Each race's README says what it runs: `x86/race/README.md` for fib, which computes F(740000) on arrays of base-10^7 limbs, and `x86/bank/`, `x86/nibble/`, `x86/city/`, `x86/rocco/` and `x86/textrace/` for the others. `x86/buildrace/README.md` times js-x86's own compiles against `roc build`.
+The races are ordinary JavaScript programs, each run long enough to time well against node and against a line-for-line port to Roc built by LLVM. A change to the compiler counts only if it would help other programs too. Each race's README says what it runs: `benchmark_races/fib/README.md` for fib, which computes F(740000) on arrays of base-10^7 limbs, and `benchmark_races/bank/`, `benchmark_races/nibble/`, `benchmark_races/city/`, `benchmark_races/rocco/` and `benchmark_races/text/` for the others. `benchmark_races/build_race/README.md` times js-x86's own compiles against `roc build`.
 
-`RACES.md` keeps the latest verdicts, each with its commit, the box's load and the method: the median of three runs on a quiet box, each timed from outside, start to exit. On fib, whose hot loop the compiler knows the kind of every value in, the executable runs in less than half of node's time and less than Roc's. On the races heavy in objects, calls and allocation, node leads, and Roc's build leads further. `x86/LADDER.md` says how a change climbs from counts to timings.
+`RACES.md` keeps the latest verdicts, each with its commit, the box's load and the method: the median of three runs on a quiet box, each timed from outside, start to exit. On fib, whose hot loop the compiler knows the kind of every value in, the executable runs in less than half of node's time and less than Roc's. On the races heavy in objects, calls and allocation, node leads, and Roc's build leads further. `benchmark_races/LADDER.md` says how a change climbs from counts to timings.
 
 ## Roc's copy rule
 

@@ -1,7 +1,7 @@
 -- benchmark_races/timing_rules.shale: the rules a timing of benchmark_races/run_benchmark_ladder.shale's rungs 2
 -- and 3 keeps, apart from the runs themselves, so
 -- benchmark_races/test_timing_rules.shale can hold each to planted numbers (the box's
--- health bounds are x86/executables.shale's, beside `pinned_run`):
+-- health bounds are benchmark_races/pinned_runs_and_box_health.shale's, beside `pinned_run`):
 --   - **the order**: N runs of each contestant, interleaved (A B C A B C),
 --     never A A A B B B, so the box's drift lands on all of them alike,
 --     after a warm-up round of one run each, discarded;
@@ -29,7 +29,7 @@ function interleaved(names, runs)
 end
 
 -- The same order after a warm-up round, one run of each contestant first,
--- discarded (x86/executables.shale's `warm_up_text` says why): each step
+-- discarded (benchmark_races/pinned_runs_and_box_health.shale's `warm_up_text` says why): each step
 -- `{who, i, warm}`, the warm-up's `i` 0 and `warm` true.
 function warmed_up(names, runs)
   local out = {}
@@ -165,7 +165,7 @@ end
 
 -- ── The box's health, over many runs ──────────────────────────────────────
 
--- One run's health back from the text x86/executables.shale's
+-- One run's health back from the text benchmark_races/pinned_runs_and_box_health.shale's
 -- `health_text` writes: `{steal_pm, others_pm, load_low, load_high}`, or
 -- nil for a line that isn't one.
 function health_of_text(s)
@@ -222,7 +222,7 @@ function worst_health_text(w)
 end
 
 -- The retries a timing's row reports: each `{who, i, retries}` a run kept
--- after `retries` refused tries (x86/executables.shale's `guard_verdict`).
+-- after `retries` refused tries (benchmark_races/pinned_runs_and_box_health.shale's `guard_verdict`).
 function retries_text(retried)
   if #retried == 0 then return "no run retried" end
   local n = 0
@@ -249,7 +249,7 @@ function per_run_cpu_ms(out, who)
   return got
 end
 
--- Each run's health a race script's `box:` lines give (x86/executables.shale's
+-- Each run's health a race script's `box:` lines give (benchmark_races/pinned_runs_and_box_health.shale's
 -- `pinned_run` prints one a guarded run).
 function box_lines_health(out)
   local got = {}

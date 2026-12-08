@@ -120,7 +120,7 @@ kind's upkeep (IndexLowering's `record`), Versioning 481, Lowering 3727,
 ## 4. The slices
 
 Each: x86/kava.shale's corpus and transcripts, the new tests under
-`gcalways`, `shale quality_assurance/run_default_gates.shale`, and rung 1 (`x86/ladder.shale race=fib`,
+`gcalways`, `shale quality_assurance/run_default_gates.shale`, and rung 1 (`benchmark_races/run_benchmark_ladder.shale race=fib`,
 `race=nibble`). Each kept test sits beside a near miss that falls back.
 
 | Slice | What | Held by | Moves |

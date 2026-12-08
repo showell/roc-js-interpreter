@@ -1,5 +1,5 @@
-// city.kava: x86/city/city.js in typed Kava, the city race's compiled
-// contestant, ported by refusal (x86/city/README.md, "Porting by refusal").
+// city.kava: benchmark_races/city/city.js in typed Kava, the city race's compiled
+// contestant, ported by refusal (benchmark_races/city/README.md, "Porting by refusal").
 // city.js's own header follows.
 // The city race: the playground's all_features_city_day.kava (js/tests/54-big-daddy.js until 2026-12-07), "a day in a little simulated
 // city", made into fixed work. The day is the original's six stages in a
@@ -12,7 +12,7 @@
 // SIZE scales one city: the residents, the street map, the sieve and the
 // newsletter all grow with it. ROUNDS is the number of days. Both are the
 // full size's; a run gives its own as arguments, `node city.js
-// ROUNDS SIZE`, as x86/city.shale gives them to every contestant, so no
+// ROUNDS SIZE`, as benchmark_races/run_city_race.shale gives them to every contestant, so no
 // compiler knows them before the run. With none, the run is the full size.
 const SIZE: i32 = 10;
 const ROUNDS: i32 = 15000;

@@ -720,7 +720,7 @@ another; for arrays,
 items of two kinds in a literal, a push or a store, and objects of two
 shapes); as plain JavaScript, most of them now come to the refusal of a
 name with no type, until they are ported typed. The races,
-x86/nibble/nibble.js and x86/rocco/rocco.js, are plain JavaScript,
+benchmark_races/nibble/nibble.js and benchmark_races/rocco/rocco.js, are plain JavaScript,
 which js-to-wasm refuses, so they are held nowhere until they have typed
 ports.
 

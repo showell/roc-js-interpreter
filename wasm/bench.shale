@@ -2,7 +2,7 @@
 -- wasm/bench.shale: wasm's warm bench, each program's WebAssembly module
 -- timed in node by wasm/bench.mjs, its output held to the program's own
 -- JavaScript, run once, untimed, as the oracle (wasm/SPLIT.md, "The
--- benchmarks"; x86/LADDER.md's rungs 2 and 3). node hosts the module; its
+-- benchmarks"; benchmark_races/LADDER.md's rungs 2 and 3). node hosts the module; its
 -- JavaScript is no contestant (RACES.md, 2026-12-06). From the repository's
 -- root:
 --

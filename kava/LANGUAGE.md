@@ -95,7 +95,7 @@ An `i32` or an `i64` is a whole number, and holds no -0, as Roc's integers hold 
 
 Refusing beats rewriting: a program that wrote `-0` there meant something JavaScript keeps. A `-0` in a `number` or an untyped place is JavaScript's, and stays. An untyped -0 can't reach a typed parameter: the type rules refuse an untyped argument there. A checked build's guard refuses one too, as a second line of defense.
 
-The program that drove it is the squares race (`x86/squares/`): js-x86 keeping its typed integers in machine registers, which hold no -0, roughly doubles the gain there, against a corner no program here uses (`x86/INTEGERS.md`, section 1). Checked mode, js-to-wasm and js-x86 all give 0; strip mode is plain JavaScript, so under node it prints -0 where they print 0. That is the same kind of difference strip mode has at a trap: strip mode means what kava means only where no trap fires and no -0 arises. Node is the oracle that finds bugs, not the language's definition, so a test whose answer is such a 0 is held to its checked build (x86/kava.shale's `CHECKED`, and a wasm port's `<name>.checked.out`).
+The program that drove it is the squares race (`benchmark_races/squares/`): js-x86 keeping its typed integers in machine registers, which hold no -0, roughly doubles the gain there, against a corner no program here uses (`x86/INTEGERS.md`, section 1). Checked mode, js-to-wasm and js-x86 all give 0; strip mode is plain JavaScript, so under node it prints -0 where they print 0. That is the same kind of difference strip mode has at a trap: strip mode means what kava means only where no trap fires and no -0 arises. Node is the oracle that finds bugs, not the language's definition, so a test whose answer is such a 0 is held to its checked build (x86/kava.shale's `CHECKED`, and a wasm port's `<name>.checked.out`).
 
 String, template, boolean and bigint literals have their obvious types. `.length` of a string or an array is `i64`. A loop over a string, `for (const c of s)`, gives each character as a `string`; over a value of no known type, which may be any iterable, its items have none (`kava/tests/string-walk.kava`, `refused/string-walk-untyped.kava`).
 
@@ -454,7 +454,7 @@ Each item is decided and not yet built, or built in part, each part tagged. Wher
 type Txn = { tag: "deposit", amount: i64 } | { tag: "close" };
 ```
 
-A `switch` on `.tag` must name every case. A program drives them, as every feature here is driven: the text race's Roc twin, whose pen, pieces and fits are Roc tag unions (`x86/textrace/README.md`). They come after item loans' part B (`kava/LOANS.md`).
+A `switch` on `.tag` must name every case. A program drives them, as every feature here is driven: the text race's Roc twin, whose pen, pieces and fits are Roc tag unions (`benchmark_races/text/README.md`). They come after item loans' part B (`kava/LOANS.md`).
 
 ### Functions
 
@@ -468,7 +468,7 @@ function(own Account, i32): Account cost constant
 
 Closures capture by value. A closure may read a captured variable, and reassigning one is refused. Today an untyped closure may reassign what it captures, as JavaScript allows.
 
-**[Status: Built]** Until function types land, typed code that meets a function value is refused, and the refusal says so and gives the fix: a closure a function returns, used by its method or its call (`refused/closure-returned.kava`, `refused/closure-held.kava`), a function passed as an argument and called by its parameter (`refused/closure-passed.kava`), and a typed function that returns a closure (`refused/closure-typed-maker.kava`). The fix keeps the closure's state in a record and passes it to named functions (`kava/tests/closure-state.kava`, the near miss), as the city port did (x86/city/README.md, "Porting by refusal").
+**[Status: Built]** Until function types land, typed code that meets a function value is refused, and the refusal says so and gives the fix: a closure a function returns, used by its method or its call (`refused/closure-returned.kava`, `refused/closure-held.kava`), a function passed as an argument and called by its parameter (`refused/closure-passed.kava`), and a typed function that returns a closure (`refused/closure-typed-maker.kava`). The fix keeps the closure's state in a record and passes it to named functions (`kava/tests/closure-state.kava`, the near miss), as the city port did (benchmark_races/city/README.md, "Porting by refusal").
 
 ### Field loans
 

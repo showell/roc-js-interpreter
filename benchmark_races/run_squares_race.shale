@@ -39,7 +39,7 @@
 -- asked for, and the five lines must be the same.
 --
 -- They run one after another, each pinned to core 1 at nice 0, with its
--- CPU time and peak memory beside its wall time (x86/executables.shale's
+-- CPU time and peak memory beside its wall time (benchmark_races/pinned_runs_and_box_health.shale's
 -- `pinned_run`); the builds before them run niced. It takes the box's heavy lock (the prelude's `heavy_lock`): one
 -- slot for a single run, the whole box for `runs=` above 1, which times.
 

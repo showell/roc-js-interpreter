@@ -14,7 +14,7 @@
 --   shale tools/profile.shale --args-stdin <<'ARGS'
 --   exe=js-x86
 --   args=@text stop=lower
---   program=x86/bank/bank_race.js
+--   program=benchmark_races/bank/bank_race.js
 --   label=bank-lower
 --   ARGS
 --

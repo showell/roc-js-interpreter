@@ -23,7 +23,7 @@
 -- compiled executable and `bank-race-roc N`, at nice 0, one after the
 -- other, never at once (the box has 2 cores), each pinned to core 1 and
 -- timed from outside by its wall clock, start to exit, with its CPU time and
--- peak memory beside (x86/executables.shale's `pinned_run`). Each contestant's output is checked by
+-- peak memory beside (benchmark_races/pinned_runs_and_box_health.shale's `pinned_run`). Each contestant's output is checked by
 -- benchmark_races/bank/verify.js, a second implementation of the ledger, run in node to
 -- the same count: its three lines must be verify.js's exactly. Each
 -- contestant's line says its wall time and whether its output matched;
@@ -143,7 +143,7 @@ function main()
   print(race.n .. " transfers; the race's executable: " .. bytes .. " bytes; " .. uptime)
   local times = {compiled = {}, roc = {}}
   if runs > 1 then
-    -- A warm-up round first, discarded (x86/executables.shale's `warm_up_text`).
+    -- A warm-up round first, discarded (benchmark_races/pinned_runs_and_box_health.shale's `warm_up_text`).
     local wc = raced("compiled", {real(path)}, want_x86_binary(), true)
     local wr = raced("roc", {roc_exe, "" .. race.n}, WANT_ROC_RACE, true)
     print(warm_up_text("compiled", wc.ms, wc.cpu_ms, wc.rss_kb) .. "; " .. warm_up_text("roc", wr.ms, wr.cpu_ms, wr.rss_kb))

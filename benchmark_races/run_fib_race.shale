@@ -25,9 +25,9 @@
 -- N is each contestant's argument (`fib_race N`, `fib-race-roc N`), so
 -- nothing of the race is known when either is compiled; the file's
 -- `const N` is the full size, N when none is given (2026-12-06: before,
--- js-x86 compiled a copy of fib_race.js with N written in). (It sits beside x86/bench.shale,
--- not in benchmark_races/fib/, since a library is named only beside a script's own
--- file or below it, and both name x86/executables.shale.)
+-- js-x86 compiled a copy of fib_race.js with N written in). (It sits in benchmark_races/,
+-- not in benchmark_races/fib/, since a library is named only beside a
+-- script's own file or below it: benchmark_races/README.md says why.)
 --
 -- It builds js-x86 on the dev backend (the executable's bytes are the same
 -- whatever the driver's build), writes the race's executable under the
@@ -35,7 +35,7 @@
 -- compiled executable and `fib-race-roc N`,
 -- at nice 0, one after the other, never at once (the box has 2 cores), each
 -- pinned to core 1 and timed from outside by its wall clock, start to exit,
--- with its CPU time and peak memory beside (x86/executables.shale's
+-- with its CPU time and peak memory beside (benchmark_races/pinned_runs_and_box_health.shale's
 -- `pinned_run`; benchmark_races/LADDER.md, rung 3). Each contestant's whole output
 -- is checked: for an N in HASHES, its sha256 must be the one stored there
 -- (BigInt's output for that N, computed once with benchmark_races/fib/verify.js);
@@ -230,7 +230,7 @@ function main()
   local times = {}
   for c in contestants do times[c.who] = {} end
   if runs > 1 then
-    -- A warm-up round first, discarded (x86/executables.shale's `warm_up_text`).
+    -- A warm-up round first, discarded (benchmark_races/pinned_runs_and_box_health.shale's `warm_up_text`).
     local warm = {}
     for c in contestants do
       local w = raced(c.who, c.argv, c.want, true)

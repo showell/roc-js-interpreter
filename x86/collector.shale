@@ -53,15 +53,15 @@ end
 -- Each race asked for, at each size asked for: `{name, size, text}`.
 function races(names, rounds)
   local fixed = {
-    fib = {path = "x86/race/fib_race.js", name = "N", n = 100000},
-    bank = {path = "x86/bank/bank_race.js", name = "TRANSFERS", n = 2000000},
-    nibble = {path = "x86/nibble/nibble.js", name = "ROUNDS", n = 300},
+    fib = {path = "benchmark_races/fib/fib_race.js", name = "N", n = 100000},
+    bank = {path = "benchmark_races/bank/bank_race.js", name = "TRANSFERS", n = 2000000},
+    nibble = {path = "benchmark_races/nibble/nibble.js", name = "ROUNDS", n = 300},
   }
   local out = {}
   for name in split(names, ",") do
     if name == "city" then
       for r in split(rounds, ",") do
-        push(out, {name = name, size = r, text = set_const(read("x86/city/city.js"), "ROUNDS", tonumber(r))})
+        push(out, {name = name, size = r, text = set_const(read("benchmark_races/city/city.js"), "ROUNDS", tonumber(r))})
       end
     elseif has_key(fixed, name) then
       local f = fixed[name]
@@ -170,7 +170,7 @@ function counts_main()
   mkdir(dir)
   for name in COUNTED do
     local text = ""
-    if name == "city-30" then text = set_const(read("x86/city/city.js"), "ROUNDS", 30) else text = read(name) end
+    if name == "city-30" then text = set_const(read("benchmark_races/city/city.js"), "ROUNDS", 30) else text = read(name) end
     local path = dir .. "/counted-" .. basename(name)
     written_executable(WHO, exe, text, path)
     yield()

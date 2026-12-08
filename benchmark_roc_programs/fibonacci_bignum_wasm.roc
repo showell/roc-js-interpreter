@@ -4,7 +4,7 @@ app [race_bytes] { pf: platform "wasm_platform/main.roc" }
 # which fibonacci_bignum.roc shares), on the Roc wasm races' platform. Its
 # host reads N from the module's WASI arguments, so nothing of the race is known
 # when Roc compiles it, and writes the bytes this answers to stdout: the
-# lines fibonacci_bignum.roc prints, the same, as x86/race.shale checks.
+# lines fibonacci_bignum.roc prints, the same, as benchmark_races/run_fib_race.shale checks.
 import FibonacciBignum
 
 ## The race's lines, each ending in a newline, as the bytes the host writes.

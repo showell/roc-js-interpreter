@@ -55,10 +55,11 @@
 -- line says so.
 --
 -- **Rung 3** runs each race's own script at full size, `runs=3`, one after
--- another (benchmark_races/run_fib_race.shale, bank.shale, nibble.shale,
--- city.shale, rocco.shale, textrace.shale), with the load before and after each. Each script pins
+-- another (benchmark_races/run_fib_race.shale, run_bank_race.shale,
+-- run_nibble_race.shale, run_city_race.shale, run_rocco_race.shale,
+-- run_text_race.shale), with the load before and after each. Each script pins
 -- every contestant to core 1 and reports its wall time, CPU time and peak
--- memory (x86/executables.shale's `pinned_run`); the rung writes the
+-- memory (benchmark_races/pinned_runs_and_box_health.shale's `pinned_run`); the rung writes the
 -- section RACES.md would get, with a table for each of the three, as a draft under
 -- build:roc-js-interpreter/ladder/, naming its file; the orchestrator reads
 -- it and commits it. It took about half an hour for all five races, the
@@ -388,7 +389,7 @@ function load_now()
   return m.group
 end
 
--- One timed run, pinned to core 1 as rung 3's are (x86/executables.shale's
+-- One timed run, pinned to core 1 as rung 3's are (benchmark_races/pinned_runs_and_box_health.shale's
 -- `pinned_run`), guarded, so a run on a box that wasn't quiet is tried
 -- again and at last stops the rung with its numbers: `{ms, cpu_ms, rss_kb,
 -- out, health, retries}`, stopping on a run that does not exit 0. `warm`
@@ -942,7 +943,7 @@ function rung3(names, plan)
   end
   local text = "## " .. start .. " to " .. stop .. ", " .. branch .. " " .. head .. ", load " .. low .. " to " .. high .. "\n\n"
     .. "(What this run follows, in a sentence or two.) The compiled executables came from the dev build of js-x86 at " .. head .. ".\n\n"
-    .. "Every run was pinned to core 1 (Shale's `run` with `cpus = {1}`). node is no contestant (since 2026-12-06); where a race holds its outputs to node's, node ran once, untimed, as the oracle. Each race ran a warm-up round, discarded, then " .. runs .. " rounds, its contestants in turn within each, and every run's box was held quiet (steal, the other processes' share of core 1 and the load, within x86/executables.shale's bounds; a refused run was tried again, at most twice). Wall time is from outside, start to exit, CPU time is the kernel's user plus system time for the run, and peak is the run's maximum resident memory (`/usr/bin/time`'s `%M`), each the median of " .. runs .. ". The CPU table gives each contestant's min and spread, (max - min) / median; its ratios are on the medians, marked where the gap is inside the spread.\n\n"
+    .. "Every run was pinned to core 1 (Shale's `run` with `cpus = {1}`). node is no contestant (since 2026-12-06); where a race holds its outputs to node's, node ran once, untimed, as the oracle. Each race ran a warm-up round, discarded, then " .. runs .. " rounds, its contestants in turn within each, and every run's box was held quiet (steal, the other processes' share of core 1 and the load, within benchmark_races/pinned_runs_and_box_health.shale's bounds; a refused run was tried again, at most twice). Wall time is from outside, start to exit, CPU time is the kernel's user plus system time for the run, and peak is the run's maximum resident memory (`/usr/bin/time`'s `%M`), each the median of " .. runs .. ". The CPU table gives each contestant's min and spread, (max - min) / median; its ratios are on the medians, marked where the gap is inside the spread.\n\n"
     .. "Wall time:\n\n"
     .. "| race | compiled | Roc | compiled/Roc |\n|---|---|---|---|\n"
     .. join(rows, "\n") .. "\n\n"

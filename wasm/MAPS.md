@@ -226,7 +226,7 @@ After slice 3, no Map or Set use in city refuses. The remaining blockers are oth
 
 ## 7. Fairness with Roc on wasm
 
-**The source read is not the pin's.** I read Dict in the box's `repos:roc` checkout (d6312ed7c4, 2026-09-16, src/build/roc/Builtin.roc: `Dict(k, v) :: [HashMap({ entries, buckets, max_entries_before_grow, shifts })]`, the `dict_*` helpers near line 21280). The pinned Roc is 0.1.0_RC1, built from source 15177e9 (x86/city/README.md, item 8), and that commit is not in repos:roc's history (`git show 15177e9:...` fails). **Everything below about Roc's Dict is unverified for the pin.**
+**The source read is not the pin's.** I read Dict in the box's `repos:roc` checkout (d6312ed7c4, 2026-09-16, src/build/roc/Builtin.roc: `Dict(k, v) :: [HashMap({ entries, buckets, max_entries_before_grow, shifts })]`, the `dict_*` helpers near line 21280). The pinned Roc is 0.1.0_RC1, built from source 15177e9 (benchmark_races/city/README.md, item 8), and that commit is not in repos:roc's history (`git show 15177e9:...` fails). **Everything below about Roc's Dict is unverified for the pin.**
 
 To check it, fetch roc-lang/roc into repos:roc (`git_fetch`) and read `15177e9:src/build/roc/Builtin.roc` for Dict and the Zig host's `hasher_finish` for the hash. This is the first step of slice 1, before D1 is taken as settled.
 
@@ -243,7 +243,7 @@ To check it, fetch roc-lang/roc into repos:roc (`git_fetch`) and read `15177e9:s
 2. **The same number of lookups** (D5).
 3. **Values.** Roc keeps a `DistrictCount` by value and builds a new one per update; kava keeps a reference updated in place. The JS's meaning forces this, and the README already lists it.
 4. **Hash cost per operation.** Neither side caches a string's hash (D3 picks the function).
-5. **The same run.** `node wasm/host.mjs <module> ROUNDS SIZE` for both (x86/city/README.md, "The wasm contestants").
+5. **The same run.** `node wasm/host.mjs <module> ROUNDS SIZE` for both (benchmark_races/city/README.md, "The wasm contestants").
 
 ## 8. What is shared with js-x86, and what can't be
 

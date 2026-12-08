@@ -30,10 +30,10 @@ const WANT_OBJDUMP = "x86: the compiled race read back for its profile"
 
 -- Each race: its source, the const line its size sets, and that size unset.
 function race_of(name)
-  if name == "fib" then return {path = "x86/race/fib_race.js", line = "N", size = "200000"} end
-  if name == "bank" then return {path = "x86/bank/bank_race.js", line = "TRANSFERS", size = "10000000"} end
-  if name == "nibble" then return {path = "x86/nibble/nibble.js", line = "ROUNDS", size = "1000"} end
-  if name == "city" then return {path = "x86/city/city.js", line = "ROUNDS", size = "300"} end
+  if name == "fib" then return {path = "benchmark_races/fib/fib_race.js", line = "N", size = "200000"} end
+  if name == "bank" then return {path = "benchmark_races/bank/bank_race.js", line = "TRANSFERS", size = "10000000"} end
+  if name == "nibble" then return {path = "benchmark_races/nibble/nibble.js", line = "ROUNDS", size = "1000"} end
+  if name == "city" then return {path = "benchmark_races/city/city.js", line = "ROUNDS", size = "300"} end
   if name == "heapkinds" then return {path = "x86/specialization/heap_kinds.js", line = "REPS", size = "4000"} end
   if name == "localkinds" then return {path = "x86/specialization/local_kinds.js", line = "REPS", size = "4000"} end
   fail(WHO .. ": race= is fib, bank, nibble, city, heapkinds or localkinds, not " .. name)

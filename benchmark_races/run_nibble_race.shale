@@ -29,7 +29,7 @@
 -- written in). node is no contestant (RACES.md, 2026-12-06).
 -- The two run at nice 0, one after the other,
 -- each pinned to core 1, with its CPU time and peak memory beside its wall
--- time (x86/executables.shale's `pinned_run`). Each
+-- time (benchmark_races/pinned_runs_and_box_health.shale's `pinned_run`). Each
 -- contestant's output must be the three lines the count fixes: f is 1 at
 -- 5,596 points each round (the C's cross-check), so the total is 5,596 a
 -- round, and the verdict PASS.
@@ -179,7 +179,7 @@ function main()
   local times = {}
   for c in contestants do times[c.who] = {} end
   if runs > 1 then
-    -- A warm-up round first, discarded (x86/executables.shale's `warm_up_text`).
+    -- A warm-up round first, discarded (benchmark_races/pinned_runs_and_box_health.shale's `warm_up_text`).
     local warm = {}
     for c in contestants do
       local w = raced(c.who, c.argv, c.want, true)

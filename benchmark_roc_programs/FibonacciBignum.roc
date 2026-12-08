@@ -1,4 +1,4 @@
-## The Fibonacci race, x86/race/fib_race.js, in Roc, line for line, shared
+## The Fibonacci race, benchmark_races/fib/fib_race.js, in Roc, line for line, shared
 ## by its two entries: fibonacci_bignum.roc, an app on Roc's default platform
 ## built to an executable, and fibonacci_bignum_wasm.roc, an app on
 ## wasm_platform/ beside it built to a WebAssembly module. Each reads N

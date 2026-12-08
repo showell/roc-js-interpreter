@@ -34,7 +34,7 @@
 --     must come to, `// refused: <text>`: js-to-wasm exits 1, writing no
 --     module, its last line `js-to-wasm: ` then the text, exactly (the
 --     prelude's refusal_fault, the rule's one home).
--- The races (x86/nibble/nibble.js, x86/rocco/rocco.js) are plain
+-- The races (benchmark_races/nibble/nibble.js, benchmark_races/rocco/rocco.js) are plain
 -- JavaScript, which js-to-wasm refuses, until they have typed ports.
 -- Nothing is skipped: the run fails unless every program passes, and a
 -- folder with no program in it fails too.
