@@ -723,7 +723,8 @@ load_step = |numbering, { unit, offset, next, load, made_of }|
 		}
 	}
 
-## A store from the register at `unit` to the place at `offset`.
+## A store from the register at `unit` to the place at `offset`; none when
+## the place already holds the register's number.
 store_step : Numbering,
 {
 	unit : U64,
@@ -733,6 +734,13 @@ store_step : Numbering,
 } -> Step
 store_step = |numbering, { unit, offset, next, store }| {
 	given = copied_number(numbering, { from: unit, next })
+	# A store of the number the place already holds writes nothing new: only
+	# plain moves write a place (the frame rule), so every way here left the
+	# place holding these very bits, for any later reader, a call's, a slow
+	# way's, the collector's or a guard's.
+	if given.next == next and numbering.places.get(offset) == Ok(given.number) {
+		return { made: [], numbering, next }
+	}
 	placed = with_place(given.numbering, { offset, number: given.number })
 	# A number no load gave a home (one a register made) takes the first
 	# place it is stored to as its home, unread until a load reads it there.
@@ -1629,4 +1637,62 @@ expect {
 			},
 	)
 	stack_loads.is_empty()
+}
+
+## Squares' `side` pushed again while the stack place still holds it from
+## its first push: the second push stores nothing new, and goes. A near
+## miss: the stack place written by something else in between holds
+## another number, and no read after the push sees that other value.
+expect {
+	stack = slot(-136)
+	side = slot(-72)
+	pushes = |between| [
+		[
+			Assembly.Statement.Instruction(MovRegReg({ to: Rax, from: R9 })),
+			Instruction(Alu({ operation: Sub, to: Rax, from: Rdi })),
+			Instruction(MovMemReg({ to: stack, from: Rax })),
+			Instruction(MovRegMem({ to: Rax, from: stack })),
+			Instruction(MovMemReg({ to: side, from: Rax })),
+		],
+		between,
+		[
+			Mark("again"),
+			Instruction(MovRegMem({ to: Rax, from: side })),
+			Instruction(MovMemReg({ to: stack, from: Rax })),
+			Instruction(MovRegReg({ to: Rax, from: R11 })),
+			Instruction(MovRegMem({ to: Rcx, from: stack })),
+			Instruction(Alu({ operation: Add, to: Rax, from: Rcx })),
+			CallTo("routine"),
+			Instruction(MovRegMem({ to: Rdx, from: stack })),
+			Instruction(MovRegMem({ to: Rcx, from: side })),
+			Instruction(Ret),
+			Mark("routine"),
+			Instruction(Ret),
+		],
+	].join()
+	stores_to_stack = |statements|
+		FrameValues.trim_frame_statements({ statements: framed_body(statements), outside: |_| False, stops: |_| False })
+			.keep_if(
+				|statement|
+					match statement {
+						Instruction(MovMemReg({ to, from: _ })) => frame_offset(to) == Ok(-136)
+						_ => False
+					},
+			)
+			.len()
+	reused = [
+		Assembly.Statement.Instruction(MovRegMem({ to: Rax, from: slot(-48) })),
+		Instruction(MovMemReg({ to: stack, from: Rax })),
+	]
+	# The near miss: no later read of the stack place reads the other value.
+	stale_reads =
+		FrameValues.trim_frame_statements({ statements: framed_body(pushes(reused)), outside: |_| False, stops: |_| False })
+			.keep_if(
+				|statement|
+					match statement {
+						Instruction(MovRegMem({ to: Rcx, from })) | Instruction(MovRegMem({ to: Rdx, from })) => frame_offset(from) == Ok(-48)
+						_ => False
+					},
+			)
+	stores_to_stack(pushes([])) == 1 and stale_reads.is_empty()
 }
