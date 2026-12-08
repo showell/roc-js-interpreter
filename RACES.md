@@ -12,19 +12,19 @@ The latest verdict for each race and target, taken by the method below. "Faster"
 
 | race | x86 | wasm | Kava contestant |
 |---|---|---|---|
-| fib, F(740,000) | **32% faster**: 37.78 s against 55.17 s (2026-12-08; see the note on Roc's spread below) | 1.41x slower: 134.78 s against 95.49 s (2026-12-08) | fibonacci_bignum.kava |
-| squares, 400 maps | even, 2% slower inside the spread: 5.42 s against 5.33 s (2026-12-08) | **46% faster**: 6.18 s against 11.39 s (2026-12-08; see the note on `__multi3` below) | squares_solution.kava with squares_race.kava |
-| nibble, 21,000 rounds | 7% slower: 22.13 s against 20.73 s (2026-12-08) | 2.90x slower: 80.16 s against 27.67 s (2026-12-08) | nibble_machine.kava |
-| city, 15,000 days | **4% faster**: 27.06 s against 28.18 s (2026-12-07; to be rerun, see below) | not compiled yet (wasm/README.md, "City's road to wasm") | city.kava |
+| fib, F(740,000) | **32% faster**: 37.78 s against 55.17 s (2026-12-08; see the note on Roc's spread below) | **13% faster**: 57.57 s against 66.24 s (2026-12-08) | fibonacci_bignum.kava |
+| squares, 400 maps | even, 2% slower inside the spread: 5.42 s against 5.33 s (2026-12-08) | **11% faster**, inside the spread: 7.91 s against 8.86 s (2026-12-08; see the note on `__multi3` below) | squares_solution.kava with squares_race.kava |
+| nibble, 21,000 rounds | 7% slower: 22.13 s against 20.73 s (2026-12-08) | 2.27x slower: 44.70 s against 19.70 s (2026-12-08) | nibble_machine.kava |
+| city, 15,000 days | **8% faster**: 29.76 s against 32.17 s (2026-12-08, its Roc mirrored, see below) | not compiled yet (wasm/README.md, "City's road to wasm") | city.kava |
 | bank, rocco, text | no Kava contestant yet (QUEUE.md says what each port waits on) | | |
 
-**What is next.** QUEUE.md lists the work and its estimates. On wasm, js-to-wasm still makes f64 round trips in integer code: fib's carry select and multiply, and nibble's quotient (nibble's counted walk index became an integer on 2026-12-08, after its last timed verdict). City needs Maps and Sets in js-to-wasm, designed in wasm/MAPS.md. On x86, nibble's remaining gap.
+**What is next.** QUEUE.md lists the work and its estimates. Nibble is the race we lose on both targets. Its wasm gap needs integer ranges in js-to-wasm, which wait on a refactor of js-x86's lowering into decisions and emission (decided 2026-12-08), so the range analysis can be shared. City needs Maps and Sets in js-to-wasm, designed in wasm/MAPS.md.
 
 ## Fairness and noise
 
-- **Every wasm row, to be retaken:** they were timed under node's default tiering. In each wasm race LLVM inlined Roc's hot loop into a function that runs once, and V8 optimizes a wasm function only at its next call, so Roc's hot loop stayed in V8's baseline compiler (Liftoff) while the Kava contestant's, in functions called many times, was optimized. A cold audit (2026-12-08) timed Roc's own modules about 1.44x (fib), 1.55x (nibble) and 1.08x (squares) slower that way than under `--no-liftoff`, roughly, on a loaded box. The wasm races now run both contestants with `--no-liftoff`, set in `wasm_argv` (x86/wasm_contestants.shale); these rows are still to be retaken, and until then they flatter the Kava side. Without Liftoff, V8 compiles the whole module before it runs, which costs about 1.1 s for city's 1.29 MB Roc module, a fixed cost in every run.
+- **Wasm tiering:** every wasm race runs both contestants under node `--no-liftoff` (`wasm_argv`, x86/wasm_contestants.shale), and the wasm rows above were retaken that way on 2026-12-08. Before, under node's default tiering, LLVM inlined Roc's hot loop into a function that runs once, and V8 optimizes a wasm function only at its next call, so Roc's hot loop stayed in V8's baseline compiler (Liftoff) while the Kava contestant's was optimized. The log's earlier wasm rows were timed that way and flattered the Kava side. Without Liftoff, V8 compiles the whole module before it runs: about 1.1 s a run for city's 1.29 MB Roc module, and much less for the other races' modules of 8 to 25 KB.
 - **Squares on wasm:** Roc's overflow-checked U64 multiply compiles, on wasm32, to a call of compiler-rt's 128-bit multiply (`__multi3`), which a cold audit measured at about 27% of Roc's work a map; Kava's checked multiply is inline. wasm32 has no 64x64→128 multiply, and taking Roc's check out would leave it checking less than Kava, so it stays. Part of the wasm lead is Roc's own code generation.
-- **City:** until 2026-12-08 the Kava contestant did `has`, then `get`, then `set` on its Maps in six places where city's Roc did one lookup (Kava must: `get` of a missing key traps). That cost the Kava side, so the 4% win was not inflated, but the work was not equal. City's Roc now does the same lookups (x86/city/README.md, item 9), and the x86 verdict is to be rerun.
+- **City:** until 2026-12-08 the Kava contestant did `has`, then `get`, then `set` on its Maps in six places where city's Roc did one lookup (Kava must: `get` of a missing key traps). City's Roc now does the same lookups, and a fair-fight audit mirrored the rest of the two programs (x86/city/README.md, items 9 and 10). The 2026-12-08 verdict is the first on the mirrored programs. Both contestants ran about 10% slower than on 2026-12-07; how much of that is the mirroring and how much the box is not known.
 - **Fib on x86:** Roc's three rounds spread from 48.24 s to 63.59 s, where its earlier verdicts were about 48.7 s. Against Roc's fastest round, the Kava contestant is still 22% faster. Another lane was building on the box's other core during this run.
 
 ## The method
@@ -51,6 +51,10 @@ The log starts on 2026-12-08, with the standings above as its baseline. Earlier 
 | 12-08 | squares | wasm | 9ed39eff | 6.18 s | | baseline | 11.39 s | 46% faster |
 | 12-08 | nibble | wasm | 5f311f98 | 80.16 s | | baseline | 27.67 s | 2.90x slower |
 | 12-08 | fib | wasm | 5f311f98 | 134.78 s | | baseline | 95.49 s | 1.41x slower |
+| 12-08 | city | x86 | d2c8655b | 29.76 s | 10% slower | none in the compiler; city.kava mirrored to its Roc (fair-fight, 8c067670), and the box | 32.17 s | 8% faster |
+| 12-08 | squares | wasm | d2c8655b | 7.91 s | not comparable: `--no-liftoff` from here on | wasm-carry (1c22bc8c) | 8.86 s | 11% faster, inside the spread |
+| 12-08 | nibble | wasm | d2c8655b | 44.70 s | not comparable: `--no-liftoff` from here on | the walk index (merged 12-08); wasm-carry (1c22bc8c) | 19.70 s | 2.27x slower |
+| 12-08 | fib | wasm | d2c8655b | 57.57 s | not comparable: `--no-liftoff` from here on | wasm-carry (1c22bc8c): the carry select and multiply | 66.24 s | 13% faster |
 
 ## What is not here
 
