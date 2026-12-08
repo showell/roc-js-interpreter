@@ -4,6 +4,7 @@
 ## (`HeapKinds.kind_layout`, their one home), with the header's bits that
 ## hold the kind and the collector's mark. x86/roc/Heap.roc is the heap's
 ## design.
+import ItemLayouts
 
 HeapKinds :: [].{
 
@@ -57,9 +58,13 @@ HeapKinds :: [].{
 		# item one byte, 0 or 1, and its capacity counted in bytes: no pointer
 		# but its items' address. Its value's tag is `Boxing.raw_array_tag`.
 		BooleanBytes,
-		# A `boolean[]`'s items, one byte each, once they outgrow the record;
-		# no pointer.
+		# A raw array's items (a `boolean[]`'s bytes, an `i64[]`'s words), once
+		# they outgrow the record; no pointer.
 		RawItems,
+		# An `i64[]`'s record (ItemLayouts' `Words64`), as `Array`'s, but each
+		# item an int64 within ±(2^53 - 1), no value: no pointer but its items'
+		# address. Its value's tag is `Boxing.raw_array_tag`.
+		I64Words,
 	]
 
 	## Every kind, in the order of their codes.
@@ -82,6 +87,7 @@ HeapKinds :: [].{
 		Int32Array,
 		BooleanBytes,
 		RawItems,
+		I64Words,
 	]
 
 	## A kind's code in a header's top 16 bits (`kind_layout`'s).
@@ -217,6 +223,22 @@ HeapKinds :: [].{
 				kept: 0,
 				trace: untraced,
 			}
+			I64Words => {
+				code: 18,
+				word: "i64_words",
+				kept: 0,
+				trace: {
+					pointers: [
+						{
+							at: 16,
+							name: "items address",
+							allowed_kinds: [RawItems, I64Words],
+							counted: LengthAndCapacity,
+						},
+					],
+					values: NoValues,
+				},
+			}
 		}
 
 	## A block kind's facts, as `kind_layout` gives them.
@@ -250,6 +272,14 @@ HeapKinds :: [].{
 		counted : [Uncounted, LengthAndCapacity, LengthAndCapacityBytes],
 	}
 
+	## **EACH RAW LAYOUT'S RECORD KIND, THEIR ONE HOME** (x86/ARRAY_LAYOUTS.md,
+	## §3, group D): the record of an array whose items are laid out raw, by
+	## its layout. Its outgrown items are a `RawItems` block whatever the
+	## layout. RawArrays allocates by it, and the heap walk and Inspect's raw
+	## arm dispatch on it.
+	raw_records : List({ layout : ItemLayouts.ItemLayout, record : HeapKinds.BlockKind })
+	raw_records = [{ layout: Bytes, record: BooleanBytes }, { layout: Words64, record: I64Words }]
+
 	## A kind's word in its entry's label.
 	kind_word : HeapKinds.BlockKind -> Str
 	kind_word = |kind| HeapKinds.kind_layout(kind).word
@@ -258,6 +288,11 @@ HeapKinds :: [].{
 	## bits.
 	kind_place : I64
 	kind_place = 0x1000000000000
+
+	## How far a header's kind is shifted into its top 16 bits: `kind_place`
+	## is 2 to it.
+	kind_shift : U8
+	kind_shift = 48
 
 	## The collector's mark in a header.
 	mark_bit : I64

@@ -125,10 +125,10 @@
 ## doesn't show, so each gets a remark: applied `Copied`, its subject the
 ## owned slot the key came from (`owned-key:<slot>`), `saved` 0.
 ##
-## **LAYOUT.** A program whose `boolean[]`s LaidOut.roc keeps boxed gets one
-## remark, missed, at the instruction (or the function) its rule missed at,
-## the reason its tag (`boolean-bytes`, `saved` 0). A program that lays them
-## out as bytes gets none.
+## **LAYOUT.** A program whose arrays of a layout LaidOut.roc keeps boxed
+## gets one remark for that layout, missed, at the instruction (or the
+## function) its rule missed at, the reason its tag (`boolean-bytes` or
+## `i64-words`, `saved` 0). A program that lays them out gets none.
 ##
 ## **SINKING.** Each frame store Sinking.roc sinks, with its chain, past the
 ## conditional jumps whose ways never read it, gets one remark, applied
@@ -161,6 +161,8 @@
 ## `DividendSigned`, `DividendPast32Bits`, `DivisorSigned`,
 ## `DivisorPast32Bits`. A `%` that takes a `divTrunc`'s remainder, a
 ## divisor of size 1 and a divisor that can only be 0 get none.
+import ItemLayouts
+
 Remarks :: [].{
 	Remark : {
 		place : Remarks.Place,
@@ -297,10 +299,11 @@ Remarks :: [].{
 			},
 		),
 
-		## The program's `boolean[]`s kept boxed, by the instruction (or the
-		## function) LaidOut.roc's rule missed at.
+		## The program's arrays of a layout kept boxed, by the instruction (or
+		## the function) LaidOut.roc's rule missed at.
 		Layout(
 			{
+				layout : ItemLayouts.ItemLayout,
 				outcome : Remarks.Outcome(
 					Remarks.LayoutApplied,
 					Remarks.LayoutDeclined,
@@ -548,8 +551,11 @@ Remarks :: [].{
 		## A call of a function that gives one isn't proved to give one.
 		AnswerUnproved,
 
-		## The walk can't follow the function (a `try`).
+		## The walk can't follow the function.
 		WalkUnfollowed,
+
+		## The function has a `try`, whose landings no walk follows.
+		ProgramHasTry,
 
 		## The program's functions aren't all known.
 		FunctionsUnknown,
@@ -873,7 +879,7 @@ act_words = |act|
 			"owned-key:${slot.to_str()}",
 			outcome_word(outcome, owned_words),
 		)
-		Layout({ outcome }) => ("boolean-bytes", outcome_word(outcome, layout_words))
+		Layout({ layout, outcome }) => (layout_subject(layout), outcome_word(outcome, layout_words))
 		Sinking({ offset, outcome }) => (
 			"sink:${offset.to_str()}",
 			outcome_word(outcome, sinking_words),
@@ -946,9 +952,12 @@ act_of = |{ pass_text, subject, outcome_text }| {
 			outcome = outcome_of(outcome_text, owned_words)?
 			Ok(Owned({ slot, outcome }))
 		}
-		(Layout, ["boolean-bytes"]) => {
+		(Layout, [layout_word]) => {
+			layouts = [Bytes, Words64, Words32, Doubles, Boxed]
+			named = |each| layout_subject(each) == layout_word
+			layout = layouts.find_first(named).map_err(|_| NoWord)?
 			missed = outcome_of(outcome_text, layout_words)?
-			Ok(Layout({ outcome: missed }))
+			Ok(Layout({ layout, outcome: missed }))
 		}
 		(Sinking, ["sink", offset_text]) => {
 			offset = U64.from_str(offset_text).map_err(|_| NoWord)?
@@ -1270,6 +1279,17 @@ owned_words = {
 	missed_word: never_word,
 }
 
+## A laid-out layout's word in a remark's subject.
+layout_subject : ItemLayouts.ItemLayout -> Str
+layout_subject = |layout|
+	match layout {
+		Bytes => "boolean-bytes"
+		Words64 => "i64-words"
+		Words32 => "i32-words"
+		Doubles => "number-doubles"
+		Boxed => "boxed"
+	}
+
 layout_words : Words(Remarks.LayoutApplied, Remarks.LayoutDeclined, Remarks.LayoutMissed)
 layout_words = {
 	applied: [],
@@ -1284,6 +1304,7 @@ layout_words = {
 		ArgumentUnproved,
 		AnswerUnproved,
 		WalkUnfollowed,
+		ProgramHasTry,
 		FunctionsUnknown,
 	],
 	missed_word: |why|
@@ -1295,6 +1316,7 @@ layout_words = {
 			ArgumentUnproved => "argument-unproved"
 			AnswerUnproved => "answer-unproved"
 			WalkUnfollowed => "walk-unfollowed"
+			ProgramHasTry => "program-has-try"
 			FunctionsUnknown => "functions-unknown"
 		},
 }
@@ -1597,7 +1619,7 @@ expect {
 			source: Unknown,
 			inlined: Direct,
 		},
-		act: Layout({ outcome: Missed(ReadOffList) }),
+		act: Layout({ layout: Bytes, outcome: Missed(ReadOffList) }),
 		saved: 0,
 		budget: NoBudget,
 		count: Uncounted,

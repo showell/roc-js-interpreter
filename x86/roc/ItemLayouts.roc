@@ -8,8 +8,9 @@
 ## and a type is stored in that layout only once it is on `laid_out_items`, the
 ## allow-list of types whose every maker, reader, writer and walker knows
 ## the layout; any other type is stored as boxed values (`stored_layout`).
-## Slice B1 lays `boolean[]` out as bytes; whether a program keeps that
-## layout is LaidOut.roc's decision, made before its lowering.
+## Slice B1 lays `boolean[]` out as bytes and W1a `i64[]` as words; whether
+## a program keeps a layout is LaidOut.roc's decision, made before its
+## lowering.
 import kava.KavaProved
 
 ItemLayouts :: [].{
@@ -31,9 +32,10 @@ ItemLayouts :: [].{
 			String | Array | Object | Unkinded => Boxed
 		}
 
-	## The item types stored in their own layout (`layout_of`): `boolean`.
+	## The item types stored in their own layout (`layout_of`): `boolean`
+	## (slice B1) and `i64` (slice W1a).
 	laid_out_items : List(KavaProved.Item)
-	laid_out_items = [Boolean]
+	laid_out_items = [Boolean, Whole64]
 
 	## The layout an item type is stored in: its own when the type is on
 	## `laid_out_items`, else boxed values.
@@ -78,11 +80,12 @@ expect {
 		and [Bytes, Words32, Words64, Doubles, Boxed].map(ItemLayouts.shift) == [0, 2, 3, 3, 3]
 }
 
-## A `boolean` alone is laid out, as bytes; every other item type is
-## stored as boxed values.
+## A `boolean` is laid out as bytes and an `i64` as words; every other item
+## type is stored as boxed values.
 expect {
-	items = [Number, Whole32, Whole64, String, Array, Object, Unkinded]
-	ItemLayouts.laid_out_items == [Boolean]
+	items = [Number, Whole32, String, Array, Object, Unkinded]
+	ItemLayouts.laid_out_items == [Boolean, Whole64]
 		and items.all(|item| ItemLayouts.stored_layout(item) == Boxed)
 		and ItemLayouts.stored_layout(Boolean) == Bytes
+		and ItemLayouts.stored_layout(Whole64) == Words64
 }

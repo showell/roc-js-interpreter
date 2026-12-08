@@ -78,4 +78,5 @@ inlining code_17_285 99:20 direct inline-call:- missed:callee-not-found saved=0 
 inlining code_17_289 99:35 direct inline-call:- missed:callee-not-found saved=0 budget=- count=-
 inlining code_17_293 99:50 direct inline-call:- missed:callee-not-found saved=0 budget=- count=-
 inlining code_17_310 102:8 direct inline-call:16 declined:call-not-in-loop saved=0 budget=- count=-
+layout code_17_325 - direct i64-words missed:made-elsewhere saved=0 budget=- count=-
 inlining code_17_329 105:8 direct inline-call:16 declined:call-not-in-loop saved=0 budget=- count=-

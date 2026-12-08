@@ -251,13 +251,15 @@ typed_tree = |{ file, text }| {
 		Ok(unknown) => Err("refused: ${placed(unknown)}")
 		Err(NoneUnknown) => {
 			kinds = KavaProved.kinds(read.tree, { typing: read.typing, tokens: read.reader.tokens })
+			# wasm reads a program's traps and integer ranges alone: no kind or
+			# signature of js-x86's, whose arrays' kinds carry js-x86's layouts
+			# (x86/ARRAY_LAYOUTS.md, D8: wasm lays out by its own fields until it
+			# reads ItemLayouts), so none is given it (the expect below).
 			Ok({
 				tree: read.tree,
 				proved: {
 					..LoweringBasics.unannotated,
 					traps: KavaProved.traps(read.traps),
-					signatures: LoweringBasics.kava_signatures(KavaProved.signatures(read.typing)),
-					kinds: LoweringBasics.kava_kinds(kinds),
 					integers: LoweringBasics.kava_integers(kinds.bindings),
 				},
 				typing: read.typing,
@@ -588,4 +590,18 @@ expect {
 	# `spanSum` is put in line in the program's own code: its loop's two
 	# copies make the two, and `keepIt`'s caller's loop none.
 	typed_reset_counts(Str.join_with(text, "\n")) == [2, 0, 0]
+}
+
+## A typed program's facts for wasm hold no js-x86 kind, so no `i64[]`'s
+## layout (`Array(Words64)`) reaches wasm's lowering (x86/ARRAY_LAYOUTS.md,
+## D8).
+expect {
+	text = "function main(): void {\n  const a: i64[] = [1, 2];\n  console.log(a[0]);\n}\nmain();\n"
+	match typed_tree({ file: "layout.kava", text }) {
+		Ok({ proved, tree: _, typing: _ }) =>
+			proved.kinds.operations.is_empty()
+				and proved.kinds.bindings.is_empty()
+				and proved.signatures.is_empty()
+		Err(_) => False
+	}
 }

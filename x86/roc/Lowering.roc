@@ -291,11 +291,7 @@ limited_lowering = |compiled, { flip, limits, proved }| {
 	# Whether the program's `boolean[]`s are laid out as bytes, decided once,
 	# before any lowering (LaidOut.roc), its remark joining the lowering's.
 	decision = LaidOut.decision_of(compiled, proved)
-	laid = |tried|
-		match decision.boxed_by {
-			Ok(remark) => { ..tried, remarks: tried.remarks.append(remark) }
-			Err(LaidOut) => tried
-		}
+	laid = |tried| { ..tried, remarks: tried.remarks.concat(decision.boxed_by) }
 	laid_lowering(compiled, { flip, limits, proved: decision.proved }).map_ok(laid)
 }
 
@@ -884,7 +880,7 @@ items_setup = |program, { versions, limits, proved }| {
 	statics = KnownFunctions.statics_of(program, makers)
 	known = { program, makers, statics }
 	methods = MethodTables.method_tables(known)
-	typed_by_code = typed_parameters_of(program, proved.signatures)
+	typed_by_code = LoweringBasics.typed_parameters_of(program, proved.signatures)
 	trying = program.codes.any(
 		|code|
 			code.ops.any(
@@ -1662,46 +1658,6 @@ inlined_integers = |parameters, { typed_by_code, index }|
 			},
 	)
 
-## Each code's parameters' proved kinds (LoweringBasics.Signature), by the
-## definition each `MakeClosure` makes it from: a signature at the
-## definition's place whose names are the definition's parameters', in
-## order, for an ordinary function whose arguments are its plain parameters;
-## none for any other code, nor for JavaScript.
-typed_parameters_of :
-	Bytecode.Program, List(LoweringBasics.Signature) -> List(List(LoweringBasics.Kind))
-typed_parameters_of = |program, signatures| {
-	var $typed = List.repeat([], program.codes.len())
-	if signatures.is_empty() {
-		return $typed
-	}
-	for code in program.codes {
-		for instruction in code.ops {
-			match instruction {
-				MakeClosure({ code: made, captures: _, definition }) => {
-					defined = Box.unbox(definition)
-					plain = match (defined.binding, defined.form) {
-						(Plain, Ordinary) => True
-						_ => False
-					}
-					same_names = |typed| typed.parameters.map(|p| p.name) == defined.parameters
-					if plain {
-						match signatures.find_first(|signature| signature.at == defined.at) {
-							Ok(signature) if same_names(signature) => {
-								kinds = signature.parameters.map(|p| p.kind)
-								$typed = $typed.set(made, kinds)
-									?? crash "Lowering.typed_parameters_of: a code"
-							}
-							_ => {}
-						}
-					}
-				}
-				_ => {}
-			}
-		}
-	}
-	$typed
-}
-
 ## An instruction's lowering with the value it leaves on top narrowed to
 ## the kind kava's types prove it (`LoweringBasics.ProvedKinds`), as
 ## `LoweringBasics.proved_top` says, and only when the instruction falls
@@ -1783,31 +1739,6 @@ proved_after = |site, { instruction, lowered, walked_items }| {
 			}
 		_ => lowered
 	}
-}
-
-## The kind kava's types prove of each `for ... of`'s items in a code
-## (its item's binding, by the loop's place), by the hidden slot its walk
-## keeps its array in: the slot its `IterStart` sets next, as Compile lays
-## a walk out (`IterStart`, `SetLocal(hidden)`).
-proved_items : LoweringBasics.Context, Bytecode.Code -> Dict(U64, LoweringBasics.Kind)
-proved_items = |context, code| {
-	var $items = Dict.empty()
-	if context.proved_kinds.bindings.is_empty() {
-		return $items
-	}
-	for at in 0..<code.ops.len() {
-		match (code.ops.get(at), code.ops.get(at + 1)) {
-			(Ok(IterStart({ source: _, at: place })), Ok(SetLocal(hidden))) =>
-				match context.proved_kinds.bindings.get(place) {
-					Ok(kind) => {
-						$items = $items.insert(hidden, kind)
-					}
-					Err(_) => {}
-				}
-			_ => {}
-		}
-	}
-	$items
 }
 
 ## Each text the program names (its strings, a template's pieces and the
@@ -2636,7 +2567,7 @@ walk_setup = |context, { frames, demoted }| {
 	Ok({
 		code,
 		function_kept: ShapeGuards.kept_of(frames.shaped),
-		walked_items: proved_items(context, code),
+		walked_items: LoweringBasics.proved_items(context.proved_kinds, code),
 		entered,
 		start,
 	})
@@ -5768,6 +5699,17 @@ integers_kept = |site, { instruction, state, demoted, joined }| {
 			keeping(2, [takes, takes])
 		}
 		CallMethod(
+			{
+				name: "push",
+				site: {
+					count: 1,
+					written: _,
+					at: _,
+				},
+			},
+		) if depth >= 3 and RawArrays.holds_integers(below(2)) =>
+			keeping(3, [False, False, True])
+		CallMethod(
 			{ name: _, site: { count, written: _, at: _ } },
 		) if count == 1 and depth >= 3 and BuiltinLowering.keeps_integer(below(1)) =>
 			keeping(3, [False, False, True])
@@ -5793,7 +5735,17 @@ integers_kept = |site, { instruction, state, demoted, joined }| {
 				],
 			)
 		GetIndex(_) if depth >= 2 => keeping(2, [False, takes_integer_index(below(1))])
-		SetIndex(_) if depth >= 3 => keeping(3, [False, takes_integer_index(below(2)), False])
+		# An array whose items are `Integer`s (RawArrays' `holds_integers`)
+		# takes an `Integer` value as it is.
+		SetIndex(_) if depth >= 3 =>
+			keeping(
+				3,
+				[
+					False,
+					takes_integer_index(below(2)),
+					RawArrays.holds_integers(below(2)),
+				],
+			)
 		GetProperty(_, _) | MethodLookup(_, _) => keeping(1, [False])
 		_ => List.repeat(False, depth)
 	}
@@ -6372,7 +6324,10 @@ raw_made = |site, { lowering, state, count }| {
 			$made = [
 				$made,
 				[loaded],
-				(lowering.prepared)(Rax),
+				(lowering.prepared)({
+					register: Rax,
+					kind: LoweringBasics.kind_below(state, count - 1 - item),
+				}),
 				(lowering.stored)(RawArrays.literal_place(lowering.layout, item)),
 			].join()
 		}
@@ -6430,7 +6385,7 @@ raw_written = |site, { lowering, instruction, state, checked }| {
 	value = LoweringBasics.kind_below(state, 0)
 	stored_at_end = [
 		[Emit.load(Rdi, top_place(2)), Emit.load(Rsi, top_place(0))],
-		(lowering.prepared)(Rsi),
+		(lowering.prepared)({ register: Rsi, kind: value }),
 		[Emit.load(Rdx, top_place(1)), Emit.call(lowering.stored_at_end_label)],
 	].join()
 	# Where kava traps the store, its test runs first on the slow way
@@ -6454,6 +6409,7 @@ raw_written = |site, { lowering, instruction, state, checked }| {
 						receiver: top_place(2),
 						index: top_place(1),
 						value_place: top_place(0),
+						value_kind: value,
 						stored: NotNumber,
 						hoisted: hoisted_receiver(site, { state, down: 2 }),
 						checks: access.checks,
@@ -7281,6 +7237,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 											receiver: top_place(2),
 											index: top_place(1),
 											value_place: top_place(0),
+											value_kind: value,
 											stored: item_stored({ array: written, stored: value }),
 											hoisted: hoisted_receiver(site, { state, down: 2 }),
 											checks: access.checks,

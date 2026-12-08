@@ -535,13 +535,13 @@ layout_miss : Str -> Try(Remarks.LayoutMissed, [LaidOut, Unread])
 layout_miss = |text| {
 	read = read_of({ text, dialect: Annotated("layout.kava") }).map_err(|_| Unread)?
 	program = Compile.program(read.tree).map_err(|_| Unread)?
-	match LaidOut.decision_of(program, proved_of(read)).boxed_by {
+	match LaidOut.decision_of(program, proved_of(read)).boxed_by.first() {
 		Ok(remark) =>
 			match remark.act {
-				Layout({ outcome: Missed(why) }) => Ok(why)
+				Layout({ layout: _, outcome: Missed(why) }) => Ok(why)
 				_ => Err(Unread)
 			}
-		Err(LaidOut) => Err(LaidOut)
+		Err(_) => Err(LaidOut)
 	}
 }
 

@@ -442,7 +442,8 @@ BuiltinLowering :: [].{
 		match raw {
 			Ok(lowering) if !(name == "join" and lowering.methods.contains("join")) =>
 				return if name == "push" and count == 1 and lowering.methods.contains("push") {
-					items = |_| raw_push_items(site, { lowering, receiver, pushed: argument(0) })
+					pushed = { place: argument(0), kind: LoweringBasics.kind_below(state, 0) }
+					items = |_| raw_push_items(site, { lowering, receiver, pushed })
 					Ok(
 						LoweringBasics.falling(
 							LoweringBasics.site_items(site, items),
@@ -1479,7 +1480,7 @@ raw_push_items :
 	{
 		lowering : RawArrays.RawLowering,
 		receiver : X86.Mem,
-		pushed : X86.Mem,
+		pushed : { place : X86.Mem, kind : LoweringBasics.Kind },
 	} -> List(Assembly.Statement)
 raw_push_items = |site, { lowering, receiver, pushed }| {
 	way = LoweringBasics.slow_way(site, "push")
@@ -1500,9 +1501,9 @@ raw_push_items = |site, { lowering, receiver, pushed }| {
 			Emit.load(R8, Emit.mem(Rdi, 8)),
 			Emit.cmp(Rcx, R8),
 			Emit.jcc(Ae, way.slow),
-			Emit.load(Rax, pushed),
+			Emit.load(Rax, pushed.place),
 		],
-		(lowering.prepared)(Rax),
+		(lowering.prepared)({ register: Rax, kind: pushed.kind }),
 		[Emit.load(R8, Emit.mem(Rdi, 16))],
 		(lowering.stored)(RawArrays.indexed_place(lowering.layout)),
 		[Emit.plus_imm(Rcx, 1), Emit.store(length_place, Rcx)],
@@ -1511,9 +1512,9 @@ raw_push_items = |site, { lowering, receiver, pushed }| {
 		[
 			Emit.jmp(way.done),
 			Emit.slow_mark(way),
-			Emit.load(Rsi, pushed),
+			Emit.load(Rsi, pushed.place),
 		],
-		(lowering.prepared)(Rsi),
+		(lowering.prepared)({ register: Rsi, kind: pushed.kind }),
 		[Emit.call(lowering.pushed_label), Emit.mov(Rcx, Rax)],
 	].join()
 	[
