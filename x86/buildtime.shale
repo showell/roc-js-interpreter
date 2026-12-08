@@ -1,4 +1,4 @@
--- budget: steps=2000000000 arena_bytes=1500000000 output_bytes=400000 changes=100000 programs=3000
+-- budget: steps=2000000000 arena_bytes=1500000000 output_bytes=400000 changes=100000 programs=3000 read_bytes=268435456
 -- x86/buildtime.shale: where js-x86's build time goes, and whether a change
 -- to the compiler changed what it writes. From the repository's root:
 --
