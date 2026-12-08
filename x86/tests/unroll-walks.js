@@ -43,6 +43,14 @@ function words() {
   return t;
 }
 
+// Constant indices into a walked literal, at its length and past it: only
+// the copies' own reads take the walk's length as their proof.
+function indexed(xs) {
+  let s = 0;
+  for (const x of xs) s = s + x;
+  return [s, xs[2], xs[3], xs[4]];
+}
+
 function main() {
   const places = [1024, 256, 64, 16, 4, 1];
   let total = 0;
@@ -51,6 +59,7 @@ function main() {
   console.log(skipping([1, 2, 3, 4, 5, 6]), skipping([4, 3, 2, 1]));
   console.log(twice([1, 2, 3]));
   console.log(empty(), words());
+  console.log(indexed([1, 2, 3]).join(","));
 }
 
 main();

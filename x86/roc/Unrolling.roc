@@ -43,6 +43,7 @@ import CountedWalks
 import Escapes
 import KnownFunctions
 import LoweringBasics
+import Remarks
 import Versioning
 
 Unrolling :: [].{
@@ -59,15 +60,19 @@ Unrolling :: [].{
 	## step's place, its `Loop`'s, how many copies, and its body's length.
 	Walk : { step : U64, back : U64, trips : U64, body : U64 }
 
-	## A program with its walks unrolled: how many, and for each code the
-	## walks in the order they were unrolled (each later one earlier in the
-	## code, so its places are the code's as it was) and the places of the
-	## copies' item reads in the unrolled code.
+	## A program with its walks unrolled: how many, for each code the walks
+	## in the order they were unrolled (each later one earlier in the code, so
+	## its places are the code's as it was) and the places of the copies'
+	## item reads in the unrolled code, and each walk's length where its
+	## copies read (`LoweringBasics.FixedLength`), for the lowering to take
+	## their range tests out.
 	Unrolled : {
 		program : Bytecode.Program,
 		walks : U64,
 		unrolled : List(List(Unrolling.Walk)),
 		reads : List(List(U64)),
+		fixed : List(LoweringBasics.FixedLength),
+		remarks : List(Remarks.Remark),
 	}
 
 	## The program with each walk whose length is known unrolled.
@@ -78,6 +83,8 @@ Unrolling :: [].{
 			walks: 0,
 			unrolled: program.codes.map(|_| []),
 			reads: program.codes.map(|_| []),
+			fixed: [],
+			remarks: [],
 		}
 		# Cheap first: a code with no counted walk asks Escapes nothing.
 		candidates = program.codes.map(|code| walk_shapes(code))
@@ -92,6 +99,8 @@ Unrolling :: [].{
 		var $walks = 0
 		var $unrolled = []
 		var $reads = []
+		var $fixed = []
+		var $remarks = []
 		for (code, index) in program.codes.map_with_index(|code, index| (code, index)) {
 			shapes = candidates.get(index) ?? []
 			done = code_unrolled(facts, { code, index, shapes })
@@ -99,12 +108,16 @@ Unrolling :: [].{
 			$walks = $walks + done.walks.len()
 			$unrolled = $unrolled.append(done.walks)
 			$reads = $reads.append(done.reads)
+			$fixed = $fixed.concat(done.fixed)
+			$remarks = $remarks.concat(done.remarks)
 		}
 		{
 			program: { ..program, codes: $codes },
 			walks: $walks,
 			unrolled: $unrolled,
 			reads: $reads,
+			fixed: $fixed,
+			remarks: $remarks,
 		}
 	}
 
@@ -190,12 +203,20 @@ code_unrolled : Facts,
 	code : Bytecode.Code,
 	index : U64,
 	shapes : List(Shape),
-} -> { code : Bytecode.Code, walks : List(Unrolling.Walk), reads : List(U64) }
+} -> {
+	code : Bytecode.Code,
+	walks : List(Unrolling.Walk),
+	reads : List(U64),
+	fixed : List(LoweringBasics.FixedLength),
+	remarks : List(Remarks.Remark),
+}
 code_unrolled = |facts, { code, index, shapes }| {
 	var $code = code
 	var $walks = []
 	var $reads = []
 	var $grown = 0
+	var $fixed = []
+	var $remarks = []
 	later_first = shapes.sort_with(|one, other| place_order(other.step, one.step))
 	for shape in later_first {
 		match walk_planned(facts, { instructions: $code.ops, index, shape, grown: $grown }) {
@@ -207,11 +228,30 @@ code_unrolled = |facts, { code, index, shapes }| {
 				$reads = mine.concat(moved)
 				$walks = $walks.append(walk)
 				$grown = $grown + walk_growth(walk)
+				$fixed = $fixed.append({ code: index, slot: shape.walked, at: shape.spot, length: walk.trips })
+				# Each remark already made lies after this walk, so it moves too.
+				moved_remarks = $remarks.join_map(
+					|remark|
+						match remark.place.at {
+							Instruction(old) =>
+								placed_once(walk, old).map(
+									|at| { ..remark, place: { ..remark.place, at: Instruction(at) } },
+								)
+							Function => [remark]
+						},
+				)
+				$remarks = [unrolled_remark({ index, shape, trips: walk.trips })].concat(moved_remarks)
 			}
 			Err(Kept) => {}
 		}
 	}
-	{ code: $code, walks: $walks, reads: $reads }
+	{
+		code: $code,
+		walks: $walks,
+		reads: $reads,
+		fixed: $fixed,
+		remarks: $remarks,
+	}
 }
 
 ## A walk's unrolling, when its length is known, within the caps with the
@@ -250,6 +290,21 @@ walk_growth = |walk| {
 	} else {
 		0
 	}
+}
+
+## A walk's remark (Remarks.roc, "UNROLLING"), at its first copy's item read.
+unrolled_remark : { index : U64, shape : Shape, trips : U64 } -> Remarks.Remark
+unrolled_remark = |{ index, shape, trips }| {
+	place: {
+		function: index,
+		at: Instruction(shape.step + 2),
+		source: At(shape.spot),
+		inlined: Direct,
+	},
+	act: Unrolling({ trips, outcome: Applied(Unrolled) }),
+	saved: 0,
+	budget: NoBudget,
+	count: Uncounted,
 }
 
 ## Whether a walk's copies can hold its body: no loop, walk step or `try`

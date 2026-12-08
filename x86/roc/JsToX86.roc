@@ -512,6 +512,7 @@ proved_of = |read| {
 	kinds: read.kinds,
 	integers: read.integers,
 	inlined_parameters: [],
+	fixed_lengths: [],
 }
 
 ## A typed program's conversion is known to the analysis a backend reads

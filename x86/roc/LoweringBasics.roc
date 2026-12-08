@@ -184,6 +184,8 @@ LoweringBasics :: [].{
 		# The `%`s that share a `divTrunc`'s `idiv`, each by its place, with the
 		# place its trap names (TypedLowering's `remainder_pairs_of`).
 		remainder_pairs : Dict(U64, Ast.Where),
+		# The lengths this code's unrolled walks read at (`FixedLength`).
+		fixed_lengths : List(LoweringBasics.FixedLength),
 		# Whether this walk writes code (Lowering's `Emitting`): an analysis
 		# walk runs the state transfers alone, and asks no emitter
 		# (`site_items`).
@@ -206,7 +208,15 @@ LoweringBasics :: [].{
 		kinds : LoweringBasics.ProvedKinds,
 		integers : Dict(Ast.Where, IntegerSlots.TypeRange),
 		inlined_parameters : List(LoweringBasics.InlinedParameter),
+		fixed_lengths : List(LoweringBasics.FixedLength),
 	}
+
+	## An array's length known where an unrolled walk's copies read it
+	## (Unrolling.roc): in the code `code`, every item read written at `at`
+	## whose receiver is loaded from `slot` reads an array of `length` items,
+	## so a constant index below it is in range. Keyed by no place, it holds
+	## in any copy Versioning or scalar replacement makes of the read.
+	FixedLength : { code : U64, slot : U64, at : Ast.Where, length : U64 }
 
 	## A slot of a caller's frame that an inlined body's parameter took
 	## (Inlining.roc): the caller's code, the slot, the callee's code and
@@ -231,6 +241,7 @@ LoweringBasics :: [].{
 		kinds: LoweringBasics.nothing_proved,
 		integers: Dict.empty(),
 		inlined_parameters: [],
+		fixed_lengths: [],
 	}
 
 	## The kinds of values kava's types prove (kava/README.md's "What the

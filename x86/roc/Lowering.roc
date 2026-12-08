@@ -380,7 +380,7 @@ inlined_lowering = |threaded, { flip, limits, proved: as_given, recount }| {
 								inlining_remarks: replaced.remarks,
 								flip,
 								limits,
-								proved,
+								proved: replaced.proved,
 							},
 						),
 					)
@@ -398,7 +398,7 @@ inlined_lowering = |threaded, { flip, limits, proved: as_given, recount }| {
 						inlining_remarks: replaced.remarks,
 						flip,
 						limits,
-						proved,
+						proved: replaced.proved,
 					},
 				),
 			)
@@ -416,7 +416,7 @@ inlined_lowering = |threaded, { flip, limits, proved: as_given, recount }| {
 				inlining_remarks: replaced.remarks,
 				flip,
 				limits,
-				proved,
+				proved: replaced.proved,
 			},
 		),
 	)
@@ -430,10 +430,13 @@ inlined_lowering = |threaded, { flip, limits, proved: as_given, recount }| {
 ## its lowering, and `remarks` (made before the rewrite, Inlining's) each
 ## moved to its place in that program. The fallback is the whole
 ## program's: a refusal is a text, naming no code to take back alone.
+## `proved` is what that program was lowered with, the unrolled walks'
+## lengths among it, for Versioning's lowering of it again.
 ReplacedLowered : {
 	program : Bytecode.Program,
 	lowered : RulesLowered,
 	remarks : List(Remarks.Remark),
+	proved : LoweringBasics.Proved,
 }
 
 replaced_rules : Bytecode.Program,
@@ -447,8 +450,9 @@ replaced_rules = |program, { limits, proved, remarks }| {
 	# the program as it was when that one is refused.
 	unrolling = Unrolling.unrolled_program(program)
 	if unrolling.walks > 0 {
-		unrolled = unrolled_remarks(remarks, unrolling.unrolled)
-		match scalar_rules(unrolling.program, { limits, proved, remarks: unrolled }) {
+		unrolled = unrolled_remarks(remarks, unrolling.unrolled).concat(unrolling.remarks)
+		fixed = { ..proved, fixed_lengths: proved.fixed_lengths.concat(unrolling.fixed) }
+		match scalar_rules(unrolling.program, { limits, proved: fixed, remarks: unrolled }) {
 			Ok(replaced) => return Ok(replaced)
 			Err(_) => {}
 		}
@@ -472,11 +476,12 @@ scalar_rules = |program, { limits, proved, remarks }| {
 				program: replacing.program,
 				lowered,
 				remarks: replaced_remarks(remarks, replacing.placed),
+				proved,
 			})
 			Err(_) => {}
 		}
 	}
-	rules_items(program, { limits, proved }).map_ok(|lowered| { program, lowered, remarks })
+	rules_items(program, { limits, proved }).map_ok(|lowered| { program, lowered, remarks, proved })
 }
 
 ## Remarks made before the scalar rewrite, each at its place in the
@@ -1021,6 +1026,7 @@ items_setup = |program, { versions, limits, proved }| {
 				product_sums: sums.products,
 				compared: sums.compared,
 				remainder_pairs: found.pairs,
+				fixed_lengths: proved.fixed_lengths.keep_if(|fixed| fixed.code == index),
 				emitting: False,
 			}
 		},
@@ -2938,7 +2944,7 @@ code_walk = |
 					kept: with_function_kept(function_kept, LoopInvariants.kept_at($live, at)),
 				}
 				head_alone = looped_at.contains(at) and fell and !$pending.contains(at)
-				checked =
+				checked = IndexLowering.with_fixed(
 					if !meets {
 						$checked
 					} else if head_alone {
@@ -2968,7 +2974,9 @@ code_walk = |
 							) => IndexLowering.proofs_at_target(proved, depth_here)
 							_ => IndexLowering.nothing_proved(depth_here)
 						}
-					}
+					},
+					context.fixed_lengths,
+				)
 				joined_at = |place| $pending.contains(place) or looped_at.contains(place)
 				joined = joined_at(at + 1)
 				# What an instruction's `Integer`s are made doubles by changes no

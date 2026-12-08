@@ -93,6 +93,9 @@ IndexLowering :: [].{
 		origins : List(IndexLowering.Origin),
 		whole_slots : List(U64),
 		slots_in_range : List((U64, U64)),
+		# The lengths the code's unrolled walks read at, for its whole walk
+		# (`with_fixed`): a constant index below one is in range.
+		fixed : List(LoweringBasics.FixedLength),
 	}
 
 	## Where a stack place came from: a variable's slot (`LoadLocal`), a
@@ -159,7 +162,13 @@ IndexLowering :: [].{
 		origins: List.repeat(Other, depth),
 		whole_slots: [],
 		slots_in_range: [],
+		fixed: [],
 	}
+
+	## What a run proved, with the code's unrolled walks' lengths, which hold
+	## at every place of it (LoweringBasics' `FixedLength`).
+	with_fixed : IndexLowering.Checked, List(LoweringBasics.FixedLength) -> IndexLowering.Checked
+	with_fixed = |checked, fixed| { ..checked, fixed }
 
 	## What one jump's way proved, at its target with the stack `depth`
 	## places deep: the slots' proofs, not the stack places' origins.
@@ -200,6 +209,10 @@ IndexLowering :: [].{
 			Ok((Local(array), Local(index))) => {
 				whole: checked.whole_slots.contains(index),
 				in_range: checked.slots_in_range.contains((array, index)),
+			}
+			Ok((Local(array), Literal(index))) if is_fixed_read(checked, { instruction, array, index }) => {
+				whole: True,
+				in_range: True,
 			}
 			_ => all_checks
 		}
@@ -871,6 +884,7 @@ without_slot = |checked, slot| {
 	),
 	whole_slots: checked.whole_slots.drop_if(|held| held == slot),
 	slots_in_range: checked.slots_in_range.drop_if(|(array, index)| array == slot or index == slot),
+	fixed: checked.fixed,
 }
 
 ## Whether an operator keeps two numbers with no fraction free of one: `+`,
@@ -1051,6 +1065,57 @@ fates_of = |kinds, checks| {
 		_ => Err(Untested)
 	}?
 	Ok({ array_tag, whole, in_range: by_proof(checks.in_range) })
+}
+
+## Whether an item read at a constant index reads an unrolled walk's array
+## of known length (`Checked`'s `fixed`) below that length.
+is_fixed_read : IndexLowering.Checked,
+{
+	instruction : Bytecode.Op,
+	array : U64,
+	index : F64,
+} -> Bool
+is_fixed_read = |checked, { instruction, array, index }|
+	match instruction {
+		GetIndex(at) =>
+			checked.fixed.any(
+				|fixed|
+					fixed.slot
+						== array
+						and fixed.at
+							== at
+						and below_length(index, fixed.length),
+			)
+		_ => False
+	}
+
+## Whether a number is a whole number from 0 below `length`.
+below_length : F64, U64 -> Bool
+below_length = |number, length| {
+	var $found = False
+	for k in 0..<length {
+		if k.to_f64() == number {
+			$found = True
+		}
+	}
+	$found
+}
+
+## The constant index `k` of an unrolled copy is in range below its walk's
+## length, and only there: at the length, past it, or in another read, not.
+expect {
+	at = { line: 3, column: 7 }
+	elsewhere = { line: 4, column: 1 }
+	fixed = [{ code: 0, slot: 2, at, length: 6 }]
+	checked = |index| { origins: [Local(2), Literal(index)], whole_slots: [], slots_in_range: [], fixed }
+	in_range = |index, place| IndexLowering.checks_for(checked(index), GetIndex(place)).in_range
+	in_range(0.0, at)
+		and in_range(5.0, at)
+		and !in_range(6.0, at)
+		and !in_range(7.0, at)
+		and !in_range(2.5, at)
+		and !in_range(-1.0, at)
+		and !in_range(3.0, elsewhere)
 }
 
 ## The stack places an item read or write takes as its receiver and index,
@@ -1247,7 +1312,7 @@ expect {
 	at = { line: 1, column: 1 }
 	missed = |origins, proved|
 		proof_missed(
-			{ origins, whole_slots: [], slots_in_range: [] },
+			{ origins, whole_slots: [], slots_in_range: [], fixed: [] },
 			{ instruction: GetIndex(at), proved },
 		)
 	missed([Local(0), Local(1)], True) == NoProof

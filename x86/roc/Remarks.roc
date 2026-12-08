@@ -130,6 +130,10 @@
 ## function) its rule missed at, the reason its tag (`boolean-bytes` or
 ## `i64-words`, `saved` 0). A program that lays them out gets none.
 ##
+## **UNROLLING.** Each counted walk Unrolling.roc unrolls gets one remark,
+## applied `Unrolled`, at its first copy's item read, its subject the copies
+## (`unroll:<trips>`), `saved` 0. A walk left a loop gets none.
+##
 ## **SINKING.** Each frame store Sinking.roc sinks, with its chain, past the
 ## conditional jumps whose ways never read it, gets one remark, applied
 ## `Sunk`, at its function's whole (the pass runs on the function's
@@ -210,6 +214,7 @@ Remarks :: [].{
 		Sinking,
 		Select,
 		Division,
+		Unrolling,
 	]
 
 	## What a pass would change at the place, and how it came out.
@@ -321,6 +326,19 @@ Remarks :: [].{
 					Remarks.SinkingApplied,
 					Remarks.SinkingDeclined,
 					Remarks.SinkingMissed,
+				),
+			},
+		),
+
+		## A counted walk over an array of known length made `trips` copies
+		## of its body (Unrolling.roc), at its first copy's item read.
+		Unrolling(
+			{
+				trips : U64,
+				outcome : Remarks.Outcome(
+					Remarks.UnrollingApplied,
+					Remarks.UnrollingDeclined,
+					Remarks.UnrollingMissed,
 				),
 			},
 		),
@@ -568,6 +586,13 @@ Remarks :: [].{
 
 	SinkingMissed : []
 
+	## Unrolling.roc makes a remark only where it unrolls a walk.
+	UnrollingApplied : [Unrolled]
+
+	UnrollingDeclined : []
+
+	UnrollingMissed : []
+
 	## The arms 1 and 0 (`setcc`, `movzx`), or any other two (`cmov`).
 	SelectApplied : [Flag, Cmov]
 
@@ -627,6 +652,7 @@ Remarks :: [].{
 			Sinking(_) => Sinking
 			Select(_) => Select
 			Division(_) => Division
+			Unrolling(_) => Unrolling
 		}
 
 	## The label of function `function`'s code, as the code marks it and
@@ -774,6 +800,7 @@ pass_word = |pass|
 		Sinking => "sinking"
 		Select => "select"
 		Division => "division"
+		Unrolling => "unrolling"
 	}
 
 all_passes : List(Remarks.Pass)
@@ -789,6 +816,7 @@ all_passes = [
 	Sinking,
 	Select,
 	Division,
+	Unrolling,
 ]
 
 # A pass's words for its outcome's tags, and the tags they read back as.
@@ -886,6 +914,10 @@ act_words = |act|
 		)
 		Select({ outcome }) => ("integer-select", outcome_word(outcome, select_words))
 		Division({ outcome }) => ("narrow-divide", outcome_word(outcome, division_words))
+		Unrolling({ trips, outcome }) => (
+			"unroll:${trips.to_str()}",
+			outcome_word(outcome, unrolling_words),
+		)
 	}
 
 # The act a pass's word, a subject and an outcome name.
@@ -971,6 +1003,11 @@ act_of = |{ pass_text, subject, outcome_text }| {
 		(Division, ["narrow-divide"]) => {
 			chosen = outcome_of(outcome_text, division_words)?
 			Ok(Division({ outcome: chosen }))
+		}
+		(Unrolling, ["unroll", trips_text]) => {
+			trips = U64.from_str(trips_text).map_err(|_| NoWord)?
+			outcome = outcome_of(outcome_text, unrolling_words)?
+			Ok(Unrolling({ trips, outcome }))
 		}
 		_ => Err(NoWord)
 	}
@@ -1321,6 +1358,19 @@ layout_words = {
 		},
 }
 
+unrolling_words : Words(Remarks.UnrollingApplied, Remarks.UnrollingDeclined, Remarks.UnrollingMissed)
+unrolling_words = {
+	applied: [Unrolled],
+	applied_word: |how|
+		match how {
+			Unrolled => "unrolled"
+		},
+	declined: [],
+	declined_word: never_word,
+	missed: [],
+	missed_word: never_word,
+}
+
 sinking_words : Words(Remarks.SinkingApplied, Remarks.SinkingDeclined, Remarks.SinkingMissed)
 sinking_words = {
 	applied: [Sunk],
@@ -1589,6 +1639,7 @@ expect {
 		and outcome_words_round_trip(sinking_words)
 		and outcome_words_round_trip(select_words)
 		and outcome_words_round_trip(division_words)
+		and outcome_words_round_trip(unrolling_words)
 }
 
 ## An owned key's copy at an index write round trips.
