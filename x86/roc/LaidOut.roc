@@ -24,7 +24,8 @@
 ##   index, its `length`, the methods its layout takes (RawArrays'
 ##   `methods`), printed by the global `console`'s `log` where its layout
 ##   prints (`prints`), or passed to a code whose parameter there is typed
-##   so, or walked by `for ... of` (slice W1b). Anything else, a store into
+##   so, or walked by `for ... of` where its layout walks (RawArrays'
+##   `walks`: bytes, slice W1b). Anything else, a store into
 ##   an object, an array or a cell, a spread, any other method, `===`, an
 ##   untyped parameter, is off the list;
 ## - **a value that may be a source or another value** (two ways met) is
@@ -554,7 +555,7 @@ is_allowed = |
 		# A `for ... of` walks its array in place: its step reads the hidden
 		# slot alone, by the layout's lowering (IndexLowering's
 		# `walk_step_items`), or as the counted loop's item read.
-		IterStart(_) => down == 0
+		IterStart(_) => lowering.walks and down == 0
 		MethodLookup(name, _) if name == "push" or name == "join" => takes(name)
 		CallMethod({ name: "push", site }) => takes("push") and site.count == 1 and down == 2
 		CallMethod({ name: "join", site }) => takes("join") and down == site.count + 1

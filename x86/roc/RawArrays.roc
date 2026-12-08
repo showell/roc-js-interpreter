@@ -50,6 +50,9 @@ RawArrays :: [].{
 	## - `refusal_name`, the array's words in a refusal's text;
 	## - `methods`, the methods the lowering takes on such an array;
 	## - `prints`, whether `console.log` writes one (its boxed copy);
+	## - `walks`, whether `for ... of` walks one laid out (an `i64[]`'s words
+	##   don't yet: a walked one stays boxed, where the lowering's own
+	##   analysis gives its items a range, x86/ARRAY_LAYOUTS.md, W1b);
 	## - `prepared`: the statements that make the bits of a value of a kind,
 	##   in a register, its item's (a boolean's low bit; an i64's integer,
 	##   made from a double's bits unless the kind is an `Integer`, exact,
@@ -69,6 +72,7 @@ RawArrays :: [].{
 		refusal_name : Str,
 		methods : List(Str),
 		prints : Bool,
+		walks : Bool,
 		prepared : {
 			register : X86.Register,
 			kind : LoweringBasics.Kind,
@@ -96,6 +100,7 @@ RawArrays :: [].{
 			refusal_name: raw.refusal_name,
 			methods: raw.methods,
 			prints: raw.prints,
+			walks: raw.walks,
 			prepared: raw.prepared,
 			stored: raw.stored,
 			valued: raw.valued,
@@ -149,6 +154,7 @@ RawLayout : {
 	refusal_name : Str,
 	methods : List(Str),
 	prints : Bool,
+	walks : Bool,
 	prepared : { register : X86.Register, kind : LoweringBasics.Kind } -> List(Assembly.Statement),
 	stored : X86.Mem -> List(Assembly.Statement),
 	valued : X86.Mem -> List(Assembly.Statement),
@@ -170,6 +176,7 @@ raw_layouts = [
 		refusal_name: "a boolean[] laid out as bytes",
 		methods: ["push", "join"],
 		prints: True,
+		walks: True,
 		prepared: |{ register, kind: _ }| [Emit.bit_and_imm(register, 1)],
 		stored: |place| [Emit.byte_store(place, Al)],
 		valued: |place| [
@@ -192,6 +199,7 @@ raw_layouts = [
 		refusal_name: "an i64[] laid out as words",
 		methods: ["push"],
 		prints: False,
+		walks: False,
 		prepared: |{ register, kind }|
 			if LoweringBasics.is_integer(kind) {
 				[]

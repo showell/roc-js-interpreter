@@ -1,7 +1,9 @@
 // An `i64[]` walked by `for ... of`, which x86/roc/LaidOut.roc's allow-list
-// for words holds since slice W1b (x86/ARRAY_LAYOUTS.md): js-x86 keeps its
-// words, each item read as the `Integer` it is, and prints what node
-// prints.
+// for words doesn't hold (RawArrays' `walks`): a walked `i64[]` stays boxed,
+// where the lowering's own analysis gives its items a range (nibble's
+// `places`, whose range narrows its divisions; words carry none yet,
+// x86/ARRAY_LAYOUTS.md, W1b). js-x86 keeps the program's `i64[]`s boxed
+// (ReadOffList) and prints what node prints.
 function main(): void {
   const items: i64[] = [2, 3, 5];
   let sum: i64 = 0;
