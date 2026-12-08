@@ -251,7 +251,8 @@ function day(seed, talk) {
 
   // ── Stage 2: the clerk's office, where lookups can miss ──
 
-  const registry = new Map(residents.map((r) => [r.id, r]));
+  const registry = new Map();
+  for (const r of residents) registry.set(r.id, r);
 
   let lookups = 0;
   let missing = 0;
