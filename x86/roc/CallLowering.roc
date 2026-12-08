@@ -59,43 +59,22 @@ CallLowering :: [].{
 				Ok({
 					statements: LoweringBasics.site_items(
 						site,
-						|_| [
-							Emit.address_of(Rsi, Runtime.new_required_text(name)),
-							Emit.address_of(Rdi, Runtime.error_name_label("TypeError")),
-							Emit.call(Runtime.new_error),
-							Emit.jmp(Runtime.throw),
-						],
+						|_| CallLowering.call_items(site, CallItems({ name: name })),
 					),
 					falls: Ends,
 					branch: NoBranch,
 					result: GivesNothing,
 				})
 			Static("String") => {
-				made =
-					if count == 0 {
-						[
-							Emit.address_of(Rax, "runtime_text_empty"),
-							Emit.imm(Rcx, Boxing.tag_bits(Boxing.string_tag)),
-							Emit.plus(Rax, Rcx),
-						]
-					} else if LoweringBasics.is_value_kind(
-						LoweringBasics.kind_below(state, count - 1),
-					) {
-						argument = LoweringBasics.stack_place(
-							site.code,
-							state.stack_kinds.len() - count,
-						)
-						[Emit.load(Rdi, argument), Emit.call(Runtime.text_of_boxed)]
-					} else {
-						phrase = LoweringBasics.kind_phrase(
-							LoweringBasics.kind_below(state, count - 1),
-						)
-						return LoweringBasics.refusal(site, "`String` of ${phrase}")
-					}
 				Ok(
 					LoweringBasics.falling(
-						LoweringBasics.site_items(site, |_|
-							made.append(Emit.store(callee_place, Rax))),
+						LoweringBasics.site_items(
+							site,
+							|_| CallLowering.call_items(
+								site,
+								CallItems2({ count, state, callee_place }),
+							),
+						),
 						LoweringBasics.with_top(
 							LoweringBasics.without_top(state, count + 1),
 							String,
@@ -202,37 +181,16 @@ CallLowering :: [].{
 	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
 	value_call_items = |site, { state, count, taken }| {
 		depth = state.stack_kinds.len()
-		pushed = arguments_pushed(site, { state, count })?
 		result_place = LoweringBasics.stack_place(site.code, depth - taken)
-		called = |_| {
-			var $items = [
-				Emit.load(Rax, LoweringBasics.stack_place(site.code, depth - count - 1)),
-				Emit.call(Runtime.check_function),
-				Emit.shl(Rax, 16),
-				Emit.shr(Rax, 16),
-				Emit.mov(Rbx, Rax),
-			]
-				.concat(pushed({}))
-				.concat([
-					Emit.load(Rax, Emit.mem(Rbx, 0)),
-					Emit.plus(Rax, Rbx),
-					Emit.imm(Rcx, count.to_i64_wrap()),
-					# A method's receiver, or `undefined` (Lowering's `entry_items`).
-					if taken == count + 2 {
-						Emit.load(Rdx, LoweringBasics.stack_place(site.code, depth - count - 2))
-					} else {
-						Emit.imm(Rdx, Boxing.undefined_bits)
-					},
-					Instruction(CallReg(Rax)),
-				])
-			if count > 0 {
-				$items = $items.append(Emit.plus_imm(Rsp, (8 * count).to_i64_wrap()))
-			}
-			$items.append(Emit.store(result_place, Rax))
-		}
 		Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_items(site, called),
+				LoweringBasics.site_items(
+					site,
+					|_| CallLowering.call_items(
+						site,
+						ValueCallItemsCalled({ depth, count, state, taken, result_place }),
+					),
+				),
 				LoweringBasics.with_top(LoweringBasics.without_top(state, taken), Value),
 			),
 		)
@@ -273,64 +231,26 @@ CallLowering :: [].{
 		way = LoweringBasics.slow_way(site, "method_call")
 		slow_label = way.slow
 		done_label = way.done
-		direct_label = |made| LoweringBasics.inner_label(site, "method_call_${made.to_str()}")
-		pushed = arguments_pushed(site, { state, count })?
 		# The guesses' tests and direct calls, then the call through a value.
-		written = |_| {
-			pushed_items = pushed({})
-			opened =
-				[Emit.load(Rax, callee_place)]
-					.concat(RuntimeBuilders.tag_load_items(Rax))
-					.concat([
-						Emit.cmp_imm(Rcx, Boxing.function_tag),
-						Emit.jcc(Ne, slow_label),
-						Emit.shl(Rax, 16),
-						Emit.shr(Rax, 16),
-						Emit.mov(Rbx, Rax),
-						Emit.load(Rax, Emit.mem(Rbx, 0)),
-						Emit.plus(Rax, Rbx),
-					])
-			# The first guess's direct call follows its test, which jumps away
-			# when it misses; each other guess's test jumps to its own.
-			(first, others) = match guessed {
-				[one, .. as rest] => (one, rest)
-				[] => crash "CallLowering.method_call_items: a guess, tested above"
-			}
-			entry_test = |made| [
-				Emit.address_of(Rcx, LoweringBasics.value_label(made)),
-				Emit.cmp(Rax, Rcx),
-			]
-			tests =
-				others
-					.map(|made| entry_test(made).append(Emit.jcc(E, direct_label(made))))
-					.join()
-					.concat(entry_test(first))
-					.append(Emit.jcc(Ne, slow_label))
-			directs =
-				[first]
-					.concat(others)
-					.map(
-						|made|
-							[Emit.mark(direct_label(made))]
-								.concat(pushed_items)
-								.concat([
-									Emit.load(Rax, receiver_place),
-									Emit.save(Rax),
-									CallTo(LoweringBasics.code_label(made)),
-									Emit.plus_imm(Rsp, (8 * (count + 1)).to_i64_wrap()),
-									Emit.store(receiver_place, Rax),
-									Emit.jmp(done_label),
-								]),
-					)
-					.join()
-			opened
-				.concat(tests)
-				.concat(directs)
-				.append(Emit.slow_mark(way))
-				.concat(slow.statements)
-				.append(Emit.mark(done_label))
-		}
-		Ok({ ..slow, statements: LoweringBasics.site_items(site, written) })
+		Ok({
+			..slow,
+			statements: LoweringBasics.site_items(
+				site,
+				|_| CallLowering.call_items(
+					site,
+					Written({
+						state,
+						count,
+						callee_place,
+						slow_label,
+						guessed,
+						receiver_place,
+						done_label,
+						way,
+					}),
+				),
+			),
+		})
 	}
 
 	## A closure made as the program runs: its record taken from the heap, the
@@ -420,36 +340,12 @@ CallLowering :: [].{
 	cell_update_items = |site, { state, slot, step }| {
 		_ = LoweringBasics.slot_kind(site, { state, slot, name: "a variable" })?
 		top = LoweringBasics.stack_place(site.code, state.stack_kinds.len())
-		items = |_| {
-			old = [
-				Emit.load(Rax, LoweringBasics.slot_place(slot)),
-				Emit.load(Rax, Emit.mem(Rax, 0)),
-				Emit.call(Runtime.check_number),
-			]
-			stepped = [
-				Emit.to_xmm(Xmm0, Rax),
-				Emit.imm(Rax, step.delta.to_bits().to_i64_wrap()),
-				Emit.to_xmm(Xmm1, Rax),
-				Instruction(
-					Sse({
-						operation: Addsd,
-						to: Xmm0,
-						from: Xmm1,
-					}),
-				),
-				Emit.load(Rcx, LoweringBasics.slot_place(slot)),
-				Instruction(MovsdStore({ to: Emit.mem(Rcx, 0), from: Xmm0 })),
-			]
-			match step.fixity {
-				Postfix => old.append(Emit.store(top, Rax)).concat(stepped)
-				Prefix => old.concat(stepped).append(
-					Instruction(MovsdStore({ to: top, from: Xmm0 })),
-				)
-			}
-		}
 		Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_items(site, items),
+				LoweringBasics.site_items(
+					site,
+					|_| CallLowering.call_items(site, Items({ slot, step, top })),
+				),
 				LoweringBasics.with_top(state, Number),
 			),
 		)
@@ -474,20 +370,13 @@ CallLowering :: [].{
 				"a spread or a rest of ${LoweringBasics.kind_phrase(top_kind)}",
 			)
 		}
-		unboxed = |reg| [Emit.shl(reg, 16), Emit.shr(reg, 16)]
 		match instruction {
 			AppendItem =>
 				Ok(
 					LoweringBasics.falling(
 						LoweringBasics.site_items(
 							site,
-							|_|
-								[Emit.load(Rdi, top_place(1))]
-									.concat(unboxed(Rdi))
-									.concat([
-										Emit.load(Rsi, top_place(0)),
-										Emit.call("runtime_push_item"),
-									]),
+							|_| CallLowering.call_items(site, SpreadItems({ depth: depth })),
 						),
 						LoweringBasics.without_top(state, 1),
 					),
@@ -497,15 +386,7 @@ CallLowering :: [].{
 					LoweringBasics.falling(
 						LoweringBasics.site_items(
 							site,
-							|_|
-								[
-									Emit.load(Rdi, top_place(0)),
-									Emit.call(Runtime.items_of),
-									Emit.mov(Rsi, Rax),
-									Emit.load(Rdi, top_place(1)),
-								]
-									.concat(unboxed(Rdi))
-									.append(Emit.call(Runtime.concat_item)),
+							|_| CallLowering.call_items(site, SpreadItems2({ depth: depth })),
 						),
 						LoweringBasics.without_top(state, 1),
 					),
@@ -515,40 +396,18 @@ CallLowering :: [].{
 					LoweringBasics.falling(
 						LoweringBasics.site_items(
 							site,
-							|_|
-								[
-									Emit.load(Rdi, top_place(1)),
-									Emit.load(Rsi, top_place(0)),
-									Emit.call(Runtime.spread_fields),
-								],
+							|_| CallLowering.call_items(site, SpreadItems3({ depth: depth })),
 						),
 						LoweringBasics.without_top(state, 1),
 					),
 				)
 			PropertiesLeft({ keys, at: _ }) => {
-				left = |_| {
-					var $listed = [
-						Emit.imm(Rdi, keys.len().to_i64_wrap()),
-						Emit.call(Runtime.new_array),
-					]
-					for (at, key) in keys.map_with_index(|key, at| (at, key)) {
-						$listed = $listed.concat([
-							Emit.address_of(Rcx, LoweringBasics.text_label(site, key)),
-							Emit.imm(R8, Boxing.tag_bits(Boxing.string_tag)),
-							Emit.plus(Rcx, R8),
-							Emit.store(Emit.mem(Rdx, (8 * at).to_i64_wrap()), Rcx),
-						])
-					}
-					$listed.concat([
-						Emit.mov(Rsi, Rax),
-						Emit.load(Rdi, top_place(0)),
-						Emit.call(Runtime.properties_left),
-						Emit.store(top_place(0), Rax),
-					])
-				}
 				Ok(
 					LoweringBasics.falling(
-						LoweringBasics.site_items(site, left),
+						LoweringBasics.site_items(
+							site,
+							|_| CallLowering.call_items(site, Left({ keys, depth })),
+						),
 						LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Object),
 					),
 				)
@@ -560,14 +419,10 @@ CallLowering :: [].{
 							LoweringBasics.falling(
 								LoweringBasics.site_items(
 									site,
-									|_|
-										[
-											Emit.load(Rdi, top_place(1)),
-											Emit.load(Rsi, top_place(0)),
-											Emit.imm(Rdx, Boxing.undefined_bits),
-											Emit.call(Runtime.call_spread),
-											Emit.store(top_place(1), Rax),
-										],
+									|_| CallLowering.call_items(
+										site,
+										SpreadItems4({ depth: depth }),
+									),
 								),
 								LoweringBasics.with_top(
 									LoweringBasics.without_top(state, 2),
@@ -587,8 +442,13 @@ CallLowering :: [].{
 					Log =>
 						Ok(
 							LoweringBasics.falling(
-								LoweringBasics.site_items(site, |_|
-									[Emit.load(Rdi, top_place(0)), Emit.call(Runtime.log_spread)]),
+								LoweringBasics.site_items(
+									site,
+									|_| CallLowering.call_items(
+										site,
+										SpreadItems5({ depth: depth }),
+									),
+								),
 								after(Undefined),
 							),
 						)
@@ -598,15 +458,15 @@ CallLowering :: [].{
 						} else {
 							1
 						}
-						called = |_| [
-							Emit.load(Rdi, top_place(0)),
-							Emit.imm(Rsi, extreme),
-							Emit.call(Runtime.extreme_of),
-							Emit.store(receiver, Rax),
-						]
 						Ok(
 							LoweringBasics.falling(
-								LoweringBasics.site_items(site, called),
+								LoweringBasics.site_items(
+									site,
+									|_| CallLowering.call_items(
+										site,
+										SpreadItemsCalled({ depth, extreme, receiver }),
+									),
+								),
 								after(Number),
 							),
 						)
@@ -616,14 +476,10 @@ CallLowering :: [].{
 							LoweringBasics.falling(
 								LoweringBasics.site_items(
 									site,
-									|_|
-										[
-											Emit.load(Rdi, top_place(1)),
-											Emit.load(Rsi, top_place(0)),
-											Emit.load(Rdx, receiver),
-											Emit.call(Runtime.call_spread),
-											Emit.store(receiver, Rax),
-										],
+									|_| CallLowering.call_items(
+										site,
+										SpreadItems6({ depth, receiver }),
+									),
 								),
 								after(Value),
 							),
@@ -668,7 +524,7 @@ CallLowering :: [].{
 					},
 			),
 		}
-		(placed, sent) = match handling {
+		(_, sent) = match handling {
 			Catching => (
 				[Emit.store(LoweringBasics.stack_place(site.code, depth), Rax)],
 				LoweringBasics.with_top(widened, Value),
@@ -686,23 +542,381 @@ CallLowering :: [].{
 				),
 			)
 		}
-		statements = |_| [
-			Emit.address_of(Rax, landing),
-			Emit.save(Rax),
-			Emit.save(Rbp),
-			Emit.load(Rcx, Runtime.handler_place),
-			Emit.save(Rcx),
-			Emit.store(Runtime.handler_place, Rsp),
-			Emit.jmp(after),
-			Emit.mark(landing),
-		]
-			.concat(placed)
-			.concat([Emit.jmp(LoweringBasics.place_label(site.context, target)), Emit.mark(after)])
 		Ok({
-			statements: LoweringBasics.site_items(site, statements),
+			statements: LoweringBasics.site_items(
+				site,
+				|_| CallLowering.call_items(
+					site,
+					Statements({
+						landing,
+						after,
+						handling,
+						depth,
+						widened,
+						target,
+					}),
+				),
+			),
 			falls: Falls(state),
 			branch: Branch({ target, state: sent }),
 			result: GivesNothing,
 		})
 	}
+
+	## The plans of this module's `site_items` closures, a tag each, its
+	## payload the closure's captures (cookbook's turn_closures_into_tags).
+	CallPlan : [
+		CallItems({ name : Str }),
+		CallItems2(
+			{
+				count : U64,
+				state : LoweringBasics.State,
+				callee_place : X86.Mem,
+			},
+		),
+		ValueCallItemsCalled(
+			{
+				depth : U64,
+				count : U64,
+				state : LoweringBasics.State,
+				taken : U64,
+				result_place : X86.Mem,
+			},
+		),
+		Written(
+			{
+				state : LoweringBasics.State,
+				count : U64,
+				callee_place : X86.Mem,
+				slow_label : Str,
+				guessed : List(U64),
+				receiver_place : X86.Mem,
+				done_label : Str,
+				way : { done : Str, slow : Str },
+			},
+		),
+		Items(
+			{
+				slot : U64,
+				step : Bytecode.Update,
+				top : X86.Mem,
+			},
+		),
+		SpreadItems({ depth : U64 }),
+		SpreadItems2({ depth : U64 }),
+		SpreadItems3({ depth : U64 }),
+		Left({ keys : List(Str), depth : U64 }),
+		SpreadItems4({ depth : U64 }),
+		SpreadItems5({ depth : U64 }),
+		SpreadItemsCalled(
+			{
+				depth : U64,
+				extreme : I64,
+				receiver : X86.Mem,
+			},
+		),
+		SpreadItems6({ depth : U64, receiver : X86.Mem }),
+		Statements(
+			{
+				landing : Str,
+				after : Str,
+				handling : Bytecode.Handling,
+				depth : U64,
+				widened : LoweringBasics.State,
+				target : U64,
+			},
+		),
+	]
+
+	## The statements a plan emits at a site: each arm a closure's old body.
+	call_items : LoweringBasics.Site, CallLowering.CallPlan -> List(Assembly.Statement)
+	call_items = |site, plan|
+		match plan {
+			CallItems({ name }) => [
+				Emit.address_of(Rsi, Runtime.new_required_text(name)),
+				Emit.address_of(Rdi, Runtime.error_name_label("TypeError")),
+				Emit.call(Runtime.new_error),
+				Emit.jmp(Runtime.throw),
+			]
+			CallItems2({ count, state, callee_place }) => {
+				made =
+					if count == 0 {
+						[
+							Emit.address_of(Rax, "runtime_text_empty"),
+							Emit.imm(Rcx, Boxing.tag_bits(Boxing.string_tag)),
+							Emit.plus(Rax, Rcx),
+						]
+					} else if LoweringBasics.is_value_kind(
+						LoweringBasics.kind_below(state, count - 1),
+					) {
+						argument = LoweringBasics.stack_place(
+							site.code,
+							state.stack_kinds.len() - count,
+						)
+						[Emit.load(Rdi, argument), Emit.call(Runtime.text_of_boxed)]
+					} else {
+						phrase = LoweringBasics.kind_phrase(
+							LoweringBasics.kind_below(state, count - 1),
+						)
+						return LoweringBasics.refusal(site, "`String` of ${phrase}")
+					}
+				made.append(Emit.store(callee_place, Rax))
+			}
+			ValueCallItemsCalled({ depth, count, state, taken, result_place }) => {
+				pushed = arguments_pushed(site, { state, count })?
+
+				var $items = [
+					Emit.load(Rax, LoweringBasics.stack_place(site.code, depth - count - 1)),
+					Emit.call(Runtime.check_function),
+					Emit.shl(Rax, 16),
+					Emit.shr(Rax, 16),
+					Emit.mov(Rbx, Rax),
+				]
+					.concat(pushed({}))
+					.concat([
+						Emit.load(Rax, Emit.mem(Rbx, 0)),
+						Emit.plus(Rax, Rbx),
+						Emit.imm(Rcx, count.to_i64_wrap()),
+						# A method's receiver, or `undefined` (Lowering's `entry_items`).
+						if taken == count + 2 {
+							Emit.load(Rdx, LoweringBasics.stack_place(site.code, depth - count - 2))
+						} else {
+							Emit.imm(Rdx, Boxing.undefined_bits)
+						},
+						Instruction(CallReg(Rax)),
+					])
+				if count > 0 {
+					$items = $items.append(Emit.plus_imm(Rsp, (8 * count).to_i64_wrap()))
+				}
+				$items.append(Emit.store(result_place, Rax))
+			}
+			Written(
+				{
+					state,
+					count,
+					callee_place,
+					slow_label,
+					guessed,
+					receiver_place,
+					done_label,
+					way,
+				},
+			) => {
+				slow = value_call_items(site, { state, count, taken: count + 2 })?
+				direct_label = |made| LoweringBasics.inner_label(
+					site,
+					"method_call_${made.to_str()}",
+				)
+				pushed = arguments_pushed(site, { state, count })?
+
+				pushed_items = pushed({})
+				opened =
+					[Emit.load(Rax, callee_place)]
+						.concat(RuntimeBuilders.tag_load_items(Rax))
+						.concat([
+							Emit.cmp_imm(Rcx, Boxing.function_tag),
+							Emit.jcc(Ne, slow_label),
+							Emit.shl(Rax, 16),
+							Emit.shr(Rax, 16),
+							Emit.mov(Rbx, Rax),
+							Emit.load(Rax, Emit.mem(Rbx, 0)),
+							Emit.plus(Rax, Rbx),
+						])
+				# The first guess's direct call follows its test, which jumps away
+				# when it misses; each other guess's test jumps to its own.
+				(first, others) = match guessed {
+					[one, .. as rest] => (one, rest)
+					[] => crash "CallLowering.method_call_items: a guess, tested above"
+				}
+				entry_test = |made| [
+					Emit.address_of(Rcx, LoweringBasics.value_label(made)),
+					Emit.cmp(Rax, Rcx),
+				]
+				tests =
+					others
+						.map(|made| entry_test(made).append(Emit.jcc(E, direct_label(made))))
+						.join()
+						.concat(entry_test(first))
+						.append(Emit.jcc(Ne, slow_label))
+				directs =
+					[first]
+						.concat(others)
+						.map(
+							|made|
+								[Emit.mark(direct_label(made))]
+									.concat(pushed_items)
+									.concat([
+										Emit.load(Rax, receiver_place),
+										Emit.save(Rax),
+										CallTo(LoweringBasics.code_label(made)),
+										Emit.plus_imm(Rsp, (8 * (count + 1)).to_i64_wrap()),
+										Emit.store(receiver_place, Rax),
+										Emit.jmp(done_label),
+									]),
+						)
+						.join()
+				opened
+					.concat(tests)
+					.concat(directs)
+					.append(Emit.slow_mark(way))
+					.concat(slow.statements)
+					.append(Emit.mark(done_label))
+			}
+			Items({ slot, step, top }) => {
+				old = [
+					Emit.load(Rax, LoweringBasics.slot_place(slot)),
+					Emit.load(Rax, Emit.mem(Rax, 0)),
+					Emit.call(Runtime.check_number),
+				]
+				stepped = [
+					Emit.to_xmm(Xmm0, Rax),
+					Emit.imm(Rax, step.delta.to_bits().to_i64_wrap()),
+					Emit.to_xmm(Xmm1, Rax),
+					Instruction(
+						Sse({
+							operation: Addsd,
+							to: Xmm0,
+							from: Xmm1,
+						}),
+					),
+					Emit.load(Rcx, LoweringBasics.slot_place(slot)),
+					Instruction(MovsdStore({ to: Emit.mem(Rcx, 0), from: Xmm0 })),
+				]
+				match step.fixity {
+					Postfix => old.append(Emit.store(top, Rax)).concat(stepped)
+					Prefix => old.concat(stepped).append(
+						Instruction(MovsdStore({ to: top, from: Xmm0 })),
+					)
+				}
+			}
+			SpreadItems({ depth }) => {
+				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
+				unboxed = |reg| [Emit.shl(reg, 16), Emit.shr(reg, 16)]
+				[Emit.load(Rdi, top_place(1))]
+					.concat(unboxed(Rdi))
+					.concat([Emit.load(Rsi, top_place(0)), Emit.call("runtime_push_item")])
+			}
+			SpreadItems2({ depth }) => {
+				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
+				unboxed = |reg| [Emit.shl(reg, 16), Emit.shr(reg, 16)]
+				[
+					Emit.load(Rdi, top_place(0)),
+					Emit.call(Runtime.items_of),
+					Emit.mov(Rsi, Rax),
+					Emit.load(Rdi, top_place(1)),
+				]
+					.concat(unboxed(Rdi))
+					.append(Emit.call(Runtime.concat_item))
+			}
+			SpreadItems3({ depth }) => {
+				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
+				[
+					Emit.load(Rdi, top_place(1)),
+					Emit.load(Rsi, top_place(0)),
+					Emit.call(Runtime.spread_fields),
+				]
+			}
+			Left({ keys, depth }) => {
+				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
+
+				var $listed = [
+					Emit.imm(Rdi, keys.len().to_i64_wrap()),
+					Emit.call(Runtime.new_array),
+				]
+				for (at, key) in keys.map_with_index(|key, at| (at, key)) {
+					$listed = $listed.concat([
+						Emit.address_of(Rcx, LoweringBasics.text_label(site, key)),
+						Emit.imm(R8, Boxing.tag_bits(Boxing.string_tag)),
+						Emit.plus(Rcx, R8),
+						Emit.store(Emit.mem(Rdx, (8 * at).to_i64_wrap()), Rcx),
+					])
+				}
+				$listed.concat([
+					Emit.mov(Rsi, Rax),
+					Emit.load(Rdi, top_place(0)),
+					Emit.call(Runtime.properties_left),
+					Emit.store(top_place(0), Rax),
+				])
+			}
+			SpreadItems4({ depth }) => {
+				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
+				[
+					Emit.load(Rdi, top_place(1)),
+					Emit.load(Rsi, top_place(0)),
+					Emit.imm(Rdx, Boxing.undefined_bits),
+					Emit.call(Runtime.call_spread),
+					Emit.store(top_place(1), Rax),
+				]
+			}
+			SpreadItems5({ depth }) => {
+				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
+				[Emit.load(Rdi, top_place(0)), Emit.call(Runtime.log_spread)]
+			}
+			SpreadItemsCalled({ depth, extreme, receiver }) => {
+				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
+				[
+					Emit.load(Rdi, top_place(0)),
+					Emit.imm(Rsi, extreme),
+					Emit.call(Runtime.extreme_of),
+					Emit.store(receiver, Rax),
+				]
+			}
+			SpreadItems6({ depth, receiver }) => {
+				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
+				[
+					Emit.load(Rdi, top_place(1)),
+					Emit.load(Rsi, top_place(0)),
+					Emit.load(Rdx, receiver),
+					Emit.call(Runtime.call_spread),
+					Emit.store(receiver, Rax),
+				]
+			}
+			Statements(
+				{
+					landing,
+					after,
+					handling,
+					depth,
+					widened,
+					target,
+				},
+			) => {
+				(placed, _) = match handling {
+					Catching => (
+						[Emit.store(LoweringBasics.stack_place(site.code, depth), Rax)],
+						LoweringBasics.with_top(widened, Value),
+					)
+					Finishing => (
+						[
+							Emit.zero(Rcx),
+							Emit.store(LoweringBasics.stack_place(site.code, depth), Rcx),
+							Emit.store(LoweringBasics.stack_place(site.code, depth + 1), Rcx),
+							Emit.store(LoweringBasics.stack_place(site.code, depth + 2), Rax),
+						],
+						LoweringBasics.with_top(
+							LoweringBasics.with_top(
+								LoweringBasics.with_top(widened, Number),
+								Number,
+							),
+							Value,
+						),
+					)
+				}
+				[
+					Emit.address_of(Rax, landing),
+					Emit.save(Rax),
+					Emit.save(Rbp),
+					Emit.load(Rcx, Runtime.handler_place),
+					Emit.save(Rcx),
+					Emit.store(Runtime.handler_place, Rsp),
+					Emit.jmp(after),
+					Emit.mark(landing),
+				]
+					.concat(placed)
+					.concat([
+						Emit.jmp(LoweringBasics.place_label(site.context, target)),
+						Emit.mark(after),
+					])
+			}
+		}
 }
