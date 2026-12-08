@@ -1293,20 +1293,8 @@ items_passes = |setup, { arrays, seed, trail }| {
 }
 
 ## How a code's statements get their registers (`Registers.promote_statements`),
-## or none, in a program with a `try`. `slot_bytes` are the frame's slots,
-## the variables' and the kept places' (`code.frame_size`), above the
-## bytecode's stack places, which Registers weighs alike and tells apart in
-## its `registers` text.
-Promotion : [
-	Kept,
-	Promote(
-		{
-			frame_bytes : U64,
-			slot_bytes : U64,
-			worth_renaming : Bool,
-		},
-	),
-]
+## or none, in a program with a `try`.
+Promotion : [Kept, Promote({ frame_bytes : U64, worth_renaming : Bool })]
 
 ## A settled code's statements, written once and with their registers
 ## promoted, on the lowering a program keeps (`finished_code`), never in a
@@ -1358,13 +1346,13 @@ written_function = |
 	}
 	match promotion {
 		Kept => { index, statements, choice: Trying }
-		Promote({ frame_bytes, slot_bytes, worth_renaming }) => {
-			choice = Registers.choice_of({ statements, slot_bytes, worth_renaming })
+		Promote({ frame_bytes, worth_renaming }) => {
+			choice = Registers.choice_of({ statements, worth_renaming, stops })
 			{
 				index,
 				statements: Registers.promoted_with(
 					statements,
-					{ frame_bytes, stops, chosen: choice.chosen },
+					{ frame_bytes, answer: choice.answer },
 				),
 				choice: Chosen(choice),
 			}
@@ -3376,7 +3364,6 @@ code_walk = |
 		} else {
 			Promote({
 				frame_bytes,
-				slot_bytes: 8 * code.frame_size,
 				worth_renaming: !looped_to.is_empty() or !code.ops.any(calls_code),
 			})
 		}
