@@ -113,18 +113,28 @@ const HELD = {
   -- JsVm.roc's, JsCanvas.roc's and JsDump.roc's `main!`, which Roc's
   -- default platform calls and the recipe doesn't know of (x86's below).
   ["js/find_functions_and_parameters_that_dont_earn_their_keep/dead"] = 4,
-  -- x86/roc/Hello.roc's, benchmark_roc_programs/fibonacci_bignum.roc's,
-  -- benchmark_roc_programs/bank_race.roc's, benchmark_roc_programs/nibble_machine.roc's,
-  -- benchmark_roc_programs/city.roc's (one more with city-roc),
-  -- benchmark_roc_programs/rocco.roc's, benchmark_roc_programs/textrace.roc's,
-  -- benchmark_roc_programs/squares_examples.roc's and benchmark_roc_programs/squares_race.roc's `main!` (one more
-  -- since squares-reshape split squares.roc into the Squares module and
-  -- those two apps), and
+  -- x86/roc/Hello.roc's `main!`, and
   -- the fifteen kernels' in x86/kernels/ (sum_i32's the fourteenth, select's the fifteenth) (four fewer since the SAT
   -- kernels' Roc twins went with them: their stand-ins have none), which Roc's default platform calls and the recipe doesn't know of: the finding
   -- js's three are too. They go when the recipe learns a headerless app's
   -- entry.
-  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/dead"] = 25,
+  -- 25 -> 17 with roc-programs: the eight race apps' `main!` moved to
+  -- benchmark_roc_programs/, held below.
+  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/dead"] = 17,
+  -- The Roc races' apps' `main!`, which Roc's default platform calls and the
+  -- recipe doesn't know of: fibonacci_bignum.roc's, bank_race.roc's,
+  -- nibble_machine.roc's, city.roc's, rocco.roc's, textrace.roc's,
+  -- squares_examples.roc's and squares_race.roc's (in x86/'s count until
+  -- roc-programs moved them). They go when the recipe learns a headerless
+  -- app's entry.
+  ["benchmark_roc_programs/find_functions_and_parameters_that_dont_earn_their_keep/dead"] = 8,
+  -- The races' one-caller helpers, as their twins in JS and Rocco write
+  -- them: RoccoPose's near_turn, TextraceLayout's kerning, bank_race's
+  -- opening, Account.deposit and Account.withdraw, and rocco's next_seed,
+  -- unit_of and normalized_turn. Seven of them were in x86/'s count until
+  -- roc-programs moved them; the eighth, rocco's unit_of, was hidden there
+  -- by x86/roc/RuntimePosts.roc's unit_of, a value of the same name.
+  ["benchmark_roc_programs/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 8,
   -- Shale's recipes' rules of 2026-11-29, held as found, each a debt for a
   -- sweep: `single` counts helpers of up to four statements and a `##` doc
   -- no longer keeps one; `concat_chain` is a `concat` of a `concat`, which
@@ -169,7 +179,7 @@ const HELD = {
   -- moves added, and one more, registers_text, the `registers` view's text
   -- beside the other views', one caller's (view_named), where master's
   -- write_registers! wasn't counted.
-  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 100, -- alloc-c: ObjectLiterals.is_plain_key gained a caller (ScalarSites' key rule); squares-sink: Lowering.functions_trimmed left the list (its body passed the recipe's limit of 2 ways with Sinking's match); jumps-reachability: RuntimePosts.posts gained a caller, the gap's expect; generic-registers: two single-use helpers went with Registers' cold set; integer-registers: integers_stepped gained a caller (UpdateBoxed), kava_signatures left the list (its new `Whole` arm takes it past the recipe's limit of 2 ways), and integers_truncated_items joined it; x86-views: JsToX86's one-caller write_<mode>! functions became one write_view! over views its modes and `views` share, five singles fewer, and registers_text one more; i64-items: LoopInvariants' lookup_of_call became callee_of_call, which is_builtin_call and is_conversion_call share, one single fewer
+  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 93, -- roc-programs: the races' seven moved to benchmark_roc_programs/; alloc-c: ObjectLiterals.is_plain_key gained a caller (ScalarSites' key rule); squares-sink: Lowering.functions_trimmed left the list (its body passed the recipe's limit of 2 ways with Sinking's match); jumps-reachability: RuntimePosts.posts gained a caller, the gap's expect; generic-registers: two single-use helpers went with Registers' cold set; integer-registers: integers_stepped gained a caller (UpdateBoxed), kava_signatures left the list (its new `Whole` arm takes it past the recipe's limit of 2 ways), and integers_truncated_items joined it; x86-views: JsToX86's one-caller write_<mode>! functions became one write_view! over views its modes and `views` share, five singles fewer, and registers_text one more; i64-items: LoopInvariants' lookup_of_call became callee_of_call, which is_builtin_call and is_conversion_call share, one single fewer
   ["js/find_calls_nested_three_deep/concat_chain"] = 26,
   -- kava's 1 went to 0 with kava-typing: KavaOutput's checked edits are named
   -- steps now, each one concat, the counted build's built on them.

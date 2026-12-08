@@ -2,9 +2,10 @@
 # Rocco's own corpus, in F64. TextraceLayout.roc, TextraceFont.roc and
 # TextraceCorpus.roc beside it are Rocco's packages/ui/ files (Ui.roc's text
 # part, Font.roc and TextCorpus.roc at b1194ae) in F64, restyled to this
-# repository's lints with every expression kept (x86/textrace/README.md). This file is the race's loop,
-# written as textrace.js writes it, its loops as `var` and `while` so their
-# shapes match. Built with --opt=speed for the race.
+# repository's lints with every expression kept (x86/textrace/README.md).
+# This file is the race's loop, written as textrace.js writes it, its loops
+# as `var` and `while` so their shapes match. Built with --opt=speed for the
+# race.
 
 import TextraceLayout
 import TextraceCorpus
@@ -43,7 +44,9 @@ text_sums = |sums, { case, width }| {
 	var $byte_sum = sums.byte_sum
 	for line in lines {
 		# Truncated toward zero, as the JS's Math.trunc: far below 2^53 here.
-		$width_sum = $width_sum + (TextraceLayout.measure(line, case.size).width * 1000.0).to_i64_wrap()
+		$width_sum = $width_sum + (
+			TextraceLayout.measure(line, case.size).width * 1000.0
+		).to_i64_wrap()
 		cut = TextraceLayout.fit(line, { size: case.size, width })
 		$byte_sum = hash_text($byte_sum, cut)
 	}

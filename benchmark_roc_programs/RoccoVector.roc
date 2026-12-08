@@ -102,38 +102,57 @@ RoccoVector := [].{
 vector_of : F64, { y : F64, z : F64 } -> RoccoVector.Vector
 vector_of = |x, { y, z }| { x, y, z }
 
+## zero is (0, 0, 0).
 expect RoccoVector.zero == vector_of(0.0, { y: 0.0, z: 0.0 })
 
+## identity_scale is (1, 1, 1).
 expect RoccoVector.identity_scale == vector_of(1.0, { y: 1.0, z: 1.0 })
 
+## add adds each component.
 expect RoccoVector.add(
 	vector_of(1.0, { y: 2.0, z: 3.0 }),
 	vector_of(4.0, { y: -5.0, z: 0.5 }),
 ) == vector_of(5.0, { y: -3.0, z: 3.5 })
 
+## subtract subtracts each component.
 expect RoccoVector.subtract(
 	vector_of(1.0, { y: 2.0, z: 3.0 }),
 	vector_of(4.0, { y: -5.0, z: 0.5 }),
 ) == vector_of(-3.0, { y: 7.0, z: 2.5 })
 
-expect RoccoVector.negate(vector_of(1.0, { y: -2.0, z: 0.0 })) == vector_of(-1.0, { y: 2.0, z: 0.0 })
+## negate flips each component's sign.
+expect RoccoVector.negate(vector_of(1.0, { y: -2.0, z: 0.0 }))
+	== vector_of(-1.0, { y: 2.0, z: 0.0 })
 
-expect RoccoVector.scale(vector_of(1.0, { y: -2.0, z: 3.0 }), 2.0) == vector_of(2.0, { y: -4.0, z: 6.0 })
+## scale multiplies each component by the factor.
+expect RoccoVector.scale(
+	vector_of(1.0, { y: -2.0, z: 3.0 }),
+	2.0,
+) == vector_of(2.0, { y: -4.0, z: 6.0 })
 
-expect RoccoVector.dot(vector_of(1.0, { y: 2.0, z: 3.0 }), vector_of(4.0, { y: -5.0, z: 6.0 })) == 12.0
+## dot sums the components' products.
+expect RoccoVector.dot(
+	vector_of(1.0, { y: 2.0, z: 3.0 }),
+	vector_of(4.0, { y: -5.0, z: 6.0 }),
+) == 12.0
 
-# Right-handed: x cross y is z.
+## cross is right-handed: x cross y is z.
 expect RoccoVector.cross(
 	vector_of(1.0, { y: 0.0, z: 0.0 }),
 	vector_of(0.0, { y: 1.0, z: 0.0 }),
 ) == vector_of(0.0, { y: 0.0, z: 1.0 })
 
+## length of (3, 0, 4) is 5.
 expect RoccoVector.length(vector_of(3.0, { y: 0.0, z: 4.0 })) == 5.0
 
-expect RoccoVector.normalize(vector_of(0.0, { y: 0.0, z: -4.0 })) == vector_of(0.0, { y: 0.0, z: -1.0 })
+## normalize gives a unit vector in the same direction.
+expect RoccoVector.normalize(vector_of(0.0, { y: 0.0, z: -4.0 }))
+	== vector_of(0.0, { y: 0.0, z: -1.0 })
 
+## normalize leaves the zero vector zero.
 expect RoccoVector.normalize(RoccoVector.zero) == RoccoVector.zero
 
+## lerp a quarter of the way goes a quarter of the distance.
 expect {
 	from = vector_of(0.0, { y: 2.0, z: -4.0 })
 	along = { toward: vector_of(4.0, { y: 2.0, z: 4.0 }), fraction: 0.25 }

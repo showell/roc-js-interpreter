@@ -122,7 +122,10 @@ RoccoRotation := [].{
 		twice_cross = RoccoVector.scale(RoccoVector.cross(axis_part, vector), 2.0)
 		RoccoVector.add(
 			vector,
-			RoccoVector.add(RoccoVector.scale(twice_cross, turn.w), RoccoVector.cross(axis_part, twice_cross)),
+			RoccoVector.add(
+				RoccoVector.scale(twice_cross, turn.w),
+				RoccoVector.cross(axis_part, twice_cross),
+			),
 		)
 	}
 }
@@ -161,12 +164,13 @@ one_two_three = {
 	z: 3.0,
 }
 
+## rotate by identity leaves a point where it is.
 expect RoccoRotation.rotate(one_two_three, RoccoRotation.identity) == one_two_three
 
-# Turning +z a quarter turn about +y gives +x.
+## Turning +z a quarter turn about +y gives +x.
 expect near(RoccoRotation.rotate(plus_z, RoccoRotation.from_yaw(pi / 2.0)), plus_x)
 
-# The axis need not be unit length.
+## from_axis_angle's axis need not be unit length.
 expect {
 	long_z = {
 		x: 0.0,
@@ -176,15 +180,15 @@ expect {
 	near(RoccoRotation.rotate(plus_x, RoccoRotation.from_axis_angle(long_z, pi / 2.0)), plus_y)
 }
 
-# multiply(about_x, about_y) applies about_y first. about_y turns +z to +x and
-# about_x keeps it. The other order sends +z to -y.
+## multiply(about_x, about_y) applies about_y first. about_y turns +z to +x and
+## about_x keeps it. The other order sends +z to -y.
 expect {
 	about_x = RoccoRotation.from_axis_angle(plus_x, pi / 2.0)
 	about_y = RoccoRotation.from_yaw(pi / 2.0)
 	near(RoccoRotation.rotate(plus_z, RoccoRotation.multiply(about_x, about_y)), plus_x)
 }
 
-# rotate matches the closed-form turn about +y.
+## rotate matches the closed-form turn about +y.
 expect {
 	point = one_two_three
 	yaw = 0.7
@@ -198,7 +202,7 @@ expect {
 	near(RoccoRotation.rotate(point, RoccoRotation.from_yaw(yaw)), closed_form)
 }
 
-# The conjugate undoes the turn.
+## The conjugate undoes the turn.
 expect {
 	turn = RoccoRotation.from_axis_angle(one_two_three, 0.8)
 	point = {
@@ -206,23 +210,29 @@ expect {
 		y: -1.0,
 		z: 2.0,
 	}
-	near(RoccoRotation.rotate(RoccoRotation.rotate(point, turn), RoccoRotation.conjugate(turn)), point)
+	near(
+		RoccoRotation.rotate(RoccoRotation.rotate(point, turn), RoccoRotation.conjugate(turn)),
+		point,
+	)
 }
 
+## between(start, end) turns start onto end.
 expect {
 	minus_z = RoccoVector.negate(plus_z)
 	near(RoccoRotation.rotate(plus_y, RoccoRotation.between(plus_y, minus_z)), minus_z)
 }
 
+## between a vector and itself is no turn.
 expect RoccoRotation.between(plus_y, plus_y) == RoccoRotation.identity
 
-# Opposite vectors have no single axis. Any half turn that sends start to its
-# opposite will do.
+## Opposite vectors have no single axis. Any half turn that sends start to its
+## opposite will do.
 expect {
 	opposite = RoccoVector.negate(plus_y)
 	near(RoccoRotation.rotate(plus_y, RoccoRotation.between(plus_y, opposite)), opposite)
 }
 
+## between opposite vectors works about any start, +x too.
 expect {
 	opposite = RoccoVector.negate(plus_x)
 	near(RoccoRotation.rotate(plus_x, RoccoRotation.between(plus_x, opposite)), opposite)

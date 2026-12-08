@@ -285,13 +285,15 @@ advance = |char| match TextraceFont.advances.get((char - TextraceFont.first).to_
 }
 
 kerning : U8, U8 -> F64
-kerning = |first, second| match TextraceFont.kerning_pairs.get((first - TextraceFont.first).to_u64()) {
+kerning = |first, second| match TextraceFont.kerning_pairs.get(
+	(first - TextraceFont.first).to_u64(),
+) {
 	Ok(row) => row.find_first(|pair| pair.second == second).map_ok(|pair| pair.advance) ?? 0.0
 	Err(_) => crash "TextraceLayout.kerning: a font character is inside the table"
 }
 
-## Not Rocco's: a character's advance is its row of TextraceFont.advances, from the
-## first character on.
+## Not Rocco's: a character's advance is its row of TextraceFont.advances,
+## from the first character on.
 expect advance(' ') == 7.225806 and advance('~') == 14.32258
 
 ## One glyph at the bake size measures its advance and one line height.
@@ -389,7 +391,10 @@ expect TextraceLayout.wrapped_lines(
 ## A text wider than the box by less than Clay's epsilon of 0.01 stays on one line.
 expect {
 	width = TextraceLayout.measure("one two", 20.0).width
-	kept = TextraceLayout.wrapped_lines("one two", { size: 20.0, width: width - 0.005 }) == ["one two"]
+	kept = TextraceLayout.wrapped_lines(
+		"one two",
+		{ size: 20.0, width: width - 0.005 },
+	) == ["one two"]
 	kept and TextraceLayout.wrapped_lines(
 		"one two",
 		{ size: 20.0, width: width - 0.02 },

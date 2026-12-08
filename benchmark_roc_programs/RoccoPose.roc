@@ -23,7 +23,10 @@ RoccoPose := [].{
 	## result turns by `local.rotation` first, then by `parent.rotation`.
 	compose : RoccoPose.Pose, RoccoPose.Pose -> RoccoPose.Pose
 	compose = |parent, local| {
-		position: RoccoVector.add(parent.position, RoccoRotation.rotate(local.position, parent.rotation)),
+		position: RoccoVector.add(
+			parent.position,
+			RoccoRotation.rotate(local.position, parent.rotation),
+		),
 		rotation: RoccoRotation.multiply(parent.rotation, local.rotation),
 	}
 
@@ -34,7 +37,10 @@ RoccoPose := [].{
 	relative = |parent, world| {
 		undo = RoccoRotation.conjugate(parent.rotation)
 		{
-			position: RoccoRotation.rotate(RoccoVector.subtract(world.position, parent.position), undo),
+			position: RoccoRotation.rotate(
+				RoccoVector.subtract(world.position, parent.position),
+				undo,
+			),
 			rotation: RoccoRotation.multiply(undo, world.rotation),
 		}
 	}
@@ -93,11 +99,13 @@ local = {
 	),
 }
 
+## compose under the identity parent gives the local Pose.
 expect near(RoccoPose.compose(RoccoPose.identity, local), local)
 
+## compose of the identity child gives the parent.
 expect near(RoccoPose.compose(parent, RoccoPose.identity), parent)
 
-# A parent a quarter turn about +y sends a child at local +z to world +x.
+## A parent a quarter turn about +y sends a child at local +z to world +x.
 expect {
 	turned = {
 		position: {
@@ -126,7 +134,7 @@ expect {
 	near(RoccoPose.compose(turned, child), wanted)
 }
 
-# The child's rotation turns first, then the parent's.
+## The child's rotation turns first, then the parent's.
 expect {
 	world = RoccoPose.compose(parent, local)
 	forward = {
@@ -134,11 +142,14 @@ expect {
 		y: 0.0,
 		z: 1.0,
 	}
-	through_both = RoccoRotation.rotate(RoccoRotation.rotate(forward, local.rotation), parent.rotation)
+	through_both = RoccoRotation.rotate(
+		RoccoRotation.rotate(forward, local.rotation),
+		parent.rotation,
+	)
 	near_point(RoccoRotation.rotate(forward, world.rotation), through_both)
 }
 
-# A point in the child's space lands in the same place through the world Pose.
+## A point in the child's space lands in the same place through the world Pose.
 expect {
 	world = RoccoPose.compose(parent, local)
 	point = {
@@ -147,12 +158,20 @@ expect {
 		z: 1.7,
 	}
 	in_parent = RoccoVector.add(local.position, RoccoRotation.rotate(point, local.rotation))
-	through_parent = RoccoVector.add(parent.position, RoccoRotation.rotate(in_parent, parent.rotation))
-	near_point(RoccoVector.add(world.position, RoccoRotation.rotate(point, world.rotation)), through_parent)
+	through_parent = RoccoVector.add(
+		parent.position,
+		RoccoRotation.rotate(in_parent, parent.rotation),
+	)
+	near_point(
+		RoccoVector.add(world.position, RoccoRotation.rotate(point, world.rotation)),
+		through_parent,
+	)
 }
 
+## relative undoes compose.
 expect near(RoccoPose.relative(parent, RoccoPose.compose(parent, local)), local)
 
+## compose undoes relative.
 expect {
 	world = {
 		position: {
@@ -165,4 +184,5 @@ expect {
 	near(RoccoPose.compose(parent, RoccoPose.relative(parent, world)), world)
 }
 
+## A parent relative to itself is the identity.
 expect near(RoccoPose.relative(parent, parent), RoccoPose.identity)

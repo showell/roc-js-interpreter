@@ -6,7 +6,7 @@ The code here was written by AI coding agents (Claude), with human supervision.
 
 The SAT race was retired on 2026-11-28 (tag parked/sat-race; x86/LADDER.md, "Tried and parked"), so a section after that date has no SAT row. The SAT rows below are history, the record of what was measured.
 
-Each race has its own README, which says what it runs and how (x86/race for fib, x86/bank, x86/nibble, x86/bigdaddy, x86/rocco, x86/textrace and x86/buildrace). Every race's Roc contestant lives in benchmark_roc_programs/ since 2026-12-08, named for its race (fibonacci_bignum.roc, nibble_machine.roc, squares_race.roc and their `_wasm` twins, city.roc, bank_race.roc, rocco.roc, textrace.roc), with the wasm platform at benchmark_roc_programs/wasm_platform/; the sections below keep the paths and names of their day. This page keeps only the latest verdicts, side by side, with when and how each was taken, so a later run has something to be read against.
+Each race has its own README, which says what it runs and how (x86/race for fib, x86/bank, x86/nibble, x86/bigdaddy, x86/rocco, x86/textrace and x86/buildrace). This page keeps only the latest verdicts, side by side, with when and how each was taken, so a later run has something to be read against.
 
 **The method, for every row below:** the median of three runs, on a quiet box (a shared 2-core VM), each run timed from outside the program, from its start to its exit. Times are wall times. The box's load is its load average while the runs went.
 
