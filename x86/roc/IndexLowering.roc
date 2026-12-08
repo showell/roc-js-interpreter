@@ -115,19 +115,19 @@ IndexLowering :: [].{
 
 	## A `for ... of` step over the known array in `slot` (the header's
 	## rule): the next item stored at `stored` and the place in `slot + 1`
-	## moved on, or a jump to `exit` past the last item. The item is read by
-	## its array's layout: a boxed value as it is (`Boxed`), or a raw item by
+	## moved on, or a jump to `exit` past the last item. The item is read as
+	## its array is `laid`: a boxed value as it is (`Boxed`), or a raw item by
 	## its layout's lowering (`Raw`, RawArrays' `valued` at its place), the
 	## same read an item read in line makes.
 	walk_step_items : {
 		slot : U64,
 		stored : X86.Mem,
 		exit : Str,
-		items : [Boxed, Raw(RawArrays.RawLowering)],
+		laid : [Boxed, Raw(RawArrays.RawLowering)],
 	} -> List(Assembly.Statement)
-	walk_step_items = |{ slot, stored, exit, items }| {
+	walk_step_items = |{ slot, stored, exit, laid }| {
 		item_read =
-			match items {
+			match laid {
 				Boxed => [
 					Emit.shl(Rcx, 3),
 					Emit.plus(R8, Rcx),

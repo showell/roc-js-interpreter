@@ -7426,7 +7426,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 							slot,
 							stored: next_place,
 							exit: exit_label,
-							items: Boxed,
+							laid: Boxed,
 						}).concat(read.statements),
 						item: item_kind,
 					}
@@ -7440,7 +7440,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 								slot,
 								stored: next_place,
 								exit: exit_label,
-								items: Raw(lowering),
+								laid: Raw(lowering),
 							}),
 							item: lowering.item_kind,
 						}
