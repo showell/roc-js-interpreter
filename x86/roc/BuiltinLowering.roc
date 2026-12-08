@@ -410,7 +410,7 @@ BuiltinLowering :: [].{
 					FastPushed({
 						receiver,
 						base,
-						item: argument(0),
+						pushed: argument(0),
 						array: if receiver_kind == Value {
 							MaybeArray({
 								object_label: LoweringBasics.inner_label(site, "push_object"),
@@ -438,7 +438,7 @@ BuiltinLowering :: [].{
 			}
 			("push", given) if given > 0 =>
 				planned(
-					|_| Pushed({ receiver, items: argument_places(site, { base, count }) }),
+					|_| Pushed({ receiver, pushed: argument_places(site, { base, count }) }),
 					Number,
 				)
 			("pop", 0) => planned(|_| Popped(receiver), Value)
@@ -461,7 +461,7 @@ BuiltinLowering :: [].{
 				reduced_or_sliced = |_|
 					ReducedOrSliced({
 						receiver,
-						arguments: argument_places(site, { base, count }),
+						loaded: [(Rsi, argument(0)), (Rdx, argument(1))].take_first(count),
 						count: count.to_i64_wrap(),
 						routine,
 					})
@@ -506,7 +506,7 @@ BuiltinLowering :: [].{
 				index_sought = |_|
 					IndexSought({
 						receiver,
-						item: argument(0),
+						target: argument(0),
 						from: if count == 2 {
 							Ok(argument(1))
 						} else {
@@ -522,7 +522,7 @@ BuiltinLowering :: [].{
 				planned(
 					|_| ArrayConcatenated({
 						receiver,
-						items: argument_places(site, { base, count }),
+						added: argument_places(site, { base, count }),
 					}),
 					Array(Boxed),
 				)
@@ -554,7 +554,7 @@ BuiltinLowering :: [].{
 							|fast| {
 								fast,
 								key: argument(0),
-								value: if fast.holds == MapOnly and fast.answer == Receiver {
+								mapped: if fast.holds == MapOnly and fast.answer == Receiver {
 									Ok(argument(1))
 								} else {
 									Err(NoValue)
@@ -571,11 +571,11 @@ BuiltinLowering :: [].{
 			("shift", 0) => planned(|_| Shifted(receiver), Value)
 			("unshift", _) =>
 				planned(
-					|_| Unshifted({ receiver, items: argument_places(site, { base, count }) }),
+					|_| Unshifted({ receiver, prepended: argument_places(site, { base, count }) }),
 					Number,
 				)
 			("lastIndexOf", 1) =>
-				planned(|_| LastIndexSought({ receiver, item: argument(0) }), Number)
+				planned(|_| LastIndexSought({ receiver, target: argument(0) }), Number)
 			_ => {
 				given = LoweringBasics.count_text(count, "argument")
 				LoweringBasics.refusal(site, "`${name}` with ${given} is not compiled yet")
@@ -1058,7 +1058,7 @@ BuiltinLowering :: [].{
 				}
 			("isNaN", 1) =>
 				match kind_of(0) {
-					Integer(_) => answered(NotNaN, Boolean)
+					Integer(_) => answered(KnownFalse, Boolean)
 					kind if is_scalar(kind) =>
 						answered(
 							Called({
@@ -1272,7 +1272,7 @@ fast_push_items : LoweringBasics.Site,
 {
 	receiver : X86.Mem,
 	base : U64,
-	item : X86.Mem,
+	pushed : X86.Mem,
 	array : [KnownArray, MaybeArray({ object_label : Str, name_label : Str })],
 	stored : HeapElementKinds.ItemStored,
 	item_label : Str,
@@ -1283,7 +1283,7 @@ fast_push_items = |
 	{
 		receiver,
 		base,
-		item,
+		pushed,
 		array,
 		stored,
 		item_label,
@@ -1292,12 +1292,18 @@ fast_push_items = |
 | {
 	slow_label = way.slow
 	done_label = way.done
-	(tag_tested, object_tested, object_items) = match array {
-		KnownArray => ([], [], [])
+	tag_tested = match array {
+		KnownArray => []
+		MaybeArray(_) =>
+			RuntimeBuilders.tag_load_items(Rdi)
+				.concat([Emit.cmp_imm(Rcx, Boxing.array_tag), Emit.jcc(Ne, slow_label)])
+	}
+	# An object, a `MaybeArray`'s other way: its tag tested on the slow way,
+	# and its own `push` called.
+	(object_tested, object_items) = match array {
+		KnownArray => ([], [])
 		MaybeArray({ object_label, name_label }) =>
 			(
-				RuntimeBuilders.tag_load_items(Rdi)
-					.concat([Emit.cmp_imm(Rcx, Boxing.array_tag), Emit.jcc(Ne, slow_label)]),
 				[Emit.load(Rdi, receiver)]
 					.concat(RuntimeBuilders.tag_load_items(Rdi))
 					.concat([Emit.cmp_imm(Rcx, Boxing.object_tag), Emit.jcc(E, object_label)]),
@@ -1307,8 +1313,8 @@ fast_push_items = |
 						Emit.mov(Rdx, Rax),
 						Emit.load(Rdi, receiver),
 						Emit.address_of(Rsi, name_label),
-						# The property path's method number: none of a Map's or a
-						# Set's, so a receiver that is neither has its own
+						# The property path's method number: none of a Map's or
+						# a Set's, so a receiver that is neither has its own
 						# property called.
 						Emit.imm(Rcx, BuiltinLowering.collection_methods.len().to_i64_wrap()),
 						Emit.call(Runtime.collection_method),
@@ -1325,7 +1331,7 @@ fast_push_items = |
 			Emit.load(R8, Emit.mem(Rdi, 8)),
 			Emit.cmp(Rcx, R8),
 			Emit.jcc(Ae, slow_label),
-			Emit.load(Rsi, item),
+			Emit.load(Rsi, pushed),
 		])
 		.concat(HeapElementKinds.kind_kept_items({ bits: Rsi, stored, label: item_label }))
 		.concat([
@@ -1343,7 +1349,7 @@ fast_push_items = |
 		.concat(object_tested)
 		.concat([
 			Emit.load(Rdi, receiver),
-			Emit.load(Rsi, item),
+			Emit.load(Rsi, pushed),
 			Emit.call(Runtime.push),
 			Emit.store(receiver, Rax),
 			Emit.jmp(done_label),
@@ -1408,7 +1414,7 @@ collection_fast_items :
 		fast : CollectionFast,
 		receiver : X86.Mem,
 		key : X86.Mem,
-		value : Try(X86.Mem, [NoValue]),
+		mapped : Try(X86.Mem, [NoValue]),
 		way : { slow : Str, done : Str },
 		slow_items : List(Assembly.Statement),
 	} -> List(Assembly.Statement)
@@ -1417,7 +1423,7 @@ collection_fast_items = |
 		fast,
 		receiver,
 		key,
-		value: valued,
+		mapped,
 		way,
 		slow_items,
 	},
@@ -1429,7 +1435,7 @@ collection_fast_items = |
 		SetOnly => [Emit.cmp_imm(Rcx, 1), Emit.jcc(Ne, slow_label)]
 		MapOrSet => [Emit.cmp_imm(Rcx, 2), Emit.jcc(Ae, slow_label)]
 	}
-	value = match valued {
+	value = match mapped {
 		Ok(place) => [Emit.load(Rdx, place)]
 		Err(NoValue) => []
 	}
@@ -1562,7 +1568,7 @@ BuiltinPlan : [
 		{
 			receiver : X86.Mem,
 			base : U64,
-			item : X86.Mem,
+			pushed : X86.Mem,
 			array : [KnownArray, MaybeArray({ object_label : Str, name_label : Str })],
 			stored : HeapElementKinds.ItemStored,
 			item_label : Str,
@@ -1570,9 +1576,9 @@ BuiltinPlan : [
 		},
 	),
 
-	## An array's `push` of each of `items` in turn by `runtime_push`, the
+	## An array's `push` of each of `pushed` in turn by `runtime_push`, the
 	## last length the answer.
-	Pushed({ receiver : X86.Mem, items : List(X86.Mem) }),
+	Pushed({ receiver : X86.Mem, pushed : List(X86.Mem) }),
 
 	## An array's `pop`, the item at the receiver's place.
 	Popped(X86.Mem),
@@ -1587,12 +1593,12 @@ BuiltinPlan : [
 		},
 	),
 
-	## `reduce` or `slice` by `routine`, of its `count` `arguments` (two at
-	## most), in `rsi` and `rdx`.
+	## `reduce` or `slice` by `routine`, of its `count` arguments (two at
+	## most), each `loaded` into its register.
 	ReducedOrSliced(
 		{
 			receiver : X86.Mem,
-			arguments : List(X86.Mem),
+			loaded : List((X86.Register, X86.Mem)),
 			count : I64,
 			routine : Str,
 		},
@@ -1618,11 +1624,11 @@ BuiltinPlan : [
 		},
 	),
 
-	## `indexOf` (`sought` 0) or `includes` (1) of `item`, `from` a start.
+	## `indexOf` (`sought` 0) or `includes` (1) of `target`, `from` a start.
 	IndexSought(
 		{
 			receiver : X86.Mem,
-			item : X86.Mem,
+			target : X86.Mem,
 			from : Try(X86.Mem, [NoStart]),
 			count : I64,
 			sought : I64,
@@ -1630,8 +1636,8 @@ BuiltinPlan : [
 	),
 
 	## An array's `concat`: the receiver checked an array and copied, then
-	## each of `items` added.
-	ArrayConcatenated({ receiver : X86.Mem, items : List(X86.Mem) }),
+	## each of `added` added.
+	ArrayConcatenated({ receiver : X86.Mem, added : List(X86.Mem) }),
 
 	## `reverse`, or `sort` by the comparer given or `undefined`.
 	Reordered({ receiver : X86.Mem, order : [Reversed, Sorted(Argument)] }),
@@ -1664,10 +1670,10 @@ BuiltinPlan : [
 	Shifted(X86.Mem),
 
 	## `unshift`: `splice(0, 0, ...items)`, then the length.
-	Unshifted({ receiver : X86.Mem, items : List(X86.Mem) }),
+	Unshifted({ receiver : X86.Mem, prepended : List(X86.Mem) }),
 
-	## `lastIndexOf` of `item`.
-	LastIndexSought({ receiver : X86.Mem, item : X86.Mem }),
+	## `lastIndexOf` of `target`.
+	LastIndexSought({ receiver : X86.Mem, target : X86.Mem }),
 
 	## The program's arguments, an array made once (Runtime's
 	## `program_arguments`), at a place.
@@ -1791,7 +1797,7 @@ Conversion : [
 	Called({ routine : Str, argument : X86.Mem }),
 
 	## `isNaN` of an `Integer`: `false`.
-	NotNaN,
+	KnownFalse,
 
 	## `parseInt` of `text`, by a radix not given, a value's, or an
 	## `Integer`'s made a double.
@@ -1802,17 +1808,17 @@ Conversion : [
 ## (`number_items`).
 CheckedNumber : { kind : LoweringBasics.Kind, place : X86.Mem }
 
-## A checked number's statements: its check, then its load into `reg`.
+## A checked number's statements: its check, then its load into `register`.
 number_items : X86.Register, CheckedNumber -> List(Assembly.Statement)
-number_items = |reg, number|
-	LoweringBasics.number_check_items(number).append(Emit.load(reg, number.place))
+number_items = |register, number|
+	LoweringBasics.number_check_items(number).append(Emit.load(register, number.place))
 
-## A collection method's fast way at a site: its path, the key and the
-## value (`set`'s alone) it passes, and its slow way's labels.
+## A collection method's fast way at a site: its path, the key it passes,
+## the value a `set` maps the key to (`mapped`), and its slow way's labels.
 CollectionFastCall : {
 	fast : CollectionFast,
 	key : X86.Mem,
-	value : Try(X86.Mem, [NoValue]),
+	mapped : Try(X86.Mem, [NoValue]),
 	way : { slow : Str, done : Str },
 }
 
@@ -1830,12 +1836,12 @@ argument_places = |site, { base, count }| {
 	$places
 }
 
-## An argument loaded into `reg`: `undefined` when it is missing.
+## An argument loaded into `register`: `undefined` when it is missing.
 argument_item : X86.Register, Argument -> Assembly.Statement
-argument_item = |reg, argument|
+argument_item = |register, argument|
 	match argument {
-		Given(place) => Emit.load(reg, place)
-		Missing => Emit.imm(reg, Boxing.undefined_bits)
+		Given(place) => Emit.load(register, place)
+		Missing => Emit.imm(register, Boxing.undefined_bits)
 	}
 
 ## The statements that carry out a builtin plan at a site.
@@ -1996,7 +2002,7 @@ builtin_plan_items = |site, plan|
 				Zero => [Emit.zero(Rax)]
 				Copied(place) => [Emit.load(Rax, place)]
 				Called({ routine, argument }) => [Emit.load(Rdi, argument), Emit.call(routine)]
-				NotNaN => [Emit.imm(Rax, Boxing.false_bits)]
+				KnownFalse => [Emit.imm(Rax, Boxing.false_bits)]
 				Parsed({ text, radix }) => {
 					radixed = match radix {
 						NoRadix => [Emit.imm(Rsi, Boxing.undefined_bits)]
@@ -2039,8 +2045,8 @@ builtin_plan_items = |site, plan|
 		Took(took) => took_items(took)
 		RawPushed(raw) => raw_push_items(raw)
 		FastPushed(fast) => fast_push_items(site, fast)
-		Pushed({ receiver, items }) =>
-			items
+		Pushed({ receiver, pushed }) =>
+			pushed
 				.join_map(
 					|item| [
 						Emit.load(Rdi, receiver),
@@ -2060,26 +2066,16 @@ builtin_plan_items = |site, plan|
 			Emit.call(routine),
 			Emit.store(receiver, Rax),
 		]
-		ReducedOrSliced({ receiver, arguments, count, routine }) => {
-			var $loaded = [Emit.load(Rdi, receiver)]
-			for (place, reg) in arguments.map_with_index(
-				|place, at| (
-					place,
-					if at == 0 {
-						Rsi
-					} else {
-						Rdx
-					},
-				),
-			) {
-				$loaded = $loaded.append(Emit.load(reg, place))
-			}
-			$loaded.concat([
-				Emit.imm(Rcx, count),
-				Emit.call(routine),
-				Emit.store(receiver, Rax),
-			])
-		}
+		ReducedOrSliced({ receiver, loaded, count, routine }) =>
+			[
+				[Emit.load(Rdi, receiver)],
+				loaded.map(|(register, place)| Emit.load(register, place)),
+				[
+					Emit.imm(Rcx, count),
+					Emit.call(routine),
+					Emit.store(receiver, Rax),
+				],
+			].join()
 		Joined({ receiver, boxed, separator }) => {
 			copied = match boxed {
 				Ok(boxed_label) => [
@@ -2111,12 +2107,12 @@ builtin_plan_items = |site, plan|
 			Emit.call(Runtime.search),
 			Emit.store(receiver, Rax),
 		]
-		IndexSought({ receiver, item, from, count, sought }) => {
+		IndexSought({ receiver, target, from, count, sought }) => {
 			started = match from {
 				Ok(start) => [Emit.load(Rdx, start)]
 				Err(NoStart) => []
 			}
-			[Emit.load(Rdi, receiver), Emit.load(Rsi, item)]
+			[Emit.load(Rdi, receiver), Emit.load(Rsi, target)]
 				.concat(started)
 				.concat([
 					Emit.imm(Rcx, count),
@@ -2125,7 +2121,7 @@ builtin_plan_items = |site, plan|
 					Emit.store(receiver, Rax),
 				])
 		}
-		ArrayConcatenated({ receiver, items }) =>
+		ArrayConcatenated({ receiver, added }) =>
 			[Emit.load(Rdi, receiver)]
 				.concat(RuntimeBuilders.array_check_items)
 				.concat([
@@ -2134,7 +2130,7 @@ builtin_plan_items = |site, plan|
 					Emit.store(receiver, Rax),
 				])
 				.concat(
-					items.join_map(
+					added.join_map(
 						|item| [
 							Emit.load(Rdi, receiver),
 							Emit.shl(Rdi, 16),
@@ -2174,12 +2170,12 @@ builtin_plan_items = |site, plan|
 						Emit.store(receiver, Rax),
 					])
 			match fast {
-				Ok({ fast: path, key, value, way }) =>
+				Ok({ fast: path, key, mapped, way }) =>
 					collection_fast_items({
 						fast: path,
 						receiver,
 						key,
-						value,
+						mapped,
 						way,
 						slow_items,
 					})
@@ -2209,15 +2205,15 @@ builtin_plan_items = |site, plan|
 			Emit.call(Runtime.get_index),
 			Emit.store(receiver, Rax),
 		]
-		Unshifted({ receiver, items }) => {
+		Unshifted({ receiver, prepended }) => {
 			var $filled = [
-				Emit.imm(Rdi, (items.len() + 2).to_i64_wrap()),
+				Emit.imm(Rdi, (prepended.len() + 2).to_i64_wrap()),
 				Emit.call(Runtime.new_array),
 				Emit.zero(Rcx),
 				Emit.store(Emit.mem(Rdx, 0), Rcx),
 				Emit.store(Emit.mem(Rdx, 8), Rcx),
 			]
-			for (item, at) in items.map_with_index(|item, at| (item, at)) {
+			for (item, at) in prepended.map_with_index(|item, at| (item, at)) {
 				$filled = $filled.concat([
 					Emit.load(Rcx, item),
 					Emit.store(Emit.mem(Rdx, (16 + 8 * at).to_i64_wrap()), Rcx),
@@ -2236,9 +2232,9 @@ builtin_plan_items = |site, plan|
 				Emit.store(receiver, Rax),
 			])
 		}
-		LastIndexSought({ receiver, item }) => [
+		LastIndexSought({ receiver, target }) => [
 			Emit.load(Rdi, receiver),
-			Emit.load(Rsi, item),
+			Emit.load(Rsi, target),
 			Emit.call(Runtime.last_index_of),
 			Emit.store(receiver, Rax),
 		]
