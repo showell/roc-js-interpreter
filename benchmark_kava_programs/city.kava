@@ -51,6 +51,8 @@ const NEWS: string[] = [
   "Teachers say the smith fixed the bell, and the bell rings again!",
 ];
 const STAGES: string[] = ["census", "clerk", "sort", "streets", "sieve", "words", "evening"];
+// The marks the newsletter's words lose before they are counted.
+const MARKS: string[] = [",", ".", ";", "!"];
 
 // The subset has no parseInt, so digits are read one at a time.
 function parseNumber(text: string): i32 {
@@ -401,7 +403,7 @@ function day(seed: i32, talk: boolean): Day {
   const counts: Map<string, i32> = new Map();
   for (const raw of newsletter.split(" ")) {
     let word = raw.toLowerCase();
-    for (const mark of [",", ".", ";", "!"]) word = word.replaceAll(mark, "");
+    for (const mark of MARKS) word = word.replaceAll(mark, "");
     if (word === "") continue;
     counts.set(word, (counts.has(word) ? counts.get(word) : 0) + 1);
   }
