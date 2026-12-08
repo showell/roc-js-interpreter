@@ -59,6 +59,7 @@
 import Assembly
 import FrameValues
 import InstructionTable
+import Moves
 import X86
 
 Webs :: [].{
@@ -70,7 +71,7 @@ Webs :: [].{
 		innermost_loops : List({ head : U64, back : U64 }),
 		free_registers : List(X86.Register),
 		extra_registers : List(X86.Register),
-		busy_sets : List(U32),
+		busy_sets : List({ read_after : U32, written : U32 }),
 		barred : Set(I32),
 		spoils : List(List(X86.Register)),
 	}
@@ -102,10 +103,11 @@ Webs :: [].{
 			innermost_loops: innermost,
 			free_registers: free,
 			extra_registers: extra,
-			busy_sets: busy,
+			busy_sets: busy_parts,
 			barred,
 			spoils,
 		} = prepared
+		busy = busy_parts.map(|one| U32.bitwise_or(one.read_after, one.written))
 		# The number FrameValues' reaching sets give a value from before the
 		# function or from a way its walk can't follow: the statements' count.
 		unknown = statements.len()
@@ -481,8 +483,9 @@ Webs :: [].{
 				)
 		}
 		# A web whose only clashes with an extra register come before its
-		# first load is split: its stores before the point after the last
-		# clash stay in the frame, and one reload into the register there
+		# first load is split: its stores before the point past the last
+		# clash and the statement after it (which may read the register)
+		# stay in the frame, and one reload into the register there
 		# serves every load after it. The stores before it must sit in one
 		# straight run up to the point, so every way from them to a load
 		# passes the reload.
@@ -496,7 +499,10 @@ Webs :: [].{
 						and (live_after(web, one.at) or stores.contains(one.at)),
 				)
 				.map(|one| one.at)
-			point = clashes.fold(0, |most, at| U64.max(most, at + 1))
+			# A statement's busy bits are what it writes and what is read after
+			# it, so the statement after the last clash may still read the
+			# register (the clash's read): the reload goes after that one too.
+			point = clashes.fold(0, |most, at| U64.max(most, at + 2))
 			before = stores.keep_if(|at| at < point)
 			first = before.fold(point, |least, at| U64.min(least, at))
 			inside = |label|
@@ -639,6 +645,63 @@ Webs :: [].{
 				}
 			}
 		}
+		# THE EXTRA REGISTERS' RULES, held at every compile. A web in rsi or
+		# rdi, which the lowering writes and reads itself:
+		# - is moved by a loop inside a loop;
+		# - holds its register only where the lowering neither writes it nor
+		#   reads it after (`busy`), from its reload on when it is split;
+		# - when split, is reloaded where the lowering reads the register no
+		#   more, after its last store before the reload, and loaded only
+		#   after the reload, in a run no way enters but at its start.
+		for pick in chosen {
+			if extra.any(|other| same_register(other, pick.register)) {
+				web = webs.get(pick.web) ?? crash "Webs.coloring: a web"
+				place = pick.displacement.to_str()
+				deepest = web.stores.concat(web.loads.map(|load| load.at)).fold(
+					0,
+					|most, at| U64.max(most, depth_at(at)),
+				)
+				if deepest < 2 {
+					crash "Webs.coloring: ${place}'s extra register outside a loop in a loop"
+				}
+				bit = bit_of(pick.register)
+				busy_held = busy.map_with_index(|bits, at| { bits, at }).any(
+					|one|
+						one.at >= pick.from
+							and U32.bitwise_and(one.bits, bit) != 0
+							and (live_after(pick.web, one.at) or web.stores.contains(one.at)),
+				)
+				if busy_held {
+					crash "Webs.coloring: ${place}'s extra register is busy"
+				}
+				if pick.from > 0 {
+					read_on = match busy_parts.get(pick.from - 1) {
+						Ok(one) => U32.bitwise_and(one.read_after, bit) != 0
+						Err(_) => True
+					}
+					loaded_early = web.loads.any(|load| load.at < pick.from)
+					first = web.stores.keep_if(|at| at < pick.from).fold(
+						pick.from,
+						|least, at| U64.min(least, at),
+					)
+					entered = |label|
+						(jumps_to.get(label) ?? []).any(|at| at < first or at >= pick.from)
+					entered_inside = statements.sublist({
+						start: first,
+						len: pick.from - first,
+					}).any(
+						|statement|
+							match statement {
+								Mark(label) | SlowMark({ label, done: _ }) => entered(label)
+								_ => False
+							},
+					)
+					if read_on or loaded_early or entered_inside {
+						crash "Webs.coloring: ${place}'s split breaks the reload rule"
+					}
+				}
+			}
+		}
 		var $around = Dict.empty()
 		for one in spoiling {
 			kept = chosen.keep_if(
@@ -653,6 +716,27 @@ Webs :: [].{
 				)
 			}
 		}
+		# THE SPOILING RULE, held at every compile: a colored web live across a
+		# statement that spoils its register is stored before it and loaded
+		# after it.
+		around = $around
+		for one in spoiling {
+			for pick in chosen {
+				spoiled = one.spoiled.any(|register| same_register(register, pick.register))
+				if spoiled and live_after(pick.web, one.at) {
+					kept = (around.get(one.at) ?? []).any(
+						|held| held.displacement == pick.displacement and same_register(
+							held.register,
+							pick.register,
+						),
+					)
+					if !kept {
+						place = pick.displacement.to_str()
+						crash "Webs.coloring: ${place} spoiled, unkept"
+					}
+				}
+			}
+		}
 		var $registers = []
 		for pick in chosen {
 			if !$registers.any(|register| same_register(register, pick.register)) {
@@ -662,7 +746,7 @@ Webs :: [].{
 		{
 			moves: renamed,
 			reloads: $reloads,
-			around: $around,
+			around,
 			registers: $registers,
 			colored_webs: chosen.map(
 				|pick| {
@@ -929,6 +1013,74 @@ is_carried = |carried|
 
 ## ── Expects: one function's statements in a frame, promoted as Registers does ──
 
+## A web split for an extra register is reloaded after the lowering's last
+## read of the register: `mov rdx, [rdi+16]` after the web's store reads
+## rdi, so the reload goes after it, before the web's first load
+## (kava/tests/words-fallback-walked-rows.kava died when it went before).
+expect {
+	place = Based({
+		base: Rbp,
+		index: NoIndex,
+		displacement: -8,
+	})
+	through_rdi = |displacement| Based({ base: Rdi, index: NoIndex, displacement })
+	framed = [
+		Assembly.Statement.Instruction(Push(Rbp)),
+		Instruction(MovRegReg({ to: Rbp, from: Rsp })),
+		Instruction(
+			AluImm({
+				operation: Sub,
+				to: Rsp,
+				value: 48,
+			}),
+		),
+		Mark("outer"),
+		Mark("inner"),
+		Instruction(MovRegReg({ to: Rdi, from: Rax })),
+		Instruction(MovRegMem({ to: Rcx, from: through_rdi(0) })),
+		Instruction(MovMemReg({ to: place, from: Rcx })),
+		Instruction(MovRegMem({ to: Rdx, from: through_rdi(16) })),
+		Instruction(MovRegMem({ to: Rax, from: place })),
+		Instruction(MovRegMem({ to: Rcx, from: place })),
+		Instruction(
+			Alu({
+				operation: Add,
+				to: Rax,
+				from: Rcx,
+			}),
+		),
+		Instruction(
+			Alu({
+				operation: Add,
+				to: Rax,
+				from: Rdx,
+			}),
+		),
+		JccTo({ condition: L, label: "inner" }),
+		JccTo({ condition: L, label: "outer" }),
+		Instruction(MovRegReg({ to: Rsp, from: Rbp })),
+		Instruction(Pop(Rbp)),
+		Instruction(Ret),
+	]
+	loops = loops_of(framed)
+	answer = Webs.coloring({
+		statements: framed,
+		live_sets: FrameValues.live_sets_after(framed, |_| False),
+		reaching_sets: FrameValues.reaching_sets_before(framed),
+		depths: framed.map_with_index(
+			|_, at| loops.keep_if(|loop| loop.head <= at and at <= loop.back).len(),
+		),
+		innermost_loops: loops,
+		free_registers: [],
+		extra_registers: [Rdi],
+		busy_sets: Moves.busy_sets(framed),
+		barred: Set.empty(),
+		spoils: framed.map(|_| []),
+	})
+	# The reload comes before the first load (9), after the read of rdi (8).
+	answer.reloads.keys() == [9]
+}
+
 ## `body` in a frame made at its start and taken down before its `ret`,
 ## promoted, with a routine for its calls after it.
 promoted_body : List(Assembly.Statement) -> List(Assembly.Statement)
@@ -969,7 +1121,7 @@ promoted_body = |body_statements| {
 		innermost_loops: loops,
 		free_registers: [R9, R10, R11, Rbx],
 		extra_registers: [],
-		busy_sets: List.repeat(0, framed.len()),
+		busy_sets: List.repeat({ read_after: 0, written: 0 }, framed.len()),
 		barred: Set.empty(),
 		spoils: framed.map(
 			|statement|

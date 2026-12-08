@@ -221,9 +221,9 @@ Moves :: [].{
 		$running
 	}
 
-	## **REGISTERS BUSY**, a prepared fact for Webs: before each statement's
-	## place, the general registers it writes or that are read after it
-	## before being written (by the walk `dead_dropped` makes, labels
+	## **REGISTERS BUSY**, a prepared fact for Webs: at each statement, the
+	## general registers it writes (`written`) and those read after it
+	## before being written (`read_after`) (by the walk `dead_dropped` makes, labels
 	## settled), as bits, no way falling off the function's end (every way
 	## out is a `ret` or a jump). A call reads every register but rsi and rdi, and
 	## of those the ones written since the call before it (the lowering
@@ -231,7 +231,7 @@ Moves :: [].{
 	## the answer, since a register the function uses besides it is restored
 	## before the `ret` (Registers); data, and any instruction Moves reads as
 	## reading every register, read every register.
-	busy_sets : List(Assembly.Statement) -> List(U32)
+	busy_sets : List(Assembly.Statement) -> List({ read_after : U32, written : U32 })
 	busy_sets = |statements| {
 		named = Assembly.named_labels(statements)
 		base = settled_labels(statements, { named, beside: alone, walk: 0 })
@@ -316,7 +316,7 @@ Moves :: [].{
 		while $at > 0 {
 			$at = $at - 1
 			statement = statements.get($at) ?? crash "Moves.busy_sets: a statement"
-			$busy = $busy.append(both($read, written_by(statement)))
+			$busy = $busy.append({ read_after: $read, written: written_by(statement) })
 			$read = read_from(statement, $at, $read, labels)
 		}
 		# Found last first: put in running order.
