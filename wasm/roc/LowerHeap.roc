@@ -255,9 +255,37 @@ LowerHeap :: [].{
 						I32Add,
 					].concat(Arrays.item_load_instructions(emitted_field(context, items)))
 				} else {
+					# The index in its own depth local: one unsigned compare with the
+					# length, below 0 being past it, then the in-line load.
+					index = taken.low.integers + taken.low.stack_entries.len() + 1
 					field = emitted_field(context, items)
-					read = checked_read_instructions(texts, { index: frame, field })
-					[F64ConvertI64S].concat(read)
+					record = [LocalGet(texts), I32WrapI64]
+					List.join([
+						[
+							LocalSet(index),
+							LocalSet(texts),
+							LocalGet(index),
+						],
+						record,
+						[
+							I64Load(Arrays.length_place),
+							I64LtU,
+							I32Eqz,
+							If(Empty),
+							Unreachable,
+							End,
+						],
+						record,
+						[
+							I32Load(Arrays.items_place),
+							LocalGet(index),
+							I32WrapI64,
+							I32Const(Arrays.item_shift(field)),
+							I32Shl,
+							I32Add,
+						],
+						Arrays.item_load_instructions(field),
+					])
 				}
 				Ok(LowerStack.push(taken.low, { kind, instructions: code }))
 			}
@@ -919,4 +947,19 @@ scalar_updated = |ready, { replaced, key, step }| {
 	}
 	rest = { ..ready, stack_entries: ready.stack_entries.drop_last(1) }
 	Ok(LowerStack.push(rest, { kind: Number, instructions: code }))
+}
+
+## An unguarded read by a double index tests it whole, not below 0 and
+## below the length, traps on any other (`unreachable`, the routine's), and
+## loads an `i64[]`'s word with an `i64.load`.
+expect {
+	code = checked_read_instructions(7, { index: 3, field: Whole })
+	tests = code.keep_if(
+		|each|
+			match each {
+				F64Ge | F64Lt | F64Trunc | Unreachable | I64Load(_) => True
+				_ => False
+			},
+	)
+	tests.len() == 6
 }

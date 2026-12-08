@@ -104,6 +104,7 @@ import Structure
 import Wasm
 import kava.KavaTypes
 import kava.KavaTypingProved
+import x86.CountedWalks
 import x86.IntegerSlots
 import x86.Intermediate
 import x86.LaidOut
@@ -200,7 +201,7 @@ Lower :: [].{
 					facts.program,
 					{ signatures, words: !words.is_empty() },
 				)
-				# Each code's integer declarations, then the slots an inlined body's
+				# Each code's integer declarations, the slots an inlined body's
 				# parameter took whose parameter kava proves an integer
 				# (IntegerSlots' `inlined_wholes`, the rule js-x86 reads too).
 				declared = IntegerSlots.whole_locals_of(facts.program, proved.integers)
@@ -208,8 +209,14 @@ Lower :: [].{
 					parameter_range(code_types, { callee, parameter })
 				inlined = |index|
 					IntegerSlots.inlined_wholes(facts.inlined_parameters, { index, range_of })
+				# And each counted walk's place (CountedWalks' `counted_places`, the
+				# shape's one home): a whole number from 0 below 2^53.
+				counted = |index|
+					CountedWalks.counted_places(LowerTypes.item_at(facts.program.codes, index)).map(
+						|slot| { slot, range: { low: 0, high: 9007199254740991 } },
+					)
 				whole_locals = declared.map_with_index(
-					|wholes, index| wholes.concat(inlined(index)),
+					|wholes, index| List.join([wholes, inlined(index), counted(index)]),
 				)
 				top_scope = scope_size(tree)
 				program_module(
