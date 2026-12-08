@@ -653,11 +653,9 @@ CityRace :: [].{
 			}
 		}
 		var $place = 0.U64
-		for resident in ordered {
-			if $place % 25 == 0 {
-				$checksum = $checksum.add([resident.id.to_str()])
-			}
-			$place = $place + 1
+		while $place < ordered.len() {
+			$checksum = $checksum.add([item_at(ordered, $place).id.to_str()])
+			$place = $place + 25
 		}
 		eldest = districts.map(
 			|district|
