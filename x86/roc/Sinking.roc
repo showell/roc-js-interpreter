@@ -132,13 +132,25 @@ Sinking :: [].{
 		var $sinks = []
 		while $store < statements.len() {
 			match sink_of(context, { store: $store, floor: $floor }) {
-				Ok({ start, to, end, seen, offset, renames }) if apart(
-					{ start, to, seen: $seen },
-					{ moved: $moved, seen },
-				) => {
+				Ok(
+					{
+						start,
+						to,
+						end,
+						seen,
+						offset,
+						renames,
+					},
+				) if apart({ start, to, seen: $seen }, { moved: $moved, seen }) => {
+					# Each chain statement reads a copied input from its source.
+					renamed = |statement|
+						renames.fold(
+							statement,
+							|current, rename| statement_read_renamed(current, rename) ?? current,
+						)
 					chain = statements
 						.sublist({ start, len: $store + 1 - start })
-						.map(|statement| statement_renamed(statement, renames))
+						.map(renamed)
 					$sinks = $sinks.append({
 						offset: match offset {
 							Place(displacement) => (0 - displacement).to_u64_wrap()
@@ -271,10 +283,21 @@ sink_of = |context, { store, floor }| {
 		_ => return Err(NoSink)
 	}
 	found = chain_of(context, { store, floor, unit: stored.unit })
-	renames = sources_of(context, { start: found.start, store, floor, chain: found })
+	renames = sources_of(
+		context,
+		{
+			start: found.start,
+			store,
+			floor,
+			chain: found,
+		},
+	)
 	renamed_inputs = renames.fold(
 		found.inputs,
-		|inputs, one| U32.bitwise_or(without(inputs, Moves.register_bit(one.copy)), Moves.register_bit(one.source)),
+		|inputs, one| U32.bitwise_or(
+			without(inputs, Moves.register_bit(one.copy)),
+			Moves.register_bit(one.source),
+		),
 	)
 	chain = { ..found, inputs: renamed_inputs }
 	flagged = chain.start < store
@@ -1271,8 +1294,14 @@ Rename : { copy : X86.Register, source : X86.Register }
 ## last write a move from another register, or a move from a register whose
 ## own last write before it is a move, the source not written since. Only
 ## an input every chain instruction can read from another register
-## (`read_renamed`) is renamed.
-sources_of : FunctionCode, { start : U64, store : U64, floor : U64, chain : Chain } -> List(Rename)
+## (`statement_read_renamed`) is renamed.
+sources_of : FunctionCode,
+{
+	start : U64,
+	store : U64,
+	floor : U64,
+	chain : Chain,
+} -> List(Rename)
 sources_of = |context, { start, store, floor, chain }| {
 	moved_statements = context.statements.sublist({ start, len: store + 1 - start })
 	unwritten = |register| U32.bitwise_and(chain.writes, Moves.register_bit(register)) == 0
@@ -1282,12 +1311,16 @@ sources_of = |context, { start, store, floor, chain }| {
 		.join_map(
 			|register|
 				match source_at(context, { register, at: start, floor }) {
-					Ok(source) =>
-						if unwritten(register) and unwritten(source) and moved_statements.all(|statement| statement_read_renamed(statement, { copy: register, source }).is_ok()) {
-							[{ copy: register, source }]
+					Ok(source) => {
+						rename = { copy: register, source }
+						readable = |statement| statement_read_renamed(statement, rename).is_ok()
+						kept = unwritten(register) and unwritten(source)
+						if kept and moved_statements.all(readable) {
+							[rename]
 						} else {
 							[]
 						}
+					}
 					Err(_) => []
 				},
 		)
@@ -1295,7 +1328,12 @@ sources_of = |context, { start, store, floor, chain }| {
 
 ## The register whose value `register` holds just before `at`, by the copies
 ## before it, when it is a copy; at most three copies back.
-source_at : FunctionCode, { register : X86.Register, at : U64, floor : U64 } -> Try(X86.Register, [NoSource])
+source_at : FunctionCode,
+{
+	register : X86.Register,
+	at : U64,
+	floor : U64,
+} -> Try(X86.Register, [NoSource])
 source_at = |context, { register, at, floor }| {
 	var $wanted = register
 	var $from = at
@@ -1328,7 +1366,12 @@ source_at = |context, { register, at, floor }| {
 
 ## The last instruction before `before`, back to `floor`, that writes
 ## `register`, along the straight run (labels nothing names passed by).
-last_write : FunctionCode, { register : X86.Register, before : U64, floor : U64 } -> Try({ at : U64, instruction : X86.Instruction }, [NotFound])
+last_write : FunctionCode,
+{
+	register : X86.Register,
+	before : U64,
+	floor : U64,
+} -> Try({ at : U64, instruction : X86.Instruction }, [NotFound])
 last_write = |context, { register, before, floor }| {
 	unit = Moves.register_bit(register)
 	var $at = before
@@ -1360,18 +1403,6 @@ last_write = |context, { register, before, floor }| {
 	$found
 }
 
-## A chain's statement with its reads of the copy made reads of the source.
-statement_renamed : Assembly.Statement, List(Rename) -> Assembly.Statement
-statement_renamed = |statement, renames|
-	renames.fold(
-		statement,
-		|current, rename|
-			match statement_read_renamed(current, rename) {
-				Ok(renamed) => renamed
-				Err(_) => current
-			},
-	)
-
 ## A statement with its reads of `copy` made reads of `source`, when every
 ## read of it is one the forms below take from another register; a
 ## statement that doesn't read `copy` is as it is.
@@ -1388,10 +1419,15 @@ statement_read_renamed = |statement, { copy, source }| {
 				Ok(statement)
 			} else {
 				match instruction {
-					MovRegReg({ to, from }) if same(from, copy) => Ok(Instruction(MovRegReg({ to, from: source })))
+					MovRegReg({ to, from }) if same(from, copy) => Ok(
+						Instruction(MovRegReg({ to, from: source })),
+					)
 					Alu({ operation, to, from }) if same(from, copy) and !same(to, copy) =>
 						Ok(Instruction(Alu({ operation, to, from: source })))
-					Imul({ to, from }) if same(from, copy) and !same(to, copy) => Ok(Instruction(Imul({ to, from: source })))
+					Imul({ to, from }) if same(
+						from,
+						copy,
+					) and !same(to, copy) => Ok(Instruction(Imul({ to, from: source })))
 					_ => Err(Unrenamed)
 				}
 			}
