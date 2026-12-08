@@ -81,9 +81,12 @@ function racing_contestants(built)
 end
 
 -- The argv that runs the module at the real path `module` with the race's
--- arguments `given`.
+-- arguments `given`. Both contestants run under `--no-liftoff`: V8 tiers a
+-- wasm function up only at its next call, and LLVM inlines Roc's hot loops
+-- into functions called once, so under default tiering Roc's hot loop would
+-- stay in the baseline compiler (Liftoff) while Kava's was optimized.
 function wasm_argv(module, given)
-  local out = {"node", real("wasm/host.mjs"), module}
+  local out = {"node", "--no-liftoff", real("wasm/host.mjs"), module}
   for a in given do push(out, a) end
   return out
 end
