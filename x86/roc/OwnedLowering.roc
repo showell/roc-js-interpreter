@@ -148,14 +148,15 @@ OwnedLowering :: [].{
 				match LoweringBasics.added_kind((left, LoweringBasics.kind_below(state, 0))) {
 					Ok(kind) => {
 						after = LoweringBasics.with_top(LoweringBasics.without_top(state, 2), kind)
+						string = LoweringBasics.stack_place(site.code, depth - 2)
+						piece = LoweringBasics.stack_place(site.code, depth - 1)
 						Ok(
 							Lowered(
 								LoweringBasics.falling(
 									LoweringBasics.site_items(
 										site,
-										|_| OwnedLowering.plan_items(
-											site,
-											LoweringWayItems({ depth: depth }),
+										|_| OwnedLowering.owned_items(
+											AppendedOnStack({ string, piece }),
 										),
 									),
 									after,
@@ -178,14 +179,14 @@ OwnedLowering :: [].{
 							LoweringBasics.without_top({ ..state, slots }, 1),
 							kind,
 						)
+						piece = LoweringBasics.stack_place(site.code, depth - 1)
 						Ok(
 							Lowered(
 								LoweringBasics.falling(
 									LoweringBasics.site_items(
 										site,
-										|_| OwnedLowering.plan_items(
-											site,
-											LoweringWayItems2({ slot, depth }),
+										|_| OwnedLowering.owned_items(
+											AppendedToSlot({ slot, piece }),
 										),
 									),
 									after,
@@ -208,7 +209,9 @@ OwnedLowering :: [].{
 						Before(
 							LoweringBasics.site_items(
 								site,
-								|_| OwnedLowering.plan_items(site, LoweringWay({ depth: depth })),
+								|_| OwnedLowering.owned_items(
+									Taken(LoweringBasics.stack_place(site.code, depth - 1)),
+								),
 							),
 						),
 					)
@@ -219,7 +222,9 @@ OwnedLowering :: [].{
 					Before(
 						LoweringBasics.site_items(
 							site,
-							|_| OwnedLowering.plan_items(site, LoweringWay2({ depth: depth })),
+							|_| OwnedLowering.owned_items(
+								Taken(LoweringBasics.stack_place(site.code, depth - 2)),
+							),
 						),
 					),
 				)
@@ -228,7 +233,9 @@ OwnedLowering :: [].{
 					Before(
 						LoweringBasics.site_items(
 							site,
-							|_| OwnedLowering.plan_items(site, LoweringWay3({ depth: depth })),
+							|_| OwnedLowering.owned_items(
+								Taken(LoweringBasics.stack_place(site.code, depth - 1)),
+							),
 						),
 					),
 				)
@@ -236,51 +243,40 @@ OwnedLowering :: [].{
 		}
 	}
 
-	## The plans of this module's `site_items` closures, a tag each, its
-	## payload the closure's captures (cookbook's turn_closures_into_tags).
-	OwnedLoweringPlan : [
-		LoweringWayItems({ depth : U64 }),
-		LoweringWayItems2({ slot : U64, depth : U64 }),
-		LoweringWay({ depth : U64 }),
-		LoweringWay2({ depth : U64 }),
-		LoweringWay3({ depth : U64 }),
+	## What `lowering_way` decided to emit for an owned string: an append
+	## in place, or a copy into a buffer of its own.
+	OwnedPlan : [
+		## `string + piece`, both on the stack, appended in place, the sum
+		## replacing the string.
+		AppendedOnStack({ string : X86.Mem, piece : X86.Mem }),
+
+		## `s += piece`, the piece on top, appended in place to the slot `s`
+		## holds, the sum in the slot and in the piece's place.
+		AppendedToSlot({ slot : U64, piece : X86.Mem }),
+
+		## The value at a place copied into a buffer of its own, before it is
+		## stored to an owned slot or kept as an index write's key.
+		Taken(X86.Mem),
 	]
 
-	## The statements a plan emits at a site: each arm a closure's old body.
-	plan_items : LoweringBasics.Site, OwnedLowering.OwnedLoweringPlan -> List(Assembly.Statement)
-	plan_items = |site, plan|
+	## The statements that carry out an owned plan.
+	owned_items : OwnedLowering.OwnedPlan -> List(Assembly.Statement)
+	owned_items = |plan|
 		match plan {
-			LoweringWayItems({ depth }) => {
-				top = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				[
-					Emit.load(Rdi, top(1)),
-					Emit.load(Rsi, top(0)),
-					Emit.call(OwnedLowering.append_routine),
-					Emit.store(top(1), Rax),
-				]
-			}
-			LoweringWayItems2({ slot, depth }) => {
-				top = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				[
-					Emit.load(Rdi, LoweringBasics.slot_place(slot)),
-					Emit.load(Rsi, top(0)),
-					Emit.call(OwnedLowering.append_routine),
-					Emit.store(LoweringBasics.slot_place(slot), Rax),
-					Emit.store(top(0), Rax),
-				]
-			}
-			LoweringWay({ depth }) => {
-				top = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				taken_items(top(0))
-			}
-			LoweringWay2({ depth }) => {
-				top = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				taken_items(top(1))
-			}
-			LoweringWay3({ depth }) => {
-				top = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				taken_items(top(0))
-			}
+			AppendedOnStack({ string, piece }) => [
+				Emit.load(Rdi, string),
+				Emit.load(Rsi, piece),
+				Emit.call(OwnedLowering.append_routine),
+				Emit.store(string, Rax),
+			]
+			AppendedToSlot({ slot, piece }) => [
+				Emit.load(Rdi, LoweringBasics.slot_place(slot)),
+				Emit.load(Rsi, piece),
+				Emit.call(OwnedLowering.append_routine),
+				Emit.store(LoweringBasics.slot_place(slot), Rax),
+				Emit.store(piece, Rax),
+			]
+			Taken(place) => taken_items(place)
 		}
 
 	## The remark of an index write at `site` whose key comes from an owned
