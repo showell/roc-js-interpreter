@@ -936,24 +936,24 @@ BuiltinLowering :: [].{
 		}
 		match (name, count) {
 			("setTimeout", 1) | ("setTimeout", 2) | ("setInterval", 1) | ("setInterval", 2) => {
-				delay =
-					if count == 2 {
-						Emit.load(Rsi, argument(1))
-					} else {
-						Emit.imm(Rsi, Boxing.undefined_bits)
-					}
-				repeated = if name == "setInterval" {
-					1
-				} else {
-					0
-				}
-				called = |_| [
-					Emit.load(Rdi, argument(0)),
-					delay,
-					Emit.imm(Rdx, repeated),
-					Emit.call(Runtime.set_timer),
-					Emit.store(callee, Rax),
-				]
+				called = |_|
+					builtin_plan_items(
+						site,
+						TimerSet({
+							callee,
+							function: argument(0),
+							delay: if count == 2 {
+								Given(argument(1))
+							} else {
+								Missing
+							},
+							repeated: if name == "setInterval" {
+								1
+							} else {
+								0
+							},
+						}),
+					)
 				Ok(
 					LoweringBasics.falling(
 						LoweringBasics.site_items(site, called),
@@ -965,21 +965,21 @@ BuiltinLowering :: [].{
 				)
 			}
 			("clearTimeout", _) | ("clearInterval", _) => {
-				cleared =
-					if count == 0 {
-						[]
-					} else {
-						[Emit.load(Rdi, argument(0)), Emit.call(Runtime.clear_timer)]
-					}
-				undefined = |_|
-					LoweringBasics.constant_items({
-						bits: Boxing.undefined_bits.to_u64_wrap(),
-						to: callee,
-					})
+				cleared = |_|
+					builtin_plan_items(
+						site,
+						TimerCleared({
+							callee,
+							timer: if count == 0 {
+								Err(NoTimer)
+							} else {
+								Ok(argument(0))
+							},
+						}),
+					)
 				Ok(
 					LoweringBasics.falling(
-						LoweringBasics.site_items(site, |_|
-							cleared.concat(undefined({}))),
+						LoweringBasics.site_items(site, cleared),
 						LoweringBasics.with_top(
 							LoweringBasics.without_top(state, count + 1),
 							Undefined,
@@ -1016,10 +1016,13 @@ BuiltinLowering :: [].{
 		argument = |index| LoweringBasics.stack_place(site.code, depth - count + index)
 		kind_of = |index| LoweringBasics.kind_below(state, count - 1 - index)
 		gone = LoweringBasics.without_top(state, count + 1)
-		answered = |statements, kind|
+		answered = |conversion, kind|
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(site, |_| statements.append(Emit.store(callee, Rax))),
+					LoweringBasics.site_items(
+						site,
+						|_| builtin_plan_items(site, Converted({ callee, conversion })),
+					),
 					LoweringBasics.with_top(gone, kind),
 				),
 			)
@@ -1033,56 +1036,55 @@ BuiltinLowering :: [].{
 				_ => False
 			}
 		match (name, count) {
-			("Number", 0) => answered([Emit.zero(Rax)], Number)
+			("Number", 0) => answered(Zero, Number)
 			("Number", 1) =>
 				match kind_of(0) {
-					Number => answered([Emit.load(Rax, argument(0))], Number)
-					Integer(range) => answered([Emit.load(Rax, argument(0))], Integer(range))
+					Number => answered(Copied(argument(0)), Number)
+					Integer(range) => answered(Copied(argument(0)), Integer(range))
 					Boolean | Undefined | Null =>
 						answered(
-							[Emit.load(Rdi, argument(0)), Emit.call(Runtime.to_number)],
+							Called({ routine: Runtime.to_number, argument: argument(0) }),
 							Number,
 						)
 					String | Value =>
 						answered(
-							[Emit.load(Rdi, argument(0)), Emit.call(NumberReading.number_of_value)],
+							Called({
+								routine: NumberReading.number_of_value,
+								argument: argument(0),
+							}),
 							Number,
 						)
 					_ => refused("of ${phrase(0)}")
 				}
 			("isNaN", 1) =>
 				match kind_of(0) {
-					Integer(_) => answered([Emit.imm(Rax, Boxing.false_bits)], Boolean)
+					Integer(_) => answered(NotNaN, Boolean)
 					kind if is_scalar(kind) =>
 						answered(
-							[
-								Emit.load(Rdi, argument(0)),
-								Emit.call(NumberReading.not_a_number_test),
-							],
+							Called({
+								routine: NumberReading.not_a_number_test,
+								argument: argument(0),
+							}),
 							Boolean,
 						)
 					_ => refused("of ${phrase(0)}")
 				}
 			("parseInt", 1) | ("parseInt", 2) => {
-				text = match kind_of(0) {
-					String | Value => [Emit.load(Rdi, argument(0))]
+				match kind_of(0) {
+					String | Value => {}
 					_ => return refused("of ${phrase(0)}")
 				}
 				radix =
 					if count == 1 {
-						[Emit.imm(Rsi, Boxing.undefined_bits)]
+						NoRadix
 					} else {
 						match kind_of(1) {
-							Number | Undefined | Value => [Emit.load(Rsi, argument(1))]
-							Integer(_) => [
-								Emit.load(Rax, argument(1)),
-								Instruction(Cvtsi2sd({ to: Xmm0, from: Rax })),
-								Instruction(MovqFromXmm({ to: Rsi, from: Xmm0 })),
-							]
+							Number | Undefined | Value => Radix(argument(1))
+							Integer(_) => IntegerRadix(argument(1))
 							_ => return refused("with a radix of ${phrase(1)}")
 						}
 					}
-				answered([text, radix, [Emit.call(NumberReading.parse_integer)]].join(), Number)
+				answered(Parsed({ text: argument(0), radix }), Number)
 			}
 			_ => refused("with ${LoweringBasics.count_text(count, "argument")}")
 		}
@@ -1104,20 +1106,12 @@ BuiltinLowering :: [].{
 		depth = state.stack_kinds.len()
 		message =
 			if count == 0 {
-				[Emit.address_of(Rsi, "runtime_text_empty")]
+				NoMessage
 			} else {
 				given = LoweringBasics.stack_place(site.code, depth - 1)
 				match LoweringBasics.kind_below(state, 0) {
-					String => [
-						Emit.load(Rsi, given),
-						Emit.shl(Rsi, 16),
-						Emit.shr(Rsi, 16),
-					]
-					kind if LoweringBasics.is_value_kind(kind) => [
-						Emit.load(Rdi, given),
-						Emit.call(Runtime.error_message),
-						Emit.mov(Rsi, Rax),
-					]
+					String => Text(given)
+					kind if LoweringBasics.is_value_kind(kind) => Message(given)
 					kind => return LoweringBasics.refusal(
 						site,
 						"an error's message of ${LoweringBasics.kind_phrase(kind)}",
@@ -1125,11 +1119,14 @@ BuiltinLowering :: [].{
 				}
 			}
 		made = |_|
-			message.concat([
-				Emit.address_of(Rdi, Runtime.error_name_label(name)),
-				Emit.call(Runtime.new_error),
-				Emit.store(LoweringBasics.stack_place(site.code, depth - count - 1), Rax),
-			])
+			builtin_plan_items(
+				site,
+				ErrorMade({
+					message,
+					class_label: Runtime.error_name_label(name),
+					made: LoweringBasics.stack_place(site.code, depth - count - 1),
+				}),
+			)
 		Ok(
 			LoweringBasics.falling(
 				LoweringBasics.site_items(site, made),
@@ -1752,6 +1749,53 @@ BuiltinPlan : [
 			listed : I64,
 		},
 	),
+
+	## `setTimeout` or `setInterval` (`repeated` 1) of `function` after
+	## `delay`, the timer at `callee`.
+	TimerSet(
+		{
+			callee : X86.Mem,
+			function : X86.Mem,
+			delay : Argument,
+			repeated : I64,
+		},
+	),
+
+	## `clearTimeout` or `clearInterval` of `timer`, if given; `undefined` at
+	## `callee`.
+	TimerCleared({ callee : X86.Mem, timer : Try(X86.Mem, [NoTimer]) }),
+
+	## `Number`, `isNaN` or `parseInt` by `conversion`, the answer at `callee`.
+	Converted({ callee : X86.Mem, conversion : Conversion }),
+
+	## `new Error(message)` and its kin: an error of the class at
+	## `class_label` and the `message`, at `made`.
+	ErrorMade(
+		{
+			message : [NoMessage, Text(X86.Mem), Message(X86.Mem)],
+			class_label : Str,
+			made : X86.Mem,
+		},
+	),
+]
+
+## How a global conversion's answer is made in `rax`.
+Conversion : [
+	## `Number()`: 0.
+	Zero,
+
+	## A number's `Number`: itself.
+	Copied(X86.Mem),
+
+	## A value's by NumberReading's or Runtime's `routine`.
+	Called({ routine : Str, argument : X86.Mem }),
+
+	## `isNaN` of an `Integer`: `false`.
+	NotNaN,
+
+	## `parseInt` of `text`, by a radix not given, a value's, or an
+	## `Integer`'s made a double.
+	Parsed({ text : X86.Mem, radix : [NoRadix, Radix(X86.Mem), IntegerRadix(X86.Mem)] }),
 ]
 
 ## A static function's argument of `kind` at `place`, checked a number
@@ -1928,6 +1972,70 @@ builtin_plan_items = |site, plan|
 			Emit.call(Runtime.object_listing),
 			Emit.store(receiver, Rax),
 		]
+		TimerSet({ callee, function, delay, repeated }) => [
+			Emit.load(Rdi, function),
+			argument_item(Rsi, delay),
+			Emit.imm(Rdx, repeated),
+			Emit.call(Runtime.set_timer),
+			Emit.store(callee, Rax),
+		]
+		TimerCleared({ callee, timer }) => {
+			cleared = match timer {
+				Ok(place) => [Emit.load(Rdi, place), Emit.call(Runtime.clear_timer)]
+				Err(NoTimer) => []
+			}
+			cleared.concat(
+				LoweringBasics.constant_items({
+					bits: Boxing.undefined_bits.to_u64_wrap(),
+					to: callee,
+				}),
+			)
+		}
+		Converted({ callee, conversion }) => {
+			converted = match conversion {
+				Zero => [Emit.zero(Rax)]
+				Copied(place) => [Emit.load(Rax, place)]
+				Called({ routine, argument }) => [Emit.load(Rdi, argument), Emit.call(routine)]
+				NotNaN => [Emit.imm(Rax, Boxing.false_bits)]
+				Parsed({ text, radix }) => {
+					radixed = match radix {
+						NoRadix => [Emit.imm(Rsi, Boxing.undefined_bits)]
+						Radix(place) => [Emit.load(Rsi, place)]
+						IntegerRadix(place) => [
+							Emit.load(Rax, place),
+							Instruction(Cvtsi2sd({ to: Xmm0, from: Rax })),
+							Instruction(MovqFromXmm({ to: Rsi, from: Xmm0 })),
+						]
+					}
+					[
+						[Emit.load(Rdi, text)],
+						radixed,
+						[Emit.call(NumberReading.parse_integer)],
+					].join()
+				}
+			}
+			converted.append(Emit.store(callee, Rax))
+		}
+		ErrorMade({ message, class_label, made }) => {
+			messaged = match message {
+				NoMessage => [Emit.address_of(Rsi, "runtime_text_empty")]
+				Text(place) => [
+					Emit.load(Rsi, place),
+					Emit.shl(Rsi, 16),
+					Emit.shr(Rsi, 16),
+				]
+				Message(place) => [
+					Emit.load(Rdi, place),
+					Emit.call(Runtime.error_message),
+					Emit.mov(Rsi, Rax),
+				]
+			}
+			messaged.concat([
+				Emit.address_of(Rdi, class_label),
+				Emit.call(Runtime.new_error),
+				Emit.store(made, Rax),
+			])
+		}
 		Took(took) => took_items(took)
 		RawPushed(raw) => raw_push_items(raw)
 		FastPushed(fast) => fast_push_items(site, fast)
