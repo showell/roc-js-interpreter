@@ -1,0 +1,83 @@
+-- budget: steps=200000000 arena_bytes=268435456
+-- benchmark_races/squares/check_squares_same_answers.shale: the squares challenge's two solutions
+-- held to the same count on every map, through their examples programs,
+-- squares_examples.roc and examples.program. The maps are seeded, two at each of a
+-- few sizes up to 200 by 200, at 30%, 40% and 50% trees; the ten examples
+-- are each program's own expects. From the repository's root:
+--
+--   shale benchmark_races/squares/check_squares_same_answers.shale
+--
+-- It builds squares_examples.roc's release executable (the prelude's built_roc, the
+-- pinned Roc, --opt=speed) and strips examples.program (kava/kava.shale
+-- program= mode=strip), then runs each once over every map, each map an
+-- argument: Roc's executable, and node on the stripped program. Each
+-- prints one count a line. A line a group of maps says how many agreed; the
+-- last line is PASS, or FAIL naming the first map whose counts differ.
+
+use("./maps.shale")
+
+const WHO = "benchmark_races/squares/check_squares_same_answers.shale"
+const ROC_APP = "benchmark_roc_programs/squares_examples.roc"
+const PROGRAM = "benchmark_races/squares/examples.program"
+const STRIPPED = "build:squares/examples.js"
+const WANT_ROC = "x86: squares_examples.roc's executable, one of the two solutions held equal"
+const WANT_NODE = "node: the stripped examples.program, one of the two solutions held equal"
+
+-- The sizes, the densities (percent of cells a tree) and the seeds.
+const SIZES = {{width = 8, height = 8}, {width = 31, height = 17}, {width = 60, height = 90}, {width = 200, height = 200}}
+const DENSITIES = {30, 40, 50}
+const SEEDS = {20261203, 7}
+
+-- The groups of maps, each with its label.
+function groups()
+  local out = {}
+  for size in SIZES do
+    for density in DENSITIES do
+      local maps = {}
+      for seed in SEEDS do push(maps, generated(size.width, size.height, density, seed)) end
+      push(out, {label = size.width .. " by " .. size.height .. " at " .. density .. "%", maps = maps})
+    end
+  end
+  return out
+end
+
+-- The counts a program printed, one a line.
+function counts(who, r, want_n)
+  if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": " .. who .. " ended " .. r.ended .. " " .. get(r, "code", -1) .. ": " .. sub(r.out, 1, 2000)) end
+  local got = {}
+  for l in lines(r.out) do if l ~= "" then push(got, l) end end
+  if #got ~= want_n then fail(WHO .. ": " .. who .. " printed " .. #got .. " counts for " .. want_n .. " maps") end
+  return got
+end
+
+function main()
+  local roc_exe = built_roc(WHO, ROC_APP, "squares-examples", "speed")
+  must(run({"shale", "kava/kava.shale", "program=" .. PROGRAM, "mode=strip", "out=" .. STRIPPED}, {timeout_ms = 600000, tail = 20, nice = 19}))
+  local all = {}
+  local gs = groups()
+  for g in gs do for map in g.maps do push(all, map) end end
+  local roc_argv = {roc_exe}
+  local node_argv = {"node", real(STRIPPED)}
+  for map in all do
+    push(roc_argv, map)
+    push(node_argv, map)
+  end
+  local roc = counts("roc", run(roc_argv, {timeout_ms = 120000, whole = 100000, want = WANT_ROC, nice = 19}), #all)
+  local js = counts("node", run(node_argv, {timeout_ms = 120000, whole = 100000, want = WANT_NODE, nice = 19}), #all)
+  local at = 0
+  local first_wrong = nil
+  for g in gs do
+    local same = 0
+    local shown = {}
+    for k = 1, #g.maps do
+      at = at + 1
+      if roc[at] == js[at] then same = same + 1 elseif first_wrong == nil then first_wrong = g.label .. ", map " .. k .. ": roc " .. roc[at] .. ", node " .. js[at] end
+      push(shown, roc[at])
+    end
+    print(g.label .. ": " .. same .. " of " .. #g.maps .. " the same (roc's counts " .. join(shown, ", ") .. ")")
+  end
+  if first_wrong ~= nil then fail(WHO .. ": FAIL, the counts differ at " .. first_wrong) end
+  print("PASS: " .. #all .. " maps, squares_examples.roc and examples.program gave the same count on each")
+end
+
+main()

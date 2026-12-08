@@ -1,6 +1,6 @@
 -- budget: steps=200000000
 -- x86/bench.shale: the compiled programs against node, once node has warmed.
--- check.shale does not run it: timing on the 2-core box is too noisy to gate.
+-- The default gates do not run it: timing on the 2-core box is too noisy to gate.
 -- From the repository's root:
 --
 --   shale x86/bench.shale
@@ -105,7 +105,7 @@ function warmed(path, want)
   local firsts = {}
   local steadies = {}
   for _ = 1, RUNS do
-    local r = run({"node", real(path)}, {timeout_ms = 300000, whole = 10000, want = WANT_NODE, nice = 19})
+    local r = run({"node", real(path)}, {timeout_ms = 300000, whole = 10000, want = want_node_oracle(), nice = 19})
     if r.code ~= 0 then fail(WHO .. ": the harness " .. path .. " exited " .. r.code .. ": " .. trim(r.out)) end
     local j = json_read(trim(r.out))
     if j.result ~= want then fail(WHO .. ": the harness " .. path .. " found " .. j.result .. ", the program printed " .. want) end
@@ -146,8 +146,8 @@ function measured_row(exe, vm, dir, p, size, n)
     count = SMALL_MEASURED
   end
   replace(stem .. "-warm.js", harness(body, n, warm, count))
-  local e = median_run({real(stem)}, WANT_BINARY)
-  local o = median_run({"node", real(stem .. ".js")}, WANT_NODE)
+  local e = median_run({real(stem)}, want_x86_binary())
+  local o = median_run({"node", real(stem .. ".js")}, want_node_oracle())
   local w = warmed(stem .. "-warm.js", trim(oracle.out))
   local vm_text = "-"
   if vm ~= nil and size == "small" then
@@ -173,7 +173,7 @@ function main()
   local vm = cached_vm()
   local dir = executables_dir()
   print("load average: " .. trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out))
-  print("node " .. trim(must(run({"node", "--version"}, {timeout_ms = 10000, whole = 1000, want = WANT_NODE})).out))
+  print("node " .. trim(must(run({"node", "--version"}, {timeout_ms = 10000, whole = 1000, want = want_node_oracle()})).out))
   local rows = {}
   for p in programs() do
     push(rows, measured_row(exe, vm, dir, p, "small", p.small))

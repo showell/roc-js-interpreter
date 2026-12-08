@@ -1,0 +1,40 @@
+-- quality_assurance/run_js_vm_allocation_gates.shale: js-vm's allocation
+-- tier, kept out of the default gates for its time (about two minutes when
+-- js-vm's release build compiles; seconds when tools/roc_build.shale already
+-- holds both builds of these inputs). From the repository's root:
+--
+--   shale quality_assurance/run_js_vm_allocation_gates.shale
+--
+-- js/controls.shale holds the VM's release build's allocations a pass to
+-- js/controls/expected.txt and its dev build's to expected-dev.txt. It
+-- takes the box's heavy lock (the prelude's `heavy_lock`) for the whole
+-- run.
+
+use("./gate_lines.shale")
+
+const WHO = "quality_assurance/run_js_vm_allocation_gates.shale"
+const board = {lines = {}, failed = 0}
+
+-- One run of the controls in one build, its output's last 60 lines printed,
+-- and above them each line tools/roc_build.shale wrote (`built ...` or
+-- `reused ...`), so the tier says what it compiled however long the
+-- ladder's output.
+function controls_run(opt)
+  local r = run({"shale", "--root", ".", "js/controls.shale", "opt=" .. opt}, {timeout_ms = 1800000, whole = 4000000})
+  local all_lines = lines(trim(r.out))
+  local cut = #all_lines - 60
+  for i = 1, cut do
+    if re_match(all_lines[i], "^(built|reused) ") then print(all_lines[i]) end
+  end
+  print(join(last(all_lines, 60), "\n"))
+  return r
+end
+
+local held = heavy_lock(WHO)
+-- The controls in the release build, then in the dev build.
+for opt in {"speed", "dev"} do
+  local r = controls_run(opt)
+  say(board, r.code == 0, "js/controls.shale opt=" .. opt .. ", the controls held to their expected counts")
+end
+heavy_unlock(held)
+gates_summary(board, "run_js_vm_allocation_gates")

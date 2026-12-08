@@ -14,7 +14,7 @@
 --   shale tools/profile.shale --args-stdin <<'ARGS'
 --   exe=js-x86
 --   args=@text stop=lower
---   program=x86/bank/bank_race.js
+--   program=benchmark_races/bank/bank_race.js
 --   label=bank-lower
 --   ARGS
 --
@@ -33,9 +33,8 @@
 -- Everything it writes is under build:scratch/profiling/, never the
 -- repository: the patched copies under copies/ (one per executable, by its
 -- sha256) and `<label>.cg`. Callgrind runs niced, under one slot of the
--- box's heavy lock (x86/heavy_lock.shale, reached through the `repos` mount,
--- as wasm/bench.shale explains), so it waits for another heavy run rather
--- than fight it. It runs about 50 times slower than the program alone.
+-- box's heavy lock (the prelude's `heavy_lock`), so it waits for another
+-- heavy run rather than fight it. It runs about 50 times slower than the program alone.
 --
 -- **What to trust.**
 -- - **Self cost is exact**: callgrind counts every instruction (Ir) each
@@ -75,7 +74,6 @@
 -- .cg is not nm's; this tool maps names by name, never by address.
 
 use("./elf_loads.shale")
-use("repos:roc-js-interpreter/x86/heavy_lock.shale")
 
 const WHO = "tools/profile.shale"
 const WANT = "profile: valgrind's callgrind, callgrind_annotate, sha256sum and readelf read a Roc-built binary"

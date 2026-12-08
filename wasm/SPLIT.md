@@ -194,7 +194,7 @@ The value representation carries over to wasm's `i64` directly:
 
 ## The benchmarks
 
-The ladder (x86/LADDER.md) applies with one change at each rung:
+The ladder (benchmark_races/LADDER.md) applies with one change at each rung:
 
 - **Rung 1, self.** llvm-mca can't read V8's code, but the counter can be rebuilt in wasm: a pass that adds `global.get`, `i64.const 1`, `i64.add`, `global.set` at each block's start (Counter's rule for where blocks start carries over) gives an exact count of wasm blocks or instructions run, deterministic on any load. A wasm lane's rung 1 compares that count with master's.
 - **Rung 2, warm.** Node runs both in one process. The host loads the `.wasm`, runs the race's JS (by `vm.runInThisContext` or an `import`), and times each with `process.cpuUsage()`, alternated, medians of five. Wasm warms up too: V8 compiles it first with Liftoff and tiers hot functions up to TurboFan, so the rung measures at the race's middle size after a warm run, or with tier-up forced, and says which.

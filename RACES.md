@@ -4,7 +4,7 @@ The code here was written by AI coding agents (Claude), with human supervision.
 
 Each race is one program written twice, in typed KavaScript (Kava for short, kava/LANGUAGE.md) and in Roc, doing the same work in the same way. Our compilers build the Kava side: js-x86 for x86-64 and js-to-wasm for WebAssembly. Roc's release build (LLVM, `--opt=speed`, and `--target=wasm32` for wasm) builds the Roc side. Roc is the only opponent. node is no contestant: it runs each race once, untimed, and every contestant's output must match what it printed (the oracle).
 
-The Kava contestants are in `benchmark_kava_programs/`. Each race has a folder with a README that says what it runs and how: x86/race (fib), x86/nibble, x86/squares, x86/city, x86/bank, x86/rocco and x86/textrace.
+The Kava contestants are in `benchmark_kava_programs/`. Each race has a folder with a README that says what it runs and how: benchmark_races/fib, nibble, squares, city, bank, rocco and text, each a subfolder of benchmark_races/ beside the race's script (benchmark_races/README.md).
 
 ## Where the races stand
 
@@ -22,19 +22,19 @@ The latest verdict for each race and target, taken by the method below. "Faster"
 
 ## Fairness and noise
 
-- **Wasm tiering:** every wasm race runs both contestants under node `--no-liftoff` (`wasm_argv`, x86/wasm_contestants.shale), and the wasm rows above were retaken that way on 2026-12-08. Before, under node's default tiering, LLVM inlined Roc's hot loop into a function that runs once, and V8 optimizes a wasm function only at its next call, so Roc's hot loop stayed in V8's baseline compiler (Liftoff) while the Kava contestant's was optimized. The log's earlier wasm rows were timed that way and flattered the Kava side. Without Liftoff, V8 compiles the whole module before it runs: about 1.1 s a run for city's 1.29 MB Roc module, and much less for the other races' modules of 8 to 25 KB.
+- **Wasm tiering:** every wasm race runs both contestants under node `--no-liftoff` (`wasm_argv`, benchmark_races/wasm_contestants.shale), and the wasm rows above were retaken that way on 2026-12-08. Before, under node's default tiering, LLVM inlined Roc's hot loop into a function that runs once, and V8 optimizes a wasm function only at its next call, so Roc's hot loop stayed in V8's baseline compiler (Liftoff) while the Kava contestant's was optimized. The log's earlier wasm rows were timed that way and flattered the Kava side. Without Liftoff, V8 compiles the whole module before it runs: about 1.1 s a run for city's 1.29 MB Roc module, and much less for the other races' modules of 8 to 25 KB.
 - **Squares on wasm:** Roc's overflow-checked U64 multiply compiles, on wasm32, to a call of compiler-rt's 128-bit multiply (`__multi3`), which a cold audit measured at about 27% of Roc's work a map; Kava's checked multiply is inline. wasm32 has no 64x64→128 multiply, and taking Roc's check out would leave it checking less than Kava, so it stays. Part of the wasm lead is Roc's own code generation.
-- **City:** until 2026-12-08 the Kava contestant did `has`, then `get`, then `set` on its Maps in six places where city's Roc did one lookup (Kava must: `get` of a missing key traps). City's Roc now does the same lookups, and a fair-fight audit mirrored the rest of the two programs (x86/city/README.md, items 9 and 10). The 2026-12-08 verdict is the first on the mirrored programs. Both contestants ran about 10% slower than on 2026-12-07; how much of that is the mirroring and how much the box is not known.
+- **City:** until 2026-12-08 the Kava contestant did `has`, then `get`, then `set` on its Maps in six places where city's Roc did one lookup (Kava must: `get` of a missing key traps). City's Roc now does the same lookups, and a fair-fight audit mirrored the rest of the two programs (benchmark_races/city/README.md, items 9 and 10). The 2026-12-08 verdict is the first on the mirrored programs. Both contestants ran about 10% slower than on 2026-12-07; how much of that is the mirroring and how much the box is not known.
 - **Fib on x86:** Roc's three rounds spread from 48.24 s to 63.59 s, where its earlier verdicts were about 48.7 s. Against Roc's fastest round, the Kava contestant is still 22% faster. Another lane was building on the box's other core during this run.
 
 ## The method
 
-Every verdict on this page was taken the same way (x86/LADDER.md, "Rung 3: verdict"):
+Every verdict on this page was taken the same way (benchmark_races/LADDER.md, "Rung 3: verdict"):
 
 - Each contestant is pinned to core 1 and timed from outside, start to exit. An x86 contestant is an executable; a wasm contestant is a module that node runs through wasm/host.mjs, the same host for both sides.
 - A warm-up round is discarded, then three rounds run, the contestants taking turns within each round.
 - Each run reads core 1's health before and after itself: the hypervisor's steal at most 3%, other processes' share of core 1 at most 5%, and a load average at most 3.00. A run past a bound is tried again up to twice, then the timing stops (`pinned_run` in x86/executables.shale).
-- The verdict is the median of the three rounds' wall times, and every run's output must match the oracle's. When the gap between the two medians is no wider than the runs' spread, the row says so (x86/timing_rules.shale).
+- The verdict is the median of the three rounds' wall times, and every run's output must match the oracle's. When the gap between the two medians is no wider than the runs' spread, the row says so (benchmark_races/timing_rules.shale).
 
 ## The verdict log
 
@@ -58,5 +58,5 @@ The log starts on 2026-12-08, with the standings above as its baseline. Earlier 
 
 ## What is not here
 
-- **Instruction counts.** x86/LADDER.md's rung 1 counts the instructions a race's executable runs, master's js-x86 against a lane's, and its counts mode counts every contestant, Roc's too, under valgrind. x86/COST.md holds the cost tier's predictions. Counts read the same on any box; this page holds only timings.
-- **Build times.** x86/buildrace times js-x86's compiles against `roc build`.
+- **Instruction counts.** benchmark_races/LADDER.md's rung 1 counts the instructions a race's executable runs, master's js-x86 against a lane's, and its counts mode counts every contestant, Roc's too, under valgrind. x86/COST.md holds the cost tier's predictions. Counts read the same on any box; this page holds only timings.
+- **Build times.** benchmark_races/run_build_race.shale times js-x86's compiles against `roc build`.

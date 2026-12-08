@@ -1,17 +1,17 @@
-// fibonacci_bignum.kava: x86/race/fib_race.js in typed KavaScript, the fib race's compiled
+// fibonacci_bignum.kava: benchmark_races/fib/fib_race.js in typed KavaScript, the fib race's compiled
 // contestant (js-x86's kava mode): the same algorithm, limbs, loops and
 // output, with types. A limb, a length, a count and a place are i64s, as
 // fibonacci_bignum.roc's are U64s; a number is an i64[]. N is the full size's;
 // a run gives its own as its argument, `fib_race N`, as the Roc twin takes
 // it, so no compiler knows it before the run, and with none the run is the
-// full size. x86/race/README.md lists each change kava asked for.
+// full size. benchmark_races/fib/README.md lists each change kava asked for.
 //
 // What follows is fib_race.js's own header.
 //
 // fib_race.js: compute F(N), the Nth Fibonacci number, and print it.
 //
 // The race is a fixed amount of work: each contestant computes the same
-// F(N), and x86/race.shale times each one's whole run from outside. N is
+// F(N), and benchmark_races/run_fib_race.shale times each one's whole run from outside. N is
 // chosen so that the compiled program takes about a minute on our box.
 //
 // The numbers outgrow a double after F(1476), so each one is an array of
@@ -21,8 +21,8 @@
 // the work grows as N squared.
 //
 // On the way the program holds its own arithmetic to F(100), computed
-// offline with node's BigInt, and prints whether it matched; x86/race.shale
-// holds every line it prints to BigInt's (x86/race/verify.js). It prints a
+// offline with node's BigInt, and prints whether it matched; benchmark_races/run_fib_race.shale
+// holds every line it prints to BigInt's (benchmark_races/fib/verify.js). It prints a
 // short summary (F(100), F(1000)'s last digits, F(N)'s digit count and its
 // first and last 20 digits), then the whole of F(N) in decimal, as its last
 // line, built by digitsOf.
@@ -36,7 +36,7 @@
 // once, and takes the common part, where both numbers have a limb, in a loop
 // of its own; the carry is chosen by a conditional of two numbers, which
 // js-x86 makes with no jump, so the loop has no branch the limbs' values
-// decide. x86/race/README.md has what each choice measured.
+// decide. benchmark_races/fib/README.md has what each choice measured.
 
 const N: i32 = 740000; // at least 1000
 const BASE: i64 = 10000000; // 10^7: a limb, and the sum of two limbs and a carry, stay exact

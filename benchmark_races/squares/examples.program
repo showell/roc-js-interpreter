@@ -1,0 +1,6 @@
+# benchmark_races/squares/examples.program: the squares challenge's examples, the
+# solution then the program that counts each map of its MAPS.
+# One repository path a line, in the order the program is put together
+# (.shale/prelude.shale's program_pieces reads it).
+benchmark_kava_programs/squares_solution.kava
+benchmark_races/squares/examples.kava

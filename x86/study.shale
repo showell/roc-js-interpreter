@@ -193,14 +193,14 @@ function main()
   local text = ""
   local regions_of = {}
   if race == "nibble" then
-    text = set_const(read("x86/nibble/nibble.js"), "ROUNDS", "300")
+    text = set_const(read("benchmark_races/nibble/nibble.js"), "ROUNDS", "300")
     regions_of = NIBBLE_REGIONS
   elseif race == "bank" then
-    text = set_const(read("x86/bank/bank_race.js"), "TRANSFERS", "2000000")
+    text = set_const(read("benchmark_races/bank/bank_race.js"), "TRANSFERS", "2000000")
     regions_of = BANK_REGIONS
   elseif race == "rocco" then
     -- No regions: its functions are read by kind and place alone.
-    text = set_const(read("x86/rocco/rocco.js"), "ROUNDS", "40")
+    text = set_const(read("benchmark_races/rocco/rocco.js"), "ROUNDS", "40")
   else
     fail(WHO .. ": no race named " .. race .. ": nibble, bank or rocco")
   end

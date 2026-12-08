@@ -1,5 +1,5 @@
 // The one-process bench of wasm's rungs 2 and 3 (wasm/SPLIT.md, "The
-// benchmarks"; x86/LADDER.md): a program's WebAssembly module, from
+// benchmarks"; benchmark_races/LADDER.md): a program's WebAssembly module, from
 // js-to-wasm, timed warm in node, with the program's own JavaScript run
 // once, untimed, as the oracle its output is held to. node's JavaScript is
 // no contestant (RACES.md, 2026-12-06): node is the module's host here,

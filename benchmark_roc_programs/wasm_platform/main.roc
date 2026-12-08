@@ -10,7 +10,7 @@
 # three words.
 #
 # Roc links the app with host.wasm, host.c compiled by clang (the race's
-# script, as x86/squares.shale's `roc_wasm_built`), into a WASI command:
+# script, as benchmark_races/run_squares_race.shale's `roc_wasm_built`), into a WASI command:
 # host.c's `_start` reads the numbers from its arguments, calls the race
 # and writes its bytes to stdout through WASI, as js-to-wasm's modules
 # print. `exports:` makes `_start` an export; nothing else of the host's is

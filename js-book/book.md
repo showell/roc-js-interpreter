@@ -207,9 +207,9 @@ The races run on a shared two-core virtual machine, where every timing moves wit
 
 ## The races
 
-The races are ordinary JavaScript programs, each run long enough to time well against node and against a line-for-line port to Roc built by LLVM. A change to the compiler counts only if it would help other programs too. Each race's README says what it runs: `x86/race/README.md` for fib, which computes F(740000) on arrays of base-10^7 limbs, and `x86/bank/`, `x86/nibble/`, `x86/city/`, `x86/rocco/` and `x86/textrace/` for the others. `x86/buildrace/README.md` times js-x86's own compiles against `roc build`.
+The races are ordinary JavaScript programs, each run long enough to time well against node and against a line-for-line port to Roc built by LLVM. A change to the compiler counts only if it would help other programs too. Each race's README says what it runs: `benchmark_races/fib/README.md` for fib, which computes F(740000) on arrays of base-10^7 limbs, and `benchmark_races/bank/`, `benchmark_races/nibble/`, `benchmark_races/city/`, `benchmark_races/rocco/` and `benchmark_races/text/` for the others. `benchmark_races/build_race/README.md` times js-x86's own compiles against `roc build`.
 
-`RACES.md` keeps the latest verdicts, each with its commit, the box's load and the method: the median of three runs on a quiet box, each timed from outside, start to exit. On fib, whose hot loop the compiler knows the kind of every value in, the executable runs in less than half of node's time and less than Roc's. On the races heavy in objects, calls and allocation, node leads, and Roc's build leads further. `x86/LADDER.md` says how a change climbs from counts to timings.
+`RACES.md` keeps the latest verdicts, each with its commit, the box's load and the method: the median of three runs on a quiet box, each timed from outside, start to exit. On fib, whose hot loop the compiler knows the kind of every value in, the executable runs in less than half of node's time and less than Roc's. On the races heavy in objects, calls and allocation, node leads, and Roc's build leads further. `benchmark_races/LADDER.md` says how a change climbs from counts to timings.
 
 ## Roc's copy rule
 
@@ -566,7 +566,7 @@ Since every write re-boxes, a box suits a part that is rarely written after it i
 
 ### Stay under 256 bytes
 
-LLVM copies a record of up to 256 bytes with eight vector moves, and calls `memcpy` for a bigger one. The machine is 248 bytes, with the event queue, the turtle, the builtins, the collector's schedule and count, and the step and effect budgets boxed (`js/README.md`). `tools/machine_size.shale` holds that size exactly, so a change that moves it fails the gate until its commit says why. A field added inline counts against the 256, and boxing one part pays off only once the whole machine is under the line. The line is a cliff: a machine past it pays the whole `memcpy` at every instruction.
+LLVM copies a record of up to 256 bytes with eight vector moves, and calls `memcpy` for a bigger one. The machine is 248 bytes, with the event queue, the turtle, the builtins, the collector's schedule and count, and the step and effect budgets boxed (`js/README.md`). `tools/check_js_vm_machine_size.shale` holds that size exactly, so a change that moves it fails the gate until its commit says why. A field added inline counts against the 256, and boxing one part pays off only once the whole machine is under the line. The line is a cliff: a machine past it pays the whole `memcpy` at every instruction.
 
 ## A canvas in the browser
 
@@ -663,7 +663,7 @@ A check is trusted once it has been seen to fail: each check here was planted wi
 
 ### The compiler's checks
 
-`x86/programs.shale`, a tier of `check.shale`, compiles each program in `x86/tests/` and checks what its executable prints, and its exit code, against node's. Each program in `x86/tests/refused/` names the refusal `js-x86` must print, or the line its executable must stop with. Then the script compiles the corpus and checks that its matches are exactly those of `x86/corpus.txt`, so a program that starts or stops matching fails the gate until the list moves. It also holds the totals of inlined calls and versioned loops across `x86/tests/` (its `INLINED` and `VERSIONED`). Every executable runs under the torture tiers too:
+`x86/programs.shale`, one of the default gates (`quality_assurance/run_default_gates.shale`), compiles each program in `x86/tests/` and checks what its executable prints, and its exit code, against node's. Each program in `x86/tests/refused/` names the refusal `js-x86` must print, or the line its executable must stop with. Then the script compiles the corpus and checks that its matches are exactly those of `x86/corpus.txt`, so a program that starts or stops matching fails the gate until the list moves. It also holds the totals of inlined calls and versioned loops across `x86/tests/` (its `INLINED` and `VERSIONED`). Every executable runs under the torture tiers too:
 
 | tier | what it does |
 |---|---|
@@ -737,4 +737,4 @@ The interpreter refuses each program with the message under its name, which the 
 | Graphviz | draws the book's diagrams when the book is built | `js-book/book.shale` |
 | the book builder | turns `js-book/book.md` into the book's pages | roc-apps' `book_builder/`; `js-book/app/main.roc` |
 | roc-alloc-trace | counts a Roc program's allocations for the controls | `tools/alloc_trace.shale`, `js/controls.shale` |
-| Shale | runs every script here | `check.shale` and every other `.shale` file |
+| Shale | runs every script here | `quality_assurance/run_default_gates.shale` and every other `.shale` file |

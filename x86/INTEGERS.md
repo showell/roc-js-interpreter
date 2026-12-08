@@ -567,7 +567,7 @@ ranges show that an index in range means the product was in range. The
 - the x86/kava.shale corpus, each held to its `.checked.out` or
   `.strip.out` (under (B), the -0 baselines move as §1 lists, and only
   those);
-- squares' `same_answers.shale` and its race line;
+- squares' `check_squares_same_answers.shale` and its race line;
 - `sum_i32.kava`;
 - every untyped program (the corpus, fib, bank, nibble, the kernels'
   `.js`), byte for byte, which shows nothing outside kava's facts moved;

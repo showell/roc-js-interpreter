@@ -7,7 +7,7 @@
 // typed parameters to KavaState.typed_parameters, a list that grows across
 // the whole program, and the type rules walk it once. `with_signature`
 // takes that list out of the reader while the reader still holds it
-// (tools/consumed_read.shale's field_taken shape), so a build that copied
+// (quality_assurance/check_roc_reads_no_record_after_a_call_took_it.shale's field_taken shape), so a build that copied
 // the list at its first growth would cost the typed parameters so far a
 // method: quadratic in the program's typed methods. It counts linear
 // (2026-12-05; 1.97, 1.99, 1.99 a doubling): the build copies nothing there.

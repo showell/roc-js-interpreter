@@ -1,7 +1,7 @@
-# The Nibble machine race, x86/nibble/nibble.js, in Roc, as an executable
+# The Nibble machine race, benchmark_races/nibble/nibble.js, in Roc, as an executable
 # (NibbleMachine.roc, which nibble_machine_wasm.roc shares, holds f): it runs
 # f over all 16,384 points N times and prints the same three lines as the JS,
-# so x86/nibble.shale holds it the same way. Built with --opt=speed for the
+# so benchmark_races/run_nibble_race.shale holds it the same way. Built with --opt=speed for the
 # race.
 import NibbleMachine
 

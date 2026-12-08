@@ -1,0 +1,56 @@
+-- quality_assurance/run_canvas_demo_gates.shale: every canvas demo's check
+-- under canvas/*/, run after every merge, beside the default gates on the
+-- merged tree, so a lane that breaks a demo through kava, js-to-wasm or the
+-- raster shows at its merge. No other gate runs them. From the repository's
+-- root:
+--
+--   shale quality_assurance/run_canvas_demo_gates.shale
+--
+-- The checks stay in their demos' folders, beside the manifests and oracles
+-- they read, each named in its folder's README, and run here by path,
+-- cheapest first: the cores under node, then each KavaScript port held to
+-- its JavaScript and its golden, then the wasm modules, then the pages in
+-- headless Chromium (tools/chromium.mjs). About two minutes of CPU in all
+-- (seven of wall on a busy box), most of it js-to-wasm's compiles; corner's
+-- page alone is half a minute. It takes no lock.
+
+use("./gate_lines.shale")
+
+const board = {lines = {}, failed = 0}
+
+-- One canvas demo's own node check (canvas/*/check.mjs and the like): it
+-- prints a line a check, then its `check: N of N passed`, which is shown
+-- here, and exits 1 on any failure.
+function node_check(script, what)
+  local r = run({"node", script}, {timeout_ms = 300000, tail = 80, not_re = "^PASS ", want = "canvas: a demo's own check runs under node", nice = 19})
+  if not has_key(r, "code") then r.code = -1 end
+  if r.code ~= 0 then print(trim(r.out)) end
+  local said = ""
+  for l in lines(trim(r.out)) do
+    if contains(l, "check: ") then said = ": " .. trim(l) end
+  end
+  say(board, r.code == 0, script .. ", " .. what .. said)
+  -- The run's output and its lines are garbage once its line is said.
+  -- Uncollected, they piled up run after run until one more check ran the
+  -- default 16 MiB arena out; a yield keeps only what is still reached.
+  yield()
+  return nil
+end
+
+node_check("canvas/campfire/check.mjs", "the campfire's core and its invariants")
+node_check("canvas/campfire/raster_check.mjs", "the campfire's raster on hand-worked cases")
+node_check("canvas/corner/check.mjs", "the corner kick's core, its story and a frame's CPU time")
+node_check("canvas/queens/check.mjs", "Eight Queens' core, its search, its pace and a frame's CPU time")
+script_check(board, "canvas/campfire/kava_check.shale", "campfire.kava held to campfire.js and its golden")
+script_check(board, "canvas/campfire/raster_kava_check.shale", "raster.kava held to raster.js and its golden")
+script_check(board, "canvas/corner/kava_check.shale", "corner.kava held to corner.js and its golden")
+script_check(board, "canvas/font/kava_check.shale", "the font and its demo in kava held to font.js and its golden")
+script_check(board, "canvas/queens/kava_check.shale", "queens.kava held to queens.js and its golden, and its cost claims")
+script_check(board, "canvas/campfire/wasm_check.shale", "the campfire's core compiled to wasm, held to its oracle")
+script_check(board, "canvas/corner/wasm_check.shale", "the corner kick's core compiled to wasm, held to its oracle")
+script_check(board, "canvas/queens/wasm_check.shale", "queens' typed core compiled to wasm, held to its oracle")
+script_check(board, "canvas/campfire/raster_wasm_check.shale", "raster.kava compiled to wasm, held to raster.js and drawn in Chromium")
+script_check(board, "canvas/queens/queens_wasm_check.shale", "queens' search and timing in wasm, held to queens.kava and queens.js and drawn in Chromium")
+script_check(board, "canvas/campfire/kava_page_check.shale", "the all-KavaScript campfire page's module held to campfire.js and raster.js, and its canvas in Chromium")
+script_check(board, "canvas/corner/kava_page_check.shale", "the all-KavaScript corner kick page's module held to corner.js and raster.js, and its canvas in Chromium")
+gates_summary(board, "run_canvas_demo_gates")

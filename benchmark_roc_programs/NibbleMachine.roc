@@ -1,4 +1,4 @@
-## The Nibble machine race, x86/nibble/nibble.js, in Roc, shared by its two
+## The Nibble machine race, benchmark_races/nibble/nibble.js, in Roc, shared by its two
 ## entries: nibble_machine.roc, an app on Roc's default platform built to an
 ## executable, and nibble_machine_wasm.roc, an app on wasm_platform/ beside
 ## it built to a WebAssembly module. Each reads the count of rounds where it

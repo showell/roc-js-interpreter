@@ -1,0 +1,357 @@
+-- **SHALE'S ROC RECIPES OVER EVERY .roc FILE GIT TRACKS, EACH COUNT HELD
+-- EXACT**: the parse recipes roc-apps' tools/quality.shale ran over js/ and
+-- js-book/ while they were roc-apps' folders, with the same arguments and in
+-- the same shape, so the counts line up with what roc-apps reported: each
+-- recipe runs over each project (a top-level folder holding .roc files) on
+-- its own, and a folder with settings of its own (SETTINGS, their one home)
+-- runs on its own with them, its findings left out of its project's run.
+-- quality_assurance/run_default_gates.shale runs this and takes its lines;
+-- on its own, from the repository's root:
+--
+--   shale quality_assurance/lint_roc_files.shale
+--
+-- It prints one line a recipe and project, `PASS` or `FAIL` with its counts,
+-- and exits nonzero when any failed. Each run's files are held to the number
+-- git tracks there, so a build's output never enters a count and a file the
+-- glob missed never leaves one.
+--
+-- A count is held exactly, never "at most": HELD names each that isn't zero.
+-- **THE COUNTS ARE A DEBT ON THE WAY TO ZERO**, taken when js/ and js-book/
+-- moved here from roc-apps (its master 6a5dc06c, 2026-11-24): roc-apps'
+-- baseline held js/ at an older, smaller tree, so these are the findings the
+-- code had at the move, not counts anyone chose. One that falls is a fix,
+-- and moves HELD down in the same commit; one that rises is a new finding,
+-- to fix rather than hold. The typed counts roc-apps kept (roc-types'
+-- `unreached` 2) are not here: they need roc-types, which this gate doesn't
+-- run.
+--
+-- budget: steps=400000000 arena_bytes=1000000000 output_bytes=1000000
+
+-- The folders with settings of their own: each judged with the terms of its
+-- accepted_terms.txt, its backend's or its language's own words (`null`,
+-- `kava`, `eqz`, `rax`) that find_names_and_docs_that_say_too_little would
+-- read as abbreviations. Each folder is a project's Roc, inside the project,
+-- since a project's run can leave out only a folder inside it.
+const SETTINGS = {
+  {recipe = "find_names_and_docs_that_say_too_little", folder = "js/roc", args = {"accepted=js/accepted_terms.txt"}},
+  {recipe = "find_names_and_docs_that_say_too_little", folder = "kava/roc", args = {"accepted=kava/accepted_terms.txt"}},
+  {recipe = "find_names_and_docs_that_say_too_little", folder = "wasm/roc", args = {"accepted=wasm/accepted_terms.txt"}},
+  {recipe = "find_names_and_docs_that_say_too_little", folder = "x86/roc", args = {"accepted=x86/accepted_terms.txt"}},
+}
+local settings_paths = {} for s in SETTINGS do for a in s.args do push(settings_paths, split(a, "=")[2]) end end named_files("quality_assurance/lint_roc_files.shale", "SETTINGS", settings_paths)
+const FINDING_RE = "^([^ :]+\\.roc):[0-9]+(?::[0-9]+)?: ([a-z_]+(?: [a-z_]+)?): "
+
+-- Each recipe, with each count's name in its summary and the name its
+-- finding lines give.
+const LINTS = {
+  {recipe = "find_awkward_names", args = {}, checks = {
+    {"state_effect", "state_effect"}, {"question", "question"}, {"vague", "vague"}, {"name_type", "name_type"},
+    {"negative", "negative"}, {"noun_effect", "noun_effect"}, {"command_tense", "command_tense"},
+    {"mixed_tense", "mixed_tense"}, {"container", "container"}, {"preposition_split", "preposition_split"},
+    {"short_name", "short_name"}, {"worker_name", "worker_name"}, {"stacked_preposition", "stacked_preposition"},
+    {"taken_word", "taken_word"}, {"bare_participle", "bare_participle"}, {"phrase_name", "phrase_name"},
+    {"singular_list", "singular_list"}, {"world_verb", "world_verb"}, {"where_name", "where_name"},
+    {"stale_doc_name", "stale_doc_name"},
+  }},
+  {recipe = "check_and_fix_group_stacking", args = {}, checks = {
+    {"to stack", "stack"}, {"to unstack", "unstack"}, {"long", "long"}, {"wide string", "wide string"},
+  }},
+  {recipe = "find_and_remove_extra_parentheses", args = {}, checks = {
+    {"wrapped_body", "wrapped_body"}, {"else_block", "else_block"},
+  }},
+  {recipe = "check_how_failure_is_reported", args = {}, checks = {
+    {"error_alias", "error_alias"}, {"optional_tag", "optional_tag"}, {"set_fallback", "set_fallback"},
+    {"placeholder", "placeholder"}, {"number_fallback", "number_fallback"},
+  }},
+  {recipe = "find_calls_nested_three_deep", args = {"min=4"}, checks = {{"nested", "nested"}, {"concat_chain", "concat_chain"}}},
+  {recipe = "find_unused_imports", args = {}, checks = {{"unused_import", "unused_import"}}},
+  {recipe = "find_names_that_disagree_with_their_types", args = {}, checks = {
+    {"name_type", "name_type"}, {"bare_beside_unit", "bare_beside_unit"}, {"no_value", "no_value"},
+  }},
+  {recipe = "find_names_that_differ_across_lookalike_modules", args = {}, checks = {
+    {"family", "family"}, {"twin_name", "twin_name"}, {"unpaired_conversion", "unpaired_conversion"},
+  }},
+  -- `since=master`: expect_doc reads only the files new or touched since the
+  -- branch left master, so a tree's old expects wait for a sweep.
+  {recipe = "find_names_and_docs_that_say_too_little", args = {"since=master"}, checks = {
+    {"pure_mutator", "pure_mutator"}, {"abbreviation", "abbreviation"}, {"module_doc", "module_doc"},
+    {"expect_doc", "expect_doc"},
+  }},
+  {recipe = "find_functions_and_parameters_that_dont_earn_their_keep", args = {}, checks = {
+    {"single", "single"}, {"fixed", "fixed"}, {"entry", "entry"}, {"constant", "constant"},
+    {"bool_param", "bool_param"}, {"dead", "dead"}, {"unused_api", "unused_api"}, {"same_branches", "same_branches"},
+  }},
+}
+
+-- The counts that aren't zero, `place/recipe/check`, the place a project or
+-- a folder with settings: the findings at the move (the header says so).
+const HELD = {
+  ["js/find_awkward_names/state_effect"] = 3,
+  ["js/find_awkward_names/noun_effect"] = 18,
+  ["js/find_awkward_names/container"] = 14,
+  ["js/find_awkward_names/preposition_split"] = 1,
+  ["js/find_awkward_names/short_name"] = 30,
+  ["js/find_awkward_names/worker_name"] = 3,
+  ["js/find_awkward_names/bare_participle"] = 34,
+  ["js/find_awkward_names/phrase_name"] = 7,
+  ["js/find_awkward_names/singular_list"] = 10,
+  ["js/find_awkward_names/stale_doc_name"] = 1,
+  ["js/check_and_fix_group_stacking/to stack"] = 401,
+  ["js/check_and_fix_group_stacking/to unstack"] = 3,
+  ["js/check_and_fix_group_stacking/long"] = 117,
+  ["js/check_and_fix_group_stacking/wide string"] = 142,
+  ["js-book/check_and_fix_group_stacking/long"] = 1,
+  ["js/check_how_failure_is_reported/optional_tag"] = 1,
+  ["js/check_how_failure_is_reported/number_fallback"] = 2,
+  ["js/find_calls_nested_three_deep/nested"] = 15,
+  ["js/find_names_that_disagree_with_their_types/no_value"] = 1,
+  ["js/find_names_that_differ_across_lookalike_modules/twin_name"] = 12,
+  -- 34: the 28 at the move, and js/roc/JsDump.roc's IterStart and
+  -- IterNext, Bytecode.Op's own tag names, which its printer must match;
+  -- code-shape's four more, the same names (IterNext, IterStart, PushNull
+  -- and Ast's Null) in Successors.roc and InstructionSamples.roc, which name
+  -- every kind of instruction.
+  ["js/roc/find_names_and_docs_that_say_too_little/abbreviation"] = 34,
+  ["js/roc/find_names_and_docs_that_say_too_little/module_doc"] = 1,
+  -- 82: the 19 at the move, and 63 more since Shale's `single` counts
+  -- helpers of up to four statements and a `##` doc no longer keeps one
+  -- (2026-11-29); 81 since ClassDesugaring.super_method, its key now named
+  -- by the parent too, grew past four statements.
+  ["js/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 81,
+  ["js/find_functions_and_parameters_that_dont_earn_their_keep/fixed"] = 2,
+  ["js/find_functions_and_parameters_that_dont_earn_their_keep/constant"] = 1,
+  -- JsVm.roc's, JsCanvas.roc's and JsDump.roc's `main!`, which Roc's
+  -- default platform calls and the recipe doesn't know of (x86's below).
+  ["js/find_functions_and_parameters_that_dont_earn_their_keep/dead"] = 4,
+  -- x86/roc/Hello.roc's `main!`, and
+  -- the fifteen kernels' in x86/kernels/ (sum_i32's the fourteenth, select's the fifteenth) (four fewer since the SAT
+  -- kernels' Roc twins went with them: their stand-ins have none), which Roc's default platform calls and the recipe doesn't know of: the finding
+  -- js's three are too. They go when the recipe learns a headerless app's
+  -- entry.
+  -- 25 -> 17 with roc-programs: the eight race apps' `main!` moved to
+  -- benchmark_roc_programs/, held below.
+  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/dead"] = 17,
+  -- The Roc races' apps' `main!`, which Roc's default platform calls and the
+  -- recipe doesn't know of: fibonacci_bignum.roc's, bank_race.roc's,
+  -- nibble_machine.roc's, city.roc's, rocco.roc's, textrace.roc's,
+  -- squares_examples.roc's and squares_race.roc's (in x86/'s count until
+  -- roc-programs moved them). They go when the recipe learns a headerless
+  -- app's entry.
+  ["benchmark_roc_programs/find_functions_and_parameters_that_dont_earn_their_keep/dead"] = 8,
+  -- The races' one-caller helpers, as their twins in JS and Rocco write
+  -- them: RoccoPose's near_turn, TextraceLayout's kerning, bank_race's
+  -- opening, Account.deposit and Account.withdraw, and rocco's next_seed,
+  -- unit_of and normalized_turn. Seven of them were in x86/'s count until
+  -- roc-programs moved them; the eighth, rocco's unit_of, was hidden there
+  -- by x86/roc/RuntimePosts.roc's unit_of, a value of the same name.
+  ["benchmark_roc_programs/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 8,
+  -- Shale's recipes' rules of 2026-11-29, held as found, each a debt for a
+  -- sweep: `single` counts helpers of up to four statements and a `##` doc
+  -- no longer keeps one; `concat_chain` is a `concat` of a `concat`, which
+  -- one `List.join([...])` replaces.
+  ["js-book/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 1,
+  -- kava's 12 -> 10 with kava-cost: KavaCostCheck.claims_held and
+  -- KavaCost.frame_edits, each one caller's, grew past four statements.
+  ["kava/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 11, -- kava-by-binding: KavaBindings.program_scope stands alone beside the scope numbering it reads, so KavaProgram holds no scope number
+  -- KavaProved.signatures and KavaProved.kinds, whose callers are the two
+  -- apps outside kava/, x86/roc/JsToX86.roc and wasm/roc/JsToWasm.roc
+  -- (wasm-compile: their one home, so both backends get the same facts);
+  -- 2 -> 3 with integer-slots: KavaProved.traps, the same two callers, the
+  -- one home of the traps both backends lower (each app had a copy).
+  ["kava/find_functions_and_parameters_that_dont_earn_their_keep/unused_api"] = 3,
+  -- wasm's 27 -> 25 with wasm-bank: Lower.roc's `classless` went with the
+  -- classes it refused, and Objects.added_instructions gained a second caller,
+  -- Lower.roc's instance_made.
+  -- 24 -> 23 with wasm-free: Lower.roc's settled_states gained a second
+  -- caller, reset_states, which judges callees for the heap's hand back.
+  -- 23 -> 25 with wasm-alloc: Strings.roc's taken_instructions and
+  -- free_instructions, the free lists' routine bodies, each named beside the
+  -- routines' others (bump_instructions, concat_instructions).
+  -- 23 -> 22 with integer-slots: Lower.roc's integer_locals moved to
+  -- x86/roc/IntegerSlots.roc, the slot rule's one home, with an expect.
+  ["wasm/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 22, -- wasm-scaffold: FibonacciRemainder.fibonacci_instructions went with its app; wasm-strings: Strings.boxed_bits gained a second caller, number_joined_instructions (the scratch string boxed), which took number_text_instructions' place
+  -- x86's 111 -> 110 with escape-facts: Facts.text_of grew a statement (its
+  -- sites), past what the recipe reads as a one-caller function to inline;
+  -- 110 -> 109 with x86-inline-ctors (ObjectLiterals.plan_at's second caller);
+  -- 109 -> 110 with kava-step3b: OwnedLowering.entry_items, its one caller
+  -- Lowering's entry_items, kept in the module whose rules it holds.
+  -- 110 -> 112 with wasm-compile: LoweringBasics.kava_kinds and
+  -- kava_signatures, each one caller's in x86/ (JsToX86's read_of), and
+  -- one more's in wasm/roc/JsToWasm.roc, which the x86 run doesn't read.
+  -- 112 -> 111 with race-argv: BuiltinLowering.date_items went into
+  -- undeclared_items, the one home of the names the front end declares
+  -- nowhere (`Date`, `process`), Lowering's one caller.
+  -- 109 -> 110 with integer-slots: LoweringBasics.kava_integers, as
+  -- kava_kinds, one caller's in x86/ and one more's in wasm/roc/JsToWasm.roc.
+  -- 110 -> 109 with named-labels: Lowering.is_place_label went with the
+  -- name-shape test of FrameValues' `outside` it was.
+  -- 105 -> 101 with x86-views: 105 + (106 - 111) = 100, the two sides'
+  -- moves added, and one more, registers_text, the `registers` view's text
+  -- beside the other views', one caller's (view_named), where master's
+  -- write_registers! wasn't counted.
+  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 93, -- roc-programs: the races' seven moved to benchmark_roc_programs/; alloc-c: ObjectLiterals.is_plain_key gained a caller (ScalarSites' key rule); squares-sink: Lowering.functions_trimmed left the list (its body passed the recipe's limit of 2 ways with Sinking's match); jumps-reachability: RuntimePosts.posts gained a caller, the gap's expect; generic-registers: two single-use helpers went with Registers' cold set; integer-registers: integers_stepped gained a caller (UpdateBoxed), kava_signatures left the list (its new `Whole` arm takes it past the recipe's limit of 2 ways), and integers_truncated_items joined it; x86-views: JsToX86's one-caller write_<mode>! functions became one write_view! over views its modes and `views` share, five singles fewer, and registers_text one more; i64-items: LoopInvariants' lookup_of_call became callee_of_call, which is_builtin_call and is_conversion_call share, one single fewer
+  ["js/find_calls_nested_three_deep/concat_chain"] = 26,
+  -- kava's 1 went to 0 with kava-typing: KavaOutput's checked edits are named
+  -- steps now, each one concat, the counted build's built on them.
+  ["wasm/find_calls_nested_three_deep/concat_chain"] = 72, -- wasm-anyarrays: one routine reads both kinds of items, and a literal's items are stored in a loop; wasm-page: kind_kept's chain went with it
+  ["x86/find_calls_nested_three_deep/concat_chain"] = 182, -- squares-next: posts' fallback names the rest once; generic-registers: the hot-copy expect's chain went with it; kava-step3b: OwnedLowering's two routines, built as the runtime's are; bytes-booleans: BuiltinLowering's join, its receiver's load chained no more; x86-fixes-4: char_at's runtime routine, one joined list
+}
+
+-- The number a summary gives for a check: "check N", or "N check" for
+-- check_and_fix_group_stacking's "N to stack". Nil when the summary doesn't name it.
+function count_in_summary(summary, label)
+  local after = re_find(summary, "(?:^|[;:,] )" .. label .. " ([0-9]+)")
+  if after ~= nil then return tonumber(after.group) end
+  local before = re_find(summary, "(?:^|[;:,] )([0-9]+) " .. label .. "(?:,|$)")
+  if before ~= nil then return tonumber(before.group) end
+  return nil
+end
+
+-- The recipe's own lines: not Shale's `──` reports or the `called from`
+-- lines under a stop.
+function own_lines(out)
+  local kept = {}
+  for l in lines(out) do
+    if not starts_with(l, "──") and not starts_with(l, "   ") and trim(l) ~= "" then push(kept, l) end
+  end
+  return kept
+end
+
+function tracked_roc_files()
+  local r = must(run({"git", "ls-files", "*.roc"}, {timeout_ms = 30000, whole = 1000000}))
+  local kept = {}
+  for f in lines(trim(r.out)) do
+    if f ~= "" then push(kept, f) end
+  end
+  return kept
+end
+
+function count_under(files, folder)
+  local n = 0
+  for f in files do
+    if starts_with(f, folder .. "/") then n = n + 1 end
+  end
+  return n
+end
+
+-- One run of a recipe over `place`: `{wrong, counts}`, the counts by each
+-- check's summary name, from its finding lines, with the findings under
+-- `leave_out` (a folder that runs on its own) not counted.
+function run_lint(lint, place, extra, files, leave_out)
+  local argv = {"shale", "--budget", "steps=40000000000", real("cookbook:roc/" .. lint.recipe .. ".shale"), "glob=" .. place .. "/**/*.roc"}
+  for a in lint.args do push(argv, a) end
+  for a in extra do push(argv, a) end
+  -- `want`: a gate recipe exits nonzero on a finding, and its counts say which.
+  local r = run(argv, {timeout_ms = 120000, whole = 4000000, want = "any"})
+  local wrong = {}
+  local counts = {}
+  local own = own_lines(r.out)
+  if #own == 0 then return {wrong = {lint.recipe .. " printed nothing of its own: " .. trim(r.out)}, counts = counts} end
+  local summary = own[#own]
+  for l in own do
+    if starts_with(l, "refused: ") or starts_with(l, "not reached by ") then push(wrong, l) end
+  end
+  local read_files = re_find(summary, "([0-9]+) files")
+  if read_files == nil then
+    push(wrong, "no file count in its summary: " .. summary)
+  elseif tonumber(read_files.group) ~= files then
+    push(wrong, "it read " .. read_files.group .. " files, and git tracks " .. files)
+  end
+  local labels = {}
+  for c in lint.checks do labels[c[2]] = c[1] end
+  local seen = {}
+  local kept = {}
+  for l in own do
+    local m = re_find(l, FINDING_RE)
+    if m ~= nil then
+      if not has_key(labels, m.groups[2]) then push(wrong, "a finding of a check this gate doesn't know: " .. l) end
+      incr(seen, m.groups[2])
+      local left = leave_out ~= nil and starts_with(m.groups[1], leave_out .. "/")
+      if not left then incr(kept, m.groups[2]) end
+    end
+  end
+  for c in lint.checks do
+    local said = count_in_summary(summary, c[1])
+    if said == nil then
+      push(wrong, "its summary has no count of " .. c[1])
+    elseif said ~= get(seen, c[2], 0) then
+      push(wrong, "its summary counts " .. said .. " " .. c[1] .. ", and it printed " .. get(seen, c[2], 0) .. " such lines")
+    end
+    counts[c[1]] = get(kept, c[2], 0)
+  end
+  return {wrong = wrong, counts = counts}
+end
+
+-- The verdict line of one run, against HELD; names each key it judged in
+-- `judged`.
+function judge(lint, place, result, judged)
+  local wrong = result.wrong
+  local said = {}
+  for c in lint.checks do
+    local key = place .. "/" .. lint.recipe .. "/" .. c[1]
+    judged[key] = true
+    local want = get(HELD, key, 0)
+    local got = get(result.counts, c[1], 0)
+    if got ~= want then push(wrong, c[1] .. " is " .. got .. ", held at " .. want) end
+    if want ~= 0 then push(said, c[1] .. " " .. want) end
+  end
+  if #wrong == 0 then
+    print("PASS  roc recipe " .. lint.recipe .. " on " .. place .. ": " .. (#said == 0 and "all at zero" or ("zero but " .. join(said, ", "))))
+    return 0
+  end
+  print("FAIL  roc recipe " .. lint.recipe .. " on " .. place .. ": " .. join(wrong, "; "))
+  return 1
+end
+
+function main()
+  local files = tracked_roc_files()
+  local projects = {}
+  for f in files do
+    local top = split(f, "/")[1]
+    if #split(f, "/") > 1 and not has_item(projects, top) then push(projects, top) end
+    if #split(f, "/") == 1 then fail("lints: " .. f .. " is a .roc file at the root, in no project") end
+  end
+  sort(projects)
+  local own_runs = SETTINGS
+  local failed = 0
+  local judged = {}
+  for lint in LINTS do
+    local alone = {}
+    for s in own_runs do
+      if s.recipe == lint.recipe then push(alone, s) end
+    end
+    for project in projects do
+      local leave_out = nil
+      for s in alone do
+        if starts_with(s.folder, project .. "/") then
+          if leave_out ~= nil then fail("lints: " .. project .. " has two folders with settings for " .. lint.recipe .. ", and a project's run leaves out one") end
+          leave_out = s.folder
+        end
+      end
+      failed = failed + judge(lint, project, run_lint(lint, project, {}, count_under(files, project), leave_out), judged)
+    end
+    for s in alone do
+      failed = failed + judge(lint, s.folder, run_lint(lint, s.folder, s.args, count_under(files, s.folder), nil), judged)
+    end
+  end
+  for s in own_runs do
+    local known = false
+    for lint in LINTS do
+      if lint.recipe == s.recipe then known = true end
+    end
+    if not known then
+      failed = failed + 1
+      print("FAIL  SETTINGS has " .. s.folder .. "'s settings for " .. s.recipe .. ", which this gate doesn't run")
+    end
+  end
+  for key in keys(HELD) do
+    if not has_key(judged, key) then
+      failed = failed + 1
+      print("FAIL  HELD names " .. key .. ", which no run here counts")
+    end
+  end
+  if failed > 0 then fail("lints: " .. failed .. " failed") end
+  return nil
+end
+
+main()

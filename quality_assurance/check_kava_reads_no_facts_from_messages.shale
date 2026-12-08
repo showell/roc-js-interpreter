@@ -1,0 +1,142 @@
+-- **A FACT READ BACK OUT OF TEXT, HELD** over kava's Roc (kava/roc/*.roc).
+-- From the repository's root:
+--
+--   shale quality_assurance/check_kava_reads_no_facts_from_messages.shale
+--
+-- A fact a pass knows (why a value's type isn't known, which rule refused a
+-- program, where a typed value goes) is carried as a tag with its data, and
+-- the words a message says are written from that tag in one place
+-- (KavaTypingReasons' `reason_text`, `untyped_place_text`). Code that tests,
+-- splits or searches a message's words to recover the fact (`why.starts_with
+-- ("is given ")`, `fault.why.starts_with("cost: ")`) changes its answer
+-- silently when the words are reworded.
+--
+-- So every string test (`starts_with`, `ends_with`, `split_first`,
+-- `split_last`, `split_on`, `drop_prefix`, `drop_suffix`, `Str.contains`, or
+-- `.contains("...")`) is held to the values it may read, named in ALLOWED:
+-- source text, a name, a key. Any other receiver is a finding, unless HELD
+-- names it with its exact count: the sites outside the lane that added this
+-- check, each a count that only goes down.
+--
+-- Each run first holds the plants (each shape the fix removed) to a finding
+-- each, so a pattern that stops matching fails here as surely as a new
+-- finding does. It prints one line, PASS or FAIL, and exits nonzero on FAIL.
+
+const WHO = "quality_assurance/check_kava_reads_no_facts_from_messages.shale"
+const DIR = "kava/roc"
+const LINES = {
+  "starts_with(", "ends_with(", "split_first(", "split_last(", "split_on(",
+  "drop_prefix(", "drop_suffix(", "contains(",
+}
+
+-- The receiver of each string test on a line: `x.starts_with(`, `Str.starts_with(x, `,
+-- `x.contains("`.
+const TESTS = {
+  "([A-Za-z_$][A-Za-z0-9_$.]*)\\.(?:starts_with|ends_with|split_first|split_last|split_on|drop_prefix|drop_suffix)\\(",
+  "Str\\.(?:starts_with|ends_with|split_first|split_last|split_on|drop_prefix|drop_suffix|contains)\\(([A-Za-z_$][A-Za-z0-9_$.]*)",
+  "([A-Za-z_$][A-Za-z0-9_$.]*)\\.contains\\(\"",
+}
+
+-- The values a string test may read: a name or key a pass spells (`#methods
+-- C`, `old x`, `scope name`), an operator's source text, a program's text
+-- written by kava (the expects that read KavaOutput's output), and a list
+-- (`loops.starts_with`, List's own).
+const ALLOWED = {
+  "name", "table_name", "held_name", "declared_names", "key",
+  "operator_text", "stripped_text", "checked", "counted", "tested",
+  "loops", "KavaCost.table_literal",
+}
+
+-- `file receiver` = count: the sites outside this check's lane. KavaBindings'
+-- walk and KavaCostUnnamedSizes read a write's or a fault's why;
+-- KavaCostFloors and KavaCostUnnamedSizes read its claims' text; KavaCostSize splits a claim's written size, once, when
+-- the claim is read (source text, to move onto the lexer's tokens);
+-- KavaReaderClaims a comment's source text (`carry`, out of KavaReader.roc
+-- in the reader's split, unchanged).
+const HELD = {
+  ["KavaBindings.roc why"] = 2,
+  ["KavaCostFloors.roc text"] = 2,
+  ["KavaCostUnnamedSizes.roc conjunct"] = 4,
+  ["KavaCostUnnamedSizes.roc text"] = 1,
+  ["KavaCostUnnamedSizes.roc why"] = 1,
+  ["KavaCostSize.roc KavaCostSize.without_spaces"] = 1,
+  ["KavaCostSize.roc piece"] = 1,
+  ["KavaCostSize.roc text"] = 1,
+  ["KavaReaderClaims.roc text"] = 1,
+}
+local held_paths = {} for k in keys(HELD) do push(held_paths, DIR .. "/" .. words(k)[1]) end named_files(WHO, "HELD", held_paths)
+
+-- The shapes the fix took out, each one a finding.
+const PLANTS = {
+  "\t\t\t\t} else if why.starts_with(\"is given \") {",
+  "\t\t\t\t\tcallee = match why.split_first(\"call of `\") {",
+  "\t\tErr(fault) => fault.why.starts_with(\"cost: \")",
+  "\t\t\tfix = if place.contains(\"has no result type\") {",
+  "\t\t\t\t\tarray = named.split_on(\"[\").first() ?? named",
+  "\t\tdivided = if text.contains(\" / \") {",
+  "\t\t\tMixed(places, why) if Str.starts_with(why, \"is written by `\") => {",
+}
+
+-- Lines that must not count: a pass's spelled name, a list's own test.
+const CLEAN = {
+  "\t\tif name.starts_with(\"#methods \") {",
+  "\t\t) if [\"Map\", \"Set\"].contains(made) =>",
+  "\t\t\tif !$seen.contains(key) {",
+}
+
+function receivers(text)
+  local found = {}
+  for pat in TESTS do
+    for m in re_find_all(text, pat) do
+      if m.groups[1] ~= "Str" then push(found, m.groups[1]) end
+    end
+  end
+  return found
+end
+
+function main()
+  local allowed = set_of(ALLOWED)
+  local wrong = {}
+  for p in PLANTS do
+    local named = receivers(p)
+    if #named == 0 or has_key(allowed, named[1]) then push(wrong, "plant not caught: " .. trim(p)) end
+  end
+  for c in CLEAN do
+    for named in receivers(c) do
+      if not has_key(allowed, named) then push(wrong, "clean line caught: " .. trim(c)) end
+    end
+  end
+  local counts = {}
+  local findings = 0
+  local found = grep_tree(DIR, LINES, {ext = {"roc"}})
+  local seen = {}
+  for h in found.hits do
+    local line = h.path .. ":" .. h.line
+    local first = not has_key(seen, line)
+    seen[line] = true
+    for named in (first and receivers(h.text) or {}) do
+      if not has_key(allowed, named) then
+        local held = basename(h.path) .. " " .. named
+        incr(counts, held)
+        if not has_key(HELD, held) then
+          print(h.path .. ":" .. h.line .. ": read back: " .. trim(h.text))
+          findings = findings + 1
+        end
+      end
+    end
+  end
+  for held in sort(keys(HELD)) do
+    local n = get(counts, held, 0)
+    if n ~= HELD[held] then push(wrong, held .. " is " .. n .. ", held at " .. HELD[held]) end
+  end
+  local files = #glob(DIR .. "/*.roc")
+  if findings > 0 then push(wrong, findings .. " findings, held at 0") end
+  if #wrong > 0 then
+    print("FAIL  text_read_back on " .. files .. " files: " .. join(wrong, "; "))
+    fail("text_read_back: " .. join(wrong, "; "))
+  end
+  print("PASS  text_read_back on " .. files .. " files: " .. #PLANTS .. " plants caught, none outside ALLOWED but the " .. #keys(HELD) .. " held")
+  return nil
+end
+
+main()

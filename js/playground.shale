@@ -1,8 +1,9 @@
 -- js/playground.shale: the playground's programs in the order the page
 -- presents them, the one place that order is set. js/build.shale writes the
 -- page's sample list from it; js/oracle.shale holds its console programs to
--- node; run_playground_gates.shale cross-checks it against its own list and
--- against the folder's files.
+-- node; x86/check_playground_programs_against_node.shale cross-checks it,
+-- through js/playground_list.shale, against its own list and against the
+-- folder's files.
 --
 -- Every program lives in playground_kava_programs/, named for what it is,
 -- with its title on its first line, `// <title>`. To move a program up the

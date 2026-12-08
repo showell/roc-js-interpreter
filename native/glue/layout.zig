@@ -1,6 +1,6 @@
 //! native/glue/layout.zig: the sizes and field offsets of the layouts `roc
 //! glue` makes of native/platform/main.roc, one per line, in the form
-//! layout.c prints host.c's. tools/native_glue.shale writes glue's
+//! layout.c prints host.c's. quality_assurance/check_native_host_matches_roc_glue.shale writes glue's
 //! roc_platform_abi.zig beside a copy of this file and runs it; it is a
 //! test's reference, never part of a build.
 const std = @import("std");

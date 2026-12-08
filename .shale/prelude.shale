@@ -215,7 +215,7 @@ end
 -- becomes an executable, in two steps: `roc build --target=x64musl` makes
 -- the app an archive, then clang compiles host.c and links it with the
 -- archive, statically, against glibc.
--- tools/roc_build.shale (the cache), x86/buildrace.shale (which times the
+-- tools/roc_build.shale (the cache), benchmark_races/run_build_race.shale (which times the
 -- build) and the native tests all build through these functions, so the
 -- link line has one home; they are in the prelude because those scripts
 -- live in three folders. roc-apps has no such path: when an app there
@@ -244,7 +244,7 @@ end
 -- flags, and the hash of every file the link opens (the C start-up files,
 -- libc.a, libgcc.a, libgcc_eh.a), so an apt upgrade of glibc, gcc or
 -- binutils is a new key. linked_files_fault holds native_linked_files() to
--- what a real link opens (`-Wl,--trace`; tools/native_parity.shale runs
+-- what a real link opens (`-Wl,--trace`; quality_assurance/check_native_platform_parity.shale runs
 -- it), so the list can't go stale.
 
 -- The want of every program a native build runs.
@@ -441,7 +441,7 @@ end
 -- path that names no file (or no folder) stops the run there, named for
 -- `who` and the table. Without it a module
 -- split leaves an entry that allows nothing, or fails as a count that no
--- longer matches. tools/named_files.shale holds every such table to a call.
+-- longer matches. quality_assurance/check_shale_file_tables_call_named_files.shale holds every such table to a call.
 function named_files(who, table_name, paths)
   local missing = {}
   for p in paths do
@@ -454,5 +454,406 @@ function named_files(who, table_name, paths)
   if #missing > 0 then
     fail(who .. ": " .. table_name .. " names " .. join(missing, "; ") .. ": a file moved or went; fix the entry")
   end
+  return nil
+end
+
+-- ── The x86-64 backend's executables, carried to the disk ─────────────────
+--
+-- The part of x86/executables.shale that x86/'s scripts and the races
+-- against Roc both call, here so a script in any folder reaches it: a `use`
+-- path is beside its script or a mount's, and a mount's copy is the main
+-- checkout's, not a lane's. A prelude holds functions only, so each of
+-- that file's constants it needs is a function that gives it.
+--
+-- Roc's default platform writes only text to stdout, so a driver prints an
+-- executable's bytes as hex (X86.hex_text's two lowercase digits a byte, a
+-- space between), and `hex_written` turns the text back into the file. It
+-- decides none of them: every byte of the file is the Roc's.
+
+-- The `want` of a run of the pinned Roc.
+function want_roc_pin()
+  return "roc-pin: the repository's pinned nightly"
+end
+
+-- The `want` of a run of js-x86, the backend's driver.
+function want_x86_driver()
+  return "x86: the backend's driver, built here"
+end
+
+-- The `want` of a run of an executable js-x86 or Roc wrote.
+function want_x86_binary()
+  return "x86: an executable the Roc wrote, run to check it"
+end
+
+-- The `want` of a run of node as the oracle the compiled programs are held to.
+function want_node_oracle()
+  return "node: the oracle the compiled programs are held to"
+end
+
+-- The sixteen lowercase hex digits, in order.
+function hex_digits()
+  return "0123456789abcdef"
+end
+
+-- A program text that starts with this mark is KavaScript (`kava_text`):
+-- `driver_run` hands the driver the rest after `kava` (`js-x86 kava
+-- "<program>"`), or, when a file's name and a second NUL follow the mark,
+-- after `kava file=<name>`, the name its traps' messages give. The mark
+-- holds a NUL byte, which no program handed to a driver can hold (an
+-- argument ends at one), so no JavaScript is mistaken for it.
+function kava_mark()
+  return "kava\x00"
+end
+
+-- The folder this checkout's executables are written to, under the build
+-- mount.
+function executables_dir()
+  local dir = "build:roc-js-interpreter/x86/" .. basename(real("."))
+  mkdir(dir)
+  return dir
+end
+
+-- A KavaScript program's text, marked for `driver_run`, with the name of
+-- its file when given (`basename` of its path), for its traps' messages.
+function kava_text(text, file?)
+  if file == nil then return kava_mark() .. text end
+  return kava_mark() .. file .. "\x00" .. text
+end
+
+-- A driver's compile's hang guard (x86/executables.shale, "Hang guards",
+-- says how each guard was chosen): 120 s, about five times the slowest
+-- compile measured under it, the dev js-x86 lowering the SAT race (retired
+-- since, tag parked/sat-race) in 25 s of wall time and 22 s of CPU at a
+-- load of 2.3 (2026-11-28; 36 to 40 s at a load of 3 to 4). The slowest
+-- since was the program now playground_kava_programs/all_features_city_day.kava,
+-- 2.95 s quiet (2026-12-05).
+function driver_guard_ms()
+  return 120000
+end
+
+-- What a driver run printed and how it ended, and what it took: `{ended,
+-- code, out, ms, cpu_ms, guard_ms}`, the code -1 when it didn't exit
+-- (the benchmark ladder's rung 1 holds `cpu_ms` to each race's compile
+-- budget). `mode`, when given, is the driver's second argument (js-x86's
+-- `inlined`). Its limit is `driver_guard_ms()`, a hang guard.
+function driver_run(exe, argument, mode?)
+  local argv = {exe, argument}
+  local mark = kava_mark()
+  if starts_with(argument, mark) then
+    local rest = sub(argument, #mark + 1)
+    local nul = find(rest, "\x00")
+    if nul == nil then
+      argv = {exe, "kava", rest}
+    else
+      argv = {exe, "kava", "file=" .. sub(rest, 1, nul - 1), sub(rest, nul + 1)}
+    end
+  end
+  if mode ~= nil then push(argv, mode) end
+  local guard_ms = driver_guard_ms()
+  local r = run(argv, {timeout_ms = guard_ms, whole = 4000000, want = want_x86_driver()})
+  return {ended = r.ended, code = get(r, "code", -1), out = r.out, ms = r.ms, cpu_ms = r.cpu_ms, guard_ms = guard_ms}
+end
+
+-- The bytes the hex text `spaced` spells (as x86/executables.shale's
+-- `bytes_of_hex` reads it) written to `path` and made executable; their
+-- count. xxd turns the pairs into bytes, about seven times faster than
+-- `bytes_of_hex` (3 ms against 20 for the fib race's 30 KB). xxd passes
+-- over what isn't a hex digit, so the file is held to the text's shape by
+-- its size: n bytes are 3n - 1 characters, and a stray character or a lone
+-- digit breaks the count. xxd patches a file rather than replacing it, so
+-- the old one goes first.
+function hex_written(who, spaced, path)
+  local wanted = (#spaced + 1) // 3
+  if spaced == "" or #spaced % 3 ~= 2 then fail(who .. ": the driver printed " .. #spaced .. " characters, which no spaced hex of whole bytes is: " .. sub(spaced, 1, 200)) end
+  if exists(path) then remove(path) end
+  local file = real(dirname(path)) .. "/" .. basename(path)
+  must(run({"xxd", "-r", "-p", "-", file}, {stdin = spaced, timeout_ms = 60000, whole = 4000}))
+  local size = stat(path).size
+  if size ~= wanted then fail(who .. ": the driver's hex made " .. size .. " bytes, not the " .. wanted .. " its " .. #spaced .. " characters spell: " .. sub(spaced, 1, 200)) end
+  must(run({"chmod", "755", file}, {timeout_ms = 10000, whole = 4000}))
+  return size
+end
+
+-- The executable of the driver's run `made` (`{code, out}`, a run's or a
+-- view's), written to `path` and made executable; its size in bytes. A
+-- driver that failed stops the run with what it printed.
+function made_executable(who, made, path)
+  if made.code ~= 0 then fail(who .. ": the driver exited " .. made.code .. ": " .. trim(made.out)) end
+  return hex_written(who, made.out, path)
+end
+
+-- The executable the driver at `exe` writes for `argument`, written to
+-- `path` and made executable; its size in bytes. A driver that fails stops
+-- the run with what it printed.
+function written_executable(who, exe, argument, path)
+  return made_executable(who, driver_run(exe, argument), path)
+end
+
+-- ── The heavy lock ────────────────────────────────────────────────────────
+--
+-- The box-wide lock a heavy tier takes, so two heavy tiers on this 2-core
+-- box run one after the other instead of side by side (three
+-- x86/programs.shale runs at once pushed the load to 5 and made SAT
+-- compiles time out). x86/programs.shale, x86/buildtime.shale,
+-- x86/kernels.shale, the benchmark ladder's rungs, x86/cost.shale's counted
+-- runs, kava/compile_scaling.shale, wasm/lowering_scaling.shale,
+-- wasm/bench.shale, tools/profile.shale and the quality_assurance/ gates
+-- take it; x86/heavy_lock_test.shale holds it to its rules. It lives here,
+-- in the prelude, so every one of them, in a lane too, takes this tree's
+-- rules, not the main checkout's.
+--
+--   local held = heavy_lock(WHO)     -- at the tier's start
+--   ...
+--   heavy_unlock(held)               -- at its end
+--
+-- **The lock is a folder**, build:locks/heavy, made by the `mkdir` program,
+-- which only one taker can make, holding a file, `holder`: the holder's pid,
+-- its start (field 22 of /proc/<pid>/stat, so a reused pid is never taken for
+-- it), the time it took the lock and its script.
+--
+-- **A taker that finds it held** looks at the holder:
+--   - **a run above this one** (run_default_gates.shale running x86/programs.shale,
+--     the benchmark ladder running x86/cost.shale): its process is alive but
+--     `procs()` does not list it, as `procs()` never lists this run or a
+--     process above it. The taker goes on under its lock, saying so, and
+--     its `heavy_unlock` leaves the lock to the holder. (Shale can't read
+--     an environment variable, so a parent can't hand the child a word that
+--     way; the process tree is the word.)
+--   - **another live run**: the taker prints one line, `waiting for <script>
+--     (pid <pid>, started at <time>)`, and tries again every
+--     `heavy_poll_ms()`, for at most `heavy_wait_s()`, then fails: it never
+--     goes on unlocked.
+--   - **a run that is gone** (no such process, or another process with its
+--     pid): the lock is stale, a stopped run's. The taker says so, removes
+--     it and takes it.
+--   - **no `holder` yet**: a taker is between its `mkdir` and its write;
+--     the next try decides, and a folder that stays without one for
+--     `heavy_bare_tries()` tries is a taker stopped there, taken over.
+--
+-- A run that stops while it holds the lock leaves it behind; the next taker
+-- finds its pid gone and takes it over.
+--
+-- **Two slots** (2026-11-28), one for each core: build:locks/heavy
+-- and build:locks/heavy2. A build, a counted run or a gate takes one, so
+-- two can run at once (a count is exact, so sharing the box moves only its
+-- wall time). A timing (`{whole = true}`: ladder rungs 2 and 3, a bench)
+-- takes slot 1 and then slot 2, so it has the box alone. While a timing
+-- holds slot 1 and waits for slot 2, a one-slot taker leaves slot 2 to it.
+-- Slot 1 is the folder older copies of the lock use, so a lane on an older
+-- branch still waits for slot 1 and never runs beside a timing.
+
+-- Slot 1's folder.
+function heavy_lock_folder()
+  return "build:locks/heavy"
+end
+
+function heavy_poll_ms()
+  return 5000
+end
+
+function heavy_wait_s()
+  return 5400
+end
+
+function heavy_bare_tries()
+  return 10
+end
+
+-- The fields of /proc/<pid>/stat after its `(comm)`, from the state on, or
+-- nil when there is no such process.
+function heavy_stat(pid)
+  local r = run({"dd", "if=/proc/" .. pid .. "/stat", "status=none"}, {timeout_ms = 10000, whole = 4096})
+  if r.code ~= 0 then return nil end
+  local m = re_find(r.out, "\\) (.*)")
+  if m == nil then fail("the heavy lock: /proc/" .. pid .. "/stat has no `) `: " .. r.out) end
+  return words(m.group)
+end
+
+-- This run's own process: `{pid, start}`. dd's /proc/self/stat names its
+-- parent, which is this run (`run` starts a program as its own child).
+function heavy_self()
+  local r = run({"dd", "if=/proc/self/stat", "status=none"}, {timeout_ms = 10000, whole = 4096})
+  if r.code ~= 0 then fail("the heavy lock: dd of /proc/self/stat exited " .. r.code .. ": " .. r.out) end
+  local m = re_find(r.out, "\\) (.*)")
+  local pid = words(m.group)[2]
+  local f = heavy_stat(pid)
+  if f == nil then fail("the heavy lock: this run's own /proc/" .. pid .. "/stat is missing") end
+  return {pid = pid, start = f[20]}
+end
+
+-- The lock's holder, from its `holder` file: `{pid, start, at, script}`, or
+-- nil when the file is not there yet.
+function heavy_holder(lock)
+  local p = lock .. "/holder"
+  if not exists(p) then return nil end
+  local parts = split(trim(read(p)), "\t")
+  if #parts < 4 then return nil end
+  return {pid = parts[1], start = parts[2], at = parts[3], script = parts[4]}
+end
+
+-- Whether the holder's process is alive, and whether `procs()` lists it
+-- (it doesn't list this run or a process above it).
+function heavy_listed(h)
+  for p in procs() do
+    if tostring(p.pid) == h.pid and tostring(p.start) == h.start then return true end
+  end
+  return false
+end
+
+function heavy_alive(h)
+  local f = heavy_stat(h.pid)
+  return f ~= nil and f[20] == h.start
+end
+
+function heavy_remove(lock)
+  remove_tree(lock)
+  return nil
+end
+
+function heavy_clock()
+  local r = must(run({"date", "+%Y-%m-%d %H:%M:%S"}, {timeout_ms = 10000, tail = 2}))
+  return trim(r.out)
+end
+
+-- One look at a slot: what a taker may do with it. `{state, holder}`,
+-- `state` one of "free" (made it just now: this run holds it), "mine" (this
+-- run's), "above" (a run above this one's), "stale" (a gone run's, removed:
+-- try again), "bare" (no holder yet) or "busy" (another live run's).
+function heavy_try(slot, where, me, who, whole)
+  -- A holder `procs()` lists is another live run's: busy, told without
+  -- starting a program, so a long wait stays inside a caller's budget of
+  -- programs (a 14-minute wait behind the default gates ran one out, 2026-12-08).
+  local seen = heavy_holder(slot)
+  if seen ~= nil and not (seen.pid == me.pid and seen.start == me.start) and heavy_listed(seen) then
+    return {state = "busy", holder = seen}
+  end
+  local r = run({"mkdir", where}, {timeout_ms = 10000, tail = 3})
+  if r.code == 0 then
+    local mark = "one"
+    if whole then mark = "whole" end
+    create(slot .. "/holder", me.pid .. "\t" .. me.start .. "\t" .. heavy_clock() .. "\t" .. who .. "\t" .. mark .. "\n")
+    return {state = "free"}
+  end
+  local h = heavy_holder(slot)
+  if h == nil then return {state = "bare"} end
+  if h.pid == me.pid and h.start == me.start then return {state = "mine", holder = h} end
+  if not heavy_alive(h) then
+    print("heavy lock: taking over a stale lock of " .. h.script .. " (pid " .. h.pid .. ", started at " .. h.at .. "), whose run is gone")
+    -- Another taker may remove it first; either way the next try decides.
+    attempt(heavy_remove, slot)
+    return {state = "stale"}
+  end
+  if not heavy_listed(h) then return {state = "above", holder = h} end
+  return {state = "busy", holder = h}
+end
+
+-- Whether a slot's holder took the whole box (a timing): its holder line's
+-- fifth field. A holder written by an older copy of the lock has none.
+function heavy_whole_held(slot)
+  if not exists(slot .. "/holder") then return false end
+  local parts = split(trim(read(slot .. "/holder")), "\t")
+  return #parts >= 5 and parts[5] == "whole"
+end
+
+-- The heavy lock taken for `who`, a script's name. `opts`:
+--   - `whole`: true for a timing (rung 2 or 3, a bench), which takes both
+--     slots, so nothing else runs beside it; unset, the run takes one slot;
+--   - `path`: slot 1's folder (`heavy_lock_folder()` unset); slot 2 is it
+--     with "2" appended;
+--   - `poll_ms` and `wait_s`.
+-- Gives what `heavy_unlock` takes.
+function heavy_lock(who, opts?)
+  if opts == nil then opts = {} end
+  local first = get(opts, "path", heavy_lock_folder())
+  local whole = get(opts, "whole", false)
+  local poll = get(opts, "poll_ms", heavy_poll_ms())
+  local wait_s = get(opts, "wait_s", heavy_wait_s())
+  local bare_tries = heavy_bare_tries()
+  local me = heavy_self()
+  mkdir(dirname(first))
+  local slots = {first, first .. "2"}
+  local wheres = {}
+  for s in slots do push(wheres, real(dirname(s)) .. "/" .. basename(s)) end
+  local taken = {}
+  local waited_ms = 0
+  local said = false
+  local bare = 0
+  while true do
+    -- A run above this one, or this run itself, holding either slot: go on
+    -- under it, taking nothing (a nested tier, or a second call).
+    for s in slots do
+      local h = heavy_holder(s)
+      if h ~= nil and #taken == 0 then
+        if h.pid == me.pid and h.start == me.start then return {took = false, paths = {}} end
+        if not heavy_listed(h) and heavy_alive(h) then
+          print("heavy lock: held by " .. h.script .. " (pid " .. h.pid .. "), a run above this one; " .. who .. " goes on under it")
+          return {took = false, paths = {}}
+        end
+      end
+    end
+    local busy = nil
+    local i = 0
+    for s in slots do
+      i = i + 1
+      if not has_item(taken, s) then
+        -- A one-slot taker leaves slot 2 to a timing that holds slot 1 and
+        -- waits for it, so a timing is never starved.
+        local skip = not whole and i == 2 and heavy_whole_held(slots[1])
+        if not skip then
+          local t = heavy_try(s, wheres[i], me, who, whole)
+          if t.state == "free" then push(taken, s) end
+          if t.state == "busy" then busy = t.holder end
+          if t.state == "bare" then bare = bare + 1 end
+          if t.state == "bare" and bare >= bare_tries then
+            print("heavy lock: " .. s .. " has had no holder for " .. bare .. " tries, a taker stopped while taking it; taking it over")
+            attempt(heavy_remove, s)
+            bare = 0
+          end
+        end
+        -- A whole taker takes slot 1 before slot 2, and one-slot takers
+        -- stop at the first slot they get.
+        if whole and not has_item(taken, s) then break end
+        if not whole and #taken > 0 then break end
+      end
+    end
+    local done = (whole and #taken == 2) or (not whole and #taken == 1)
+    if done then
+      if said then print("heavy lock: " .. who .. " took it after " .. (waited_ms // 1000) .. " s") end
+      return {took = true, paths = taken, pid = me.pid, start = me.start}
+    end
+    if busy ~= nil and not said then
+      print("waiting for " .. busy.script .. " (pid " .. busy.pid .. ", started at " .. busy.at .. ")")
+      said = true
+    end
+    if waited_ms >= wait_s * 1000 then
+      for s in taken do remove_tree(s) end
+      local by = "another run"
+      if busy ~= nil then by = busy.script .. " (pid " .. busy.pid .. ", started at " .. busy.at .. ")" end
+      fail("the heavy lock: " .. who .. " waited " .. wait_s .. " s for the heavy lock, held by " .. by .. ", and stops: it never runs unlocked")
+    end
+    sleep(poll)
+    waited_ms = waited_ms + poll
+    -- A look at a busy slot starts no program (heavy_try asks `procs()`
+    -- first), but it lists every process, and a run's arena keeps all it ever made until it collects: a wait of
+    -- a few minutes ran a caller out of its arena (16 MiB unset, 2026-11-29,
+    -- kava/compile_scaling.shale behind the default gates). The loop's state is
+    -- a few small values, so a collection here keeps a wait's memory flat
+    -- however long it lasts.
+    yield()
+  end
+end
+
+-- The lock let go, when `held` took it; a run under a run above it leaves
+-- it to that run. A slot this run took that now names another holder stops
+-- the run: someone took it over while it was held.
+function heavy_unlock(held)
+  if not held.took then return nil end
+  for p in held.paths do
+    local h = heavy_holder(p)
+    if h == nil or h.pid ~= held.pid or h.start ~= held.start then
+      fail("the heavy lock: " .. p .. " no longer names this run (pid " .. held.pid .. ") as its holder")
+    end
+  end
+  for p in held.paths do remove_tree(p) end
   return nil
 end

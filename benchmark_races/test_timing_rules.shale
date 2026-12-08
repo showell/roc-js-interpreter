@@ -1,0 +1,246 @@
+-- benchmark_races/test_timing_rules.shale: the rules a timing keeps held to planted
+-- numbers, none of them the box's: benchmark_races/pinned_runs_and_box_health.shale's health bounds
+-- (`box_health`, `health_breaches`) and benchmark_races/timing_rules.shale's order,
+-- spread, manifest and read-backs. From the repository's root:
+--
+--   shale benchmark_races/test_timing_rules.shale
+--
+-- Eight cases:
+--   - a planted run past each bound (steal, others on core 1, the load) is
+--     refused, naming the bound and its number; a quiet one, and a few
+--     ticks of noise inside the grace, pass;
+--   - the order is interleaved, A B C A B C;
+--   - the spread, the gap and the "inside the spread" mark, worked by hand;
+--   - a manifest whose Roc or wasm engine isn't the box's is refused
+--     naming both, and a script that builds its Roc contestant some other
+--     way than `built_roc` is refused;
+--   - a race script's per-run lines and `box:` lines read back;
+--   - a refused run tried again at most twice, the kept run saying how
+--     many were refused, a third refusal a stop, and a refused try's line
+--     never read back as a run's health;
+--   - a warm-up round of each contestant before the interleaved runs, its
+--     line saying it was discarded and never read back as a run;
+--   - a race's entry with a misspelled key, or `args` without its sizing
+--     const, is refused, naming the key; a right one passes.
+-- It runs no program and takes well under a second.
+
+use("./pinned_runs_and_box_health.shale")
+use("./timing_rules.shale")
+
+const WHO = "benchmark_races/test_timing_rules.shale"
+
+function check(t, ok, what)
+  if ok then print("ok: " .. what) else
+    print("FAIL: " .. what)
+    t.failed = t.failed + 1
+  end
+  return nil
+end
+
+-- A planted pair of samples: core 1 ran `busy` ticks of `ticks`, `steal`
+-- of them stolen, the load going from `l1` to `l2` hundredths.
+function planted(ticks, busy, steal, l1, l2)
+  local before = {total = 1000000, busy = 400000, steal = 2000, load = l1}
+  local after = {total = 1000000 + ticks, busy = 400000 + busy, steal = 2000 + steal, load = l2}
+  return {before = before, after = after}
+end
+
+function the_bounds(t)
+  -- 1,000 ticks (10 s), the contestant's 9.9 s of CPU on core 1: 990 ticks
+  -- its own, 2 others', inside the grace.
+  local q = planted(1000, 992, 0, 150, 160)
+  local h = box_health(q.before, q.after, 9900)
+  check(t, h.others == 2 and h.others_pm == 0, "two ticks of others are inside the grace: 0.0%")
+  check(t, health_breaches(h) == "", "a quiet run passes")
+  check(t, health_text(h) == "steal 0.0%, others on core 1 0.0% (2 of 1000 ticks), load 1.50 to 1.60", "a quiet run's text: " .. health_text(h))
+  -- 60 ticks of others, 57 past the grace: 5.7%.
+  local o = planted(1000, 1050, 0, 150, 160)
+  local ho = box_health(o.before, o.after, 9900)
+  check(t, ho.others_pm == 57, "others on core 1 at 5.7%: " .. ho.others_pm)
+  check(t, health_breaches(ho) == "others on core 1 5.7% is over 5.0%", "others past their bound are refused: " .. health_breaches(ho))
+  -- 50 ticks of others, 47 held: 4.7%, inside.
+  local o2 = planted(1000, 1040, 0, 150, 160)
+  check(t, health_breaches(box_health(o2.before, o2.after, 9900)) == "", "others at 4.7% pass")
+  local s = planted(1000, 960, 31, 150, 160)
+  check(t, health_breaches(box_health(s.before, s.after, 9600)) == "steal 3.1% is over 3.0%", "steal past its bound is refused")
+  local s2 = planted(1000, 960, 30, 150, 160)
+  check(t, health_breaches(box_health(s2.before, s2.after, 9600)) == "", "steal at its bound exactly passes")
+  local l = planted(1000, 992, 0, 280, 301)
+  check(t, health_breaches(box_health(l.before, l.after, 9900)) == "load 3.01 is over 3.00", "a load past its bound, after the run, is refused")
+  local all = planted(1000, 1200, 50, 320, 310)
+  check(t, health_breaches(box_health(all.before, all.after, 9000)) == "steal 5.0% is over 3.0%; others on core 1 29.7% is over 5.0%; load 3.20 is over 3.00", "every bound past is named: " .. health_breaches(box_health(all.before, all.after, 9000)))
+  -- More CPU than core 1's busy ticks (rusage against sampled ticks): no
+  -- negative share.
+  local n = planted(1000, 980, 0, 150, 150)
+  check(t, box_health(n.before, n.after, 9950).others == 0, "a contestant's CPU over core 1's busy ticks leaves others at 0")
+  check(t, cpu_ticks("cpu  1 2 3 4 5 6 7 8 9 10\ncpu1 10 20 30 40 50 60 70 80 0 0\n", "cpu1").busy == 10 + 20 + 30 + 60 + 70, "a /proc/stat cpu line's busy ticks are user, nice, system, irq and softirq")
+  check(t, cpu_ticks("cpu1 10 20 30 40 50 60 70 80 0 0\n", "cpu1").total == 360, "its total counts idle, iowait and steal too")
+  return nil
+end
+
+function the_order(t)
+  local order = interleaved({"master", "lane", "roc"}, 3)
+  local got = {}
+  for s in order do push(got, s.who .. s.i) end
+  check(t, join(got, " ") == "master1 lane1 roc1 master2 lane2 roc2 master3 lane3 roc3", "the order is interleaved: " .. join(got, " "))
+  check(t, #interleaved({"a"}, 5) == 5, "one contestant's five runs are five")
+  return nil
+end
+
+function the_spread(t)
+  local a = spread_of({1100, 1000, 1050})
+  check(t, a.min == 1000 and a.median == 1050 and a.max == 1100, "min, median and max of 1.10, 1.00 and 1.05 s")
+  -- (1100 - 1000) / 1050 = 95.2 thousandths.
+  check(t, a.spread_pm == 95, "the spread is (max - min) / median, 9.5%: " .. a.spread_pm)
+  check(t, spread_text(a) == "1.05 s (min 1.00, spread 9.5%)", "its text: " .. spread_text(a))
+  check(t, spread_of({1000, 1000, 1000, 1000}).spread_pm == 0, "the same four runs have no spread")
+  check(t, spread_of({1000, 2000, 3000, 4000}).median == 2000, "an even count's median is its lower middle, as the races' own")
+  check(t, gap_pm(1000, 1050) == 50 and gap_pm(1050, 1000) == 50, "the gap of 1.00 and 1.05 s is 5.0%, either way round")
+  local b = spread_of({1000, 1010, 1020})
+  local c = spread_of({1500, 1510, 1520})
+  check(t, not inside_spread(b, c), "a 49% gap between two 2% spreads is a result")
+  check(t, claim_text("lane", b, "roc", c) == "lane/roc 0.67", "and its claim says only its ratio: " .. claim_text("lane", b, "roc", c))
+  local d = spread_of({1000, 1030, 1060})
+  local e = spread_of({1020, 1040, 1080})
+  check(t, inside_spread(d, e), "a 1.0% gap inside a 5.8% spread is not")
+  check(t, claim_text("lane", d, "master", e) == "lane/master 0.99 (inside the spread: gap 1.0%, spread 5.8%)", "and its claim says so: " .. claim_text("lane", d, "master", e))
+  return nil
+end
+
+function the_manifest(t)
+  local m = {roc = "0.1.0_RC1", roc_app = "benchmark_roc_programs/fibonacci_bignum.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"}
+  local same = {roc = "0.1.0_RC1", wasm = ""}
+  check(t, #manifest_mismatches("fib", m, same) == 0, "a box with the manifest's tools matches")
+  local old_roc = manifest_mismatches("fib", m, {roc = "nightly-2026-08-18", wasm = ""})
+  check(t, #old_roc == 1 and old_roc[1] == "fib: the manifest's Roc is 0.1.0_RC1, the box's pinned Roc is nightly-2026-08-18", "a Roc from 8/18 against the RC1 manifest is refused, naming both")
+  local wasm = manifest_mismatches("fib", m, {roc = "0.1.0_RC1", wasm = "wasmtime 27.0.0"})
+  check(t, #wasm == 1 and find(wasm[1], "\"wasmtime 27.0.0\"") ~= nil, "a wasm engine the manifest doesn't name is refused")
+  check(t, #manifest_mismatches("fib", m, {roc = "x", wasm = "z"}) == 2, "every mismatch is a line")
+  local good = "const ROC_RACE = \"benchmark_roc_programs/fibonacci_bignum.roc\"\n  local roc_exe = built_roc(WHO, ROC_RACE, \"fib-race-roc\", \"speed\")\n"
+  check(t, roc_build_mismatch("fib", m, "benchmark_races/run_fib_race.shale", good) == "", "a script that builds its Roc contestant through built_roc matches")
+  local twin = "const ROC_RACE = \"benchmark_roc_programs/fibonacci_bignum.roc\"\n  local roc_exe = vendored_build(ROC_RACE)\n"
+  check(t, find(roc_build_mismatch("fib", m, "benchmark_races/run_fib_race.shale", twin), "does not build benchmark_roc_programs/fibonacci_bignum.roc through built_roc") ~= nil, "a Roc contestant built some other way is refused")
+  local moved = "const ROC_RACE = \"benchmark_roc_programs/other.roc\"\n  local roc_exe = built_roc(WHO, ROC_RACE, \"x\", \"speed\")\n"
+  check(t, find(roc_build_mismatch("fib", m, "benchmark_races/run_fib_race.shale", moved), "has no `const ROC_RACE = \"benchmark_roc_programs/fibonacci_bignum.roc\"`") ~= nil, "a script racing another .roc is refused")
+  local none = {roc = "0.1.0_RC1", roc_app = "", wasm = "", starts = {compiled = 1}, layer = "x"}
+  check(t, roc_build_mismatch("city", none, "benchmark_races/run_city_race.shale", "no roc here\n") == "", "a race with no Roc contestant and no ROC_RACE matches")
+  check(t, roc_build_mismatch("city", none, "benchmark_races/run_city_race.shale", good) ~= "", "a race with no Roc in its manifest but a ROC_RACE is refused")
+  check(t, manifest_text(m) == "Roc 0.1.0_RC1 (roc-version), which builds benchmark_roc_programs/fibonacci_bignum.roc (release, the prelude's built_roc); no wasm engine; process starts a run: compiled 1, roc 1; timed: the compiled program at run time, not js-x86 at compile time", "the manifest's text: " .. manifest_text(m))
+  return nil
+end
+
+function the_read_backs(t)
+  local out = "box: race-fib_race: steal 0.0%, others on core 1 1.2% (12 of 1000 ticks), load 1.50 to 1.60\n"
+    .. "box: fib-race-roc: steal 0.4%, others on core 1 0.0% (1 of 3000 ticks), load 1.62 to 1.41\n"
+    .. "compiled: 30.21 s (cpu 27.85 s, peak 8.5 MiB), matched (sha256)\n"
+    .. "roc: 9.44 s (cpu 8.69 s, peak 81.8 MiB), matched (sha256); compiled/roc 3.20\n"
+    .. "compiled: 30.50 s (cpu 28.01 s, peak 8.5 MiB), matched (sha256)\n"
+    .. "medians of 2: compiled 30.21 s (cpu 27.85 s, peak 8.5 MiB)\n"
+  local c = per_run_cpu_ms(out, "compiled")
+  check(t, #c == 2 and c[1] == 27850 and c[2] == 28010, "the compiled runs' CPU times, in order")
+  check(t, #per_run_cpu_ms(out, "roc") == 1 and #per_run_cpu_ms(out, "master") == 0, "Roc's one run, master's none; the medians line is not a run")
+  local hs = box_lines_health(out)
+  check(t, #hs == 2, "two `box:` lines")
+  local w = worst_health(hs)
+  check(t, w.steal_pm == 4 and w.others_pm == 12 and w.load_low == 141 and w.load_high == 162, "the worst of them: steal 0.4%, others 1.2%, load 1.41 to 1.62")
+  check(t, worst_health_text(w) == "steal at most 0.4%, others on core 1 at most 1.2%, load 1.41 to 1.62, over 2 runs", "its text: " .. worst_health_text(w))
+  -- health_text's own text reads back as itself.
+  local p = planted(500, 520, 2, 99, 101)
+  local h = box_health(p.before, p.after, 4900)
+  local back = health_of_text(health_text(h))
+  check(t, back ~= nil and back.steal_pm == h.steal_pm and back.others_pm == h.others_pm and back.load_low == 99 and back.load_high == 101, "a run's health text reads back as its numbers")
+  local direct = worst_health({h})
+  check(t, direct.load_low == 99 and direct.load_high == 101 and direct.others_pm == h.others_pm, "the worst of runs taken whole, not from text")
+  return nil
+end
+
+-- A guarded run's tries, as pinned_run makes them, over planted healths:
+-- the verdicts in order, until one is kept or refused.
+function tries(hs)
+  local out = {}
+  local retries = 0
+  for h in hs do
+    local v = guard_verdict("fib", h, retries, 2000, 1900)
+    push(out, v)
+    if v.action ~= "retry" then return out end
+    retries = retries + 1
+  end
+  return out
+end
+
+function the_retries(t)
+  local quiet = planted(1000, 992, 0, 150, 160)
+  local busy = planted(1000, 1100, 0, 150, 160)
+  local q = box_health(quiet.before, quiet.after, 9900)
+  local b = box_health(busy.before, busy.after, 9900)
+  local once = tries({q})
+  check(t, #once == 1 and once[1].action == "keep" and once[1].line == "box: fib: " .. health_text(q), "a quiet run is kept at once, its `box:` line as before: " .. once[1].line)
+  local again = tries({b, q})
+  check(t, #again == 2 and again[1].action == "retry" and again[2].action == "keep", "a refused try, then a quiet one: kept after one retry")
+  check(t, starts_with(again[1].line, "box refused, try 1 of 3: fib: others on core 1 10.7% is over 5.0%") and ends_with(again[1].line, "; again in 10.00 s"), "the refused try's line names the bound and the wait: " .. again[1].line)
+  check(t, ends_with(again[2].line, "; kept after 1 refused"), "the kept run's line says how many were refused: " .. again[2].line)
+  local twice = tries({b, b, q})
+  check(t, #twice == 3 and twice[3].action == "keep" and ends_with(twice[3].line, "; kept after 2 refused"), "two refused tries, then a quiet one: kept after two retries")
+  local never = tries({b, b, b, q})
+  check(t, #never == 3 and never[3].action == "refuse", "three refused tries stop: no third retry")
+  check(t, find(never[3].why, "the box was not quiet in 3 tries, the last: others on core 1 10.7% is over 5.0%") ~= nil and find(never[3].why, "2.00 s wall, 1.90 s CPU") ~= nil, "the stop names the tries, the bound and the run: " .. never[3].why)
+  -- Rung 3 reads one `box:` line a kept run: a refused try's line is not one.
+  local out = again[1].line .. "\n" .. again[2].line .. "\n" .. never[1].line .. "\n"
+  check(t, #box_lines_health(out) == 1, "a refused try's line is not read back as a run's health")
+  check(t, refused_tries(out) == 2, "and the refused tries are counted: " .. refused_tries(out))
+  check(t, retries_text({}) == "no run retried", "a timing with no retries says so")
+  check(t, retries_text({{who = "lane", i = 3, retries = 1}}) == "1 retry (lane round 3 1)", "one retry, named: " .. retries_text({{who = "lane", i = 3, retries = 1}}))
+  check(t, retries_text({{who = "roc", i = 1, retries = 2}, {who = "lane", i = 4, retries = 1}}) == "3 retries (roc round 1 2, lane round 4 1)", "three retries over two runs")
+  return nil
+end
+
+function the_warm_up(t)
+  local order = warmed_up({"master", "lane", "roc"}, 2)
+  local got = {}
+  for s in order do
+    local mark = ""
+    if s.warm then mark = "w" end
+    push(got, s.who .. s.i .. mark)
+  end
+  check(t, join(got, " ") == "master0w lane0w roc0w master1 lane1 roc1 master2 lane2 roc2", "a warm-up round of each, then the interleaved runs: " .. join(got, " "))
+  local measured = 0
+  for s in order do if not s.warm then measured = measured + 1 end end
+  check(t, measured == 6, "the warm-up adds no measured run")
+  local line = warm_up_text("compiled", 1234, 1200, 8704)
+  check(t, line == "warm-up, discarded: compiled 1.23 s (cpu 1.20 s, peak 8.5 MiB)", "the warm-up's line says it was discarded: " .. line)
+  local out = line .. "\ncompiled: 1.10 s (cpu 1.08 s, peak 8.5 MiB), matched\n"
+  local c = per_run_cpu_ms(out, "compiled")
+  check(t, #c == 1 and c[1] == 1080, "a warm-up's line is not read back as a run")
+  return nil
+end
+
+-- RACES' entries held to RACE_KEYS: a misspelled key and `args` without
+-- the sizing const are refused, each named; a right entry passes.
+function the_race_keys(t)
+  local right = {path = "x86/a.js", line = "ROUNDS", rung1 = "30", script = "x86/a.shale", grows = "line", label = "a, %s rounds", compile_budget_ms = 100, args = {"ROUNDS", "SIZE"}}
+  check(t, #race_spec_problems("a", right) == 0, "a right entry, `args` among its keys, passes")
+  local misspelled = {path = "x86/a.js", line = "ROUNDS", rung1 = "30", script = "x86/a.shale", grows = "line", label = "a, %s rounds", compile_budegt_ms = 100}
+  local bad = race_spec_problems("a", misspelled)
+  check(t, #bad == 1 and contains(bad[1], "`compile_budegt_ms`"), "a misspelled key is refused, named: " .. join(bad, "; "))
+  local unsized = {path = "x86/a.js", line = "ROUNDS", rung1 = "30", script = "x86/a.shale", grows = "line", label = "a, %s rounds", args = {"SIZE"}}
+  local no_line = race_spec_problems("a", unsized)
+  check(t, #no_line == 1 and contains(no_line[1], "ROUNDS"), "`args` without the sizing const is refused: " .. join(no_line, "; "))
+  return nil
+end
+
+function main()
+  local t = {failed = 0}
+  the_bounds(t)
+  the_order(t)
+  the_spread(t)
+  the_manifest(t)
+  the_read_backs(t)
+  the_retries(t)
+  the_warm_up(t)
+  the_race_keys(t)
+  if t.failed > 0 then fail(WHO .. ": " .. t.failed .. " checks failed") end
+  print("timing_rules_test: every check passed")
+  return nil
+end
+
+main()

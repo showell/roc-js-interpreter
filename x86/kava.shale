@@ -28,10 +28,9 @@
 --   each of UNCOMPILED's, its text whole.
 --
 -- js-x86 is built on the dev backend (the prelude's built_roc), and the
--- run takes the box's heavy lock (x86/heavy_lock.shale).
+-- run takes the box's heavy lock (the prelude's `heavy_lock`).
 
 use("./executables.shale")
-use("./heavy_lock.shale")
 
 const WHO = "x86/kava.shale"
 -- The programs of kava/tests/ whose typed integers trap, or print 0 where

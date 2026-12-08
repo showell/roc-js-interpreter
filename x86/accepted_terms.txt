@@ -2,8 +2,8 @@
 -- has them, one a line, each with its reason after `--`: the words of the
 -- Intel and AMD manuals, which name the registers, the instructions and the
 -- parts of an encoding so, and which a reader of the encoder looks up there.
--- tools/lints.shale hands it to find_names_and_docs_that_say_too_little
--- (`accepted=`), through x86/lints.shale.
+-- quality_assurance/lint_roc_files.shale hands it to
+-- find_names_and_docs_that_say_too_little (`accepted=`), by its SETTINGS.
 rax    -- a general register, by the manual's name
 rbx    -- a general register, by the manual's name
 rcx    -- a general register, by the manual's name

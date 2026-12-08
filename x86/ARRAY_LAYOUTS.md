@@ -44,7 +44,7 @@ since the layout is part of `LoweringBasics.Kind` (`Array(layout)`) and two
 layouts meet as `Value`. The one run-time reader that must tell bytes from
 words is `Inspect.runtime_inspect`'s raw arm, which reads the record's
 header kind and stops on a kind it doesn't know. Every other tag dispatch
-stops on 0xFFFF (x86/tag_dispatch.shale holds them).
+stops on 0xFFFF (quality_assurance/check_x86_tag_tests_send_unnamed_tags_to_a_stop.shale holds them).
 
 **The collector.** A raw record traces only its items' address (`Trace`'s
 one pointer, `values: NoValues`); outgrown items are `RawItems`, never
@@ -120,7 +120,7 @@ kind's upkeep (IndexLowering's `record`), Versioning 481, Lowering 3727,
 ## 4. The slices
 
 Each: x86/kava.shale's corpus and transcripts, the new tests under
-`gcalways`, `shale check.shale`, and rung 1 (`x86/ladder.shale race=fib`,
+`gcalways`, `shale quality_assurance/run_default_gates.shale`, and rung 1 (`benchmark_races/run_benchmark_ladder.shale race=fib`,
 `race=nibble`). Each kept test sits beside a near miss that falls back.
 
 | Slice | What | Held by | Moves |

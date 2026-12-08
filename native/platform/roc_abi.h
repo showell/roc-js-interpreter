@@ -2,7 +2,7 @@
  * native/platform/roc_abi.h: the two Roc layouts that cross the native
  * platform's seam, for host.c. They are held to what `roc glue` makes of
  * main.roc (RC1's Zig glue spec), field by field, by
- * tools/native_glue.shale, never by hand: native/glue/layout.c prints these
+ * quality_assurance/check_native_host_matches_roc_glue.shale, never by hand: native/glue/layout.c prints these
  * structs' sizes and offsets, a Zig program prints glue's, and the two must
  * match.
  */

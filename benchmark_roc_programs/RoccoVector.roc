@@ -1,7 +1,7 @@
 # Rocco's packages/linalg/Vec3.roc (rocco-engine, Braeden Foster's,
 # github.com/Pixelsprout/rocco-engine, at b1194ae), in F64 and restyled to
 # this repository's lints: names spelled out, groups stacked. Every
-# expression is Rocco's, in Rocco's order; x86/rocco/README.md lists the
+# expression is Rocco's, in Rocco's order; benchmark_races/rocco/README.md lists the
 # renames.
 
 ## Arithmetic on 3D vectors (Rocco's Vec3). The record has the same shape as
