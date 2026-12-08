@@ -31,6 +31,21 @@
 ##   summary keeps it); `Thrown`; `Unanalyzed`, a code the walk can't follow
 ##   (a `try`, a jump past its end, two ways with two depths of stack).
 ##
+## **WRITTEN IS A FACT OF ITS OWN** (`Allocation.written`): a site is
+## written when any of its values' properties or items may be written (a
+## store, an update, an append, `push`, `pop`, `shift` or `unshift`, or a pass
+## to a known code whose summary writes it), whatever its outcome. A site
+## neither written nor escaped keeps the shape it was made with for good: an
+## array literal's length is its count of items (Unrolling.roc reads it).
+##
+## **THE ARGUMENTS** (`arguments_of`): for each code, what every direct call
+## of it passes each of its parameters, by the caller and the argument's
+## sources there. A code's value the walk loses (handed to anything but a
+## direct call's callee or a plain move: stored, passed, returned, tested,
+## met at a join with another value, or a call of another form) may be
+## called some other way, so its arguments are `Unknown`; so is every code's
+## when any code's walk can't be followed, since that code may call any.
+##
 ## **MERGED IS A FACT OF ITS OWN** (`Allocation.merged`): a site is merged
 ## when some read of its value may see another value there (a join of two
 ## ways, or a parameter's). It says nothing of where the value goes, since a
@@ -113,15 +128,17 @@ Escapes :: [].{
 	## What a site makes.
 	AllocationKind : [Object, Array, Instance, Closure, String]
 
-	## A site: its code, its place there, what it makes, its outcome, and
+	## A site: its code, its place there, what it makes, its outcome,
 	## whether a read of its value may see another value (the header's
-	## "MERGED IS A FACT OF ITS OWN").
+	## "MERGED IS A FACT OF ITS OWN"), and whether its values may be written
+	## (the header's "WRITTEN IS A FACT OF ITS OWN").
 	Allocation : {
 		code : U64,
 		at : U64,
 		kind : Escapes.AllocationKind,
 		outcome : Escapes.EscapeOutcome,
 		merged : Bool,
+		written : Bool,
 	}
 
 	## What a code may do to each of its parameters' arguments, by index.
@@ -178,15 +195,20 @@ Escapes :: [].{
 					|(at, kind)| {
 						# A code the walk refuses: its sites escape, and no
 						# read of theirs is known, so none is merged.
-						{ outcome, merged } = match by_site {
+						{ outcome, merged, written } = match by_site {
 							Ok(gathered) => {
 								mine = gathered.get(at) ?? []
 								{
 									outcome: outcome_of(mine, at),
 									merged: mine.any(|event| event.what == Merged),
+									written: mine.any(|event| event.what == Written),
 								}
 							}
-							Err(Unknown) => { outcome: Escapes(Unanalyzed), merged: False }
+							Err(Unknown) => {
+								outcome: Escapes(Unanalyzed),
+								merged: False,
+								written: True,
+							}
 						}
 						{
 							code: index,
@@ -194,6 +216,7 @@ Escapes :: [].{
 							kind,
 							outcome,
 							merged,
+							written,
 						}
 					},
 				)
@@ -225,6 +248,61 @@ Escapes :: [].{
 		}
 		{ states, entry_events: _ } = settled_walk(context)?
 		Ok(states.map(|_, walk| walk.stack_values.map(source_of)))
+	}
+
+	## One direct call's argument at a parameter: the calling code, and the
+	## argument's sources there (its sites are places of the caller's code).
+	Given : { caller : U64, source : Escapes.StackSource }
+
+	## Each code's arguments, by index (the header's "THE ARGUMENTS"): for
+	## each of its parameters, every reached direct call's argument there.
+	arguments_of : LoweringBasics.Known -> List(Try(List(List(Escapes.Given)), [Unknown]))
+	arguments_of = |known| {
+		codes = known.program.codes
+		kinds = codes.map(|code| site_kinds(known, { code, states: Dict.empty() }))
+		walks = settled_walks(known, kinds)
+		unknown_all = codes.map(|_| Err(Unknown))
+		var $given = codes.map(|code| List.repeat([], parameter_count(code)))
+		var $lost = []
+		for index in 0..<codes.len() {
+			code = codes.get(index) ?? crash "Escapes.arguments_of: a code's index"
+			states = match walks.get(index) ?? crash "Escapes.arguments_of: each code's walk" {
+				Ok(settled) => settled.states
+				Err(Unknown) => return unknown_all
+			}
+			sites = kinds.get(index) ?? Dict.empty()
+			context = { known, summaries: Dict.empty(), sites, code, index }
+			for (at, walk) in states.to_list() {
+				found = match calls_seen(context, { at, walk, states }) {
+					Ok(seen) => seen
+					Err(Unknown) => return unknown_all
+				}
+				for lost in found.lost {
+					$lost = $lost.append(lost)
+				}
+				for call in found.calls {
+					parameters = $given.get(call.callee) ?? []
+					if parameters.len() != call.arguments.len() {
+						$lost = $lost.append(call.callee)
+					} else {
+						given = parameters.map2(
+							call.arguments,
+							|before, argument| before.append({ caller: index, source: source_of(argument) }),
+						)
+						$given = $given.set(call.callee, given) ?? $given
+					}
+				}
+			}
+		}
+		lost = $lost
+		$given.map_with_index(
+			|parameters, index|
+				if lost.contains(index) {
+					Err(Unknown)
+				} else {
+					Ok(parameters)
+				},
+		)
 	}
 
 	## A stack place's sources, as `sources_of` gives them.
@@ -1614,4 +1692,158 @@ expect {
 		},
 	)
 	found == [True]
+}
+
+## What one reached instruction does with code values (`arguments_of`): the
+## direct calls it makes, each with its callee and its arguments, and the
+## codes whose values it loses: a value of a known code taken by anything but
+## a call's callee or a plain move, or one that a way on meets with another
+## value at its target, where the walk's union forgets the code.
+CallsSeen : {
+	calls : List({ callee : U64, arguments : List(Provenance) }),
+	lost : List(U64),
+}
+
+calls_seen : CodeWalk,
+{
+	at : U64,
+	walk : Walk,
+	states : Dict(U64, Walk),
+} -> Try(CallsSeen, [Unknown])
+calls_seen = |context, { at, walk, states }| {
+	instruction = context.code.ops.get(at).map_err(|_| Unknown)?
+	codes_of = |values| values.keep_oks(
+		|value|
+			match value.function {
+				Code(made) => Ok(made)
+				NoCode => Err(NoCode)
+			},
+	)
+	# The codes a join forgets: each way's walk against its target's settled one.
+	var $lost = []
+	for (to, after) in ways_after(context, { at, walk })? {
+		settled = states.get(to).map_err(|_| Unknown)?
+		pairs = after.slots.concat(after.stack_values).map2(
+			settled.slots.concat(settled.stack_values),
+			|mine, met| (mine, met),
+		)
+		for (mine, met) in pairs {
+			match (mine.function, met.function) {
+				(Code(made), NoCode) => {
+					$lost = $lost.append(made)
+				}
+				_ => {}
+			}
+		}
+	}
+	joined = $lost
+	match instruction {
+		Call({ count, written: _, at: _ }) => {
+			arguments = top_values(walk, count)?
+			callee = top_values(walk, count + 1)?.first().map_err(|_| Unknown)?
+			passed = joined.concat(codes_of(arguments))
+			match callee.function {
+				Code(made) => {
+					maker = context.known.makers.get(made).map_err(|_| Unknown)?
+					called = context.known.program.codes.get(made).map_err(|_| Unknown)?
+					if maker.form == Ordinary and called.arguments == Each(count) {
+						Ok({ calls: [{ callee: made, arguments }], lost: passed })
+					} else {
+						Ok({ calls: [], lost: passed.append(made) })
+					}
+				}
+				NoCode => Ok({ calls: [], lost: passed })
+			}
+		}
+		LoadLocal(_) | SetLocal(_) | StoreLocal(_) | LoadBoxed(_) => Ok({ calls: [], lost: joined })
+		Pop | Duplicate | DuplicatePair | Nip | Swap | Rotate => Ok({ calls: [], lost: joined })
+		# A cell that holds the function for good is read back as it.
+		SetBoxed(slot) | StoreBoxed({ slot, .. }) => {
+			value = top_values(walk, 1)?
+			held = KnownFunctions.held_function(context.known, { code: context.index, slot })
+			kept = codes_of(value).keep_if(|made| held != Ok(made))
+			Ok({ calls: [], lost: joined.concat(kept) })
+		}
+		Return | Throw(_) => {
+			value = top_values(walk, 1)?
+			Ok({ calls: [], lost: joined.concat(codes_of(value)) })
+		}
+		_ => {
+			move = step_of(context, { at, instruction, walk })?
+			taken = move.ways.fold(0, |most, way| U64.max(most, way.taken))
+			# What it reads without taking: a method's receiver, a walk's start.
+			peeked = match instruction {
+				MethodLookup(_, _) | IterStart(_) | DestructureItems(_) | CheckDestructurable(_) =>
+					U64.max(taken, 1)
+				_ => taken
+			}
+			depth = walk.stack_values.len()
+			values = walk.stack_values.drop_first(depth - U64.min(peeked, depth))
+			Ok({ calls: [], lost: joined.concat(codes_of(values)) })
+		}
+	}
+}
+
+## What `arguments_of` gives a program's text, for the expects: each code
+## that has a parameter, by its name, its arguments' sites and whether one
+## may be unknown, or `lost`.
+arguments_text : List(Str) -> List(Str)
+arguments_text = |source_lines| {
+	known = known_of(source_lines)
+	given = Escapes.arguments_of(known)
+	known.makers.to_list().sort_with(|(one, _), (other, _)| place_order(one, other)).keep_oks(
+		|(made, maker)| {
+			code = known.program.codes.get(made).map_err(|_| NoCode)?
+			if parameter_count(code) == 0 {
+				return Err(NoParameter)
+			}
+			words = match given.get(made) ?? Err(Unknown) {
+				Ok(parameters) => parameters.map(
+					|arguments| {
+						sites = arguments.join_map(|argument| argument.source.sites).len()
+						unknown =
+							if arguments.any(|argument| argument.source.unknown) {
+								" unknown"
+							} else {
+								""
+							}
+						"${arguments.len().to_str()} calls ${sites.to_str()} sites${unknown}"
+					},
+				)
+				Err(Unknown) => ["lost"]
+			}
+			Ok("${maker.name}: ${Str.join_with(words, "; ")}")
+		},
+	)
+}
+
+## A literal passed by two direct calls; a function passed as a value, or
+## met at a join with another, is lost.
+expect {
+	direct = arguments_text([
+		"function f(a) { return a.length; }",
+		"function main() { const xs = [1, 2]; return f(xs) + f(xs); }",
+		"console.log(main());",
+	])
+	passed = arguments_text([
+		"function f(a) { return a.length; }",
+		"function g(h) { return h([1]); }",
+		"console.log(g(f));",
+	])
+	joined = arguments_text([
+		"function f(a) { return a.length; }",
+		"function k(a) { return 0; }",
+		"const h = process.argv.length > 5 ? f : k;",
+		"console.log(h([1, 2]), f([3]));",
+	])
+	direct == ["f: 2 calls 2 sites"] and passed.contains("f: lost") and joined.contains("f: lost")
+}
+
+## A literal pushed to is written; one only read is not.
+expect {
+	known = known_of([
+		"const a = [1, 2]; const b = [3]; b.push(4);",
+		"console.log(a.length, b.length);",
+	])
+	Escapes.sites_of({ known, states: [] }).map(|site| site.written) == [False, True]
 }
