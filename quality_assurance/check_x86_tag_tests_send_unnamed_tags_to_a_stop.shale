@@ -124,7 +124,6 @@ const ALLOWED = {
   ["ObjectTable.roc ObjectTable.get_property_hashed [object_tag] -> Runtime.get_property"] = "the general property read",
   ["ObjectTable.roc ObjectTable.set_property_hashed [object_tag] -> Runtime.set_property"] = "the general property write",
   ["ObjectTable.roc ObjectTable.get_method_hashed [object_tag] -> Runtime.get_property"] = "the general property read",
-  ["OperatorLowering.roc whole [number] -> slow_label"] = "a remainder's fast path; the slow way is runtime_remainder, which stops on a value that is no number",
   ["ShapeGuards.roc found [object_tag] -> missed"] = "a shape guard's fast path; a miss takes the general routine",
   -- No value is tested: the encoder's own checks of `shr` by 48.
   ["InstructionTable.roc form_samples [no test] -> falls to \"sar r64, imm8\","] = "the instruction table's sample of `shr`'s encoding; no value",
