@@ -77,7 +77,7 @@ LowerInstructions :: [].{
 				if whole_remainder {
 					{}
 				} else if integers {
-					$low = LowerStack.integer_at(LowerStack.integer_at($low, size - 2), size - 1)
+					$low = LowerStack.integers_on_top($low)
 				} else {
 					$low = LowerStack.number_at(LowerStack.number_at($low, size - 2), size - 1)
 				}

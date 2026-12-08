@@ -219,12 +219,15 @@ LowerTraps :: [].{
 		{ ..ready, out: ready.out.concat(code) }
 	}
 
-	## A `%`'s zero divisor trapped before it, with checked mode's message.
+	## A `%`'s zero divisor trapped before it, with checked mode's message. A
+	## literal divisor that isn't 0 (`literal_on_top`) can't trap, and stays
+	## on wasm's stack untested.
 	zero_guarded : Context, { low : Low, trap : Try(LoweringBasics.Trap, [NoTrap]) } -> Low
 	zero_guarded = |context, { low, trap }| match trap {
 		Ok(found) if found.kind == Remainder
 			and found.zero != ""
-			and !low.stack_entries.is_empty() => {
+			and !low.stack_entries.is_empty()
+			and !is_nonzero_literal(low) => {
 			ready = LowerStack.spill(low)
 			top = ready.stack_entries.len() - 1
 			test = number_read_instructions(ready, top).concat([F64Const(0.0), F64Eq, If(Empty)])
@@ -361,6 +364,13 @@ LowerTraps :: [].{
 			_ => Err(NotIndex)
 		}
 	}
+}
+
+## Whether the value on top is a whole literal other than 0.
+is_nonzero_literal : Low -> Bool
+is_nonzero_literal = |low| match LowerStack.literal_on_top(low) {
+	Ok(whole) => whole != 0
+	Err(NotLiteral) => False
 }
 
 ## The value at a depth of the stack, read from its local, as a double.

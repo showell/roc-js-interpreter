@@ -192,7 +192,17 @@ Lower :: [].{
 		match Kinds.facts_of(program) {
 			Ok(facts) => {
 				code_types = LowerSignatures.typed_signatures(facts.program, signatures)
-				whole_locals = IntegerSlots.whole_locals_of(facts.program, proved.integers)
+				# Each code's integer declarations, then the slots an inlined body's
+				# parameter took whose parameter kava proves an integer
+				# (IntegerSlots' `inlined_wholes`, the rule js-x86 reads too).
+				declared = IntegerSlots.whole_locals_of(facts.program, proved.integers)
+				range_of = |callee, parameter|
+					parameter_range(code_types, { callee, parameter })
+				inlined = |index|
+					IntegerSlots.inlined_wholes(facts.inlined_parameters, { index, range_of })
+				whole_locals = declared.map_with_index(
+					|wholes, index| wholes.concat(inlined(index)),
+				)
 				top_scope = scope_size(tree)
 				program_module(
 					facts,
@@ -218,6 +228,22 @@ Lower :: [].{
 		Err(why) => why
 	}
 }
+
+## A parameter's integer range, or that it holds no integer.
+ParameterRange : Try(IntegerSlots.TypeRange, [NotInteger])
+
+## The range of a code's parameter kava's types prove an `i32` or an `i64`
+## (LowerSignatures' `typed_signatures`, its `wholes`).
+parameter_range : List(LowerTypes.Typed), { callee : U64, parameter : U64 } -> ParameterRange
+parameter_range = |code_types, { callee, parameter }|
+	match code_types.get(callee) {
+		Ok(types) =>
+			match types.wholes.find_first(|whole| whole.slot == parameter) {
+				Ok(whole) => Ok(whole.range)
+				Err(_) => Err(NotInteger)
+			}
+		Err(_) => Err(NotInteger)
+	}
 
 ## The two imports every module has, WASI's `fd_write` (function 0) and
 ## `proc_exit` (function 1, a trap's exit); a module whose program reads

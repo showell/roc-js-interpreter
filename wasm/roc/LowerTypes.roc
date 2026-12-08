@@ -421,8 +421,9 @@ LowerTypes :: [].{
 	Typed : {
 		parameters : List([Typed(Kind), Untyped]),
 		result : [Typed(Kind), Untyped],
-		# The parameters typed an `i32` or an `i64`, by slot.
-		wholes : List(U64),
+		# The parameters typed an `i32` or an `i64`, by slot, each with its
+		# type's range.
+		wholes : List(IntegerSlots.Whole),
 	}
 
 	## A loop whose every pass pushes one item onto an array local: the array's

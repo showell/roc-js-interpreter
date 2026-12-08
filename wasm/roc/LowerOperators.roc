@@ -4,6 +4,7 @@
 ## `===` of strings, a template literal's parts and the unary operators.
 
 import js.Ast
+import x86.ConstantDivisor
 import Printing
 import Strings
 import Wasm
@@ -112,6 +113,31 @@ LowerOperators :: [].{
 			return Ok(LowerStack.push(rest, { kind: Integer, instructions: code }))
 		}
 		if both and operator == Remainder {
+			# A literal divisor, never 0 (the run keeps it a constant,
+			# `integers_on_top`), takes its way's code, with no test and no call.
+			match LowerStack.literal_on_top(given) {
+				Ok(divisor) if divisor != 0 => {
+					under = {
+						..given,
+						stack_entries: given.stack_entries.drop_last(1),
+						out: given.out.drop_last(1),
+					}
+					ready = LowerStack.spill(under)
+					# `n % -d` is `n % d`: the divisor's size is its distance from 0.
+					divisor_size = if divisor < 0 {
+						(0 - divisor).to_u64_wrap()
+					} else {
+						divisor.to_u64_wrap()
+					}
+					code = constant_remainder_instructions({
+						dividend_instructions: LowerStack.read_instructions(ready, size - 2),
+						size: divisor_size,
+					})
+					rest = { ..ready, stack_entries: ready.stack_entries.take_first(size - 2) }
+					return Ok(LowerStack.push(rest, { kind: Integer, instructions: code }))
+				}
+				_ => {}
+			}
 			ready = LowerStack.spill(given)
 			code = integer_remainder_instructions({
 				dividend_instructions: LowerStack.read_instructions(ready, size - 2),
@@ -386,6 +412,41 @@ LowerOperators :: [].{
 		_ => False
 	}
 
+	## `divTrunc` (or `divFloor`, `floored`) of an `Integer`, read by
+	## `dividend_instructions` (each read the same value), by a literal
+	## divisor of `size`, at least 1, by the divisor's way
+	## (x86/roc/ConstantDivisor.roc): 1 the dividend itself; 2^k an
+	## arithmetic shift by k, a truncating one after adding 2^k - 1 to a
+	## negative dividend (`rounding_addend`); any other size, truncating, a
+	## division by the `i64.const`, which wasm's compiler makes a multiply. A
+	## floor by any other size has no way here.
+	constant_quotient_instructions :
+		{
+			dividend_instructions : List(Wasm.Instruction),
+			size : U64,
+			floored : Bool,
+		} -> Try(List(Wasm.Instruction), [NoWay])
+	constant_quotient_instructions = |{ dividend_instructions, size, floored }|
+		match (ConstantDivisor.way_of(size), floored) {
+			(One, _) => Ok(dividend_instructions)
+			(Power(power), True) => {
+				shifted = [I64Const(power.to_i64()), I64ShrS]
+				Ok(dividend_instructions.concat(shifted))
+			}
+			(Power(power), False) => Ok(
+				List.join([
+					dividend_instructions,
+					rounding_addend(dividend_instructions, power),
+					[I64Add, I64Const(power.to_i64()), I64ShrS],
+				]),
+			)
+			(Other(_), False) => {
+				divided = [I64Const(size.to_i64_wrap()), I64DivS]
+				Ok(dividend_instructions.concat(divided))
+			}
+			(Other(_), True) => Err(NoWay)
+		}
+
 	## `divTrunc` or `divFloor` of two `Integer`s, each read by its code, as a
 	## double: the zero divisor trapped first, as the doubles' path traps it;
 	## then i64's `div_s` (never a trap: -1 can't meet -2^63 here), less one for
@@ -596,6 +657,45 @@ integer_remainder_instructions = |remainder_operands| {
 		[F64ConvertI64S, End],
 	])
 }
+
+## JavaScript's `%` of an `Integer`, read by `dividend_instructions` (each
+## read the same value), by a literal divisor of `size`, at least 1, by the
+## divisor's way (x86/roc/ConstantDivisor.roc, the decision's one home): 1
+## leaves 0; 2^k the dividend less its multiple of 2^k toward 0 (the
+## dividend and `rounding_addend` kept to the multiple by an `and`), the
+## dividend's sign, as `rem_s` gives it; any other size `rem_s` by the
+## `i64.const`, which wasm's compiler makes a multiply. An integer holds no
+## -0, so 0 after a negative dividend is 0 (kava/LANGUAGE.md, "No -0").
+constant_remainder_instructions :
+	{ dividend_instructions : List(Wasm.Instruction), size : U64 } -> List(Wasm.Instruction)
+constant_remainder_instructions = |{ dividend_instructions, size }|
+	match ConstantDivisor.way_of(size) {
+		One => [I64Const(0)]
+		Power(power) => List.join([
+			dividend_instructions,
+			dividend_instructions,
+			rounding_addend(dividend_instructions, power),
+			[
+				I64Add,
+				I64Const(0 - size.to_i64_wrap()),
+				I64And,
+				I64Sub,
+			],
+		])
+		Other(_) => dividend_instructions.concat([I64Const(size.to_i64_wrap()), I64RemS])
+	}
+
+## 2^power - 1 for a negative dividend and 0 for any other: its sign bits,
+## all ones or none, shifted down to the low `power` (Hacker's Delight,
+## 10-1), so a negative dividend's shift goes toward 0.
+rounding_addend : List(Wasm.Instruction), U8 -> List(Wasm.Instruction)
+rounding_addend = |dividend_instructions, power|
+	dividend_instructions.concat([
+		I64Const(63),
+		I64ShrS,
+		I64Const(64 - power.to_i64()),
+		I64ShrU,
+	])
 
 ## The remainder of a truncating division from its quotient, `a - q * b`,
 ## in `i64`: the dividend's sign, as `rem_s` gives it, and exact, since
