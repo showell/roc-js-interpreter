@@ -663,7 +663,7 @@ A check is trusted once it has been seen to fail: each check here was planted wi
 
 ### The compiler's checks
 
-`x86/programs.shale`, a tier of `check.shale`, compiles each program in `x86/tests/` and checks what its executable prints, and its exit code, against node's. Each program in `x86/tests/refused/` names the refusal `js-x86` must print, or the line its executable must stop with. Then the script compiles the corpus and checks that its matches are exactly those of `x86/corpus.txt`, so a program that starts or stops matching fails the gate until the list moves. It also holds the totals of inlined calls and versioned loops across `x86/tests/` (its `INLINED` and `VERSIONED`). Every executable runs under the torture tiers too:
+`x86/programs.shale`, one of the default gates (`quality_assurance/run_default_gates.shale`), compiles each program in `x86/tests/` and checks what its executable prints, and its exit code, against node's. Each program in `x86/tests/refused/` names the refusal `js-x86` must print, or the line its executable must stop with. Then the script compiles the corpus and checks that its matches are exactly those of `x86/corpus.txt`, so a program that starts or stops matching fails the gate until the list moves. It also holds the totals of inlined calls and versioned loops across `x86/tests/` (its `INLINED` and `VERSIONED`). Every executable runs under the torture tiers too:
 
 | tier | what it does |
 |---|---|
@@ -737,4 +737,4 @@ The interpreter refuses each program with the message under its name, which the 
 | Graphviz | draws the book's diagrams when the book is built | `js-book/book.shale` |
 | the book builder | turns `js-book/book.md` into the book's pages | roc-apps' `book_builder/`; `js-book/app/main.roc` |
 | roc-alloc-trace | counts a Roc program's allocations for the controls | `tools/alloc_trace.shale`, `js/controls.shale` |
-| Shale | runs every script here | `check.shale` and every other `.shale` file |
+| Shale | runs every script here | `quality_assurance/run_default_gates.shale` and every other `.shale` file |

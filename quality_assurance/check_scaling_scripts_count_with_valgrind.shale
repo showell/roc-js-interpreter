@@ -1,4 +1,5 @@
--- quality_assurance/check_scaling_scripts_count_with_valgrind.shale: each script of check.shale's scaling tier
+-- quality_assurance/check_scaling_scripts_count_with_valgrind.shale: each
+-- script of the compile-scaling tier (run_compile_scaling_gates.shale)
 -- counts instructions with valgrind (cachegrind), never times CPU, and
 -- counts them under the pinned environment. A count is exact on a busy box;
 -- a CPU time held to a ratio flaked (the first form of
@@ -17,7 +18,8 @@
 -- and one that pins one valgrind argv and leaves another unpinned.
 
 const WHO = "quality_assurance/check_scaling_scripts_count_with_valgrind.shale"
--- The scaling tier's scripts (check.shale's `scaling=1`).
+-- The scaling tier's scripts, the ones run_compile_scaling_gates.shale
+-- runs after this one.
 const SCRIPTS = {"kava/compile_scaling.shale", "wasm/lowering_scaling.shale"}
 named_files(WHO, "SCRIPTS", SCRIPTS)
 

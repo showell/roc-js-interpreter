@@ -1,9 +1,9 @@
 -- budget: steps=200000000 arena_bytes=1000000000
--- tools/check_every_expect_is_reached.shale: every top-level `expect` in a tracked .roc
--- file is reached by a `roc test` some gate runs, held at zero unreached.
--- check.shale runs `roc test` of each root in its TESTED, and the x86
--- scripts run it through x86/executables.shale's `expects_passed` (x86/roc/
--- <root>); this script reads both from the gates' own text, so the roots it
+-- tools/check_every_expect_is_reached.shale: every top-level `expect` in a
+-- tracked .roc file is reached by a `roc test` some gate runs, held at zero
+-- unreached. quality_assurance/run_default_gates.shale runs `roc test` of
+-- each root in its TESTED, and the x86 scripts run it through
+-- x86/executables.shale's `expects_passed` (x86/roc/<root>); this script reads both from the gates' own text, so the roots it
 -- counts are the ones the gates run. It walks each root's imports, bare
 -- ones beside the importing file and a package's (`import kava.KavaOutput`)
 -- through the header that names the package (the root's, or a package's
@@ -24,12 +24,13 @@ const PLANT_ROOT = "js/roc/JsApp.roc"
 const PLANT_IMPORT = "import kava.KavaOutput\n"
 const PLANT_UNREACHED = "kava/roc/KavaOutput.roc"
 
--- The roots the gates `roc test`: check.shale's TESTED and each root an x86
+-- The roots the gates `roc test`: run_default_gates.shale's TESTED and each
+-- root an x86
 -- script hands expects_passed.
 function tested_roots()
   local roots = {}
-  local line = re_find(read("check.shale"), "\nconst TESTED = \\{([^}]*)\\}")
-  if line == nil then fail(WHO .. ": check.shale has no `const TESTED = {...}` line") end
+  local line = re_find(read("quality_assurance/run_default_gates.shale"), "\nconst TESTED = \\{([^}]*)\\}")
+  if line == nil then fail(WHO .. ": quality_assurance/run_default_gates.shale has no `const TESTED = {...}` line") end
   for m in re_find_all(line.group, "\"([^\"]+)\"") do push(roots, m.group) end
   for f in glob("x86/*.shale") do
     for m in re_find_all(read(f), "expects_passed\\(WHO, \"([A-Za-z0-9_]+\\.roc)\"\\)") do
