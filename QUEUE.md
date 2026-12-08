@@ -24,7 +24,7 @@ From x86/RACES.md: squares, fib and nibble from the KavaScript verdict of 2026-1
 | race | KavaScript contestant | compiled/Roc at the last verdict | what the port needs |
 |---|---|---|---|
 | squares | `benchmark_kava_programs/squares_solution.kava` + `squares_race.kava` (x86/squares/race.program) | x86 12% slower (5.82 s against 5.19 s, noisy, 2026-12-07 evening); wasm 44% faster than roc-wasm (5.89 s against 10.58 s, `__multi3` disclosed) | nothing: speed only |
-| fib | `benchmark_kava_programs/fibonacci_bignum.kava` | 1% slower (49.13 s against 48.69 s, 2026-12-07 after the integer select; its plain JS was 41% faster than Roc) | nothing: speed only |
+| fib | `benchmark_kava_programs/fibonacci_bignum.kava` | 32% faster (37.78 s against 55.17 s, 2026-12-08 after Words64; Roc's rounds spread 48.2 to 63.6 s) | nothing: speed only |
 | nibble | `benchmark_kava_programs/nibble_machine.kava` | 14% slower (21.23 s against 18.57 s, 2026-12-07 evening, after integer walks and integer slots in inlined callees; 71% slower that afternoon) | nothing: speed only |
 | bank | kava/tests/bank/map.kava (checks under kava, held to bank_race.js) | 0.67 (plain JS) | a typed class js-x86 compiles; `Map<string, Account>` in js-x86 (decided 2026-12-07: the port races with the Map, as Roc's Dict) |
 | rocco | a draft, parked as `parked/rocco-kava-draft` | 23.45 (plain JS) | item loans, part B (kava/LOANS.md) |

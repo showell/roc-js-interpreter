@@ -10,6 +10,16 @@ Each race has its own README, which says what it runs and how (x86/race for fib,
 
 **The method, for every row below:** the median of three runs, on a quiet box (a shared 2-core VM), each run timed from outside the program, from its start to its exit. Times are wall times. The box's load is its load average while the runs went.
 
+## 2026-12-08, 03:56 to 04:02, master 30a32955, load 1.2 to 2.0
+
+Fib alone, after Words64 (x86/ARRAY_LAYOUTS.md: a typed `i64[]` stored as plain 64-bit words, W0 to W1c, and the batch with value sinking): fib's `addInto` went from 54 to 46 instructions a limb, −14.8% at rung 1. `x86/race.shale runs=3`, F(740000), every output matched (sha256). Same method: pinned, health bounds held (steal at most 1.4%, others on core 1 at most 1.6%), a warm-up discarded, the median of 3. The squares lane was building on the other core.
+
+| race | KavaScript | Roc | against Roc | the three rounds |
+|---|---|---|---|---|
+| fib, F(740000) | 37.78 s | 55.17 s | 32% faster | 0.72, 0.60, 0.68 |
+
+Roc's rounds spread from 48.24 to 63.59 s (its earlier verdicts: about 48.7 s); against Roc's fastest round the KavaScript is still 22% faster. From 1% slower at the 2026-12-07 verdict.
+
 ## 2026-12-07, 23:28 to 23:31, master 2b45606c, load 2.0 to 2.2
 
 Squares, all five contestants (`x86/squares.shale runs=3`), 400 maps of 200 by 200 at 40% trees, every run's output matched. The wasm pair runs under one node (v22.23.2) and one host, on the Roc wasm races' platform (x86/roc_wasm_race_platform/, moved there today). Same method: pinned, health bounds held (one kava-x86 try refused and retried; steal at most 2.9% in one kava-x86 run), a warm-up discarded, the median of 3. Two agents' builds were running on the other core: the x86 pair's spread is wide, so its ratio is a guide until a quiet-box run.
