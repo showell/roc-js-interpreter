@@ -164,7 +164,7 @@ function shortestWalks(streets: Map<string, Street[]>, start: string): Walks {
   const distance: Map<string, i64> = new Map();
   distance.set(start, 0);
   const previous: Map<string, string> = new Map();
-  const done = new Set();
+  const done: Set<string> = new Set();
   while (true) {
     let nearest = "";
     for (const [place, d] of distance) {
@@ -190,9 +190,6 @@ function shortestWalks(streets: Map<string, Street[]>, start: string): Walks {
 // 54-big-daddy.js prints.
 // A district's people in the census and their ages summed.
 type DistrictCount = { people: i32, totalAge: i32 };
-
-// The census's running facts: the oldest by its place in `residents`.
-type Stats = { oldestAt: i64, anyDoctor: boolean, allAdults: boolean, perks: i32 };
 
 // Dijkstra's answer: each corner's distance from the start, and the corner
 // before it on the shortest walk.
@@ -247,8 +244,12 @@ function day(seed: i32, talk: boolean): Day {
   }
 
   const byDistrict: Map<string, DistrictCount> = new Map();
-  // The oldest is kept by its place in `residents`, the first to begin with.
-  const stats: Stats = { oldestAt: 0, anyDoctor: false, allAdults: true, perks: 0 };
+  // The census's running facts, in locals, as CityRace.roc keeps them: the
+  // oldest is the first to begin with.
+  let oldest: Resident = residents[0];
+  let anyDoctor: boolean = false;
+  let allAdults: boolean = true;
+  let perks: i32 = 0;
   for (const person of residents) {
     const district = person.district;
     const age = person.age;
@@ -257,22 +258,21 @@ function day(seed: i32, talk: boolean): Day {
     entry.totalAge += age;
     byDistrict.set(district, entry);
 
-    if (age > residents[stats.oldestAt].age) stats.oldestAt = person.id;
-    stats.anyDoctor ||= person.job === "doctor";
-    stats.allAdults &&= age >= 18;
-    stats.perks += perksOf(sectorOf(person.job));
+    if (age > oldest.age) oldest = person;
+    anyDoctor ||= person.job === "doctor";
+    allAdults &&= age >= 18;
+    perks += perksOf(sectorOf(person.job));
   }
 
   for (const [district, count] of byDistrict) add(inout checksum, district, String(count.people), String(count.totalAge));
   for (const [sector, count] of sectors.entries()) add(inout checksum, sector, String(count));
   sums.push(checksum.sum);
   if (talk) {
-    const oldest: Resident = residents[stats.oldestAt];
     console.log(`census: ${residents.length} residents in ${byDistrict.size} districts, checksum ${checksum.sum}`);
     const oldestParts: string[] = [`id: ${oldest.id}`, `name: '${oldest.name}'`, `district: '${oldest.district}'`, `age: ${oldest.age}`, `house: ${oldest.house}`, `job: '${oldest.job}'`, `sector: '${sectorOf(oldest.job)}'`];
     const sectorParts: string[] = [];
     for (const [sector, count] of sectors) sectorParts.push(`'${sector}' => ${count}`);
-    const flagParts: string[] = [`${stats.anyDoctor}`, `${stats.allAdults}`, `${stats.perks}`];
+    const flagParts: string[] = [`${anyDoctor}`, `${allAdults}`, `${perks}`];
     const shown: string[] = [`oldest: ${laidOut(oldestParts, "{", "}", 2)}`, `sectors: ${laidOut(sectorParts, `Map(${sectors.size}) {`, "}", 2)}`, `flags: ${laidOut(flagParts, "[", "]", 2)}`];
     console.log(laidOut(shown, "{", "}", 0));
   }
@@ -290,7 +290,7 @@ function day(seed: i32, talk: boolean): Day {
     if (registry.has(id)) add(inout checksum, registry.get(id).name);
     else missing++;
   }
-  const refused = ageRefusal(residents[stats.oldestAt].age + 100);
+  const refused = ageRefusal(oldest.age + 100);
   add(inout checksum, String(lookups), String(missing), refused);
   sums.push(checksum.sum);
   if (talk) console.log(`clerk: ${lookups} lookups, ${missing} missing, ${refused}, checksum ${checksum.sum}`);
