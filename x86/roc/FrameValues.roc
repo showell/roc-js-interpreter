@@ -682,12 +682,30 @@ load_step = |numbering, { unit, offset, next, load, made_of }|
 				Err(_) => False
 			}
 			numbered = with_number(numbering, { unit, number })
+			# A number whose home no longer holds it moves its home to the place
+			# this load reads it from, so a copy of it pushed later is read from
+			# here (a variable's value pushed onto the bytecode's stack after the
+			# stack place it was first made in was reused).
+			home_lost = match numbering.homes.get(number) {
+				Ok(home) => numbering.places.get(home) != Ok(number)
+				Err(_) => True
+			}
+			made_load = match made {
+				[MovRegMem({ to: _, from })] | [MovsdLoad({ to: _, from })] => frame_offset(from) == Ok(offset)
+				_ => False
+			}
+			rehomed =
+				if home_lost and made_load {
+					{ ..numbered, homes: numbered.homes.insert(number, offset), unread: numbered.unread.remove(number) }
+				} else {
+					numbered
+				}
 			{
 				made,
 				numbering: if reads_home {
-					{ ..numbered, unread: numbered.unread.remove(number) }
+					{ ..rehomed, unread: rehomed.unread.remove(number) }
 				} else {
-					numbered
+					rehomed
 				},
 				next,
 			}
@@ -1574,4 +1592,41 @@ expect {
 		and !plain_frame(function([Mark("inside")], []))
 		and !plain_frame(function([], [slot_load]))
 		and !plain_frame(function([], [Mark("inside")]))
+}
+
+## Squares' `side`, as the lowering moves it: made in a register, pushed to
+## a bytecode stack place (its home), popped into its variable; the stack
+## place reused for another push; then the variable pushed again and popped
+## at once. The second push's load reads the variable, whose number lost its
+## home, so the variable becomes the home and the pop reads it: the stack
+## place is never loaded again, and its stores are dropped.
+expect {
+	stack = slot(-136)
+	side = slot(-72)
+	statements = [
+		Assembly.Statement.Instruction(MovRegReg({ to: Rax, from: R9 })),
+		Instruction(Alu({ operation: Sub, to: Rax, from: Rdi })),
+		Instruction(MovMemReg({ to: stack, from: Rax })),
+		Instruction(MovRegMem({ to: Rax, from: stack })),
+		Instruction(MovMemReg({ to: side, from: Rax })),
+		Instruction(MovRegMem({ to: Rax, from: slot(-48) })),
+		Instruction(MovMemReg({ to: stack, from: Rax })),
+		Instruction(MovRegMem({ to: R11, from: stack })),
+		Mark("pushed"),
+		Instruction(MovRegMem({ to: Rax, from: side })),
+		Instruction(MovMemReg({ to: stack, from: Rax })),
+		Instruction(MovRegReg({ to: Rax, from: R11 })),
+		Instruction(MovRegMem({ to: Rcx, from: stack })),
+		Instruction(Alu({ operation: Add, to: Rax, from: Rcx })),
+		Instruction(Ret),
+	]
+	trimmed = FrameValues.trim_frame_statements({ statements: framed_body(statements), outside: |_| False, stops: |_| False })
+	stack_loads = trimmed.keep_if(
+		|statement|
+			match statement {
+				Instruction(MovRegMem({ to: _, from })) => frame_offset(from) == Ok(-136)
+				_ => False
+			},
+	)
+	stack_loads.is_empty()
 }
