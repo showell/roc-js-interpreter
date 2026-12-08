@@ -80,11 +80,10 @@
 -- compiler.
 --
 -- A counted run (`counted=1`) of any race, not of x86/kernels/ alone, takes the box's heavy lock
--- (x86/heavy_lock.shale) for its whole run, so a second heavy tier waits for
+-- (the prelude's `heavy_lock`) for its whole run, so a second heavy tier waits for
 -- it rather than competing for the cores.
 
 use("./executables.shale")
-use("./heavy_lock.shale")
 
 const WHO = "x86/cost.shale"
 const CODE_START = 4194424
@@ -421,8 +420,8 @@ function counted_run(race, made, path, n)
   hex_written(WHO, made.out, exe)
   local file = folder .. "/x86.counts"
   if exists(file) then remove(file) end
-  local r = run({real(exe)}, {cwd = folder, timeout_ms = 600000, whole = 4000000, want = WANT_BINARY, nice = 19})
-  local plain = run({real(path)}, {timeout_ms = 600000, whole = 4000000, want = WANT_BINARY, nice = 19})
+  local r = run({real(exe)}, {cwd = folder, timeout_ms = 600000, whole = 4000000, want = want_x86_binary(), nice = 19})
+  local plain = run({real(path)}, {timeout_ms = 600000, whole = 4000000, want = want_x86_binary(), nice = 19})
   if r.code ~= plain.code or r.out ~= plain.out then fail(WHO .. ": " .. race.name .. ": the counted executable printed or exited otherwise than the race's (exit " .. r.code .. " against " .. plain.code .. ")") end
   return {counts = counts_of(file, n), raw = read(file)}
 end

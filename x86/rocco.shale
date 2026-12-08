@@ -26,12 +26,11 @@
 -- checksum, the first naming the sizes asked for, and each contestant's
 -- output must be node's.
 --
--- It takes the box's heavy lock (x86/heavy_lock.shale): one slot for a
+-- It takes the box's heavy lock (the prelude's `heavy_lock`): one slot for a
 -- single run, which checks the checksums, and the whole box for `runs=`
 -- above 1, which times. Under x86/ladder.shale's lock it goes on under that.
 
 use("./executables.shale")
-use("./heavy_lock.shale")
 
 const WHO = "x86/rocco.shale"
 const RACE = "x86/rocco/rocco.js"
@@ -123,7 +122,7 @@ end
 -- node's output for the copy, the oracle: one run, untimed and niced, its
 -- two lines held to the sizes asked for; the checksum line printed.
 function oracle(copy, race)
-  local r = run({"node", real(copy)}, {timeout_ms = TIMEOUT_MS, whole = 100000, want = WANT_NODE, nice = 19})
+  local r = run({"node", real(copy)}, {timeout_ms = TIMEOUT_MS, whole = 100000, want = want_node_oracle(), nice = 19})
   if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": node, the oracle, ended " .. r.ended .. " " .. get(r, "code", -1) .. ": " .. sub(r.out, 1, 2000)) end
   local ls = lines(trim(r.out))
   if #ls ~= 2 or ls[1] ~= first_line_wanted(race) or not starts_with(ls[2], "checksum ") then fail(WHO .. ": node printed not the two lines wanted:\n" .. r.out) end
@@ -150,12 +149,12 @@ function main()
   local times = {compiled = {}, roc = {}}
   if runs > 1 then
     -- A warm-up round first, discarded (x86/executables.shale's `warm_up_text`).
-    local wc = raced("compiled", {real(path)}, WANT_BINARY, true)
+    local wc = raced("compiled", {real(path)}, want_x86_binary(), true)
     local wr = raced("roc", {roc_exe, "" .. race.n, "" .. race.nodes, "" .. race.points}, WANT_ROC_RACE, true)
     print(warm_up_text("compiled", wc.ms, wc.cpu_ms, wc.rss_kb) .. "; " .. warm_up_text("roc", wr.ms, wr.cpu_ms, wr.rss_kb))
   end
   for i = 1, runs do
-    local compiled = raced("compiled", {real(path)}, WANT_BINARY)
+    local compiled = raced("compiled", {real(path)}, want_x86_binary())
     local roc = raced("roc", {roc_exe, "" .. race.n, "" .. race.nodes, "" .. race.points}, WANT_ROC_RACE)
     push(times.compiled, compiled)
     push(times.roc, roc)

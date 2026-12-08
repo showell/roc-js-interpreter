@@ -7,11 +7,10 @@
 --
 -- js/controls.shale holds the VM's release build's allocations a pass to
 -- js/controls/expected.txt and its dev build's to expected-dev.txt. It
--- takes the box's heavy lock (x86/heavy_lock.shale, loaded through the
--- `repos:` mount, so a lane's run takes master's copy) for the whole run.
+-- takes the box's heavy lock (the prelude's `heavy_lock`) for the whole
+-- run.
 
 use("./gate_lines.shale")
-use("repos:roc-js-interpreter/x86/heavy_lock.shale")
 
 const WHO = "quality_assurance/run_js_vm_allocation_gates.shale"
 const board = {lines = {}, failed = 0}

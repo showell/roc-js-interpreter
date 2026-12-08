@@ -71,11 +71,10 @@
 -- prints each corpus program's verdict and the reasons the rest fail,
 -- grouped, and holds nothing.
 --
--- It takes the box's heavy lock (x86/heavy_lock.shale) for its whole run,
+-- It takes the box's heavy lock (the prelude's `heavy_lock`) for its whole run,
 -- so a second heavy tier waits for it rather than competing for the cores.
 
 use("./executables.shale")
-use("./heavy_lock.shale")
 
 const WHO = "x86/programs.shale"
 const CORPUS = "x86/corpus.txt"

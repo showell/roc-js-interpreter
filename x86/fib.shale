@@ -80,9 +80,9 @@ end
 function times(programs, vm)
   print("load average: " .. trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out))
   for p in programs do
-    local own = best_of({real(p.path)}, WANT_BINARY)
+    local own = best_of({real(p.path)}, want_x86_binary())
     print(timed_line(p.name .. ", the executable (" .. p.size .. " bytes)", own))
-    print(timed_line(p.name .. ", node", best_of({"node", real(p.js_path)}, WANT_NODE)))
+    print(timed_line(p.name .. ", node", best_of({"node", real(p.js_path)}, want_node_oracle())))
     if vm ~= nil then
       local t = best_of({vm, p.src}, WANT_VM)
       if t.out ~= own.out then fail(WHO .. ": js-vm printed " .. json_write(t.out) .. " for " .. p.name .. ", the executable " .. json_write(own.out)) end

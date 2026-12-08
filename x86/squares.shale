@@ -40,11 +40,10 @@
 --
 -- They run one after another, each pinned to core 1 at nice 0, with its
 -- CPU time and peak memory beside its wall time (x86/executables.shale's
--- `pinned_run`); the builds before them run niced. It takes the box's heavy lock (x86/heavy_lock.shale): one
+-- `pinned_run`); the builds before them run niced. It takes the box's heavy lock (the prelude's `heavy_lock`): one
 -- slot for a single run, the whole box for `runs=` above 1, which times.
 
 use("./executables.shale")
-use("./heavy_lock.shale")
 use("./wasm_contestants.shale")
 
 const WHO = "x86/squares.shale"
@@ -223,7 +222,7 @@ function main()
   local given = {"" .. n, "" .. SIZE, "" .. DENSITY, "" .. SEED}
   local sizes = {}
   local built = contestants_built(racing, given, sizes)
-  local node = run({"node", "--version"}, {timeout_ms = 10000, whole = 1000, want = WANT_NODE})
+  local node = run({"node", "--version"}, {timeout_ms = 10000, whole = 1000, want = want_node_oracle()})
   local uptime = trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out)
   local first = n .. " maps of " .. SIZE .. " by " .. SIZE .. " at " .. DENSITY .. "% trees: "
   local header = n .. " maps of " .. SIZE .. " by " .. SIZE .. " at " .. DENSITY .. "%, each contestant given `" .. join(given, " ") .. "`; " .. join(racing, ", ")

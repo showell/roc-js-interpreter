@@ -35,11 +35,10 @@
 -- Everything runs niced (19), one program at a time, and each table says the
 -- load average before it, since other work on the box moves every number.
 --
--- It takes the box's heavy lock (x86/heavy_lock.shale) for its whole run,
+-- It takes the box's heavy lock (the prelude's `heavy_lock`) for its whole run,
 -- so a second heavy tier waits for it rather than competing for the cores.
 
 use("./executables.shale")
-use("./heavy_lock.shale")
 
 const WHO = "x86/buildtime.shale"
 const JS_X86_APP = "x86/roc/JsToX86.roc"
@@ -78,7 +77,7 @@ end
 function timed(exe, text, mode)
   local argv = {exe, text}
   if mode ~= "" then push(argv, mode) end
-  local r = run(argv, {timeout_ms = 120000, whole = 8000000, nice = 19, want = WANT_DRIVER})
+  local r = run(argv, {timeout_ms = 120000, whole = 8000000, nice = 19, want = want_x86_driver()})
   if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": js-x86 " .. mode .. " failed: " .. sub(r.out, 1, 300)) end
   return {cpu = r.cpu_ms, ms = r.ms}
 end
@@ -202,7 +201,7 @@ function identity_row(exe, path, mode)
   local argv = {exe, read(path)}
   if ends_with(path, ".kava") then argv = {exe, "kava", "file=" .. basename(path), read(path)} end
   if mode ~= "" then push(argv, mode) end
-  local r = run(argv, {timeout_ms = 300000, whole = 16000000, nice = 19, want = WANT_DRIVER})
+  local r = run(argv, {timeout_ms = 300000, whole = 16000000, nice = 19, want = want_x86_driver()})
   local code = -1
   if r.ended == "exit" then code = r.code end
   return path .. "\t" .. mode .. "\t" .. code .. "\t" .. sha256(r.out)

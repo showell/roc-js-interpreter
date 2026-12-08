@@ -130,12 +130,12 @@ function main()
       local path = dir .. "/" .. tag .. "-" .. i
       written_executable(WHO, ds[i].exe, race.text, path)
       yield()
-      push(cs, {label = ds[i].label, argv = {real(path)}, want = WANT_BINARY, path = path, wall = {}, cpu = {}, kb = {}})
+      push(cs, {label = ds[i].label, argv = {real(path)}, want = want_x86_binary(), path = path, wall = {}, cpu = {}, kb = {}})
     end
     if with_node then
       local copy = dir .. "/" .. tag .. ".js"
       replace(copy, race.text)
-      push(cs, {label = "node", argv = {"node", real(copy)}, want = WANT_NODE, wall = {}, cpu = {}, kb = {}})
+      push(cs, {label = "node", argv = {"node", real(copy)}, want = want_node_oracle(), wall = {}, cpu = {}, kb = {}})
     end
     for n = 1, runs do
       local first = nil
@@ -150,7 +150,7 @@ function main()
     for c in cs do
       local heap = ""
       if has_key(c, "path") then
-        local s = run({real(c.path), "heapstat"}, {timeout_ms = TIMEOUT_MS, whole = 400000, want = WANT_BINARY, nice = 19})
+        local s = run({real(c.path), "heapstat"}, {timeout_ms = TIMEOUT_MS, whole = 400000, want = want_x86_binary(), nice = 19})
         local ls = lines(trim(s.out))
         heap = ls[#ls]
       end
@@ -174,7 +174,7 @@ function counts_main()
     local path = dir .. "/counted-" .. basename(name)
     written_executable(WHO, exe, text, path)
     yield()
-    local s = run({real(path), "heapstat"}, {timeout_ms = TIMEOUT_MS, whole = 400000, want = WANT_BINARY, nice = 19})
+    local s = run({real(path), "heapstat"}, {timeout_ms = TIMEOUT_MS, whole = 400000, want = want_x86_binary(), nice = 19})
     local sl = lines(trim(s.out))
     local v = run({vm, text, "--counts"}, {timeout_ms = TIMEOUT_MS, whole = 400000, want = WANT_VM, nice = 19})
     local vl = lines(trim(v.out))

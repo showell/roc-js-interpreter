@@ -144,12 +144,12 @@ function main()
   local times = {compiled = {}, roc = {}}
   if runs > 1 then
     -- A warm-up round first, discarded (x86/executables.shale's `warm_up_text`).
-    local wc = raced("compiled", {real(path)}, WANT_BINARY, true)
+    local wc = raced("compiled", {real(path)}, want_x86_binary(), true)
     local wr = raced("roc", {roc_exe, "" .. race.n}, WANT_ROC_RACE, true)
     print(warm_up_text("compiled", wc.ms, wc.cpu_ms, wc.rss_kb) .. "; " .. warm_up_text("roc", wr.ms, wr.cpu_ms, wr.rss_kb))
   end
   for i = 1, runs do
-    local compiled = raced("compiled", {real(path)}, WANT_BINARY)
+    local compiled = raced("compiled", {real(path)}, want_x86_binary())
     local roc = raced("roc", {roc_exe, "" .. race.n}, WANT_ROC_RACE)
     push(times.compiled, compiled)
     push(times.roc, roc)

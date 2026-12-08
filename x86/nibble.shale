@@ -148,7 +148,7 @@ function contestants_built(racing, race, sizes)
       local exe = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
       local path = dir .. "/nibble-nibble"
       push(sizes, "the executable: " .. written_executable(WHO, exe, race.text, path) .. " bytes")
-      push(out, {who = who, argv = {real(path), "" .. race.n}, want = WANT_BINARY})
+      push(out, {who = who, argv = {real(path), "" .. race.n}, want = want_x86_binary()})
     elseif who == "roc" then
       push(out, {who = who, argv = {built_roc(WHO, ROC_RACE, "nibble-roc", "speed"), "" .. race.n}, want = WANT_ROC_RACE})
     elseif who == "roc-wasm" then

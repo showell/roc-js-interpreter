@@ -66,11 +66,10 @@
 --
 -- `plan=1` beside any rung prints what the rung would run and runs nothing.
 --
--- Every rung but a `plan=1` takes the box's heavy lock (x86/heavy_lock.shale)
+-- Every rung but a `plan=1` takes the box's heavy lock (the prelude's `heavy_lock`)
 -- for its whole run; rung 1's x86/cost.shale runs go on under it.
 
 use("./executables.shale")
-use("./heavy_lock.shale")
 use("./timing_rules.shale")
 
 const WHO = "x86/ladder.shale"
@@ -308,7 +307,7 @@ end
 
 -- The last line an executable's `heapstat` run writes.
 function heapstat(path)
-  local s = run({real(path), "heapstat"}, {timeout_ms = 600000, whole = 400000, want = WANT_BINARY, nice = 19})
+  local s = run({real(path), "heapstat"}, {timeout_ms = 600000, whole = 400000, want = want_x86_binary(), nice = 19})
   local ls = lines(trim(s.out))
   return ls[#ls]
 end
@@ -408,7 +407,7 @@ end
 -- engine would find none ("").
 function installed_tools()
   local roc = pinned_roc(WHO)
-  local said = trim(must(run({roc, "version"}, {timeout_ms = 30000, whole = 4000, want = WANT_ROC})).out)
+  local said = trim(must(run({roc, "version"}, {timeout_ms = 30000, whole = 4000, want = want_roc_pin()})).out)
   local m = re_find(said, "^Roc compiler version (.+)$")
   if m == nil then fail(WHO .. ": " .. roc .. " version said " .. json_write(said)) end
   return {roc = m.group, wasm = ""}
@@ -505,7 +504,7 @@ end
 -- node's output for the race's copy, the oracle every contestant's output
 -- is held to: one run, untimed and niced. node is no contestant.
 function oracle_out(name, size, copy)
-  local r = run(js_argv(name, size, {"node", real(copy)}), {timeout_ms = 3600000, whole = 200000000, want = WANT_NODE, nice = 19})
+  local r = run(js_argv(name, size, {"node", real(copy)}), {timeout_ms = 3600000, whole = 200000000, want = want_node_oracle(), nice = 19})
   if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": node, the oracle, ended " .. r.ended .. " " .. get(r, "code", -1) .. " on " .. copy .. ": " .. sub(r.out, 1, 400)) end
   return r.out
 end
@@ -538,7 +537,7 @@ function rung2(name, plan)
   local argvs = {master = js_argv(name, size, {real(dir .. "/" .. name .. "-" .. size .. "-master")}), lane = js_argv(name, size, {real(dir .. "/" .. name .. "-" .. size .. "-lane")})}
   written_executable(WHO, d.master, text, dir .. "/" .. name .. "-" .. size .. "-master")
   written_executable(WHO, d.lane, text, dir .. "/" .. name .. "-" .. size .. "-lane")
-  local wants = {master = WANT_BINARY, lane = WANT_BINARY, roc = WANT_BINARY}
+  local wants = {master = want_x86_binary(), lane = want_x86_binary(), roc = want_x86_binary()}
   if has_item(order, "roc") then argvs.roc = roc_argv(name, size) end
   local want = oracle_out(name, size, copy)
   local times = {}
@@ -597,7 +596,7 @@ function compiled_ms(name, spec, size, lane, runs)
   local want = oracle_out(name, size, copy)
   local times = {}
   for i = 1, runs do
-    local r = timed(js_argv(name, size, {real(exe)}), WANT_BINARY)
+    local r = timed(js_argv(name, size, {real(exe)}), want_x86_binary())
     if r.out ~= want then fail(WHO .. ": the compiled " .. name .. " at " .. size .. " printed not node's output, the oracle's") end
     push(times, r.ms)
   end
@@ -765,7 +764,7 @@ function counts(names, plan)
     written_executable(WHO, lane, text, exe)
     print(name .. " " .. c.size .. " (" .. c.said .. "), each contestant's whole run counted")
     local want = oracle_out(name, c.size, copy)
-    local own = valgrind_counted(js_argv(name, c.size, {real(exe)}), WANT_BINARY, cache, dir .. "/" .. name .. "-compiled.log")
+    local own = valgrind_counted(js_argv(name, c.size, {real(exe)}), want_x86_binary(), cache, dir .. "/" .. name .. "-compiled.log")
     if own.out ~= want then fail(WHO .. ": " .. name .. "'s compiled output under valgrind is not node's, the oracle's:\n" .. sub(own.out, 1, 400) .. "\nnode's:\n" .. sub(want, 1, 400)) end
     if not noted then
       local note = cache_note(own.log)
@@ -775,7 +774,7 @@ function counts(names, plan)
     print("  compiled: " .. count_text(own))
     local argv = roc_argv(name, c.size)
     if argv ~= nil then
-      local roc = valgrind_counted(argv, WANT_BINARY, cache, dir .. "/" .. name .. "-roc.log")
+      local roc = valgrind_counted(argv, want_x86_binary(), cache, dir .. "/" .. name .. "-roc.log")
       if roc.out ~= want then fail(WHO .. ": " .. name .. "'s Roc output under valgrind is not node's, the oracle's:\n" .. sub(roc.out, 1, 400)) end
       print("  roc: " .. count_text(roc))
       print("  on instructions: compiled/roc " .. ratio(own.ir, roc.ir))
@@ -971,7 +970,7 @@ function main()
   local plan = arg("plan", false)
   local held = {took = false}
   -- Rung 1 counts, which sharing the box can't move: one slot. Rungs 2
-  -- and 3 time, so they take the whole box (x86/heavy_lock.shale).
+  -- and 3 time, so they take the whole box (the prelude's `heavy_lock`).
   if not plan then held = heavy_lock(WHO, {whole = rung ~= 1}) end
   if rung == 1 and arg("counts", false) then
     counts(names, plan)

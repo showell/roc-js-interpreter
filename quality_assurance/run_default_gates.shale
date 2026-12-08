@@ -75,18 +75,15 @@
 --     holds it to node's strip-mode transcript, and each of
 --     kava/tests/refused/ and x86/tests/kava/ to its refusal.
 --
--- It takes the box's heavy lock (x86/heavy_lock.shale) once, for the whole
--- run: a heavy tier it runs goes on under it, and another heavy tier
--- elsewhere on the box waits for it. The lock's library is loaded through
--- the `repos:` mount, so a lane's run takes master's copy of it (its header
--- says so).
+-- It takes the box's heavy lock (the prelude's `heavy_lock`) once, for the
+-- whole run: a heavy tier it runs goes on under it, and another heavy tier
+-- elsewhere on the box waits for it.
 --
 -- The playground's build (js/build.shale) and the book's (js-book/book.shale)
 -- are not run here: each writes into the box's dev channel, and each is its
 -- own gate.
 
 use("./gate_lines.shale")
-use("repos:roc-js-interpreter/x86/heavy_lock.shale")
 
 const WHO = "quality_assurance/run_default_gates.shale"
 const WANT = "roc-pin: the repository's pinned nightly"

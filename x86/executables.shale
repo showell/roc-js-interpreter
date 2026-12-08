@@ -1,27 +1,15 @@
--- This library carries the x86-64 backend's executables from the Roc that
--- writes them to the disk, for x86/'s scripts: hello.shale, fib.shale and
--- programs.shale. Roc's default platform writes only text to stdout, so a
--- driver prints an executable's bytes as hex (X86.hex_text's two lowercase
--- digits a byte, a space between), and `bytes_of_hex` turns each pair back
--- into its byte, by a map from each of the 256 pairs to its byte of BYTES,
--- a string holding every byte from 0 to 255 in order. It decides none of
--- them: every byte of the file is the Roc's.
+-- x86/executables.shale: the x86-64 backend's executables read back and
+-- run, for x86/'s scripts: hello.shale, fib.shale, programs.shale and the
+-- tiers beside them. The part the races against Roc share with them (the
+-- driver's run, `written_executable`, `kava_text`, `executables_dir` and
+-- the runs' `want`s) is the repository's prelude's, .shale/prelude.shale.
+-- `bytes_of_hex` turns a driver's hex back into its bytes, by a map from
+-- each of the 256 pairs to its byte of BYTES, a string holding every byte
+-- from 0 to 255 in order.
 --
 -- Each script names it as `use("./executables.shale")`.
 
 const BYTES = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x20\x21\x22\x23\x24\x25\x26\x27\x28\x29\x2a\x2b\x2c\x2d\x2e\x2f\x30\x31\x32\x33\x34\x35\x36\x37\x38\x39\x3a\x3b\x3c\x3d\x3e\x3f\x40\x41\x42\x43\x44\x45\x46\x47\x48\x49\x4a\x4b\x4c\x4d\x4e\x4f\x50\x51\x52\x53\x54\x55\x56\x57\x58\x59\x5a\x5b\x5c\x5d\x5e\x5f\x60\x61\x62\x63\x64\x65\x66\x67\x68\x69\x6a\x6b\x6c\x6d\x6e\x6f\x70\x71\x72\x73\x74\x75\x76\x77\x78\x79\x7a\x7b\x7c\x7d\x7e\x7f\x80\x81\x82\x83\x84\x85\x86\x87\x88\x89\x8a\x8b\x8c\x8d\x8e\x8f\x90\x91\x92\x93\x94\x95\x96\x97\x98\x99\x9a\x9b\x9c\x9d\x9e\x9f\xa0\xa1\xa2\xa3\xa4\xa5\xa6\xa7\xa8\xa9\xaa\xab\xac\xad\xae\xaf\xb0\xb1\xb2\xb3\xb4\xb5\xb6\xb7\xb8\xb9\xba\xbb\xbc\xbd\xbe\xbf\xc0\xc1\xc2\xc3\xc4\xc5\xc6\xc7\xc8\xc9\xca\xcb\xcc\xcd\xce\xcf\xd0\xd1\xd2\xd3\xd4\xd5\xd6\xd7\xd8\xd9\xda\xdb\xdc\xdd\xde\xdf\xe0\xe1\xe2\xe3\xe4\xe5\xe6\xe7\xe8\xe9\xea\xeb\xec\xed\xee\xef\xf0\xf1\xf2\xf3\xf4\xf5\xf6\xf7\xf8\xf9\xfa\xfb\xfc\xfd\xfe\xff"
-const HEX_DIGITS = "0123456789abcdef"
-const WANT_ROC = "roc-pin: the repository's pinned nightly"
-const WANT_DRIVER = "x86: the backend's driver, built here"
-const WANT_BINARY = "x86: an executable the Roc wrote, run to check it"
-const WANT_NODE = "node: the oracle the compiled programs are held to"
--- A program text that starts with KAVA_MARK is KavaScript (`kava_text`):
--- `driver_run` hands the driver the rest after `kava` (`js-x86 kava
--- "<program>"`), or, when a file's name and a second NUL follow the mark,
--- after `kava file=<name>`, the name its traps' messages give. The mark
--- holds a NUL byte, which no program handed to a driver can hold (an
--- argument ends at one), so no JavaScript is mistaken for it.
-const KAVA_MARK = "kava\x00"
 
 -- Each of the 256 pairs of lowercase hex digits, mapped to its byte.
 function byte_of_pair()
@@ -30,7 +18,7 @@ function byte_of_pair()
   for high = 1, 16 do
     for low = 1, 16 do
       local n = (high - 1) * 16 + low
-      out[sub(HEX_DIGITS, high, high) .. sub(HEX_DIGITS, low, low)] = sub(BYTES, n, n)
+      out[sub(hex_digits(), high, high) .. sub(hex_digits(), low, low)] = sub(BYTES, n, n)
     end
   end
   return out
@@ -53,30 +41,15 @@ function bytes_of_hex(who, spaced)
   return join(parts, "")
 end
 
--- The folder this checkout's executables are written to, under the build
--- mount.
-function executables_dir()
-  local dir = "build:roc-js-interpreter/x86/" .. basename(real("."))
-  mkdir(dir)
-  return dir
-end
-
 -- The number of expects `roc test` ran from `root`, a file of x86/roc, all
 -- of them passing and at least one, or a stop.
 function expects_passed(who, root)
   local roc = pinned_roc(who)
-  local r = run({roc, "test", root}, {cwd = "x86/roc", timeout_ms = 300000, tail = 40, want = WANT_ROC, nice = 19})
+  local r = run({roc, "test", root}, {cwd = "x86/roc", timeout_ms = 300000, tail = 40, want = want_roc_pin(), nice = 19})
   local m = re_find(r.out, "All \\(([0-9]+)\\) tests passed")
   if r.code ~= 0 or m == nil then fail(who .. ": roc test x86/roc/" .. root .. " failed:\n" .. trim(r.out)) end
   if tonumber(m.group) == 0 then fail(who .. ": roc test x86/roc/" .. root .. " ran no expects") end
   return tonumber(m.group)
-end
-
--- A KavaScript program's text, marked for `driver_run`, with the name of
--- its file when given (`basename` of its path), for its traps' messages.
-function kava_text(text, file?)
-  if file == nil then return KAVA_MARK .. text end
-  return KAVA_MARK .. file .. "\x00" .. text
 end
 
 -- ── Hang guards ────────────────────────────────────────────────────────────
@@ -90,13 +63,8 @@ end
 -- start alone can take seconds under load). A run past its guard ends
 -- "timeout", and the failure says so in words (`hung`, below).
 --
--- A driver's compile: 120 s, about five times the slowest compile measured
--- under it, the dev js-x86 lowering the SAT race (retired since, tag
--- parked/sat-race) in 25 s of wall time and 22 s of CPU at a load of 2.3
--- (2026-11-28; 36 to 40 s at a load of 3 to 4). The slowest since was the
--- program now playground_kava_programs/all_features_city_day.kava, 2.95 s
--- quiet (2026-12-05).
-const DRIVER_GUARD_MS = 120000
+-- A driver's compile: the prelude's `driver_guard_ms()`, 120 s, chosen
+-- as these are.
 -- An executable's run: 160 s, five times the slowest quiet run, 31.8 s
 -- (js/tests/57-map-set-churn.js under gcalways, 2026-12-05); others under
 -- gcalways take about 30 s. It was 60 s, which a loaded box passed.
@@ -123,27 +91,6 @@ function last_lines(out)
   local all = lines(trim(out))
   if #all <= 5 then return trim(out) end
   return "(" .. (#all - 5) .. " lines before) " .. join(last(all, 5), "\n")
-end
-
--- What a driver run printed and how it ended, and what it took: `{ended,
--- code, out, ms, cpu_ms, guard_ms}`, the code -1 when it didn't exit
--- (x86/ladder.shale's rung 1 holds `cpu_ms` to each race's compile
--- budget). `mode`, when given, is the driver's second argument (js-x86's
--- `inlined`). Its limit is DRIVER_GUARD_MS, a hang guard.
-function driver_run(exe, argument, mode?)
-  local argv = {exe, argument}
-  if starts_with(argument, KAVA_MARK) then
-    local rest = sub(argument, #KAVA_MARK + 1)
-    local nul = find(rest, "\x00")
-    if nul == nil then
-      argv = {exe, "kava", rest}
-    else
-      argv = {exe, "kava", "file=" .. sub(rest, 1, nul - 1), sub(rest, nul + 1)}
-    end
-  end
-  if mode ~= nil then push(argv, mode) end
-  local r = run(argv, {timeout_ms = DRIVER_GUARD_MS, whole = 4000000, want = WANT_DRIVER})
-  return {ended = r.ended, code = get(r, "code", -1), out = r.out, ms = r.ms, cpu_ms = r.cpu_ms, guard_ms = DRIVER_GUARD_MS}
 end
 
 -- The views js-x86's `views` mode prints, in its order (x86/roc/JsToX86.roc's
@@ -240,7 +187,7 @@ const HEALTH_OTHERS_PM = 50
 const HEALTH_LOAD_CENTI = 300
 
 -- A /proc file's text (Shale's `read` reaches no absolute path, so dd reads
--- it, as x86/heavy_lock.shale reads /proc/<pid>/stat).
+-- it, as the prelude's heavy lock reads /proc/<pid>/stat).
 function proc_text(path)
   local r = run({"dd", "if=" .. path, "status=none"}, {timeout_ms = 10000, whole = 65536})
   if r.code ~= 0 then fail("x86/executables.shale: dd of " .. path .. " exited " .. get(r, "code", -1) .. ": " .. r.out) end
@@ -447,41 +394,6 @@ function warm_up_text(who, ms, cpu_ms, rss_kb)
   return "warm-up, discarded: " .. who .. " " .. secs_of(ms) .. " " .. usage_text(cpu_ms, rss_kb)
 end
 
--- The bytes the hex text `spaced` spells (as `bytes_of_hex` reads it)
--- written to `path` and made executable; their count. xxd turns the pairs
--- into bytes, about seven times faster than `bytes_of_hex` (3 ms against 20
--- for the fib race's 30 KB). xxd passes over what
--- isn't a hex digit, so the file is held to the text's shape by its size:
--- n bytes are 3n - 1 characters, and a stray character or a lone digit
--- breaks the count. xxd patches a file rather than replacing it, so the old
--- one goes first.
-function hex_written(who, spaced, path)
-  local wanted = (#spaced + 1) // 3
-  if spaced == "" or #spaced % 3 ~= 2 then fail(who .. ": the driver printed " .. #spaced .. " characters, which no spaced hex of whole bytes is: " .. sub(spaced, 1, 200)) end
-  if exists(path) then remove(path) end
-  local file = real(dirname(path)) .. "/" .. basename(path)
-  must(run({"xxd", "-r", "-p", "-", file}, {stdin = spaced, timeout_ms = 60000, whole = 4000}))
-  local size = stat(path).size
-  if size ~= wanted then fail(who .. ": the driver's hex made " .. size .. " bytes, not the " .. wanted .. " its " .. #spaced .. " characters spell: " .. sub(spaced, 1, 200)) end
-  must(run({"chmod", "755", file}, {timeout_ms = 10000, whole = 4000}))
-  return size
-end
-
--- The executable of the driver's run `made` (`{code, out}`, a run's or a
--- view's), written to `path` and made executable; its size in bytes. A
--- driver that failed stops the run with what it printed.
-function made_executable(who, made, path)
-  if made.code ~= 0 then fail(who .. ": the driver exited " .. made.code .. ": " .. trim(made.out)) end
-  return hex_written(who, made.out, path)
-end
-
--- The executable the driver at `exe` writes for `argument`, written to
--- `path` and made executable; its size in bytes. A driver that fails stops
--- the run with what it printed.
-function written_executable(who, exe, argument, path)
-  return made_executable(who, driver_run(exe, argument), path)
-end
-
 -- An executable's run: `{ended, code, out, ms, cpu_ms, guard_ms}`, stdout
 -- and stderr together, the code -1 when it didn't exit, its limit
 -- EXECUTABLE_GUARD_MS, a hang guard. `argument`, when given, is the
@@ -497,7 +409,7 @@ function executable_run(path, argument?, given?)
   if given ~= nil then
     for a in given do push(argv, a) end
   end
-  local r = run(argv, {timeout_ms = EXECUTABLE_GUARD_MS, whole = 1000000, want = WANT_BINARY})
+  local r = run(argv, {timeout_ms = EXECUTABLE_GUARD_MS, whole = 1000000, want = want_x86_binary()})
   return {ended = r.ended, code = get(r, "code", -1), out = r.out, ms = r.ms, cpu_ms = r.cpu_ms, guard_ms = EXECUTABLE_GUARD_MS}
 end
 
@@ -511,6 +423,6 @@ function node_run(path, given?)
   if given ~= nil then
     for a in given do push(argv, a) end
   end
-  local r = run(argv, {timeout_ms = NODE_GUARD_MS, whole = 1000000, want = WANT_NODE})
+  local r = run(argv, {timeout_ms = NODE_GUARD_MS, whole = 1000000, want = want_node_oracle()})
   return {ended = r.ended, code = get(r, "code", -1), out = r.out, ms = r.ms, cpu_ms = r.cpu_ms, guard_ms = NODE_GUARD_MS}
 end

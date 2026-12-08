@@ -151,7 +151,7 @@ end
 
 -- node's run of the race, the oracle: once, untimed and niced.
 function oracle(argv)
-  local r = run(argv, {timeout_ms = TIMEOUT_MS, whole = 100000, want = WANT_NODE, nice = 19})
+  local r = run(argv, {timeout_ms = TIMEOUT_MS, whole = 100000, want = want_node_oracle(), nice = 19})
   if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": node, the oracle, ended " .. r.ended .. " " .. get(r, "code", -1) .. ": " .. sub(r.out, 1, 2000)) end
   return r
 end
@@ -193,7 +193,7 @@ function contestants_built(racing, given, sizes)
       local made = driver_run(exe, kava_text(read(KAVA_RACE), basename(KAVA_RACE)))
       if made.code == 0 then
         push(sizes, "the executable: " .. hex_written(WHO, made.out, path) .. " bytes")
-        push(out, {who = who, argv = {real(path), given[1], given[2]}, want = WANT_BINARY})
+        push(out, {who = who, argv = {real(path), given[1], given[2]}, want = want_x86_binary()})
       else
         push(sizes, "the executable: not compiled")
         push(out, {who = who, refused = trim(made.out)})

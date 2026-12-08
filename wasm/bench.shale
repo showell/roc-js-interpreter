@@ -15,7 +15,7 @@
 -- typed KavaScript port (wasm compiles only typed KavaScript) to its module
 -- under the build mount, and runs bench.mjs on the module and the original
 -- JavaScript, `runs` timed runs of the module after `warmups`, niced, under the box's
--- heavy lock (x86/heavy_lock.shale), so no other heavy tier runs beside it.
+-- heavy lock (the prelude's `heavy_lock`), so no other heavy tier runs beside it.
 -- `tier` picks V8's wasm compiler: `default` (Liftoff, then TurboFan on
 -- tier-up), `turbofan` (`--no-liftoff`) or `liftoff` (`--liftoff-only`).
 -- `programs` is a comma list of PROGRAMS' names, all of them unset.
@@ -25,16 +25,9 @@
 -- microseconds, below what a run's timer says. The races against Roc are
 -- RACES.md's, timed by the races' own scripts, not here.
 --
--- The heavy lock is reached through the `repos` mount, the main checkout's
--- x86/heavy_lock.shale: a library is `use`d beside its script or through a
--- mount, and wasm/ is not beside x86/. The lock is the box's, one folder
--- under build:locks, so the main checkout's copy takes the same lock as
--- this tree's.
---
 -- It prints one row a program: the module's CPU times in milliseconds, the
 -- first run apart and the median. bench.mjs holds every run's output to
 -- the JavaScript's, so a module that prints wrong stops the bench.
-use("repos:roc-js-interpreter/x86/heavy_lock.shale")
 
 const WHO = "wasm/bench.shale"
 const PROGRAMS = {
@@ -98,7 +91,7 @@ function main()
   local exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
   local dir = "build:roc-js-interpreter/wasm/" .. basename(real(".")) .. "/bench"
   mkdir(dir)
-  -- A timing: the whole box (x86/heavy_lock.shale's two slots).
+  -- A timing: the whole box (the heavy lock's two slots).
   local held = heavy_lock(WHO, {whole = true})
   local rows = {}
   local said_tier = ""

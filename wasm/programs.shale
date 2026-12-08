@@ -83,7 +83,7 @@ end
 
 -- What the driver printed for the program `text`, and how it ended:
 -- `{ended, code, out, guard_ms}`, the code -1 when it didn't exit.
-function driver_run(exe, file, text)
+function wasm_driver_run(exe, file, text)
   local r = run({exe, "file=" .. file, text}, {timeout_ms = DRIVER_GUARD_MS, whole = 4000000, want = WANT_DRIVER})
   return {ended = r.ended, code = get(r, "code", -1), out = r.out, guard_ms = DRIVER_GUARD_MS}
 end
@@ -91,7 +91,7 @@ end
 -- The bytes of the hex `spaced` written to `path` by xxd, held to the
 -- count its characters spell (xxd passes over what isn't a hex digit).
 -- xxd patches a file rather than replacing it, so the old one goes first.
-function hex_written(spaced, path)
+function wasm_hex_written(spaced, path)
   if spaced == "" or #spaced % 3 ~= 2 then return "the driver printed " .. #spaced .. " characters, which no spaced hex of whole bytes is: " .. sub(spaced, 1, 200) end
   if exists(path) then remove(path) end
   must(run({"xxd", "-r", "-p", "-", real(dirname(path)) .. "/" .. basename(path)}, {stdin = spaced, timeout_ms = 60000, whole = 4000}))
@@ -144,11 +144,11 @@ end
 function held_to_node(exe, dir, js_path)
   local port = PORTS .. "/" .. re_replace(basename(js_path), "\\.js$", ".kava")
   if not exists(port) then return "it has no port " .. port end
-  local made = driver_run(exe, basename(port), read(port))
+  local made = wasm_driver_run(exe, basename(port), read(port))
   if hung(made, "js-to-wasm") ~= nil then return hung(made, "js-to-wasm") end
   if made.code ~= 0 then return "js-to-wasm exited " .. made.code .. ": " .. trim(made.out) end
   local path = dir .. "/" .. re_replace(basename(js_path), "\\.js$", ".wasm")
-  local bad = hex_written(trim(made.out), path)
+  local bad = wasm_hex_written(trim(made.out), path)
   if bad ~= nil then return bad end
   local given = program_arguments(js_path)
   local wanted = held_transcript(port)
@@ -173,11 +173,11 @@ end
 function held_to_trap(exe, dir, path)
   local trap = re_find(lines(read(path))[1], "^// trap: (.+)$")
   if trap == nil then return "its first line is not `// trap: <text>`" end
-  local made = driver_run(exe, basename(path), read(path))
+  local made = wasm_driver_run(exe, basename(path), read(path))
   if hung(made, "js-to-wasm") ~= nil then return hung(made, "js-to-wasm") end
   if made.code ~= 0 then return "js-to-wasm exited " .. made.code .. ": " .. trim(made.out) end
   local wasm = dir .. "/" .. re_replace(basename(path), "\\.kava$", ".wasm")
-  local bad = hex_written(trim(made.out), wasm)
+  local bad = wasm_hex_written(trim(made.out), wasm)
   if bad ~= nil then return bad end
   local given = program_arguments(path)
   local runners = {
@@ -196,7 +196,7 @@ end
 -- Why the program at `path` failed to come to its refusal, or nil: `text`
 -- when given (a port waiting on one), else its first line's.
 function refused_as(exe, path, text?)
-  local made = driver_run(exe, basename(path), read(path))
+  local made = wasm_driver_run(exe, basename(path), read(path))
   if hung(made, "js-to-wasm") ~= nil then return hung(made, "js-to-wasm") end
   if made.code ~= 1 then return "js-to-wasm exited " .. made.code .. ", not 1: " .. trim(made.out) end
   return refusal_fault(WHO, path, "js-to-wasm: ", made.out, text)
