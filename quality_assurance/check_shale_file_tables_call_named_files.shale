@@ -33,7 +33,7 @@ const WHO = "quality_assurance/check_shale_file_tables_call_named_files.shale"
 const PLANTS = {
   {open = 1, text = "const HELD = {\n  [\"Gone.roc\"] = 1,\n}\n"},
   -- A digit in the name.
-  {open = 1, text = "const X86_RACES = {\"x86/race/fib_race.js\"}\n"},
+  {open = 1, text = "const X86_RACES = {\"benchmark_races/fib/fib_race.js\"}\n"},
   -- A line after the extension.
   {open = 1, text = "const HELD = {\n  [\"x86/roc/Foo.roc:12\"] = 1,\n}\n"},
   -- A `.txt`, and a file after a setting's `=`.

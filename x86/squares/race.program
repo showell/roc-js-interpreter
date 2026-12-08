@@ -1,6 +1,0 @@
-# x86/squares/race.program: the squares race, the solution then the program
-# that counts the squares in RACE_MAPS seeded maps.
-# One repository path a line, in the order the program is put together
-# (.shale/prelude.shale's program_pieces reads it).
-benchmark_kava_programs/squares_solution.kava
-benchmark_kava_programs/squares_race.kava

@@ -1,0 +1,281 @@
+-- benchmark_races/timing_rules.shale: the rules a timing of benchmark_races/run_benchmark_ladder.shale's rungs 2
+-- and 3 keeps, apart from the runs themselves, so
+-- benchmark_races/test_timing_rules.shale can hold each to planted numbers (the box's
+-- health bounds are x86/executables.shale's, beside `pinned_run`):
+--   - **the order**: N runs of each contestant, interleaved (A B C A B C),
+--     never A A A B B B, so the box's drift lands on all of them alike,
+--     after a warm-up round of one run each, discarded;
+--   - **the spread**: each contestant's min, median and max CPU time, and
+--     its spread, (max - min) / median; a ratio between two contestants is
+--     on their medians, and a gap between them no wider than the wider of
+--     their spreads is said in the row, never left to look like a result;
+--   - **the manifest**: what each race's contestants are (the Roc and its
+--     pin, a wasm engine where one races, process starts a run, the
+--     layer timed; node is no contestant, RACES.md, 2026-12-06), checked against the box's tools before a timing, and a
+--     mismatch refused, naming both.
+--
+-- benchmark_races/run_benchmark_ladder.shale names it as `use("./timing_rules.shale")`.
+
+-- ── The order ─────────────────────────────────────────────────────────────
+
+-- Each run of each contestant in turn: `{who, i}` for i from 1 to `runs`,
+-- the contestants in `names`' order within each i.
+function interleaved(names, runs)
+  local out = {}
+  for i = 1, runs do
+    for who in names do push(out, {who = who, i = i}) end
+  end
+  return out
+end
+
+-- The same order after a warm-up round, one run of each contestant first,
+-- discarded (x86/executables.shale's `warm_up_text` says why): each step
+-- `{who, i, warm}`, the warm-up's `i` 0 and `warm` true.
+function warmed_up(names, runs)
+  local out = {}
+  for who in names do push(out, {who = who, i = 0, warm = true}) end
+  for s in interleaved(names, runs) do push(out, {who = s.who, i = s.i, warm = false}) end
+  return out
+end
+
+-- ── The spread ────────────────────────────────────────────────────────────
+
+-- A contestant's runs (in ms): `{min, median, max, spread_pm}`, the spread
+-- in thousandths of the median. The median of an even count is its lower
+-- middle, as the races' own `median` takes it.
+function spread_of(list)
+  if #list == 0 then fail("benchmark_races/timing_rules.shale: a spread of no runs") end
+  local sorted = {}
+  for x in list do push(sorted, x) end
+  sort(sorted)
+  local lo = sorted[1]
+  local hi = sorted[#sorted]
+  local mid = sorted[(#sorted + 1) // 2]
+  local pm = 0
+  if mid > 0 then pm = ((hi - lo) * 1000 + mid // 2) // mid end
+  return {min = lo, median = mid, max = hi, spread_pm = pm}
+end
+
+-- The gap between two medians in thousandths of the smaller: 1.00 s and
+-- 1.05 s are 50 apart, whichever is first.
+function gap_pm(a, b)
+  local lo = a
+  local hi = b
+  if b < a then
+    lo = b
+    hi = a
+  end
+  if lo <= 0 then return 0 end
+  return ((hi - lo) * 1000 + lo // 2) // lo
+end
+
+-- Thousandths as a percent to the tenth: 23 is "2.3%".
+function pm_text(pm)
+  return (pm // 10) .. "." .. (pm % 10) .. "%"
+end
+
+-- a / b to the hundredth.
+function ratio_text(a, b)
+  local hundredths = (a * 100 + b // 2) // b
+  local frac = "" .. hundredths % 100
+  if #frac < 2 then frac = "0" .. frac end
+  return (hundredths // 100) .. "." .. frac
+end
+
+-- Whether a ratio's gap is inside the two spreads: no wider than the
+-- wider of them, so the runs don't tell the two apart.
+function inside_spread(a, b)
+  local wider = a.spread_pm
+  if b.spread_pm > wider then wider = b.spread_pm end
+  return gap_pm(a.median, b.median) <= wider
+end
+
+-- `a/b 0.98`, on the medians, and when the gap is inside the spread, that
+-- said: `a/b 0.98 (inside the spread: gap 2.0%, spread 3.1%)`.
+function claim_text(name_a, a, name_b, b)
+  local text = name_a .. "/" .. name_b .. " " .. ratio_text(a.median, b.median)
+  if inside_spread(a, b) then
+    local wider = a.spread_pm
+    if b.spread_pm > wider then wider = b.spread_pm end
+    text = text .. " (inside the spread: gap " .. pm_text(gap_pm(a.median, b.median)) .. ", spread " .. pm_text(wider) .. ")"
+  end
+  return text
+end
+
+-- Milliseconds as seconds to the hundredth, the unit left off: 1234 is
+-- "1.23".
+function sec_digits(ms)
+  local hundredths = (ms + 5) // 10
+  local frac = "" .. hundredths % 100
+  if #frac < 2 then frac = "0" .. frac end
+  return (hundredths // 100) .. "." .. frac
+end
+
+-- A contestant's spread as a row gives it: `1.22 s (min 1.20, spread 1.6%)`.
+function spread_text(s)
+  return sec_digits(s.median) .. " s (min " .. sec_digits(s.min) .. ", spread " .. pm_text(s.spread_pm) .. ")"
+end
+
+-- ── The manifest ──────────────────────────────────────────────────────────
+
+-- The contestants a manifest names, in the order a row gives them.
+function manifest_contestants(m)
+  local out = {}
+  for who in {"compiled", "roc", "wasm"} do
+    if has_key(m.starts, who) then push(out, who) end
+  end
+  return out
+end
+
+-- What a manifest says, in a sentence for a row.
+function manifest_text(m)
+  local starts = {}
+  for who in manifest_contestants(m) do push(starts, who .. " " .. m.starts[who]) end
+  local roc = "Roc " .. m.roc .. " (roc-version)"
+  if m.roc_app == "" then roc = roc .. ", no Roc contestant" else roc = roc .. ", which builds " .. m.roc_app .. " (release, the prelude's built_roc)" end
+  local wasm = "no wasm engine"
+  if m.wasm ~= "" then wasm = "wasm on " .. m.wasm end
+  return roc .. "; " .. wasm .. "; process starts a run: " .. join(starts, ", ") .. "; timed: " .. m.layer
+end
+
+-- What the box has that the manifest says otherwise, one line each, given
+-- `installed`: `{roc, wasm}`, as the box's tools say them ("" for a
+-- wasm engine when none is asked). An empty list is a match.
+function manifest_mismatches(race, m, installed)
+  local out = {}
+  if installed.roc ~= m.roc then push(out, race .. ": the manifest's Roc is " .. m.roc .. ", the box's pinned Roc is " .. installed.roc) end
+  if installed.wasm ~= m.wasm then push(out, race .. ": the manifest's wasm engine is " .. json_write(m.wasm) .. ", the box's is " .. json_write(installed.wasm)) end
+  return out
+end
+
+-- Whether the race's script builds the manifest's Roc contestant through
+-- the prelude's `built_roc` (the pinned Roc, roc-version, nothing else):
+-- `script_text` is the script, which names its .roc as `ROC_RACE`. A Roc
+-- contestant built any other way (a vendored project's own pin, as the
+-- SAT race's twin was) is a line here; "" is a match.
+function roc_build_mismatch(race, m, script, script_text)
+  if m.roc_app == "" then
+    if find(script_text, "ROC_RACE") ~= nil then return race .. ": the manifest names no Roc contestant, but " .. script .. " has a ROC_RACE" end
+    return ""
+  end
+  if find(script_text, "const ROC_RACE = \"" .. m.roc_app .. "\"") == nil then return race .. ": the manifest's Roc contestant is " .. m.roc_app .. ", but " .. script .. " has no `const ROC_RACE = \"" .. m.roc_app .. "\"`" end
+  if find(script_text, "built_roc(WHO, ROC_RACE, ") == nil then return race .. ": " .. script .. " does not build " .. m.roc_app .. " through built_roc(WHO, ROC_RACE, ...), the pinned Roc" end
+  return ""
+end
+
+-- ── The box's health, over many runs ──────────────────────────────────────
+
+-- One run's health back from the text x86/executables.shale's
+-- `health_text` writes: `{steal_pm, others_pm, load_low, load_high}`, or
+-- nil for a line that isn't one.
+function health_of_text(s)
+  local m = re_find(s, "steal ([0-9]+)\\.([0-9])%, others on core 1 ([0-9]+)\\.([0-9])% \\([0-9]+ of [0-9]+ ticks\\), load ([0-9]+)\\.([0-9][0-9]) to ([0-9]+)\\.([0-9][0-9])")
+  if m == nil then return nil end
+  local g = {}
+  for x in m.groups do push(g, tonumber(x)) end
+  local a = g[5] * 100 + g[6]
+  local b = g[7] * 100 + g[8]
+  local lo = a
+  local hi = b
+  if b < a then
+    lo = b
+    hi = a
+  end
+  return {steal_pm = g[1] * 10 + g[2], others_pm = g[3] * 10 + g[4], load_low = lo, load_high = hi}
+end
+
+-- The worst of many runs' health: the most steal, the most others' share
+-- of core 1, and the load's range. Each is `{steal_pm, others_pm,
+-- load_low, load_high}` (`load_before` and `load_after` are taken too).
+function worst_health(hs)
+  local w = {steal_pm = 0, others_pm = 0, load_low = -1, load_high = 0, runs = 0}
+  for h in hs do
+    local lo = get(h, "load_low", -1)
+    local hi = get(h, "load_high", -1)
+    if lo < 0 then
+      lo = h.load_before
+      hi = h.load_after
+      if hi < lo then
+        lo = h.load_after
+        hi = h.load_before
+      end
+    end
+    if h.steal_pm > w.steal_pm then w.steal_pm = h.steal_pm end
+    if h.others_pm > w.others_pm then w.others_pm = h.others_pm end
+    if w.load_low < 0 or lo < w.load_low then w.load_low = lo end
+    if hi > w.load_high then w.load_high = hi end
+    w.runs = w.runs + 1
+  end
+  if w.load_low < 0 then w.load_low = 0 end
+  return w
+end
+
+-- Hundredths as a load average: 204 is "2.04".
+function load_text(c)
+  local frac = "" .. c % 100
+  if #frac < 2 then frac = "0" .. frac end
+  return (c // 100) .. "." .. frac
+end
+
+function worst_health_text(w)
+  return "steal at most " .. pm_text(w.steal_pm) .. ", others on core 1 at most " .. pm_text(w.others_pm) .. ", load " .. load_text(w.load_low) .. " to " .. load_text(w.load_high) .. ", over " .. w.runs .. " runs"
+end
+
+-- The retries a timing's row reports: each `{who, i, retries}` a run kept
+-- after `retries` refused tries (x86/executables.shale's `guard_verdict`).
+function retries_text(retried)
+  if #retried == 0 then return "no run retried" end
+  local n = 0
+  local each = {}
+  for r in retried do
+    n = n + r.retries
+    push(each, r.who .. " round " .. r.i .. " " .. r.retries)
+  end
+  local word = "retries"
+  if n == 1 then word = "retry" end
+  return n .. " " .. word .. " (" .. join(each, ", ") .. ")"
+end
+
+-- ── A race script's runs, read back ───────────────────────────────────────
+
+-- Each CPU time, in ms, that a race script's per-run lines give `who`
+-- (`compiled: 30.21 s (cpu 27.85 s, peak 8.5 MiB), matched`), in order.
+function per_run_cpu_ms(out, who)
+  local got = {}
+  for l in lines(out) do
+    local m = re_find(l, "^" .. who .. ": [0-9]+\\.[0-9][0-9] s \\(cpu ([0-9]+)\\.([0-9][0-9]) s, peak ")
+    if m ~= nil then push(got, (tonumber(m.groups[1]) * 100 + tonumber(m.groups[2])) * 10) end
+  end
+  return got
+end
+
+-- Each run's health a race script's `box:` lines give (x86/executables.shale's
+-- `pinned_run` prints one a guarded run).
+function box_lines_health(out)
+  local got = {}
+  for l in lines(out) do
+    if starts_with(l, "box: ") then
+      local h = health_of_text(l)
+      if h ~= nil then push(got, h) end
+    end
+  end
+  return got
+end
+
+-- ── The races' entries ────────────────────────────────────────────────────
+
+-- The keys a race in benchmark_races/run_benchmark_ladder.shale's RACES may hold, an allow-list:
+-- a key outside it, a misspelling among them, stops the ladder at load.
+const RACE_KEYS = {"path", "line", "rung1", "script", "grows", "label", "compile_budget_ms", "args"}
+
+-- What is wrong with race `name`'s entry `spec`: each key not in
+-- RACE_KEYS, and an `args` list that doesn't name its sizing const
+-- (`line`). Empty when the entry is right.
+function race_spec_problems(name, spec)
+  local bad = {}
+  for k in keys(spec) do
+    if not has_item(RACE_KEYS, k) then push(bad, name .. "'s key `" .. k .. "` is not one of RACE_KEYS (" .. join(RACE_KEYS, ", ") .. ")") end
+  end
+  if has_key(spec, "args") and not has_item(spec.args, spec.line) then push(bad, name .. "'s `args` (" .. join(spec.args, ", ") .. ") don't name its sizing const, " .. spec.line) end
+  return bad
+end

@@ -31,7 +31,7 @@
 --     shared build cache's prune to never removing a build in use, and
 --     x86/heavy_lock_test.shale, which holds the heavy tiers' box-wide lock
 --     to waiting, taking a stale lock over and letting a run under its
---     holder go on, and x86/timing_rules_test.shale, which holds a
+--     holder go on, and benchmark_races/test_timing_rules.shale, which holds a
 --     timing's rules (the box's health bounds, the interleaved order, the
 --     spread and the contestants' manifest) to planted numbers, and
 --     tools/elf_loads_test.shale, which holds tools/elf_loads.shale's join
@@ -260,7 +260,7 @@ function program_suites()
   script_check(board, "quality_assurance/check_native_host_matches_roc_glue.shale", "the native host's Roc layouts and seam held to roc glue's, field by field")
   script_check(board, "quality_assurance/check_native_platform_parity.shale", "the native platform held to Roc's default platform byte for byte, its seam's allocations to its frees")
   script_check(board, "x86/heavy_lock_test.shale", "the heavy tiers' lock: a wait, a stale lock, a nested run and a wait's limit")
-  script_check(board, "x86/timing_rules_test.shale", "a timing's rules: the box's health bounds, the interleaved order, the spread and the contestants' manifest")
+  script_check(board, "benchmark_races/test_timing_rules.shale", "a timing's rules: the box's health bounds, the interleaved order, the spread and the contestants' manifest")
   script_check(board, "wasm/programs.shale", "the WebAssembly target's programs held to node, and the refused to their refusals")
   script_check(board, "wasm/counted.shale", "js-to-wasm's counted mode held to a loop's count worked out by hand")
   script_check(board, "wasm/pages.shale", "js-to-wasm's free lists held to a growth-heavy program's pages")
