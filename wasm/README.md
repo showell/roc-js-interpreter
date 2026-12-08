@@ -243,7 +243,7 @@ supervision.
 - **[bench.mjs](bench.mjs)** is the one-process bench for rungs 2 and 3: a
   module timed warm in node, its output held to its program's JavaScript,
   run once, untimed, as the oracle (node's JavaScript is no contestant since
-  2026-12-06, x86/RACES.md). The module's imports are
+  2026-12-06, RACES.md). The module's imports are
   [host_imports.mjs](host_imports.mjs)'s `wasi_kept`: `fd_write` keeps
   file 1's bytes, so the timing holds no write to a file, and writes a
   trap's message on file 2 to stderr; `proc_exit`, a trap's exit, throws.
@@ -251,11 +251,8 @@ supervision.
   medians of wall and CPU time given; `node --no-liftoff` or `--liftoff-only` pins V8's wasm
   tier, and the report says which tier was asked for.
   [bench.shale](bench.shale) runs it, niced and under the box's heavy lock,
-  on the programs long enough to time, among them the race candidate
-  [race/fib_remainder_race.js](race/fib_remainder_race.js), F(n) mod 2^52 - 1
-  at about a second of node's CPU, and the Nibble machine race,
-  x86/nibble/nibble.js, and the Rocco math race, x86/rocco/rocco.js,
-  each at `rounds=` (300 unset). Timings are the orchestrator's to run.
+  on the test programs long enough to time. The races against Roc are
+  RACES.md's, not this bench's. Timings are the orchestrator's to run.
 
 ## Values
 

@@ -1,8 +1,8 @@
 ## The squares challenge's solution in Roc: how many axis-aligned squares a
 ## map of trees holds, every square's four corners a tree, its side at least
-## 1 (README.md has the rule). The map is one flat list, row by row, with its
+## 1 (x86/squares/README.md has the rule). The map is one flat list, row by row, with its
 ## width.
-Squares :: [].{
+SquaresSolution :: [].{
 
 	## The squares in a map of `width` columns, its cells row by row, each
 	## whether it is a tree. Each square is counted once, from its top side:

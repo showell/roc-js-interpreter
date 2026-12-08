@@ -26,16 +26,16 @@ All from rocco-engine at `b1194ae` (Steve's fork's checkout), `packages/linalg/`
 
 | routine | Rocco's file | in rocco.js | in the Roc |
 |---|---|---|---|
-| `add`, `scale`, `dot`, `cross`, `length`, `normalize` | Vec3.roc | `vec3Add`, `vec3Scale`, `vec3Dot`, `vec3Cross`, `vec3Length`, `vec3Normalize` | x86/rocco/Vector.roc, the same names |
-| `mul`, `between`, `rotate` | Quat.roc | `quatMul`, `quatBetween`, `quatRotate` | x86/rocco/Rotation.roc: `multiply`, `between`, `rotate` |
-| `compose` | Pose.roc | `poseCompose` | x86/rocco/Pose.roc, `compose` |
+| `add`, `scale`, `dot`, `cross`, `length`, `normalize` | Vec3.roc | `vec3Add`, `vec3Scale`, `vec3Dot`, `vec3Cross`, `vec3Length`, `vec3Normalize` | benchmark_roc_programs/RoccoVector.roc, the same names |
+| `mul`, `between`, `rotate` | Quat.roc | `quatMul`, `quatBetween`, `quatRotate` | benchmark_roc_programs/RoccoRotation.roc: `multiply`, `between`, `rotate` |
+| `compose` | Pose.roc | `poseCompose` | benchmark_roc_programs/RoccoPose.roc, `compose` |
 
 The JS functions are Rocco's expressions in Rocco's order, a record a plain object, with Rocco's names.
 
-**The Roc copies are restyled** (Steve's call, 2026-11-28), so that they pass this repository's lints (tools/lints.shale runs over every .roc file git tracks) and no folder is held apart from them. Each of x86/rocco/Vector.roc, Rotation.roc and Pose.roc is the whole of Rocco's file, every routine and all 30 of its expects (`roc test x86/rocco/Pose.roc` runs them), with:
+**The Roc copies are restyled** (Steve's call, 2026-11-28), so that they pass this repository's lints (tools/lints.shale runs over every .roc file git tracks) and no folder is held apart from them. Each of benchmark_roc_programs/RoccoVector.roc, RoccoRotation.roc and RoccoPose.roc is the whole of Rocco's file, every routine and all 30 of its expects (`roc test benchmark_roc_programs/RoccoPose.roc` runs them), with:
 
 - every `F32` made `F64`;
-- the modules and their types renamed: `Vec3` is `Vector`, `Quat` is `Rotation`;
+- the modules and their types renamed: `Vec3` is the module `RoccoVector` with its type `Vector`, `Quat` is `RoccoRotation` with `Rotation`, and `Pose` is `RoccoPose` with `Pose` (each module's name says its race, since every Roc race program shares benchmark_roc_programs/);
 - the names spelled out: `sub` is `subtract`, `neg` is `negate`, `mul` is `multiply`, `one` is `identity_scale`, Pose's fields `pos` and `rot` are `position` and `rotation`, and the one-letter parameters and locals have names (`a`, `b` are `left`, `right` or `from`, `to` or `outer`, `inner`; `v` is `vector`, `q` is `turn`, `s` is `factor` or `sine`, `w` in `between` is `scalar`, `c` is `crossed`, `n` is `norm` or `unit_axis`, `u` and `t` in `rotate` are `axis_part` and `twice_cross`, `len` is `size`);
 - `lerp`'s last two arguments a record (`{ toward, fraction }`), as the stacking rule wants for three bare arguments;
 - groups stacked by the stacking recipe's own `write=1`, and the expects given named vectors (`plus_x`, `vector_of`) in place of calls nested four deep;
@@ -48,7 +48,7 @@ No expression changed its operations or their order. **The checksum is the proof
 ## The three contestants
 
 - **compiled:** rocco.js, compiled by js-x86 (this tree's, its dev build) into an x86-64 executable. Its sizes are `const`s of the source, so js-x86 knows them when it compiles.
-- **roc:** x86/rocco/rocco.roc, which imports the three restyled copies of Rocco's files, built by Roc's release build (LLVM, `--opt=speed`, through the prelude's `built_roc`, from the shared cache). Its sizes are its three arguments (`rocco-roc ROUNDS NODES POINTS`, NODES and POINTS read from rocco.js's lines by x86/rocco.shale), so nothing of the race is known when Roc compiles it: Roc runs at compile time any call whose arguments are all known then. rocco.roc's scene and frame are written as rocco.js's are, its loops as `var` and `while`, so their shapes match.
+- **roc:** benchmark_roc_programs/rocco.roc, which imports the three restyled copies of Rocco's files, built by Roc's release build (LLVM, `--opt=speed`, through the prelude's `built_roc`, from the shared cache). Its sizes are its three arguments (`rocco-roc ROUNDS NODES POINTS`, NODES and POINTS read from rocco.js's lines by x86/rocco.shale), so nothing of the race is known when Roc compiles it: Roc runs at compile time any call whose arguments are all known then. rocco.roc's scene and frame are written as rocco.js's are, its loops as `var` and `while`, so their shapes match.
 
 **The Roc is RC1 for every Roc contestant,** this repo's pin (`roc-version`, `0.1.0_RC1`). Rocco pins the same release: its `scripts/linux/Dockerfile` names `ROC_RELEASE=0.1.0_RC1` (commit 15177e91), so Rocco's Roc needed no syntax changes for it. Rocco's Tour builds with patches of its own on that Roc (`tour/roc-patches/`); this race uses none of them.
 
@@ -60,7 +60,7 @@ Named before any number is read:
 - **Sizes:** the compiled program sees ROUNDS, NODES and POINTS as `const`s in the source; Roc gets them as arguments. js-x86 may use the constants (a loop bound known at compile time). This is the races' usual arrangement (nibble and bank have it), chosen so that Roc can't run the race at compile time.
 - **Printing:** two lines at the end, once. Negligible.
 - **Warm-up:** none for the compiled program or Roc, which are ahead-of-time compiled.
-- **node** is no contestant: it left the benchmarks on 2026-12-06 (x86/RACES.md), and node rows and ratios below that date are history. It runs rocco.js once, untimed, as the oracle the outputs are held to.
+- **node** is no contestant: it left the benchmarks on 2026-12-06 (RACES.md), and node rows and ratios below that date are history. It runs rocco.js once, untimed, as the oracle the outputs are held to.
 - **Float type:** doubles in all three (JS numbers; Roc F64). Rocco itself is F32; see the F32 row below.
 - **Records:** a Rocco record is an unboxed value in Roc (on the stack or in registers, and in a list's own memory). In JS each `{x, y, z}` is an object on the heap: js-x86 allocates every one and its collector frees them; V8 may take a short-lived one out by escape analysis. That is each language's own way with the same code, and so part of the race, not removable without writing the JS other than as Rocco's code is.
 - **Lists:** the JS overwrites the `locals` and `worlds` arrays in place. The Roc writes its lists with `List.set`, in place when the list has one reference. Its first frame copies the locals and the worlds once (each starts out shared with the scene), and no frame after does.

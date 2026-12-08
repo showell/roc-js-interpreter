@@ -1,11 +1,11 @@
 // nibble_machine.kava: x86/nibble/nibble.js in typed KavaScript, the Nibble race's compiled contestant
 // (js-x86's kava mode). The same machine, loops and output as nibble.js,
-// with types: every number is an i64, as nibble.roc's are U64s. The one
+// with types: every number is an i64, as nibble_machine.roc's are U64s. The one
 // change kava asked for, `Math.floor(a / b)` written `divTrunc(a, b)` (Roc's
 // `//`), is in x86/nibble/README.md with its refusal.
 //
 // ROUNDS is the full size's; a run gives its own as its argument, `nibble
-// ROUNDS`, as nibble.roc takes it, so no compiler knows it before the run.
+// ROUNDS`, as nibble_machine.roc takes it, so no compiler knows it before the run.
 // With none, the run is the full size. It is read whole, as squares'
 // squares_race.kava reads its own: `toI32` traps on a fraction or NaN, and `| 0` is
 // the ToInt32 js-x86 proves an integer from.

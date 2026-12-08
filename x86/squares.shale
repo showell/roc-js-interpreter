@@ -2,11 +2,11 @@
 -- x86/squares.shale: the squares race (the squares in MAPS seeded maps,
 -- each 200 by 200 at 40% trees, made in the program and counted;
 -- x86/squares/README.md) five ways. The headline is wasm against wasm
--- under one node: `roc-wasm`, x86/squares/race_wasm.roc built by Roc's
+-- under one node: `roc-wasm`, benchmark_roc_programs/squares_race_wasm.roc built by Roc's
 -- release build (LLVM, --opt=speed --target=wasm32, from the shared cache),
 -- against `kava-wasm`, x86/squares/race.program compiled by js-to-wasm;
 -- both are WASI commands run by wasm/host.mjs, so V8 writes both one's
--- machine code. Then ELF against ELF: `roc`, x86/squares/race.roc's release
+-- machine code. Then ELF against ELF: `roc`, benchmark_roc_programs/squares_race.roc's release
 -- executable, whose machine code LLVM writes, against `js-x86`,
 -- race.program's plain JavaScript (kava/kava.shale's strip mode, which takes
 -- out every type) compiled by js-x86 to an executable, and `kava-x86`,
@@ -27,13 +27,13 @@
 --
 -- Every contestant reads the same four arguments, `MAPS SIZE DENSITY SEED`:
 -- the executables after their path, the modules after theirs, as WASI
--- arguments (race.program reads them from `process.argv`, race.roc from
+-- arguments (race.program reads them from `process.argv`, squares_race.roc from
 -- its arguments), so nothing of the race is known when any compiler
 -- compiles it. The KavaScript contestant is race.program's text, compiled
 -- by js-to-wasm and by js-x86's kava mode; the js-x86 contestant is its
 -- stripped JavaScript, compiled by js-x86, which node runs unchanged with
 -- the same arguments. Roc's
--- module is on the Roc wasm races' platform, x86/roc_wasm_race_platform/,
+-- module is on the Roc wasm races' platform, benchmark_roc_programs/wasm_platform/,
 -- and is linked with its host.c, which clang compiles first, in milliseconds, so the build's key holds the
 -- host's bytes. Each contestant prints one line, which must name the maps
 -- asked for, and the five lines must be the same.
@@ -49,11 +49,11 @@ use("./wasm_contestants.shale")
 
 const WHO = "x86/squares.shale"
 const PROGRAM = "x86/squares/race.program"
-const ROC_RACE = "x86/squares/race.roc"
-const WANT_ROC_RACE = "x86: race.roc's release executable, a contestant"
+const ROC_RACE = "benchmark_roc_programs/squares_race.roc"
+const WANT_ROC_RACE = "x86: squares_race.roc's release executable, a contestant"
 const WANT_JS_X86 = "x86: the race's JavaScript compiled by js-x86, a contestant"
 const WANT_KAVA_X86 = "x86: the race's KavaScript compiled by js-x86's kava mode, a contestant"
-const ROC_WASM_RACE = "x86/squares/race_wasm.roc"
+const ROC_WASM_RACE = "benchmark_roc_programs/squares_race_wasm.roc"
 const FULL_MAPS = 400
 const SMALL_MAPS = 20
 const SIZE = 200

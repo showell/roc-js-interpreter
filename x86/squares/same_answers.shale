@@ -1,13 +1,13 @@
 -- budget: steps=200000000 arena_bytes=268435456
 -- x86/squares/same_answers.shale: the squares challenge's two solutions
 -- held to the same count on every map, through their examples programs,
--- examples.roc and examples.program. The maps are seeded, two at each of a
+-- squares_examples.roc and examples.program. The maps are seeded, two at each of a
 -- few sizes up to 200 by 200, at 30%, 40% and 50% trees; the ten examples
 -- are each program's own expects. From the repository's root:
 --
 --   shale x86/squares/same_answers.shale
 --
--- It builds examples.roc's release executable (the prelude's built_roc, the
+-- It builds squares_examples.roc's release executable (the prelude's built_roc, the
 -- pinned Roc, --opt=speed) and strips examples.program (kava/kava.shale
 -- program= mode=strip), then runs each once over every map, each map an
 -- argument: Roc's executable, and node on the stripped program. Each
@@ -17,10 +17,10 @@
 use("./maps.shale")
 
 const WHO = "x86/squares/same_answers.shale"
-const ROC_APP = "x86/squares/examples.roc"
+const ROC_APP = "benchmark_roc_programs/squares_examples.roc"
 const PROGRAM = "x86/squares/examples.program"
 const STRIPPED = "build:squares/examples.js"
-const WANT_ROC = "x86: examples.roc's executable, one of the two solutions held equal"
+const WANT_ROC = "x86: squares_examples.roc's executable, one of the two solutions held equal"
 const WANT_NODE = "node: the stripped examples.program, one of the two solutions held equal"
 
 -- The sizes, the densities (percent of cells a tree) and the seeds.
@@ -77,7 +77,7 @@ function main()
     print(g.label .. ": " .. same .. " of " .. #g.maps .. " the same (roc's counts " .. join(shown, ", ") .. ")")
   end
   if first_wrong ~= nil then fail(WHO .. ": FAIL, the counts differ at " .. first_wrong) end
-  print("PASS: " .. #all .. " maps, examples.roc and examples.program gave the same count on each")
+  print("PASS: " .. #all .. " maps, squares_examples.roc and examples.program gave the same count on each")
 end
 
 main()

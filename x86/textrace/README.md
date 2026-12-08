@@ -11,11 +11,11 @@ Named before any number is read:
 - **Tag unions as objects.** A Roc tag union is a small value with no allocation (`LineStart`, `After(char)`, `Word({ ... })`, `Break({ start })`, `NoRoom`, `Prefix(len)`, `Space`, `Trimmed`). In textrace.js each tag is an object with a `kind` field, made where Roc makes the tag (`{ kind: "After", char }`, `{ kind: "LineStart" }`), and a `match` is a test of `kind` (`pen.prev.kind === "LineStart"`), a string compared by its bytes. Every `penByte` makes two objects in JS, the pen and its `prev`. That is the JS way to write Roc's code, and so part of the race.
 - **Records.** A Roc record is unboxed; a JS `{ ... }` is a heap object, which js-x86 builds key by key (below) and V8 may take out by escape analysis.
 - **String building (`line_text`, `fit`), where js-x86 is weakest.** Roc's text is a `List(U8)` of UTF-8 bytes; `bytes.sublist(...)` is a view of the same bytes with no copy, and `Str.from_utf8` of it checks the bytes and then shares them. In JS the text is a string read by `charCodeAt`, and `sublist` is `slice`, which in js-x86 copies the bytes into a new string (V8 may make a sliced string pointing into the old one). `pen_width(bytes.sublist(...))` in `split_pieces` is therefore a copy of each word in js-x86 and none in Roc. `fit`'s `"${prefix}..."` is a template in JS and an interpolation in Roc, a new string in all three.
-- **Only ASCII.** js-x86 refuses a string that isn't ASCII (its lengths count bytes, JavaScript's count UTF-16 units). So the corpus's one text that isn't ASCII, `"naïve café über"`, is left out of all three contestants (textrace.roc keeps the corpus's other 18, in order). It is still in the Roc copy of TextCorpus.roc and its expects, and in the F32 comparison below. The code for continuation bytes (`byte & 0xC0 === 0x80`) is kept, and never runs.
+- **Only ASCII.** js-x86 refuses a string that isn't ASCII (its lengths count bytes, JavaScript's count UTF-16 units). So the corpus's one text that isn't ASCII, `"naïve café über"`, is left out of all three contestants (textrace.roc keeps the corpus's other 18, in order). It is still in the Roc copy of TextCorpus.roc (TextraceCorpus.roc) and its expects, and in the F32 comparison below. The code for continuation bytes (`byte & 0xC0 === 0x80`) is kept, and never runs.
 - **The font's tables** (`Font.advances`, 95 numbers, and `Font.kerns`, 95 rows of `{ second, advance }`) are module values in Roc. In JS they are made once in `main` (`fontTables()`) and passed to every routine as its first argument, `font`, since js-x86 keeps a top-level variable a function reads in a cell of unknown kind (the nibble and rocco races do the same). Font's four numbers (`first`, `last`, `bake_size`, `line_height`) stay top-level `const`s, which js-x86 knows.
 - **Sizes as constants or arguments:** the compiled program sees ROUNDS and WIDTHS as `const`s in the source; Roc gets them as its arguments (`textrace-roc ROUNDS WIDTHS`), so Roc can't run the race at compile time. The corpus and the font are known to both when they compile.
 - **Process start:** each contestant is one process, timed from outside, start to exit, niced, pinned to core 1, one at a time. Start-up is in every time, a few milliseconds each. Not measured on its own here.
-- **node** is no contestant: it left the benchmarks on 2026-12-06 (x86/RACES.md), and node rows and ratios below that date are history. It runs textrace.js once, untimed, as the oracle the outputs are held to.
+- **node** is no contestant: it left the benchmarks on 2026-12-06 (RACES.md), and node rows and ratios below that date are history. It runs textrace.js once, untimed, as the oracle the outputs are held to.
 - **Float type:** doubles in all three (JS numbers, Roc F64). Rocco is F32; see "F32 and F64" below.
 - **The compilers and their flags:** js-x86's dev build, with its defaults (it has none); Roc RC1 (`roc-version`, the same release Rocco pins), `roc build --opt=speed` (LLVM) through the prelude's `built_roc`. A fused multiply-add would change a width; the checksums are held equal, so none happens.
 - **Index checks:** JS array reads are checked by the language; Roc's `List.get` is checked, and a miss crashes (`advance`, `kerning`).
@@ -41,7 +41,7 @@ All from rocco-engine at `b1194ae` (Steve's fork's checkout), `packages/ui/`:
 
 | routine | Rocco's line | in textrace.js | in the Roc |
 |---|---|---|---|
-| `Ui.measure` | Ui.roc:119 | `measure` | TextLayout.roc, `measure` |
+| `Ui.measure` | Ui.roc:119 | `measure` | TextraceLayout.roc, `measure` |
 | `Ui.fit` | Ui.roc:133 | `fit` | `fit` |
 | `Ui.wrap` | Ui.roc:174 | `wrap` | `wrapped_lines` |
 | `Pen`, `pen_start` | Ui.roc:223, 225 | `penStart` | `Pen`, `pen_start` |
@@ -52,21 +52,21 @@ All from rocco-engine at `b1194ae` (Steve's fork's checkout), `packages/ui/`:
 | `pen_width` | Ui.roc:303 | `penWidth` | `pen_width` |
 | `advance` | Ui.roc:306 | `advance` | `advance` |
 | `kern` | Ui.roc:312 | `kern` | `kerning` |
-| `Font` | Font.roc (generated from engine/font_baked.odin) | `FONT_*` and `fontTables` | Font.roc |
-| `TextCorpus.cases` | TextCorpus.roc:9 | `corpus` (texts and sizes) | TextCorpus.roc |
+| `Font` | Font.roc (generated from engine/font_baked.odin) | `FONT_*` and `fontTables` | TextraceFont.roc |
+| `TextCorpus.cases` | TextCorpus.roc:9 | `corpus` (texts and sizes) | TextraceCorpus.roc |
 
 The JS functions are Rocco's expressions in Rocco's order. A `for byte in bytes` is a loop over `charCodeAt`; `bytes.fold(pen_start, pen_byte)` is a loop; `F32.max` is `Math.max`; `row.find_first(...) ?? 0.0` is a loop that returns the first match, else 0.
 
-**The Roc copies are restyled** (Steve's call for the rocco race, 2026-11-28, followed here), so that tools/lints.shale passes over them at zero with no folder held apart. TextLayout.roc is Ui.roc's text part (its panels, colours and trees are left out) with all 19 of its text expects; Font.roc and TextCorpus.roc are Rocco's whole files. The changes:
+**The Roc copies are restyled** (Steve's call for the rocco race, 2026-11-28, followed here), so that tools/lints.shale passes over them at zero with no folder held apart. TextraceLayout.roc is Ui.roc's text part (its panels, colours and trees are left out) with all 19 of its text expects; TextraceFont.roc and TextraceCorpus.roc are Rocco's whole Font.roc and TextCorpus.roc. All three are in benchmark_roc_programs/ beside textrace.roc. The changes:
 
-- every `F32` made `F64`, and the module `Ui` named `TextLayout`;
-- names spelled out or made plain: `wrap` is `wrapped_lines` (a list), `kern` is `kerning` and `Font.kerns` is `Font.kerning_pairs`, `len` (Rocco's own fields and locals) is `length`, `prev` is `previous`, `Piece` is `TextPiece` (the x86 backend has a `Piece` of its own), the expect's `a` and `av_kern` are `a_advance` and `a_to_v_kerning`, and the corpus expects' `c` is `case`;
+- every `F32` made `F64`, and the modules named for the race: `Ui` is `TextraceLayout`, `Font` is `TextraceFont` and `TextCorpus` is `TextraceCorpus` (every Roc race program shares benchmark_roc_programs/);
+- names spelled out or made plain: `wrap` is `wrapped_lines` (a list), `kern` is `kerning` and `Font.kerns` is `TextraceFont.kerning_pairs`, `len` (Rocco's own fields and locals) is `length`, `prev` is `previous`, `Piece` is `TextPiece` (the x86 backend has a `Piece` of its own), the expect's `a` and `av_kern` are `a_advance` and `a_to_v_kerning`, and the corpus expects' `c` is `case`;
 - `line_text`'s last two arguments a record (`{ start, length, trim }`), as the stacking rule wants for three bare arguments; `split_pieces`'s result type named (`TextPieces`);
 - groups stacked, and parentheses taken off one-line `if`s, by the recipes' own `write=1`; the two long expects split into a named first half (`kerned`, `kept`), the feed line's text built from two halves (`feed_head`);
-- `##` docs on `TextLayout`, `Font` and `TextCorpus`, and one expect that isn't Rocco's, on `advance` (the lint asks a function with one caller to have one);
-- **TextCorpus.roc's measure expect holds widths to a thousandth of a pixel**, not to equality: its numbers are the host's F32, and ours are F64. Its heights are held exactly, in an expect of their own. Rocco's other two corpus expects, Clay's lines and `fit`'s widths, hold as they are, in F64.
+- `##` docs on `TextraceLayout`, `TextraceFont` and `TextraceCorpus`, and one expect that isn't Rocco's, on `advance` (the lint asks a function with one caller to have one);
+- **TextraceCorpus.roc's measure expect holds widths to a thousandth of a pixel**, not to equality: its numbers are the host's F32, and ours are F64. Its heights are held exactly, in an expect of their own. Rocco's other two corpus expects, Clay's lines and `fit`'s widths, hold as they are, in F64.
 
-`roc test` passes all 20 of TextLayout.roc's expects, and 24 from TextCorpus.roc (its own 4 and TextLayout.roc's 20). No expression of the race changed its operations or their order. **The checksums are the proof:** textrace.js is Rocco's text, and the restyled Roc prints the same four lines, before and after the restyle.
+`roc test` passes all 20 of TextraceLayout.roc's expects, and 24 from TextraceCorpus.roc (its own 4 and TextraceLayout.roc's 20). No expression of the race changed its operations or their order. **The checksums are the proof:** textrace.js is Rocco's text, and the restyled Roc prints the same four lines, before and after the restyle.
 
 ## F32 and F64
 
@@ -75,7 +75,7 @@ Rocco's widths are F32, ours F64, and a rounding can move a line break. Measured
 ## The three contestants
 
 - **compiled:** textrace.js, compiled by js-x86 (this tree's, its dev build) into an x86-64 executable of 169,828 bytes.
-- **roc:** x86/textrace/textrace.roc, which imports the restyled copies, built by Roc's release build. Its loops are `var` and `while`, as the JS's are.
+- **roc:** benchmark_roc_programs/textrace.roc, which imports the restyled copies, built by Roc's release build. Its loops are `var` and `while`, as the JS's are.
 
 ## What the counts say (2026-11-29, not a verdict)
 

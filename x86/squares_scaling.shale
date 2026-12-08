@@ -12,7 +12,7 @@
 -- cost is taken out, so a run's start and its exit aren't counted as work.
 -- Two contestants, each given every map of a set as an argument:
 --
--- - **roc**: x86/squares/examples.roc's release executable (the prelude's
+-- - **roc**: benchmark_roc_programs/squares_examples.roc's release executable (the prelude's
 --   built_roc, `speed`);
 -- - **kava-x86**: x86/squares/examples.program's KavaScript compiled by
 --   js-x86's kava mode (`js-x86 kava file=examples.kava`), built as
@@ -22,7 +22,7 @@
 --
 -- node runs the stripped examples.program once a set, with the same
 -- arguments, untimed and uncounted: the oracle both contestants' counts are
--- held to. node is no contestant (x86/RACES.md, 2026-12-06). For each set
+-- held to. node is no contestant (RACES.md, 2026-12-06). For each set
 -- it reports, a map:
 --
 -- - **steps**: the scans both inner loops make, one a cell to a tree's right
@@ -48,7 +48,7 @@ use("./executables.shale")
 use("./squares/maps.shale")
 
 const WHO = "x86/squares_scaling.shale"
-const ROC_APP = "x86/squares/examples.roc"
+const ROC_APP = "benchmark_roc_programs/squares_examples.roc"
 const PROGRAM = "x86/squares/examples.program"
 const DIR = "build:squares/scaling"
 const STRIPPED = "build:squares/scaling/examples.js"
@@ -58,7 +58,7 @@ const SETS = {{size = 10, maps = 1000}, {size = 100, maps = 10}, {size = 200, ma
 -- A step may cost at most this much (percent) of the next smaller set's:
 -- the counts are exact, so the 10% is room for the maps' shapes, not noise.
 const LIMIT_PERCENT = 110
-const WANT_ROC_EXAMPLES = "x86: examples.roc's release executable, measured"
+const WANT_ROC_EXAMPLES = "x86: squares_examples.roc's release executable, measured"
 const WANT_KAVA = "x86: examples.program's KavaScript compiled by js-x86, measured"
 const WANT_ORACLE = "node: the stripped examples.program, the oracle the contestants' counts are held to, untimed"
 const WANT_VALGRIND = "valgrind: cachegrind counts each program's instructions"

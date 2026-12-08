@@ -1,7 +1,7 @@
 # The platform every Roc race contestant built for WebAssembly runs on: the
 # race's numbers in, as a list, and the bytes of all it prints out. Each
-# race's wasm app (x86/squares/race_wasm.roc, x86/race/fibonacci_race_wasm.roc,
-# ...) checks it was given the count of numbers it reads.
+# race's wasm app (squares_race_wasm.roc, fibonacci_bignum_wasm.roc, ..., in
+# benchmark_roc_programs/) checks it was given the count of numbers it reads.
 #
 # The host never builds a Roc list itself (as js/wasm/platform/'s doesn't):
 # it asks the Roc for a list of the count of numbers it was given

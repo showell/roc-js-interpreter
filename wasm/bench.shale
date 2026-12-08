@@ -3,7 +3,7 @@
 -- timed in node by wasm/bench.mjs, its output held to the program's own
 -- JavaScript, run once, untimed, as the oracle (wasm/SPLIT.md, "The
 -- benchmarks"; x86/LADDER.md's rungs 2 and 3). node hosts the module; its
--- JavaScript is no contestant (x86/RACES.md, 2026-12-06). From the repository's
+-- JavaScript is no contestant (RACES.md, 2026-12-06). From the repository's
 -- root:
 --
 --   shale wasm/bench.shale                         # every program, the default tier
@@ -20,14 +20,10 @@
 -- tier-up), `turbofan` (`--no-liftoff`) or `liftoff` (`--liftoff-only`).
 -- `programs` is a comma list of PROGRAMS' names, all of them unset.
 --
--- PROGRAMS are those that run long enough to time: the race candidate,
--- wasm/race/fib_remainder_race.js (about a second of CPU; its typed port is
--- benchmark_kava_programs/fibonacci_remainder.kava), and the
--- two tests that run a few milliseconds. The others of wasm/tests/ run in
--- microseconds, below what a run's timer says. The Nibble machine race and the
--- Rocco math race (x86/nibble/nibble.js, x86/rocco/rocco.js) are plain
--- JavaScript, which js-to-wasm refuses, so they are here again when they
--- have typed ports.
+-- PROGRAMS are the two tests that run long enough to time, a few
+-- milliseconds each. The others of wasm/tests/ run in
+-- microseconds, below what a run's timer says. The races against Roc are
+-- RACES.md's, timed by the races' own scripts, not here.
 --
 -- The heavy lock is reached through the `repos` mount, the main checkout's
 -- x86/heavy_lock.shale: a library is `use`d beside its script or through a
@@ -42,7 +38,6 @@ use("repos:roc-js-interpreter/x86/heavy_lock.shale")
 
 const WHO = "wasm/bench.shale"
 const PROGRAMS = {
-  {name = "fib_remainder_race", path = "wasm/race/fib_remainder_race.js", port = "benchmark_kava_programs/fibonacci_remainder.kava"},
   {name = "fib-recursive", path = "wasm/tests/fib-recursive.js", port = "kava/tests/wasm/fib-recursive.kava"},
   {name = "fib-remainder", path = "wasm/tests/fib-remainder.js", port = "kava/tests/wasm/fib-remainder.kava"},
 }
@@ -88,7 +83,7 @@ function chosen()
     for p in PROGRAMS do
       if p.name == name then found = p end
     end
-    if found == nil then fail(WHO .. ": no program `" .. name .. "`; PROGRAMS are fib_remainder_race, fib-recursive and fib-remainder") end
+    if found == nil then fail(WHO .. ": no program `" .. name .. "`; PROGRAMS are fib-recursive and fib-remainder") end
     push(out, found)
   end
   return out

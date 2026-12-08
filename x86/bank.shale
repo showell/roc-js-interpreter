@@ -1,6 +1,6 @@
 -- budget: steps=50000000
 -- x86/bank.shale: the bank race, x86/bank/bank_race.js, compiled by js-x86
--- against x86/bank/bank_race.roc, its Roc port, built by
+-- against benchmark_roc_programs/bank_race.roc, its Roc port, built by
 -- Roc's release build (LLVM, --opt=speed, from the shared cache), as
 -- x86/race.shale runs the fib race. Each contestant makes
 -- the same TRANSFERS transfers; the race is the wall time of each one's
@@ -28,13 +28,13 @@
 -- the same count: its three lines must be verify.js's exactly. Each
 -- contestant's line says its wall time and whether its output matched;
 -- Roc's adds the ratio of the compiled time to Roc's. node is no contestant
--- (x86/RACES.md, 2026-12-06): it runs only verify.js, untimed, the oracle.
+-- (RACES.md, 2026-12-06): it runs only verify.js, untimed, the oracle.
 
 use("./executables.shale")
 
 const WHO = "x86/bank.shale"
 const RACE = "x86/bank/bank_race.js"
-const ROC_RACE = "x86/bank/bank_race.roc"
+const ROC_RACE = "benchmark_roc_programs/bank_race.roc"
 const WANT_ROC_RACE = "x86: bank_race.roc's release executable, a contestant"
 const VERIFY = "x86/bank/verify.js"
 const WANT_VERIFY = "node: verify.js, the second ledger's answer for the race"

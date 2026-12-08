@@ -2,7 +2,7 @@
 -- x86/nibble.shale: the Nibble machine's one function,
 -- benchmark_kava_programs/nibble_machine.kava (nibble.js in typed KavaScript), compiled by js-x86's kava
 -- mode against
--- x86/nibble/nibble.roc, its Roc port, built by Roc's release build
+-- benchmark_roc_programs/nibble_machine.roc, its Roc port, built by Roc's release build
 -- (LLVM, --opt=speed, from the shared cache), as x86/bank.shale runs the
 -- bank race. Each contestant runs f over all 16,384 points ROUNDS times;
 -- the race is the wall time of each one's whole run. check.shale does not
@@ -15,9 +15,9 @@
 --
 -- `contestants=` names those that race, a comma list of CONTESTANTS' names;
 -- only theirs are built. Unless given, the race is `compiled` against `roc`,
--- as x86/ladder.shale reads it. `roc-wasm` is x86/nibble/nibble_wasm.roc
--- (NibbleRace.roc, which nibble.roc shares) built by Roc's release build for
--- wasm32 on x86/roc_wasm_race_platform/, and `kava-wasm` is the race's
+-- as x86/ladder.shale reads it. `roc-wasm` is benchmark_roc_programs/nibble_machine_wasm.roc
+-- (NibbleMachine.roc, which nibble_machine.roc shares) built by Roc's release build for
+-- wasm32 on benchmark_roc_programs/wasm_platform/, and `kava-wasm` is the race's
 -- KavaScript compiled by js-to-wasm; both are WASI commands run by
 -- wasm/host.mjs, given the count as their argument
 -- (x86/wasm_contestants.shale), as x86/squares.shale races its own.
@@ -26,7 +26,7 @@
 -- so nothing of the race is known when either is compiled; the file's
 -- `const ROUNDS` is the full size, the count when none is given
 -- (2026-12-06: before, js-x86 compiled a copy of nibble.js with the count
--- written in). node is no contestant (x86/RACES.md, 2026-12-06).
+-- written in). node is no contestant (RACES.md, 2026-12-06).
 -- The two run at nice 0, one after the other,
 -- each pinned to core 1, with its CPU time and peak memory beside its wall
 -- time (x86/executables.shale's `pinned_run`). Each
@@ -39,9 +39,9 @@ use("./wasm_contestants.shale")
 
 const WHO = "x86/nibble.shale"
 const RACE = "benchmark_kava_programs/nibble_machine.kava"
-const ROC_RACE = "x86/nibble/nibble.roc"
-const WANT_ROC_RACE = "x86: nibble.roc's release executable, a contestant"
-const ROC_WASM_RACE = "x86/nibble/nibble_wasm.roc"
+const ROC_RACE = "benchmark_roc_programs/nibble_machine.roc"
+const WANT_ROC_RACE = "x86: nibble_machine.roc's release executable, a contestant"
+const ROC_WASM_RACE = "benchmark_roc_programs/nibble_machine_wasm.roc"
 const POINTS_WHERE_F_IS_1 = 5596
 const TIMEOUT_MS = 600000
 -- The contestants, in the order they race: js-x86's executable of the

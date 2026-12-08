@@ -11,7 +11,7 @@
 --     their spreads is said in the row, never left to look like a result;
 --   - **the manifest**: what each race's contestants are (the Roc and its
 --     pin, a wasm engine where one races, process starts a run, the
---     layer timed; node is no contestant, x86/RACES.md, 2026-12-06), checked against the box's tools before a timing, and a
+--     layer timed; node is no contestant, RACES.md, 2026-12-06), checked against the box's tools before a timing, and a
 --     mismatch refused, naming both.
 --
 -- x86/ladder.shale names it as `use("./timing_rules.shale")`.
