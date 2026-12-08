@@ -764,7 +764,7 @@ CityRace :: [].{
 		# ── Stage 5: which house numbers are prime, by the sieve of Eratosthenes ──
 
 		limit = size * 300
-		var $is_prime = List.with_capacity(limit + 1)
+		var $is_prime = []
 		for number in 0..<(limit + 1) {
 			$is_prime = $is_prime.append(number >= 2)
 		}
