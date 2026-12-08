@@ -320,7 +320,7 @@ Moves :: [].{
 						$falls = False
 					}
 					_ => {
-						$state = both($state, wrote.get($forward) ?? crash "Moves.busy_sets: a statement's writes")
+						$state = both($state, wrote.get($forward) ?? crash "Moves.busy_sets: writes")
 						$falls = True
 					}
 				}
