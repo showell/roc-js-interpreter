@@ -772,6 +772,26 @@ row: few rows alone would let a program through.
 | `try` and `throw` | 2 (and the `Error` rows) | yes |
 | The rest: `Date`, `Number`, `Math.sin`, arity, ... | 20 | mostly js-x86's own refusals |
 
+### City's road to wasm (2026-12-08)
+
+benchmark_kava_programs/city.kava, the city race's typed contestant, is the
+last race js-to-wasm refuses. Its first refusal now is `const done = new
+Set()` (line 317), an untyped Set. Reading its source against the table
+above, these features are still missing, in about 30 pieces. The groups
+are listed in the order to build them, each with a rough size:
+
+| Group | What city needs | Rough size |
+| --- | --- | --- |
+| (a) Map and Set | A runtime hash table keyed by strings and `i64`s, walked in insertion order; `new`, `set`, `get`, `has`, `delete`, `add`, `size`; `for...of` with `[key, value]`, `entries()`, `keys()`, `values()`; Map fields in records (`Walks`); an untyped `new Set()` getting its item type from its `add`s, as an empty array does from its pushes | the largest: a lane of its own, after a design pass |
+| (b) Closures | Functions nested in `day` that read its locals, which never change (`connect` and `shortestWalks` read `streets` and `closed`); the arrow comparators passed to `sort` | a lane |
+| (d) String methods | Walking a string's characters, `charCodeAt`, `split`, `trim`, `includes`, `repeat`, `toUpperCase`, `toLowerCase`, `replaceAll`, `padEnd`, `indexOf`; `String()` of a number or a boolean | many small routines, a lane |
+| (c) Array methods | `slice`, spread (`[...a, ...b]`), `sort` with a comparator (after (b)), `lastIndexOf`, `unshift`; `console.log` of an array | half a lane |
+| (e) Rest parameters | `function add(inout checksum: Checksum, ...values: string[])` called with several arguments | small |
+| (f) The rest | `\|\|=` and `&&=` on fields, `**`, `Math.round` | small |
+
+Each group is built as a general feature with wasm tests held to node and
+their typed ports, never as special cases for city's own code.
+
 ## The reference
 
 The binary format is the WebAssembly core specification's, chapter 5,

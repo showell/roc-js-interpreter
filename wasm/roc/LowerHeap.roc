@@ -601,6 +601,13 @@ item_fits = |context, { held: items, given }| {
 		match LowerHeap.item_kind(context, items) {
 			Ok(kind) if LowerTypes.kind_said(kind) == LowerTypes.kind_said(given) =>
 				Err("an array of ${items_said(kind)} given one of another shape")
+			# An empty literal's items are the first kind put in that isn't a
+			# number (LowerSignatures.roc's `found_hints`), so a number put in
+			# may have come before or after them: say both, and no order.
+			Ok(kind) if given == Number => {
+				others = "another push or store puts ${items_said(kind)} in"
+				Err("a number put in an array that ${others}, and an array's items are of one kind")
+			}
 			Ok(kind) =>
 				Err("an array of ${items_said(kind)} given ${LowerTypes.kind_said(given)}")
 			Err(why) => Err(why)
