@@ -10,6 +10,16 @@ Each race has its own README, which says what it runs and how (x86/race for fib,
 
 **The method, for every row below:** the median of three runs, on a quiet box (a shared 2-core VM), each run timed from outside the program, from its start to its exit. Times are wall times. The box's load is its load average while the runs went.
 
+## 2026-12-08, 08:54 to 08:56, master 9ed39eff, load 1.2
+
+Squares on wasm alone (`x86/squares.shale runs=3 contestants=roc-wasm,kava-wasm`), after js-to-wasm computes `divTrunc` and `%` of the same operands with one division (wasm/roc/LowerDivisions.roc; count_squares had a div_s and a rem_s, now the div_s alone). Every output matched; the same method; nothing else ran.
+
+| race | KavaScript | Roc | against Roc | the three rounds |
+|---|---|---|---|---|
+| squares on wasm (kava-wasm, roc-wasm) | 6.18 s | 11.39 s | 46% faster | 0.59, 0.63, 0.54 |
+
+Within the spread of the 07:56 run (0.59, 0.56, 0.64): the one division less is not visible at this size.
+
 ## 2026-12-08, 07:56 to 08:02, master 037addf9, load 0.9 to 1.3, a quiet box
 
 After Webs, the register allocation as one algorithm (x86/roc/Webs.roc: values split by their reaching stores, weighed, made to interfere, colored into the four spare registers and rsi and rdi where the lowering doesn't use them, every rule checked when the code is compiled), and FrameValues' value-numbering rules. Squares (`x86/squares.shale runs=3`, all five contestants) then nibble (`x86/nibble.shale runs=3`), every output matched. Same method: pinned, health bounds held, a warm-up discarded, the median of 3. Nothing else ran.
