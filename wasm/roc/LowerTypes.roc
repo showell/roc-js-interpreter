@@ -240,11 +240,11 @@ LowerTypes :: [].{
 		# their first jump: empty but in the last lowering's body.
 		branch_free : Dict(U64, BranchFree),
 		# The conditionals lowered as an `i64` `select` (`integer_selects`), by
-		# the place of their comparison, and the products of `Integer`s whose
-		# range their operands prove (`small_products`), by the place of their
-		# `*`: both empty but in the last lowering's body.
+		# the place of their comparison, and the places of the products of
+		# `Integer`s that need no check (LowerProducts.roc's `small_products`):
+		# both empty but in the last lowering's body.
 		selects : Dict(U64, Selected),
-		small_products : Dict(U64, IntegerRange),
+		small_products : Set(U64),
 		# The products made before their loop (`invariant_products`), and once
 		# their locals are placed, each one's local by the place of its `*`, and
 		# each loop's products by the place of the instruction before it: empty

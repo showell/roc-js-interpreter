@@ -85,8 +85,8 @@
 ## - LowerOwned: freeing what a code made (rules O1 and O2).
 ## - LowerHoisting: a loop's index tests hoisted before it.
 ## - LowerBranchFree: an `if` lowered as a `select`.
-## - LowerSelects: a conditional of two integer arms as an `i64` `select`,
-##   and the products its arms' ranges bound.
+## - LowerSelects: a conditional of two integer arms as an `i64` `select`.
+## - LowerProducts: the products of `Integer`s that need no check.
 ## - LowerDivisions: a division and a `%` of the same two integers paired,
 ##   one `div_s` between them.
 import js.Ast
@@ -118,7 +118,9 @@ import LowerOwned
 import LowerInstructions
 import LowerHoisting
 import LowerBranchFree
+import LowerLoops
 import LowerSelects
+import LowerProducts
 import LowerDivisions
 import LowerWalk
 import LowerContext
@@ -939,7 +941,9 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 	# So are each integer select's (`select_lowered`), none inside a
 	# branch-free `if`.
 	in_test = |place| tests.any(|test| place >= test.first and place <= test.last)
-	selects = LowerSelects.integer_selects(context, states).keep_if(
+	# Every place a jump lands, once a jump, for the selects and the products.
+	landing_places = LowerLoops.jump_targets(code.ops)
+	selects = LowerSelects.integer_selects(context, { states, landing_places }).keep_if(
 		|select| !in_test(select.at) and !in_test(select.last),
 	)
 	items = if tests.is_empty() and selects.is_empty() {
@@ -1084,7 +1088,10 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 			selects,
 			{ key: |select| select.at, value: |select| select },
 		),
-		small_products: LowerSelects.small_products(context, { selects, parameters }),
+		small_products: LowerProducts.small_products(
+			context,
+			{ selects, parameters, landings: Set.from_list(landing_places) },
+		),
 		hoisted: $hoisted,
 		hoists: $hoists,
 		resets: $resets,
