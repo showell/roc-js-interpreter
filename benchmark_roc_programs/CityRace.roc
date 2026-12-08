@@ -645,7 +645,7 @@ CityRace :: [].{
 		expected = residents.sort_with(district_then_age_order)
 		var $agrees = True
 		for place in 0..<ordered.len() {
-			if $agrees and item_at(ordered, place).id != item_at(expected, place).id {
+			if item_at(ordered, place).id != item_at(expected, place).id {
 				$agrees = False
 			}
 		}
