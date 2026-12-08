@@ -166,6 +166,15 @@ literal whose division narrows, a push past the hull (full range), a
 parameter at two ranges. Held by nibble at rung 1 at or below master's
 count, fib unchanged, and the identity run.
 
+**As built (W1c).** nibble at rung 1: 1,035.7 M to 976.7 M instructions
+(-5.7%); fib one instruction fewer. The fallback's grain is the program:
+one words literal leaving its hull (fib's `[0]`, written with its limbs)
+refuses IntegerItems for the whole program, which is lowered again under
+`number-items`, so its untyped literals lose their ranges too (the
+item_kinds kernel's `[4]`, `int[4..4]` before, a `number` now). A per-array
+retry, giving up the range of the one array that left its hull, is the
+finer grain; it is not built.
+
 ## 5. The decisions (Steve, 2026-12-07)
 
 | | Decision | Taken |
