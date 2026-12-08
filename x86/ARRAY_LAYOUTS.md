@@ -10,10 +10,16 @@ Like every doc here it orients and drifts: the code and the tiers are what
 is true.
 
 **Status.** B1 and B2 are built (`boolean[]` as bytes, its read and jump
-fused). W0, the refactor that makes a layout one entry, is built for
-groups A to C (§3); D and E wait for W1a. W1a (fib's `i64[]`), W1b
-(`for ... of`, nibble), W2 (printing and `join`) and W3 (the rest) follow. The decisions below are Steve's
-(2026-12-07): D1 to D10 at their leans, and D11, W0 first.
+fused). W0, the refactor that makes a layout one entry, is built (groups
+A to C), and W1a with groups D and E: `i64[]` as words, fib's `addInto`
+at rung 1 from 54 to 46 instructions a trip (8,072 M to 6,878 M, -14.8%).
+An item access of a raw array keeps the run's in-range proofs as an array
+of numbers' does (IndexLowering's `checked_after` and `access_of`), which
+the words needed to pay. W1b (`for ... of`, nibble), W2 (printing and
+`join`) and W3 (the rest) follow. The decisions below are Steve's
+(2026-12-07): D1 to D10 at their leans, and D11, W0 first. kava refuses
+`try`, function types and a `Set`'s spread into a typed array, so
+`ProgramHasTry` and two of §2's holes are out of a program's reach today.
 
 ## 1. The layouts and their one home
 
