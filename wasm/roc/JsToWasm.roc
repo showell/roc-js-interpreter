@@ -302,6 +302,23 @@ first_unknown = |tree, proved| {
 						column: at.column,
 					})
 				}
+				Part({ from, path }) if !proved.bindings.contains(at) => {
+					(whole, taken) = match from {
+						LoopItem(_) => ("item", "each item the loop walks")
+						Given(value) => (value, "the value it is given")
+					}
+					read_part = "${whole}${path}"
+					proves = "kava proves a pattern's names only for a typed Map's entry, `[key, value]`"
+					fix = match from {
+						LoopItem(iterable) => "walk the items by one name, `for (const item of ${iterable})`, and declare it typed, `const ${name}: number = ${read_part}`"
+						Given(_) => "declare it typed from the value, `const ${name}: number = ${read_part}`"
+					}
+					Ok({
+						why: "`${name}` has no type kava proves: a pattern takes it apart from ${taken} (`${read_part}`), and ${proves}: ${fix} (or the type it holds)",
+						line: at.line,
+						column: at.column,
+					})
+				}
 				# A program with no type isn't walked, so its functions have no
 				# signatures at all.
 				Function if !proved.signatures.contains(at) => {
@@ -336,14 +353,27 @@ is_before = |earlier, later| {
 Declared : {
 	name : Str,
 	at : Ast.Where,
-	what : [Name, Function],
+	what : [Name, Part({ from : Source, path : Str }), Function],
+}
+
+## What a pattern takes apart: each item a `for...of` walks, or the value
+## a declaration is given.
+Source : [LoopItem(Str), Given(Str)]
+
+## What a refusal writes for the value a pattern takes apart: its
+## variable's name when it is one, else a placeholder.
+written_name : Ast.Init -> Str
+written_name = |init| match init {
+	Initialized(Name(name, _, _)) => name
+	_ => "<value>"
 }
 
 ## Each name the statements' `let`s, `const`s and `for...of`s bind, in their
 ## functions' bodies too, by its place: those kava's types must prove. A
 ## function given to a `const` has its signature instead, and a class's own
-## parts (`#methods C`) are no program's names. A pattern's names are
-## absent from kava's types, so each is one with none.
+## parts (`#methods C`) are no program's names. A pattern's names are each
+## by its own place, as kava's types hold them (a typed Map's `[key,
+## value]`); those kava proves no type for are refused by name.
 declared_names : List(Ast.Statement) -> List(Declared)
 declared_names = |statements| statements.join_map(statement_names)
 
@@ -354,7 +384,7 @@ statement_names = |statement| match statement {
 	If(_, yes, no) => statement_names(yes).concat(statement_names(no))
 	While(loop) => statement_names(loop.body)
 	For(loop) => statement_names(loop.init).concat(statement_names(loop.body))
-	ForOf(loop) => pattern_names(loop.pattern, loop.at).concat(statement_names(loop.body))
+	ForOf(loop) => pattern_names(loop.pattern, { at: loop.at, from: LoopItem(written_name(Initialized(loop.iterable))) }).concat(statement_names(loop.body))
 	BlockStatement(block) => declared_names(block.statements)
 	Switch(switch) => switch.cases.join_map(|case| declared_names(case.statements))
 	Labelled(_, inner) => statement_names(inner)
@@ -365,13 +395,47 @@ declarator_names : Ast.Declarator -> List(Declared)
 declarator_names = |{ pattern, init, at }| match (pattern, init) {
 	(Leaf(ToName(name, _, _)), _) if name.starts_with("#") => []
 	(_, Initialized(Function(boxed))) => function_names(boxed.unbox())
-	_ => pattern_names(pattern, at)
+	_ => pattern_names(pattern, { at, from: Given(written_name(init)) })
 }
 
-pattern_names : Ast.Pattern, Ast.Where -> List(Declared)
-pattern_names = |pattern, at| match pattern {
+pattern_names : Ast.Pattern, { at : Ast.Where, from : Source } -> List(Declared)
+pattern_names = |pattern, { at, from }| match pattern {
 	Leaf(ToName(name, _, place)) => [{ name, at: place, what: Name }]
-	_ => [{ name: "a pattern's name", at, what: Name }]
+	_ => pattern_parts(pattern, { at, from, path: "" })
+}
+
+## Each name a pattern binds, by its own place, with the path that reads
+## its part from the value taken apart (`[1]`, `.people`, `[0].name`), so a
+## refusal names the variable and the typed read that replaces it. A
+## target that is no name binds nothing a declaration's pattern holds.
+pattern_parts : Ast.Pattern, { at : Ast.Where, from : Source, path : Str } -> List(Declared)
+pattern_parts = |pattern, { at, from, path }| match pattern {
+	Leaf(ToName(name, _, place)) => [{ name, at: place, what: Part({ from, path }) }]
+	Leaf(_) => []
+	ArrayPattern(items, rest) => {
+		var $names = []
+		for (item, index) in items.map_with_index(|item, index| (item, index)) {
+			match item {
+				Item(inner, _) => {
+					$names = $names.concat(pattern_parts(inner, { at, from, path: "${path}[${index.to_str()}]" }))
+				}
+				Hole => {}
+			}
+		}
+		match rest {
+			RestOf(inner) => $names.concat(pattern_parts(inner, { at, from, path: "${path}.slice(${items.len().to_str()})" }))
+			NoRest => $names
+		}
+	}
+	ObjectPattern(properties, rest) => {
+		named = properties.join_map(
+			|property| pattern_parts(property.pattern, { at, from, path: "${path}.${property.key}" }),
+		)
+		match rest {
+			RestOf(inner) => named.concat(pattern_parts(inner, { at, from, path }))
+			NoRest => named
+		}
+	}
 }
 
 ## A function with parameters, whose signature kava's types must hold, and
