@@ -33,7 +33,7 @@ CallLowering :: [].{
 	call_items = |site, { state, count }| {
 		callee_place = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - count - 1)
 		match LoweringBasics.kind_below(state, count) {
-			Function(made) => direct_call_items(site, { state, count, made, record_statements: [] })
+			Function(made) => direct_call_items(site, { state, count, made, record: Err(NoRecord) })
 			Closure(made) => {
 				codes = site.context.program.codes
 				callee = codes.get(made) ?? crash "CallLowering.call_items: a function's code"
@@ -42,12 +42,7 @@ CallLowering :: [].{
 					Packed(_) => True
 				}
 				if takes_count {
-					record_statements = [
-						Emit.load(Rbx, callee_place),
-						Emit.shl(Rbx, 16),
-						Emit.shr(Rbx, 16),
-					]
-					direct_call_items(site, { state, count, made, record_statements })
+					direct_call_items(site, { state, count, made, record: Ok(callee_place) })
 				} else {
 					value_call_items(site, { state, count, taken: count + 1 })
 				}
@@ -59,7 +54,7 @@ CallLowering :: [].{
 				Ok({
 					statements: LoweringBasics.site_items(
 						site,
-						|_| CallLowering.call_items(site, CallItems({ name: name })),
+						|_| CallLowering.call_plan_items(site, CallItems({ name: name })),
 					),
 					falls: Ends,
 					branch: NoBranch,
@@ -70,7 +65,7 @@ CallLowering :: [].{
 					LoweringBasics.falling(
 						LoweringBasics.site_items(
 							site,
-							|_| CallLowering.call_items(
+							|_| CallLowering.call_plan_items(
 								site,
 								CallItems2({ count, state, callee_place }),
 							),
@@ -88,16 +83,17 @@ CallLowering :: [].{
 		}
 	}
 
-	## A direct call of the function `made`: its arguments pushed, the last
-	## first, the call, and its result in the callee's place.
+	## A direct call of the function `made`: its closure record, at `record`
+	## when it has one, in `rbx`, its arguments pushed, the last first, the
+	## call, and its result in the callee's place.
 	direct_call_items : LoweringBasics.Site,
 	{
 		state : LoweringBasics.State,
 		count : U64,
 		made : U64,
-		record_statements : List(Assembly.Statement),
+		record : Try(X86.Mem, [NoRecord]),
 	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
-	direct_call_items = |site, { state, count, made, record_statements }| {
+	direct_call_items = |site, { state, count, made, record }| {
 		callee = match site.context.program.codes.get(made) {
 			Ok(code) => code
 			Err(_) => crash "CallLowering.direct_call_items: a function's code"
@@ -109,32 +105,75 @@ CallLowering :: [].{
 					taken = LoweringBasics.count_text(parameters, "parameter")
 					return LoweringBasics.refusal(site, "a call with ${given} to ${taken}")
 				} else {
-					[]
+					Err(Uncounted)
 				}
-			Packed(_) => [Emit.imm(Rcx, count.to_i64_wrap())]
+			Packed(_) => Ok(count.to_i64_wrap())
 		}
 		base = state.stack_kinds.len() - count - 1
-		pushed = arguments_pushed(site, { state, count })?
-		call = CallTo(LoweringBasics.code_label(made))
+		arguments = argument_places(site, { state, count })?
 		result = site.context.returns.get(made) ?? crash "CallLowering.direct_call_items: a result"
-		called = |_| {
-			var $items = record_statements.concat(pushed({})).concat(counted).append(call)
-			if count > 0 {
-				$items = $items.append(Emit.plus_imm(Rsp, (8 * count).to_i64_wrap()))
-			}
-			$items.append(
-				Instruction(
-					MovMemReg({ to: LoweringBasics.stack_place(site.code, base), from: Rax }),
-				),
-			)
-		}
+		called = DirectCalled({
+			record,
+			arguments,
+			counted,
+			code: LoweringBasics.code_label(made),
+			popped: popped(count),
+			result: LoweringBasics.stack_place(site.code, base),
+		})
 		Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_items(site, called),
+				LoweringBasics.site_items(site, |_| CallLowering.call_plan_items(site, called)),
 				LoweringBasics.with_top(LoweringBasics.without_top(state, count + 1), result),
 			),
 		)
 	}
+
+	## The places of the `count` arguments on top of the stack, the last
+	## first, the order they are pushed in, an `Integer` as it is
+	## (`LoweringBasics.is_argument_kind`).
+	argument_places : LoweringBasics.Site,
+	{
+		state : LoweringBasics.State,
+		count : U64,
+	} -> Try(List(X86.Mem), [Refused(Str)])
+	argument_places = |site, { state, count }| {
+		base = state.stack_kinds.len() - count
+		for back in 0..<count {
+			if !LoweringBasics.is_argument_kind(LoweringBasics.kind_below(state, back)) {
+				return LoweringBasics.refusal(
+					site,
+					"a call with a function, `console` or a method as an argument",
+				)
+			}
+		}
+		var $places = []
+		for back in 0..<count {
+			$places = $places.append(LoweringBasics.stack_place(site.code, base + count - 1 - back))
+		}
+		Ok($places)
+	}
+
+	## The bytes a call's `count` pushed arguments take off the machine's
+	## stack after it, if any.
+	popped : U64 -> Try(I64, [NonePushed])
+	popped = |count|
+		if count > 0 {
+			Ok((8 * count).to_i64_wrap())
+		} else {
+			Err(NonePushed)
+		}
+
+	## The arguments at `places` pushed, in order.
+	pushed_items : List(X86.Mem) -> List(Assembly.Statement)
+	pushed_items = |places| places.join_map(|place| [Emit.load(Rax, place), Emit.save(Rax)])
+
+	## The pushed arguments' bytes taken off the machine's stack, if any.
+	popped_items : Try(I64, [NonePushed]) -> List(Assembly.Statement)
+	popped_items = |taken_off|
+		match taken_off {
+			Ok(bytes) => [Emit.plus_imm(Rsp, bytes)]
+			Err(NonePushed) => []
+		}
 
 	## The `count` arguments on top of the stack pushed, the last first, an
 	## `Integer` as it is (`LoweringBasics.is_argument_kind`).
@@ -186,7 +225,7 @@ CallLowering :: [].{
 			LoweringBasics.falling(
 				LoweringBasics.site_items(
 					site,
-					|_| CallLowering.call_items(
+					|_| CallLowering.call_plan_items(
 						site,
 						ValueCallItemsCalled({ depth, count, state, taken, result_place }),
 					),
@@ -236,7 +275,7 @@ CallLowering :: [].{
 			..slow,
 			statements: LoweringBasics.site_items(
 				site,
-				|_| CallLowering.call_items(
+				|_| CallLowering.call_plan_items(
 					site,
 					Written({
 						state,
@@ -344,7 +383,7 @@ CallLowering :: [].{
 			LoweringBasics.falling(
 				LoweringBasics.site_items(
 					site,
-					|_| CallLowering.call_items(site, Items({ slot, step, top })),
+					|_| CallLowering.call_plan_items(site, Items({ slot, step, top })),
 				),
 				LoweringBasics.with_top(state, Number),
 			),
@@ -376,7 +415,7 @@ CallLowering :: [].{
 					LoweringBasics.falling(
 						LoweringBasics.site_items(
 							site,
-							|_| CallLowering.call_items(site, SpreadItems({ depth: depth })),
+							|_| CallLowering.call_plan_items(site, SpreadItems({ depth: depth })),
 						),
 						LoweringBasics.without_top(state, 1),
 					),
@@ -386,7 +425,7 @@ CallLowering :: [].{
 					LoweringBasics.falling(
 						LoweringBasics.site_items(
 							site,
-							|_| CallLowering.call_items(site, SpreadItems2({ depth: depth })),
+							|_| CallLowering.call_plan_items(site, SpreadItems2({ depth: depth })),
 						),
 						LoweringBasics.without_top(state, 1),
 					),
@@ -396,7 +435,7 @@ CallLowering :: [].{
 					LoweringBasics.falling(
 						LoweringBasics.site_items(
 							site,
-							|_| CallLowering.call_items(site, SpreadItems3({ depth: depth })),
+							|_| CallLowering.call_plan_items(site, SpreadItems3({ depth: depth })),
 						),
 						LoweringBasics.without_top(state, 1),
 					),
@@ -406,7 +445,7 @@ CallLowering :: [].{
 					LoweringBasics.falling(
 						LoweringBasics.site_items(
 							site,
-							|_| CallLowering.call_items(site, Left({ keys, depth })),
+							|_| CallLowering.call_plan_items(site, Left({ keys, depth })),
 						),
 						LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Object),
 					),
@@ -419,7 +458,7 @@ CallLowering :: [].{
 							LoweringBasics.falling(
 								LoweringBasics.site_items(
 									site,
-									|_| CallLowering.call_items(
+									|_| CallLowering.call_plan_items(
 										site,
 										SpreadItems4({ depth: depth }),
 									),
@@ -444,7 +483,7 @@ CallLowering :: [].{
 							LoweringBasics.falling(
 								LoweringBasics.site_items(
 									site,
-									|_| CallLowering.call_items(
+									|_| CallLowering.call_plan_items(
 										site,
 										SpreadItems5({ depth: depth }),
 									),
@@ -462,7 +501,7 @@ CallLowering :: [].{
 							LoweringBasics.falling(
 								LoweringBasics.site_items(
 									site,
-									|_| CallLowering.call_items(
+									|_| CallLowering.call_plan_items(
 										site,
 										SpreadItemsCalled({ depth, extreme, receiver }),
 									),
@@ -476,7 +515,7 @@ CallLowering :: [].{
 							LoweringBasics.falling(
 								LoweringBasics.site_items(
 									site,
-									|_| CallLowering.call_items(
+									|_| CallLowering.call_plan_items(
 										site,
 										SpreadItems6({ depth, receiver }),
 									),
@@ -545,7 +584,7 @@ CallLowering :: [].{
 		Ok({
 			statements: LoweringBasics.site_items(
 				site,
-				|_| CallLowering.call_items(
+				|_| CallLowering.call_plan_items(
 					site,
 					Statements({
 						landing,
@@ -567,6 +606,21 @@ CallLowering :: [].{
 	## payload the closure's captures (cookbook's turn_closures_into_tags).
 	CallPlan : [
 		CallItems({ name : Str }),
+
+		## A direct call of the code at `code`: the closure record at `record`
+		## in `rbx` when it has one, the `arguments` pushed in order, their
+		## count in `rcx` when `counted`, the call, the `popped` bytes taken off
+		## the machine's stack, and the result stored at `result`.
+		DirectCalled(
+			{
+				record : Try(X86.Mem, [NoRecord]),
+				arguments : List(X86.Mem),
+				counted : Try(I64, [Uncounted]),
+				code : Str,
+				popped : Try(I64, [NonePushed]),
+				result : X86.Mem,
+			},
+		),
 		CallItems2(
 			{
 				count : U64,
@@ -629,9 +683,22 @@ CallLowering :: [].{
 	]
 
 	## The statements a plan emits at a site: each arm a closure's old body.
-	call_items : LoweringBasics.Site, CallLowering.CallPlan -> List(Assembly.Statement)
-	call_items = |site, plan|
+	call_plan_items : LoweringBasics.Site, CallLowering.CallPlan -> List(Assembly.Statement)
+	call_plan_items = |site, plan|
 		match plan {
+			DirectCalled({ record, arguments, counted, code, popped: taken_off, result }) => {
+				loaded = match record {
+					Ok(place) => [Emit.load(Rbx, place), Emit.shl(Rbx, 16), Emit.shr(Rbx, 16)]
+					Err(NoRecord) => []
+				}
+				count_items = match counted {
+					Ok(count) => [Emit.imm(Rcx, count)]
+					Err(Uncounted) => []
+				}
+				[loaded, pushed_items(arguments), count_items, [CallTo(code)], popped_items(taken_off)]
+					.join()
+					.append(Instruction(MovMemReg({ to: result, from: Rax })))
+			}
 			CallItems({ name }) => [
 				Emit.address_of(Rsi, Runtime.new_required_text(name)),
 				Emit.address_of(Rdi, Runtime.error_name_label("TypeError")),
