@@ -44,6 +44,8 @@ const NEWS = [
   "Teachers say the smith fixed the bell, and the bell rings again!",
 ];
 const STAGES = ["census", "clerk", "sort", "streets", "sieve", "words", "evening"];
+// The marks the newsletter's words lose before they are counted.
+const MARKS = [",", ".", ";", "!"];
 
 // The subset has no parseInt, so digits are read one at a time.
 function parseNumber(text) {
@@ -96,6 +98,85 @@ function litIn(residents, hour) {
   return lit;
 }
 
+function sectorOf(job) {
+  switch (job) {
+    case "nurse":
+    case "doctor":
+      return "health";
+    case "baker":
+    case "smith":
+      return "trade";
+    default:
+      return "other";
+    case "teacher":
+      return "schools";
+  }
+}
+
+// Health workers get both perks, teachers the second.
+function perksOf(sector) {
+  let perks = 0;
+  switch (sector) {
+    case "health":
+      perks += 2;
+    case "schools":
+      perks += 1;
+      break;
+    default:
+      perks = 0;
+  }
+  return perks;
+}
+
+// Why no one can be `age`, or "" when someone can.
+function ageRefusal(age) {
+  if (age < 0 || age > 130) return `no one is ${age}`;
+  return "";
+}
+
+// A street corner's name.
+function corner(x, y) {
+  return `${x},${y}`;
+}
+
+// The streets with a street both ways between corners `a` and `b`, unless
+// either is closed. The streets and the closed corners are arguments, as
+// CityRace.roc's `linked_streets` takes them.
+function connect(streets, closed, a, b, length) {
+  if (closed.has(a) || closed.has(b)) return;
+  const ways = [{ from: a, to: b }, { from: b, to: a }];
+  for (const way of ways) {
+    if (!streets.has(way.from)) streets.set(way.from, []);
+    streets.get(way.from).push({ to: way.to, length });
+  }
+}
+
+// Dijkstra's algorithm from `start`, picking the nearest open corner by a
+// scan, the streets an argument, as CityRace.roc's `shortest_walks`.
+function shortestWalks(streets, start) {
+  const distance = new Map();
+  distance.set(start, 0);
+  const previous = new Map();
+  const done = new Set();
+  while (true) {
+    let nearest = "";
+    for (const [place, d] of distance) {
+      if (!done.has(place) && (nearest === "" || d < distance.get(nearest))) nearest = place;
+    }
+    if (nearest === "") break;
+    done.add(nearest);
+    if (!streets.has(nearest)) continue;
+    for (const street of streets.get(nearest)) {
+      const through = distance.get(nearest) + street.length;
+      if (!distance.has(street.to) || through < distance.get(street.to)) {
+        distance.set(street.to, through);
+        previous.set(street.to, nearest);
+      }
+    }
+  }
+  return { distance, previous };
+}
+
 // One day in the city: the six stages and the evening's count. It gives the
 // checksum after each stage, in STAGES' order, and the residents, for the
 // timers after the last day. When `talk` is true it prints what
@@ -128,46 +209,19 @@ function day(seed, talk) {
     residents.push({ id: residents.length, name: fields[0], district: fields[1], age: parseNumber(fields[2]), house: parseNumber(fields[3]), job });
   }
 
-  // sectorOf is called here and declared below.
   const sectors = new Map();
   for (const resident of residents) {
     const sector = sectorOf(resident.job);
     sectors.set(sector, (sectors.has(sector) ? sectors.get(sector) : 0) + 1);
   }
 
-  function sectorOf(job) {
-    switch (job) {
-      case "nurse":
-      case "doctor":
-        return "health";
-      case "baker":
-      case "smith":
-        return "trade";
-      default:
-        return "other";
-      case "teacher":
-        return "schools";
-    }
-  }
-
-  // Health workers get both perks, teachers the second.
-  function perksOf(sector) {
-    let perks = 0;
-    switch (sector) {
-      case "health":
-        perks += 2;
-      case "schools":
-        perks += 1;
-        break;
-      default:
-        perks = 0;
-    }
-    return perks;
-  }
-
   const byDistrict = new Map();
-  // The oldest is kept by its place in `residents`, the first to begin with.
-  const stats = { oldestAt: 0, anyDoctor: false, allAdults: true, perks: 0 };
+  // The census's running facts, in locals, as CityRace.roc keeps them: the
+  // oldest is the first to begin with.
+  let oldest = residents[0];
+  let anyDoctor = false;
+  let allAdults = true;
+  let perks = 0;
   for (const person of residents) {
     const district = person.district;
     const age = person.age;
@@ -176,35 +230,29 @@ function day(seed, talk) {
     entry.totalAge += age;
     byDistrict.set(district, entry);
 
-    if (age > residents[stats.oldestAt].age) stats.oldestAt = person.id;
-    stats.anyDoctor ||= person.job === "doctor";
-    stats.allAdults &&= age >= 18;
-    stats.perks += perksOf(sectorOf(person.job));
+    if (age > oldest.age) oldest = person;
+    anyDoctor ||= person.job === "doctor";
+    allAdults &&= age >= 18;
+    perks += perksOf(sectorOf(person.job));
   }
 
   for (const [district, count] of byDistrict) add(checksum, district, String(count.people), String(count.totalAge));
   for (const [sector, count] of sectors.entries()) add(checksum, sector, String(count));
   sums.push(checksum.sum);
   if (talk) {
-    const oldest = residents[stats.oldestAt];
     console.log(`census: ${residents.length} residents in ${byDistrict.size} districts, checksum ${checksum.sum}`);
     const oldestParts = [`id: ${oldest.id}`, `name: '${oldest.name}'`, `district: '${oldest.district}'`, `age: ${oldest.age}`, `house: ${oldest.house}`, `job: '${oldest.job}'`, `sector: '${sectorOf(oldest.job)}'`];
     const sectorParts = [];
     for (const [sector, count] of sectors) sectorParts.push(`'${sector}' => ${count}`);
-    const flagParts = [`${stats.anyDoctor}`, `${stats.allAdults}`, `${stats.perks}`];
+    const flagParts = [`${anyDoctor}`, `${allAdults}`, `${perks}`];
     const shown = [`oldest: ${laidOut(oldestParts, "{", "}", 2)}`, `sectors: ${laidOut(sectorParts, `Map(${sectors.size}) {`, "}", 2)}`, `flags: ${laidOut(flagParts, "[", "]", 2)}`];
     console.log(laidOut(shown, "{", "}", 0));
   }
 
   // ── Stage 2: the clerk's office, where lookups can miss ──
 
-  const registry = new Map(residents.map((r) => [r.id, r]));
-
-  // Why no one can be `age`, or "" when someone can.
-  function ageRefusal(age) {
-    if (age < 0 || age > 130) return `no one is ${age}`;
-    return "";
-  }
+  const registry = new Map();
+  for (const r of residents) registry.set(r.id, r);
 
   let lookups = 0;
   let missing = 0;
@@ -214,7 +262,7 @@ function day(seed, talk) {
     if (registry.has(id)) add(checksum, registry.get(id).name);
     else missing++;
   }
-  const refused = ageRefusal(residents[stats.oldestAt].age + 100);
+  const refused = ageRefusal(oldest.age + 100);
   add(checksum, String(lookups), String(missing), refused);
   sums.push(checksum.sum);
   if (talk) console.log(`clerk: ${lookups} lookups, ${missing} missing, ${refused}, checksum ${checksum.sum}`);
@@ -249,7 +297,6 @@ function day(seed, talk) {
   // ── Stage 4: the shortest walk from city hall to each district ──
 
   const WIDTH = 4 + Math.floor(size / 2);
-  const corner = (x, y) => `${x},${y}`;
   const streets = new Map();
   const closed = new Set();
   for (let y = 0; y < WIDTH; y++) {
@@ -259,48 +306,15 @@ function day(seed, talk) {
   }
   closed.delete(corner(0, 0));
 
-  function connect(a, b, length) {
-    if (closed.has(a) || closed.has(b)) return;
-    const ways = [{ from: a, to: b }, { from: b, to: a }];
-    for (const way of ways) {
-      if (!streets.has(way.from)) streets.set(way.from, []);
-      streets.get(way.from).push({ to: way.to, length });
-    }
-  }
-
   for (let y = 0; y < WIDTH; y++) {
     for (let x = 0; x < WIDTH; x++) {
-      if (x + 1 < WIDTH) connect(corner(x, y), corner(x + 1, y), 1 + draw(random, 5));
-      if (y + 1 < WIDTH) connect(corner(x, y), corner(x, y + 1), 1 + draw(random, 5));
+      const here = corner(x, y);
+      if (x + 1 < WIDTH) connect(streets, closed, here, corner(x + 1, y), 1 + draw(random, 5));
+      if (y + 1 < WIDTH) connect(streets, closed, here, corner(x, y + 1), 1 + draw(random, 5));
     }
   }
 
-  // Dijkstra's algorithm, picking the nearest open corner by a scan.
-  function shortestWalks(start) {
-    const distance = new Map();
-    distance.set(start, 0);
-    const previous = new Map();
-    const done = new Set();
-    while (true) {
-      let nearest = "";
-      for (const [place, d] of distance) {
-        if (!done.has(place) && (nearest === "" || d < distance.get(nearest))) nearest = place;
-      }
-      if (nearest === "") break;
-      done.add(nearest);
-      if (!streets.has(nearest)) continue;
-      for (const street of streets.get(nearest)) {
-        const through = distance.get(nearest) + street.length;
-        if (!distance.has(street.to) || through < distance.get(street.to)) {
-          distance.set(street.to, through);
-          previous.set(street.to, nearest);
-        }
-      }
-    }
-    return { distance, previous };
-  }
-
-  const walks = shortestWalks(corner(0, 0));
+  const walks = shortestWalks(streets, corner(0, 0));
 
   // The first closed corner, in reading order.
   let firstClosed = "none";
@@ -362,7 +376,7 @@ function day(seed, talk) {
   const counts = new Map();
   for (const raw of newsletter.split(" ")) {
     let word = raw.toLowerCase();
-    for (const mark of [",", ".", ";", "!"]) word = word.replaceAll(mark, "");
+    for (const mark of MARKS) word = word.replaceAll(mark, "");
     if (word === "") continue;
     counts.set(word, (counts.has(word) ? counts.get(word) : 0) + 1);
   }
