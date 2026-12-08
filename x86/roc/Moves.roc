@@ -249,6 +249,9 @@ Moves :: [].{
 		# (`RuntimeBuilders.argument_keepers`): a forward walk along the
 		# jumps, met at each label as the union of what reaches it, so a
 		# value written before a branch counts at a call on either way.
+		# What each statement writes of rsi and rdi, found once for every
+		# round of the walk.
+		wrote = statements.map(|statement| U32.bitwise_and(written_by(statement), arguments))
 		# Each named label starts with nothing reaching it.
 		var $at_label = Dict.empty()
 		for label in named {
@@ -315,7 +318,7 @@ Moves :: [].{
 						$falls = False
 					}
 					_ => {
-						$state = both($state, U32.bitwise_and(written_by(statement), arguments))
+						$state = both($state, wrote.get($forward) ?? crash "Moves.busy_sets: a statement's writes")
 						$falls = True
 					}
 				}
