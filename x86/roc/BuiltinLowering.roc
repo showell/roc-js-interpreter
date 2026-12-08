@@ -334,51 +334,53 @@ BuiltinLowering :: [].{
 			Ok(numbered) => numbered
 			Err(NotAStringMethod) => crash "BuiltinLowering.string_method_items: a table's method"
 		}
-		argument = |{ at, reg }|
+		argument = |at|
 			if at < count {
-				Emit.load(reg, LoweringBasics.stack_place(site.code, base + at))
+				Given(LoweringBasics.stack_place(site.code, base + at))
 			} else {
-				Emit.imm(reg, Boxing.undefined_bits)
+				Missing
 			}
+		called = |way|
+			StringMethodCalled({
+				receiver,
+				first: argument(0),
+				second: argument(1),
+				count: count.to_i64_wrap(),
+				way,
+			})
 		if LoweringBasics.kind_below(state, count + 1) == String {
-			called = |_| [
-				Emit.load(Rdi, receiver),
-				argument({ at: 0, reg: Rsi }),
-				argument({ at: 1, reg: Rdx }),
-				Emit.imm(Rcx, count.to_i64_wrap()),
-				Emit.call(method.routine),
-				Emit.store(receiver, Rax),
-			]
+			called_directly = |_| builtin_plan_items(site, called(Direct(method.routine)))
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(site, called),
+					LoweringBasics.site_items(site, called_directly),
 					after(string_method_kind(name)),
 				),
 			)
 		} else if count <= 2 {
-			called = |_| [
-				Emit.load(Rdi, receiver),
-				argument({ at: 0, reg: Rsi }),
-				argument({ at: 1, reg: Rdx }),
-				Emit.imm(Rcx, count.to_i64_wrap()),
-				Emit.address_of(R8, LoweringBasics.text_label(site, name)),
-				Emit.imm(R9, number.to_i64_wrap()),
-				Emit.call(StringMethods.method_dispatch),
-				Emit.store(receiver, Rax),
-			]
-			Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(Value)))
+			dispatched = |_|
+				builtin_plan_items(
+					site,
+					called(
+						Dispatched({
+							name_label: LoweringBasics.text_label(site, name),
+							number: number.to_i64_wrap(),
+						}),
+					),
+				)
+			Ok(LoweringBasics.falling(LoweringBasics.site_items(site, dispatched), after(Value)))
 		} else {
-			called = |_|
-				LoweringBasics.arguments_array_items(site, { base, count })
-					.concat([
-						Emit.mov(Rdx, Rax),
-						Emit.load(Rdi, receiver),
-						Emit.address_of(Rsi, LoweringBasics.text_label(site, name)),
-						Emit.imm(Rcx, number.to_i64_wrap()),
-						Emit.call(StringMethods.listed_dispatch),
-						Emit.store(receiver, Rax),
-					])
-			Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(Value)))
+			listed = |_|
+				builtin_plan_items(
+					site,
+					StringMethodListed({
+						base,
+						count,
+						receiver,
+						name_label: LoweringBasics.text_label(site, name),
+						number: number.to_i64_wrap(),
+					}),
+				)
+			Ok(LoweringBasics.falling(LoweringBasics.site_items(site, listed), after(Value)))
 		}
 	}
 
@@ -392,18 +394,11 @@ BuiltinLowering :: [].{
 	string_concat_items = |site, { state, count }| {
 		receiver = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - count - 2)
 		base = state.stack_kinds.len() - count
-		added = |_| {
-			var $added = []
-			for at in 0..<count {
-				$added = $added.concat([
-					Emit.load(Rdi, receiver),
-					Emit.load(Rsi, LoweringBasics.stack_place(site.code, base + at)),
-					Emit.call(Runtime.add),
-					Emit.store(receiver, Rax),
-				])
-			}
-			$added
-		}
+		added = |_|
+			builtin_plan_items(
+				site,
+				StringConcatenated({ receiver, pieces: argument_places(site, { base, count }) }),
+			)
 		after = LoweringBasics.with_top(LoweringBasics.without_top(state, count + 2), String)
 		LoweringBasics.falling(LoweringBasics.site_items(site, added), after)
 	}
@@ -1769,11 +1764,65 @@ BuiltinPlan : [
 	## `s += e` by `runtime_add`, `e` at `top`: the sum stored in the slot
 	## and in `top`.
 	SlotAdded({ slot : U64, top : X86.Mem }),
+
+	## A string method of StringMethods' table called with its first two
+	## arguments in registers and their `count`, by its routine (`Direct`)
+	## on a known string, or by `runtime_string_method` (`Dispatched`) on a
+	## value, which is given the name's text and the method's number; the
+	## answer at `receiver`.
+	StringMethodCalled(
+		{
+			receiver : X86.Mem,
+			first : Argument,
+			second : Argument,
+			count : I64,
+			way : [Direct(Str), Dispatched({ name_label : Str, number : I64 })],
+		},
+	),
+
+	## A string method of StringMethods' table called on a value with more
+	## than two arguments, the `count` from `base` in an array, by
+	## `runtime_string_method_listed`; the answer at `receiver`.
+	StringMethodListed(
+		{
+			base : U64,
+			count : U64,
+			receiver : X86.Mem,
+			name_label : Str,
+			number : I64,
+		},
+	),
+
+	## A known string's `concat`: each of `pieces` added to the string at
+	## `receiver` as `+` adds, in turn.
+	StringConcatenated({ receiver : X86.Mem, pieces : List(X86.Mem) }),
 ]
+
+## An argument a call passes in a register: one given at its place, or
+## one missing, `undefined`.
+Argument : [Given(X86.Mem), Missing]
+
+## The places of `count` arguments on the stack from `base`.
+argument_places : LoweringBasics.Site, { base : U64, count : U64 } -> List(X86.Mem)
+argument_places = |site, { base, count }| {
+	var $places = []
+	for at in 0..<count {
+		$places = $places.append(LoweringBasics.stack_place(site.code, base + at))
+	}
+	$places
+}
+
+## An argument loaded into `reg`: `undefined` when it is missing.
+argument_item : X86.Register, Argument -> Assembly.Statement
+argument_item = |reg, argument|
+	match argument {
+		Given(place) => Emit.load(reg, place)
+		Missing => Emit.imm(reg, Boxing.undefined_bits)
+	}
 
 ## The statements that carry out a builtin plan at a site.
 builtin_plan_items : LoweringBasics.Site, BuiltinPlan -> List(Assembly.Statement)
-builtin_plan_items = |_site, plan|
+builtin_plan_items = |site, plan|
 	match plan {
 		Logged({ format, arguments }) => {
 			checked = match format {
@@ -1807,4 +1856,43 @@ builtin_plan_items = |_site, plan|
 			Emit.store(LoweringBasics.slot_place(slot), Rax),
 			Emit.store(top, Rax),
 		]
+		StringMethodCalled({ receiver, first, second, count, way }) => {
+			called = match way {
+				Direct(routine) => [Emit.call(routine)]
+				Dispatched({ name_label, number }) => [
+					Emit.address_of(R8, name_label),
+					Emit.imm(R9, number),
+					Emit.call(StringMethods.method_dispatch),
+				]
+			}
+			[
+				[
+					Emit.load(Rdi, receiver),
+					argument_item(Rsi, first),
+					argument_item(Rdx, second),
+					Emit.imm(Rcx, count),
+				],
+				called,
+				[Emit.store(receiver, Rax)],
+			].join()
+		}
+		StringMethodListed({ base, count, receiver, name_label, number }) =>
+			LoweringBasics.arguments_array_items(site, { base, count })
+				.concat([
+					Emit.mov(Rdx, Rax),
+					Emit.load(Rdi, receiver),
+					Emit.address_of(Rsi, name_label),
+					Emit.imm(Rcx, number),
+					Emit.call(StringMethods.listed_dispatch),
+					Emit.store(receiver, Rax),
+				])
+		StringConcatenated({ receiver, pieces }) =>
+			pieces.join_map(
+				|piece| [
+					Emit.load(Rdi, receiver),
+					Emit.load(Rsi, piece),
+					Emit.call(Runtime.add),
+					Emit.store(receiver, Rax),
+				],
+			)
 	}
