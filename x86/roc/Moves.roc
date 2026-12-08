@@ -245,23 +245,65 @@ Moves :: [].{
 				_ => every_unit
 			}
 		# A call reads every register but rsi and rdi, and of those the ones
-		# written since the call before it: the lowering writes a call's
-		# arguments before it, and labels nothing names (each bytecode
-		# instruction's) lie between, so no label ends the count.
-		var $run_wrote = 0
+		# some way to it has written since a call that didn't keep them
+		# (`RuntimeBuilders.argument_keepers`): a forward walk along the
+		# jumps, met at each label as the union of what reaches it, so a
+		# value written before a branch counts at a call on either way.
+		var $at_label = Dict.empty()
 		var $call_reads = Dict.empty()
-		var $forward = 0
-		for statement in statements {
-			match statement {
-				CallTo(_) => {
-					$call_reads = $call_reads.insert($forward, both(others, $run_wrote))
-					$run_wrote = 0
+		var $flowed = False
+		while !$flowed {
+			$flowed = True
+			var $state = 0
+			var $falls = True
+			var $forward = 0
+			for statement in statements {
+				match statement {
+					Mark(label) | SlowMark({ label, done: _ }) => {
+						reached = $at_label.get(label) ?? 0
+						$state =
+							if base.addressed.contains(label) {
+								arguments
+							} else if named.contains(label) or !$falls {
+								both(
+									if $falls {
+										$state
+									} else {
+										0
+									},
+									reached,
+								)
+							} else {
+								$state
+							}
+						$falls = True
+					}
+					CallTo(label) => {
+						$call_reads = $call_reads.insert($forward, both(others, $state))
+						$state = U32.bitwise_and($state, kept_arguments(label))
+						$falls = True
+					}
+					JmpTo(label) | JccTo({ condition: _, label }) => {
+						now = both($at_label.get(label) ?? 0, $state)
+						if $at_label.get(label) != Ok(now) {
+							$at_label = $at_label.insert(label, now)
+							$flowed = False
+						}
+						$falls = match statement {
+							JmpTo(_) => False
+							_ => True
+						}
+					}
+					Instruction(Ret) | Instruction(Jmp(_)) => {
+						$falls = False
+					}
+					_ => {
+						$state = both($state, U32.bitwise_and(written_by(statement), arguments))
+						$falls = True
+					}
 				}
-				_ => {
-					$run_wrote = both($run_wrote, U32.bitwise_and(written_by(statement), arguments))
-				}
+				$forward = $forward + 1
 			}
-			$forward = $forward + 1
 		}
 		call_reads = $call_reads
 		read_from = |statement, at, after, labels|
@@ -881,6 +923,21 @@ stop_units = {
 		$units = $units.insert(label, bits)
 	}
 	$units
+}
+
+## The argument registers (rsi, rdi) a call of `label` leaves as they
+## were, as bits: what `RuntimeBuilders.argument_keepers` declares; none
+## for any other routine.
+kept_arguments : Str -> U32
+kept_arguments = |label| {
+	kept = RuntimeBuilders.argument_keepers.keep_if(
+		|keeper| if keeper.prefix {
+			label.starts_with(keeper.label)
+		} else {
+			label == keeper.label
+		},
+	)
+	kept.fold(0, |bits, keeper| both(bits, units_of(keeper.keeps)))
 }
 
 ## Whether a label's address is taken, here or beside.
@@ -2184,4 +2241,24 @@ expect {
 		and trims_to(both_ways, both_ways)
 		and trims_to(past_named, past_named)
 		and trims_to(call_between, call_between)
+}
+
+## A call reads the `rdi` some way to it wrote since a call before it, met
+## along the jumps, not in text order: the slow way's call reads the `rdi`
+## written before the branch though the fast way's call comes between in
+## the text, so `rdi` is busy at the slow way's label.
+expect {
+	statements = [
+		Assembly.Statement.Instruction(MovRegReg({ to: Rdi, from: Rax })),
+		JccTo({ condition: E, label: "slow" }),
+		CallTo("fast"),
+		JmpTo("done"),
+		Mark("slow"),
+		CallTo("routine"),
+		Mark("done"),
+		Instruction(Ret),
+	]
+	busy = Moves.busy_sets(statements)
+	at_slow = (busy.get(4) ?? { read_after: 0, written: 0 }).read_after
+	U32.bitwise_and(at_slow, general_unit(Rdi)) != 0
 }
