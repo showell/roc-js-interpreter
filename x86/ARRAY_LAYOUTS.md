@@ -136,6 +136,36 @@ Each: x86/kava.shale's corpus and transcripts, the new tests under
 `record_code` and `routine_of` are a second home for the boolean layout. A
 follow-up lane makes it read ItemLayouts.
 
+## 4a. Ranged words: an `i64[]`'s items with a range (design, for review)
+
+**Why.** Walking nibble's `places` as words cost 46.6% at rung 1 (W1b's
+first build): a word read is an `Integer` of the whole i64 range, where the
+boxed array's items carried 1 to 1024, which narrows `divTrunc(program,
+place) % 4` to a 32-bit divide and a mask. kava carries no interval for an
+array's items (KavaProved's `Array(Whole64)`; KavaContracts' intervals are
+of variables), so the range comes from js-x86.
+
+**One home: the INTEGER ARRAYS rule** (Lowering's header). It already makes
+a literal of whole-number literals `Integers` of their hull, holds every
+write and push to it (`integer_items_widened`), refuses two ranges meeting,
+and on a refusal lowers again with the weaker rule (`program_items`). Ranged
+words reuse that rule, its hull and its retries: no second range analysis.
+
+**The kind.** `Integers` gains its items' layout: `Integers({ low, high,
+laid : [Boxed, Words64] })`. An `i64[]` literal kept as words is
+`Integers({ ..hull, laid: Words64 })` under the IntegerItems rule and
+`Array(Words64)` under a weaker one. Each reader of `Integers` (the
+`holds_numbers` arms, `item_integer`) asks `laid`; a words one reads through
+`RawArrays.lowering_of(Words64)`, its item cut to the hull
+(`LoweringBasics.integer_within_type`). What falls back is the rule's own
+(a store or push outside the hull, a parameter at another range): the array
+stays words, its range the type's. LaidOut, before any range, is unchanged.
+
+**Slice.** `laid` and its readers, and words' `walks` on. Tests: a walked
+literal whose division narrows, a push past the hull (full range), a
+parameter at two ranges. Held by nibble at rung 1 at or below master's
+count, fib unchanged, and the identity run.
+
 ## 5. The decisions (Steve, 2026-12-07)
 
 | | Decision | Taken |
