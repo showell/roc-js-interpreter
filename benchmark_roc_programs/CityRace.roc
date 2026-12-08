@@ -544,7 +544,7 @@ CityRace :: [].{
 		}
 
 		var $by_district = Dict.empty()
-		var $oldest = Err(Nobody)
+		var $oldest = item_at(residents, 0)
 		var $any_doctor = False
 		var $all_adults = True
 		var $benefits = 0.U64
@@ -560,18 +560,14 @@ CityRace :: [].{
 				district,
 				{ people: counted.people + 1, total_age: counted.total_age + age },
 			)
-			$oldest = match $oldest {
-				Ok(older) => if (age > older.age) Ok(person) else Ok(older)
-				Err(Nobody) => Ok(person)
+			if age > $oldest.age {
+				$oldest = person
 			}
 			$any_doctor = $any_doctor or job == "doctor"
 			$all_adults = $all_adults and age >= 18
 			$benefits = $benefits + benefits_of(sector_of(job))
 		}
-		oldest = match $oldest {
-			Ok(person) => person
-			Err(Nobody) => crash "city: a census with no one in it"
-		}
+		oldest = $oldest
 
 		for (district, { people, total_age }) in $by_district {
 			$checksum = $checksum.add([district, people.to_str(), total_age.to_str()])
