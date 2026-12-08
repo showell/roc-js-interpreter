@@ -10,6 +10,17 @@ Each race has its own README, which says what it runs and how (x86/race for fib,
 
 **The method, for every row below:** the median of three runs, on a quiet box (a shared 2-core VM), each run timed from outside the program, from its start to its exit. Times are wall times. The box's load is its load average while the runs went.
 
+## 2026-12-08, 11:47 to 12:10, master 5f311f98, load 1.0 to 1.3, a quiet box
+
+Nibble then fib on wasm (`contestants=roc-wasm,kava-wasm runs=3`), after js-to-wasm's two gap fixes (QUEUE, "wasm"): integer constant divisors and inlined integer parameters, one decision shared with js-x86 (x86/roc/ConstantDivisor.roc, IntegerSlots.inlined_wholes); then `i64[]` as words where LaidOut keeps them (the same LaidOut decision as js-x86, ItemLayouts.uses_of) and unguarded item reads in line. Every output matched; the same method; nothing else ran.
+
+| race | KavaScript | Roc | against Roc | the three rounds |
+|---|---|---|---|---|
+| nibble on wasm (kava-wasm, roc-wasm) | 80.16 s | 27.67 s | 2.90x slower | 2.99, 3.00, 2.77 |
+| fib on wasm (kava-wasm, roc-wasm) | 134.78 s | 95.49 s | 1.41x slower | 1.50, 1.31, 1.35 |
+
+From 4.30x and 1.58x at 08:55 and 09:06. Nibble's next gap is the counted walk's index, still a double in js-to-wasm; fib's is the carry's f64 select (QUEUE).
+
 ## 2026-12-08, 09:06 to 09:24, master 9ed39eff, load 0.7 to 1.1, a quiet box
 
 Fib's first race on wasm (`x86/race.shale runs=3 contestants=roc-wasm,kava-wasm`): fibonacci_bignum.kava compiled by js-to-wasm against fibonacci_race_wasm.roc on the Roc wasm races' platform. F(740000), every output matched (sha256); the same method; nothing else ran.
