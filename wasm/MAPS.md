@@ -301,7 +301,7 @@ To check it, fetch roc-lang/roc into repos:roc (`git_fetch`) and read `15177e9:s
 - (b) Change city.kava and city.js to one lookup. It can't be done: `get` of a missing key traps, and there is no get-or-default.
 - (c) Fuse `has` then `get` in the lowering.
 
-*Lean (a).* **CityRace.roc is also js-x86's opponent** (city.roc), so the x86 city standings (x86/RACES.md, the memory's standings file) must be rerun after the change. (c) can come later as an optimisation Roc would face too.
+*Lean (a).* **CityRace.roc is also js-x86's opponent** (city.roc), so the x86 city standings (RACES.md, the memory's standings file) must be rerun after the change. (c) can come later as an optimisation Roc would face too.
 
 **D6. Freeing.**
 - (a) Leak through slices 1 to 3, then rule O1 through Escapes' `Collection` site, with arguments kept `PassedToUnknown`, O2 excluded, and js-x86's executables held byte-identical.

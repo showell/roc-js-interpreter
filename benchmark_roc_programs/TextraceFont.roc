@@ -1,11 +1,11 @@
 # Rocco's packages/ui/Font.roc (rocco-engine b1194ae), generated there by
 # `roc scripts/build.roc font-table` from engine/font_baked.odin, copied
 # here for the text race with every F32 made F64 (x86/textrace/README.md).
-# TextLayout.measure reads it, so the race measures text with the host's
+# TextraceLayout.measure reads it, so the race measures text with the host's
 # numbers.
 ## The host's baked font: each character's advance and its kerning pairs, in
 ## pixels at bake_size.
-Font := [].{
+TextraceFont := [].{
 	first : U8
 	first = 32
 

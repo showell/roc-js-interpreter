@@ -1,15 +1,16 @@
 # The rocco race, x86/rocco/rocco.js, in Roc: a frame's 3D math from Rocco,
-# in F64. Vector.roc, Rotation.roc and Pose.roc beside it are Rocco's own
-# packages/linalg/ files (Vec3, Quat, Pose at b1194ae) in F64, restyled to
-# this repository's lints with every expression kept (README.md). This
+# in F64. RoccoVector.roc, RoccoRotation.roc and RoccoPose.roc beside it are
+# Rocco's own packages/linalg/ files (Vec3, Quat, Pose at b1194ae) in F64,
+# restyled to this repository's lints with every expression kept
+# (x86/rocco/README.md). This
 # file is the scene and the frame, written as rocco.js writes them, its
 # loops as `var` and `while` so their shapes match.
 # `normalized_turn` is the one routine that isn't Rocco's, as in the JS.
 # Built with --opt=speed for the race.
 
-import Vector
-import Rotation
-import Pose
+import RoccoVector
+import RoccoRotation
+import RoccoPose
 
 ## The Park-Miller generator's modulus: every product is below 2^46.
 modulus : U64
@@ -23,12 +24,12 @@ next_seed = |seed| (seed * 16807) % modulus
 unit_of : U64 -> F64
 unit_of = |seed| seed.to_f64() / 1073741823.5 - 1.0
 
-## Not Rocco's: Vector.normalize's shape over a quaternion's four components.
-normalized_turn : Rotation.Rotation -> Rotation.Rotation
+## Not Rocco's: RoccoVector.normalize's shape over a quaternion's four components.
+normalized_turn : RoccoRotation.Rotation -> RoccoRotation.Rotation
 normalized_turn = |turn| {
 	length = (turn.x * turn.x + turn.y * turn.y + turn.z * turn.z + turn.w * turn.w).sqrt()
 	if length == 0.0 {
-		Rotation.identity
+		RoccoRotation.identity
 	} else {
 		{
 			x: turn.x / length,
@@ -42,10 +43,10 @@ normalized_turn = |turn| {
 ## The scene's four lists: each node's local pose, its spin and its axis, and
 ## every point.
 Scene : {
-	locals : List(Pose.Pose),
-	spins : List(Rotation.Rotation),
-	axes : List(Vector.Vector),
-	points : List(Vector.Vector),
+	locals : List(RoccoPose.Pose),
+	spins : List(RoccoRotation.Rotation),
+	axes : List(RoccoVector.Vector),
+	points : List(RoccoVector.Vector),
 }
 
 item_at : List(a), U64 -> a
@@ -56,7 +57,7 @@ item_at = |items, place|
 	}
 
 ## `poses` with `pose` at `place`, which must be there.
-pose_set : List(Pose.Pose), { place : U64, pose : Pose.Pose } -> List(Pose.Pose)
+pose_set : List(RoccoPose.Pose), { place : U64, pose : RoccoPose.Pose } -> List(RoccoPose.Pose)
 pose_set = |poses, { place, pose }|
 	match poses.set(place, pose) {
 		Ok(written) => written
@@ -77,7 +78,7 @@ draws = |seed, count| {
 	{ numbers: $numbers, seed: $seed }
 }
 
-vector_at : List(F64), U64 -> Vector.Vector
+vector_at : List(F64), U64 -> RoccoVector.Vector
 vector_at = |numbers, place| {
 	x: item_at(numbers, place),
 	y: item_at(numbers, place + 1),
@@ -97,13 +98,13 @@ scene = |nodes, points| {
 		$seed = drawn.seed
 		numbers = drawn.numbers
 		position = vector_at(numbers, 0)
-		from = Vector.normalize(vector_at(numbers, 3))
-		to = Vector.normalize(vector_at(numbers, 6))
-		$locals = $locals.append({ position, rotation: Rotation.between(from, to) })
-		nudge = Vector.scale(vector_at(numbers, 9), 0.05)
-		nudged = Vector.normalize(Vector.add(to, nudge))
-		$spins = $spins.append(Rotation.between(to, nudged))
-		$axes = $axes.append(Vector.normalize(vector_at(numbers, 12)))
+		from = RoccoVector.normalize(vector_at(numbers, 3))
+		to = RoccoVector.normalize(vector_at(numbers, 6))
+		$locals = $locals.append({ position, rotation: RoccoRotation.between(from, to) })
+		nudge = RoccoVector.scale(vector_at(numbers, 9), 0.05)
+		nudged = RoccoVector.normalize(RoccoVector.add(to, nudge))
+		$spins = $spins.append(RoccoRotation.between(to, nudged))
+		$axes = $axes.append(RoccoVector.normalize(vector_at(numbers, 12)))
 		$i = $i + 1
 	}
 	var $j = 0
@@ -124,8 +125,8 @@ scene = |nodes, points| {
 ## What a frame changes: the local and world poses, and what it adds to the
 ## checksum.
 Frame : {
-	locals : List(Pose.Pose),
-	worlds : List(Pose.Pose),
+	locals : List(RoccoPose.Pose),
+	worlds : List(RoccoPose.Pose),
 	sum : F64,
 }
 
@@ -149,7 +150,7 @@ frame = |{ locals, worlds, .. }, { given, nodes, points }| {
 	var $i = 0
 	while $i < nodes {
 		local = item_at($locals, $i)
-		turned = normalized_turn(Rotation.multiply(local.rotation, item_at(given.spins, $i)))
+		turned = normalized_turn(RoccoRotation.multiply(local.rotation, item_at(given.spins, $i)))
 		$locals = pose_set(
 			$locals,
 			{ place: $i, pose: { position: local.position, rotation: turned } },
@@ -159,16 +160,16 @@ frame = |{ locals, worlds, .. }, { given, nodes, points }| {
 	$worlds = pose_set($worlds, { place: 0, pose: item_at($locals, 0) })
 	$i = 1
 	while $i < nodes {
-		composed = Pose.compose(item_at($worlds, ($i - 1) // 2), item_at($locals, $i))
+		composed = RoccoPose.compose(item_at($worlds, ($i - 1) // 2), item_at($locals, $i))
 		$worlds = pose_set($worlds, { place: $i, pose: composed })
 		$i = $i + 1
 	}
 	$i = 0
 	while $i < nodes {
 		world = item_at($worlds, $i)
-		turn = Rotation.between(
-			Vector.normalize(world.position),
-			Rotation.rotate(item_at(given.axes, $i), world.rotation),
+		turn = RoccoRotation.between(
+			RoccoVector.normalize(world.position),
+			RoccoRotation.rotate(item_at(given.axes, $i), world.rotation),
 		)
 		$sum = $sum + turn.x + turn.y + turn.z + turn.w
 		$i = $i + 1
@@ -176,9 +177,9 @@ frame = |{ locals, worlds, .. }, { given, nodes, points }| {
 	var $j = 0
 	while $j < points {
 		world = item_at($worlds, $j % nodes)
-		moved = Vector.add(
+		moved = RoccoVector.add(
 			world.position,
-			Rotation.rotate(item_at(given.points, $j), world.rotation),
+			RoccoRotation.rotate(item_at(given.points, $j), world.rotation),
 		)
 		$sum = $sum + moved.x + moved.y + moved.z
 		$j = $j + 1

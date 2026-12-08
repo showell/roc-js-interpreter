@@ -108,7 +108,7 @@ function the_spread(t)
 end
 
 function the_manifest(t)
-  local m = {roc = "0.1.0_RC1", roc_app = "x86/race/fibonacci_race.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"}
+  local m = {roc = "0.1.0_RC1", roc_app = "benchmark_roc_programs/fibonacci_bignum.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"}
   local same = {roc = "0.1.0_RC1", wasm = ""}
   check(t, #manifest_mismatches("fib", m, same) == 0, "a box with the manifest's tools matches")
   local old_roc = manifest_mismatches("fib", m, {roc = "nightly-2026-08-18", wasm = ""})
@@ -116,16 +116,16 @@ function the_manifest(t)
   local wasm = manifest_mismatches("fib", m, {roc = "0.1.0_RC1", wasm = "wasmtime 27.0.0"})
   check(t, #wasm == 1 and find(wasm[1], "\"wasmtime 27.0.0\"") ~= nil, "a wasm engine the manifest doesn't name is refused")
   check(t, #manifest_mismatches("fib", m, {roc = "x", wasm = "z"}) == 2, "every mismatch is a line")
-  local good = "const ROC_RACE = \"x86/race/fibonacci_race.roc\"\n  local roc_exe = built_roc(WHO, ROC_RACE, \"fib-race-roc\", \"speed\")\n"
+  local good = "const ROC_RACE = \"benchmark_roc_programs/fibonacci_bignum.roc\"\n  local roc_exe = built_roc(WHO, ROC_RACE, \"fib-race-roc\", \"speed\")\n"
   check(t, roc_build_mismatch("fib", m, "x86/race.shale", good) == "", "a script that builds its Roc contestant through built_roc matches")
-  local twin = "const ROC_RACE = \"x86/race/fibonacci_race.roc\"\n  local roc_exe = vendored_build(ROC_RACE)\n"
-  check(t, find(roc_build_mismatch("fib", m, "x86/race.shale", twin), "does not build x86/race/fibonacci_race.roc through built_roc") ~= nil, "a Roc contestant built some other way is refused")
-  local moved = "const ROC_RACE = \"x86/race/other.roc\"\n  local roc_exe = built_roc(WHO, ROC_RACE, \"x\", \"speed\")\n"
-  check(t, find(roc_build_mismatch("fib", m, "x86/race.shale", moved), "has no `const ROC_RACE = \"x86/race/fibonacci_race.roc\"`") ~= nil, "a script racing another .roc is refused")
+  local twin = "const ROC_RACE = \"benchmark_roc_programs/fibonacci_bignum.roc\"\n  local roc_exe = vendored_build(ROC_RACE)\n"
+  check(t, find(roc_build_mismatch("fib", m, "x86/race.shale", twin), "does not build benchmark_roc_programs/fibonacci_bignum.roc through built_roc") ~= nil, "a Roc contestant built some other way is refused")
+  local moved = "const ROC_RACE = \"benchmark_roc_programs/other.roc\"\n  local roc_exe = built_roc(WHO, ROC_RACE, \"x\", \"speed\")\n"
+  check(t, find(roc_build_mismatch("fib", m, "x86/race.shale", moved), "has no `const ROC_RACE = \"benchmark_roc_programs/fibonacci_bignum.roc\"`") ~= nil, "a script racing another .roc is refused")
   local none = {roc = "0.1.0_RC1", roc_app = "", wasm = "", starts = {compiled = 1}, layer = "x"}
   check(t, roc_build_mismatch("city", none, "x86/city.shale", "no roc here\n") == "", "a race with no Roc contestant and no ROC_RACE matches")
   check(t, roc_build_mismatch("city", none, "x86/city.shale", good) ~= "", "a race with no Roc in its manifest but a ROC_RACE is refused")
-  check(t, manifest_text(m) == "Roc 0.1.0_RC1 (roc-version), which builds x86/race/fibonacci_race.roc (release, the prelude's built_roc); no wasm engine; process starts a run: compiled 1, roc 1; timed: the compiled program at run time, not js-x86 at compile time", "the manifest's text: " .. manifest_text(m))
+  check(t, manifest_text(m) == "Roc 0.1.0_RC1 (roc-version), which builds benchmark_roc_programs/fibonacci_bignum.roc (release, the prelude's built_roc); no wasm engine; process starts a run: compiled 1, roc 1; timed: the compiled program at run time, not js-x86 at compile time", "the manifest's text: " .. manifest_text(m))
   return nil
 end
 

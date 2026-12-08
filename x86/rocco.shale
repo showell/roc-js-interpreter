@@ -1,7 +1,7 @@
 -- budget: steps=500000000 arena_bytes=1000000000
 -- x86/rocco.shale: the rocco race, x86/rocco/rocco.js (a frame's 3D math
 -- from Rocco, in doubles), compiled by js-x86 against
--- x86/rocco/rocco.roc, its Roc twin over Rocco's own Vec3.roc, Quat.roc and
+-- benchmark_roc_programs/rocco.roc, its Roc twin over Rocco's own Vec3.roc, Quat.roc and
 -- Pose.roc in F64, built by Roc's release build (LLVM, --opt=speed, from the
 -- shared cache), as x86/nibble.shale runs the Nibble machine race. Each
 -- contestant runs ROUNDS frames of NODES poses and POINTS points; the race
@@ -21,7 +21,7 @@
 -- when Roc compiles it. The two run at nice 0, one after the other, each
 -- pinned to core 1, with its CPU time and peak memory beside its wall time
 -- (x86/executables.shale's `pinned_run`). node is no contestant
--- (x86/RACES.md, 2026-12-06): it runs the copy once, untimed, before the
+-- (RACES.md, 2026-12-06): it runs the copy once, untimed, before the
 -- races, as the oracle. Its output must be two lines, the sizes and the
 -- checksum, the first naming the sizes asked for, and each contestant's
 -- output must be node's.
@@ -35,7 +35,7 @@ use("./heavy_lock.shale")
 
 const WHO = "x86/rocco.shale"
 const RACE = "x86/rocco/rocco.js"
-const ROC_RACE = "x86/rocco/rocco.roc"
+const ROC_RACE = "benchmark_roc_programs/rocco.roc"
 const WANT_ROC_RACE = "x86: rocco.roc's release executable, a contestant"
 const SMALL_ROUNDS = 40
 const MEDIUM_ROUNDS = 3000

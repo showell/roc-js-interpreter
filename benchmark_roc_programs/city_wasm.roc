@@ -1,4 +1,4 @@
-app [race_bytes] { pf: platform "../roc_wasm_race_platform/main.roc" }
+app [race_bytes] { pf: platform "wasm_platform/main.roc" }
 
 # The city race in Roc as a WebAssembly module (CityRace.roc, which city.roc
 # shares), on the Roc wasm races' platform. Its host reads ROUNDS and SIZE

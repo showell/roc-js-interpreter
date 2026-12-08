@@ -2,7 +2,7 @@
 # a map, its rows apart by newlines, and prints its count of squares, one
 # line a map. Its expects hold the ten example maps to the counts the puzzle
 # states for them.
-import Squares
+import SquaresSolution
 
 ## A map's cells, row by row, each whether it is a tree.
 cells_of : Str -> List(Bool)
@@ -39,7 +39,7 @@ expect width_of("#..\n.") == 3
 
 ## The squares in a map's text.
 squares_in : Str -> U64
-squares_in = |text| Squares.count_squares(cells_of(text), width_of(text))
+squares_in = |text| SquaresSolution.count_squares(cells_of(text), width_of(text))
 
 ## Example 1: the four corners of a 5 by 5 map, one square.
 expect squares_in("#...#\n.....\n.....\n.....\n#...#") == 1

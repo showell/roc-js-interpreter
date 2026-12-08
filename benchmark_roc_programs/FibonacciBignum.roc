@@ -1,7 +1,7 @@
 ## The Fibonacci race, x86/race/fib_race.js, in Roc, line for line, shared
-## by its two entries: fibonacci_race.roc, an app on Roc's default platform
-## built to an executable, and fibonacci_race_wasm.roc, an app on
-## x86/roc_wasm_race_platform/ built to a WebAssembly module. Each reads N
+## by its two entries: fibonacci_bignum.roc, an app on Roc's default platform
+## built to an executable, and fibonacci_bignum_wasm.roc, an app on
+## wasm_platform/ beside it built to a WebAssembly module. Each reads N
 ## where it runs and hands it to `race`, so the two run every step of the
 ## race alike. The numbers are lists of base-10^7 limbs, least significant
 ## first, and a step adds one into the other; Roc writes a list in place
@@ -9,7 +9,7 @@
 ## where it is, as the JS's push and store do. The JS's names are spelled
 ## out here (its `a` and `b` are `total_limbs` and `addend_limbs`, its `lo`
 ## and `hi` are `smaller` and `larger`).
-FibonacciRace :: [].{
+FibonacciBignum :: [].{
 
 	base : U64
 	base = 10000000

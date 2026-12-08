@@ -45,7 +45,7 @@
 -- discarded), then five times (`runs=`), each pinned to core 1 as rung 3's
 -- are and timed from outside, start to exit, with its CPU time. node runs
 -- the race once first, untimed, the oracle every output is held to; it is
--- no contestant (x86/RACES.md, 2026-12-06). It prints the medians, this
+-- no contestant (RACES.md, 2026-12-06). It prints the medians, this
 -- tree against master and against Roc, master against Roc, and the box's
 -- health. `calibrate=1` measures the size instead: this tree's compiled
 -- executable at full size (`runs=` times, 3 unset), then at 0.5%, 1%, 2%,
@@ -119,7 +119,7 @@ const RUNG3_RUNS = 3
 
 -- One run of every contestant of the race at full size, in wall seconds,
 -- for rung 3's estimate up front: the compiled and Roc times of
--- x86/RACES.md's latest rows (fib, bank, nibble and city 2026-11-28
+-- RACES.md's latest rows (fib, bank, nibble and city 2026-11-28
 -- 20:45; rocco 2026-11-29 00:50; text 2026-11-29 01:35), node's left out
 -- since it left the races (2026-12-06).
 const ROUND_S = {fib = 80, bank = 44, nibble = 46, city = 34, rocco = 31, textrace = 46}
@@ -133,12 +133,12 @@ const ROUND_S = {fib = 80, bank = 44, nibble = 46, city = 34, rocco = 31, textra
 -- checks the box's tools against it first and refuses on a mismatch; a
 -- tool that moves moves here, in the commit that says so.
 const MANIFESTS = {
-  fib = {roc = "0.1.0_RC1", roc_app = "x86/race/fibonacci_race.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
-  bank = {roc = "0.1.0_RC1", roc_app = "x86/bank/bank_race.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
-  nibble = {roc = "0.1.0_RC1", roc_app = "x86/nibble/nibble.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
-  city = {roc = "0.1.0_RC1", roc_app = "x86/city/city.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
-  rocco = {roc = "0.1.0_RC1", roc_app = "x86/rocco/rocco.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
-  textrace = {roc = "0.1.0_RC1", roc_app = "x86/textrace/textrace.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
+  fib = {roc = "0.1.0_RC1", roc_app = "benchmark_roc_programs/fibonacci_bignum.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
+  bank = {roc = "0.1.0_RC1", roc_app = "benchmark_roc_programs/bank_race.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
+  nibble = {roc = "0.1.0_RC1", roc_app = "benchmark_roc_programs/nibble_machine.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
+  city = {roc = "0.1.0_RC1", roc_app = "benchmark_roc_programs/city.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
+  rocco = {roc = "0.1.0_RC1", roc_app = "benchmark_roc_programs/rocco.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
+  textrace = {roc = "0.1.0_RC1", roc_app = "benchmark_roc_programs/textrace.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
 }
 local manifest_paths = {} for k in keys(MANIFESTS) do if MANIFESTS[k].roc_app ~= "" then push(manifest_paths, MANIFESTS[k].roc_app) end end named_files(WHO, "MANIFESTS", manifest_paths)
 
@@ -738,7 +738,7 @@ end
 -- Each race's contestants counted by cachegrind at `counts_size`: this
 -- tree's compiled executable and the Roc contestant, each its whole run,
 -- startup included. Each output is held to node's, the oracle's, run once,
--- untimed and uncounted: node is no contestant (x86/RACES.md, 2026-12-06).
+-- untimed and uncounted: node is no contestant (RACES.md, 2026-12-06).
 function counts(names, plan)
   local cache = arg("cache", true)
   if plan then

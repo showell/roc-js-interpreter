@@ -110,6 +110,13 @@ end
 -- run's), "above" (a run above this one's), "stale" (a gone run's, removed:
 -- try again), "bare" (no holder yet) or "busy" (another live run's).
 function heavy_try(slot, where, me, who, whole)
+  -- A holder `procs()` lists is another live run's: busy, told without
+  -- starting a program, so a long wait stays inside a caller's budget of
+  -- programs (a 14-minute wait behind check.shale ran one out, 2026-12-08).
+  local seen = heavy_holder(slot)
+  if seen ~= nil and not (seen.pid == me.pid and seen.start == me.start) and heavy_listed(seen) then
+    return {state = "busy", holder = seen}
+  end
   local r = run({"mkdir", where}, {timeout_ms = 10000, tail = 3})
   if r.code == 0 then
     local mark = "one"
@@ -167,7 +174,7 @@ function heavy_lock(who, opts?)
       local h = heavy_holder(s)
       if h ~= nil and #taken == 0 then
         if h.pid == me.pid and h.start == me.start then return {took = false, paths = {}} end
-        if heavy_alive(h) and not heavy_listed(h) then
+        if not heavy_listed(h) and heavy_alive(h) then
           print("heavy lock: held by " .. h.script .. " (pid " .. h.pid .. "), a run above this one; " .. who .. " goes on under it")
           return {took = false, paths = {}}
         end
@@ -215,8 +222,8 @@ function heavy_lock(who, opts?)
     end
     sleep(poll)
     waited_ms = waited_ms + poll
-    -- Each look runs programs (dd, mkdir, date) and lists every process,
-    -- and a run's arena keeps all it ever made until it collects: a wait of
+    -- A look at a busy slot starts no program (heavy_try asks `procs()`
+    -- first), but it lists every process, and a run's arena keeps all it ever made until it collects: a wait of
     -- a few minutes ran a caller out of its arena (16 MiB unset, 2026-11-29,
     -- kava/compile_scaling.shale behind a check.shale). The loop's state is
     -- a few small values, so a collection here keeps a wait's memory flat

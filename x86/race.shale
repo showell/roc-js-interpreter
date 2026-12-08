@@ -1,6 +1,6 @@
 -- budget: steps=50000000
 -- x86/race.shale: the fib race, benchmark_kava_programs/fibonacci_bignum.kava (fib_race.js in
--- typed KavaScript), compiled by js-x86's kava mode against x86/race/fibonacci_race.roc, its line-for-line Roc
+-- typed KavaScript), compiled by js-x86's kava mode against benchmark_roc_programs/fibonacci_bignum.roc, its line-for-line Roc
 -- port, built by Roc's release build (LLVM, --opt=speed, from the shared
 -- cache). Each contestant computes the same F(N) and prints it; the
 -- race is the wall time of each one's whole run. check.shale does not run
@@ -15,9 +15,9 @@
 --
 -- `contestants=` names those that race, a comma list of CONTESTANTS' names;
 -- only theirs are built. Unless given, the race is `compiled` against `roc`,
--- as x86/ladder.shale reads it. `roc-wasm` is x86/race/fibonacci_race_wasm.roc
--- (FibonacciRace.roc, which fibonacci_race.roc shares) built by Roc's release
--- build for wasm32 on x86/roc_wasm_race_platform/, and `kava-wasm` is the
+-- as x86/ladder.shale reads it. `roc-wasm` is benchmark_roc_programs/fibonacci_bignum_wasm.roc
+-- (FibonacciBignum.roc, which fibonacci_bignum.roc shares) built by Roc's release
+-- build for wasm32 on benchmark_roc_programs/wasm_platform/, and `kava-wasm` is the
 -- race's KavaScript compiled by js-to-wasm; both are WASI commands run by
 -- wasm/host.mjs, given N as their argument (x86/wasm_contestants.shale), as
 -- x86/squares.shale races its own.
@@ -31,7 +31,7 @@
 --
 -- It builds js-x86 on the dev backend (the executable's bytes are the same
 -- whatever the driver's build), writes the race's executable under the
--- build mount, builds fibonacci_race.roc's release executable, then runs the
+-- build mount, builds fibonacci_bignum.roc's release executable, then runs the
 -- compiled executable and `fib-race-roc N`,
 -- at nice 0, one after the other, never at once (the box has 2 cores), each
 -- pinned to core 1 and timed from outside by its wall clock, start to exit,
@@ -42,16 +42,16 @@
 -- for any other N, it must be verify.js's output exactly. Each
 -- contestant's line says its wall time and whether its output matched;
 -- Roc's adds the ratio of the compiled time to Roc's. node is no contestant
--- (x86/RACES.md, 2026-12-06): it runs only verify.js, untimed, the oracle.
+-- (RACES.md, 2026-12-06): it runs only verify.js, untimed, the oracle.
 
 use("./executables.shale")
 use("./wasm_contestants.shale")
 
 const WHO = "x86/race.shale"
 const RACE = "benchmark_kava_programs/fibonacci_bignum.kava"
-const ROC_RACE = "x86/race/fibonacci_race.roc"
-const WANT_ROC_RACE = "x86: fibonacci_race.roc's release executable, a contestant"
-const ROC_WASM_RACE = "x86/race/fibonacci_race_wasm.roc"
+const ROC_RACE = "benchmark_roc_programs/fibonacci_bignum.roc"
+const WANT_ROC_RACE = "x86: fibonacci_bignum.roc's release executable, a contestant"
+const ROC_WASM_RACE = "benchmark_roc_programs/fibonacci_bignum_wasm.roc"
 const VERIFY = "x86/race/verify.js"
 const WANT_VERIFY = "node: verify.js, BigInt's answer for the race"
 const SMALL_N = 100000

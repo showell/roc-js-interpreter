@@ -1,9 +1,9 @@
 # Rocco's packages/ui/TextCorpus.roc (rocco-engine b1194ae), generated there
 # by `odin test engine` from TEXT_CORPUS in engine/text_corpus_test.odin,
 # copied here for the text race with every F32 made F64 and Ui made
-# TextLayout (x86/textrace/README.md). Its `measured` numbers are the
+# TextraceLayout (x86/textrace/README.md). Its `measured` numbers are the
 # host's, in F32.
-import TextLayout
+import TextraceLayout
 
 # The first part of the Agent Town feed line, the corpus's longest text.
 feed_head : Str
@@ -11,7 +11,7 @@ feed_head = "04:41 owner.report owner-P2 if the reviewer finds a problem"
 
 ## Rocco's text corpus: each case a text, a size and the room it is wrapped
 ## in, with the host's measure of it and Clay's lines.
-TextCorpus := [].{
+TextraceCorpus := [].{
 	Case : {
 		text : Str,
 		size : F64,
@@ -161,30 +161,30 @@ TextCorpus := [].{
 	]
 }
 
-## TextLayout.measure gives the host's font_measure numbers for every corpus case,
+## TextraceLayout.measure gives the host's font_measure numbers for every corpus case,
 ## its widths to within a thousandth of a pixel: the host's are F32, these F64
 ## (Rocco's one expect asks for equal numbers).
-expect TextCorpus.cases.keep_if(
-	|case| (TextLayout.measure(case.text, case.size).width - case.measured.width).abs() > 0.001,
+expect TextraceCorpus.cases.keep_if(
+	|case| (TextraceLayout.measure(case.text, case.size).width - case.measured.width).abs() > 0.001,
 ).map(|case| case.text) == []
 
 ## And its heights exactly.
-expect TextCorpus.cases.keep_if(
-	|case| TextLayout.measure(case.text, case.size).height != case.measured.height,
+expect TextraceCorpus.cases.keep_if(
+	|case| TextraceLayout.measure(case.text, case.size).height != case.measured.height,
 ).map(|case| case.text) == []
 
-## TextLayout.wrapped_lines gives Clay's lines for every corpus case.
-expect TextCorpus.cases.keep_if(
-	|case| TextLayout.wrapped_lines(
+## TextraceLayout.wrapped_lines gives Clay's lines for every corpus case.
+expect TextraceCorpus.cases.keep_if(
+	|case| TextraceLayout.wrapped_lines(
 		case.text,
 		{ size: case.size, width: case.width },
 	) != case.lines,
 ).map(|case| case.text) == []
 
-## TextLayout.fit never gives text wider than the width.
-expect TextCorpus.cases.keep_if(
-	|case| TextLayout.measure(
-		TextLayout.fit(case.text, { size: case.size, width: case.width }),
+## TextraceLayout.fit never gives text wider than the width.
+expect TextraceCorpus.cases.keep_if(
+	|case| TextraceLayout.measure(
+		TextraceLayout.fit(case.text, { size: case.size, width: case.width }),
 		case.size,
 	).width > case.width,
 ).map(|case| case.text) == []

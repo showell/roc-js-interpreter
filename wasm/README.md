@@ -240,7 +240,7 @@ supervision.
 - **[bench.mjs](bench.mjs)** is the one-process bench for rungs 2 and 3: a
   module timed warm in node, its output held to its program's JavaScript,
   run once, untimed, as the oracle (node's JavaScript is no contestant since
-  2026-12-06, x86/RACES.md). The module's imports are
+  2026-12-06, RACES.md). The module's imports are
   [host_imports.mjs](host_imports.mjs)'s `wasi_kept`: `fd_write` keeps
   file 1's bytes, so the timing holds no write to a file, and writes a
   trap's message on file 2 to stderr; `proc_exit`, a trap's exit, throws.

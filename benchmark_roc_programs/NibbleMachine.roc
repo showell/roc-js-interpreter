@@ -1,17 +1,17 @@
 ## The Nibble machine race, x86/nibble/nibble.js, in Roc, shared by its two
-## entries: nibble.roc, an app on Roc's default platform built to an
-## executable, and nibble_wasm.roc, an app on x86/roc_wasm_race_platform/
-## built to a WebAssembly module. Each reads the count of rounds where it
+## entries: nibble_machine.roc, an app on Roc's default platform built to an
+## executable, and nibble_machine_wasm.roc, an app on wasm_platform/ beside
+## it built to a WebAssembly module. Each reads the count of rounds where it
 ## runs and runs its rounds on `is_accepted`, the same loop in each (in
-## nibble.roc's `main!` as it was before the split, so its machine code is
-## the same as before, which a function of the loop here changed). The Nibble
+## nibble_machine.roc's `main!` as it was before the split, so its machine
+## code is the same as before, which a function of the loop here changed). The Nibble
 ## machine is one function, f : {0,1}^14 -> {0,1}, run over all 16,384 points
 ## N times. `step` and `f` are cook-levin-riff's roc/Fourteen.roc, which
 ## nibble.js was written from: the 14 bits are a number below 2^14, the top
 ## 2 bits the input, where AX starts, and the low 12 the program, six lines
 ## of two bits, line 1 the highest pair (nada 00, zero 01, decr 10, mod2 11).
 ## Each round counts the points where f is 1, which is 5,596.
-NibbleRace :: [].{
+NibbleMachine :: [].{
 
 	## The points f runs over, each round: every number below 2^14.
 	point_count : U64
