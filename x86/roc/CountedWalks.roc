@@ -44,6 +44,8 @@
 ## holds walks that push, shorten and hold `undefined` to node.
 import js.Ast
 import js.Bytecode
+import js.Compile
+import js.Parser
 import js.Successors
 import LoopInvariants
 import Versioning
@@ -82,6 +84,45 @@ CountedWalks :: [].{
 	counted_place : List(U64), U64 -> U64
 	counted_place = |steps, place| moved_place(steps, place)
 
+	## The places of a code's counted walks (`step_instructions`' shape, its
+	## one home, read back where it was written): each a hidden slot set to 0
+	## at the walk's start and moved on by 1 a step, never past the walked
+	## array's length, so a whole number from 0 below 2^53, where nothing
+	## else in the code writes the slot (`only_counted`: a later scope may
+	## reuse a hidden slot). js-x86's analysis finds them `Integer`s from the
+	## loop; js-to-wasm, which runs no such analysis, takes them as integer
+	## slots from here.
+	counted_places : Bytecode.Code -> List(U64)
+	counted_places = |code| {
+		instructions = code.ops
+		var $places = []
+		for at in 0..<instructions.len() {
+			shape = instructions.drop_first(at).take_first(10)
+			match shape {
+				[
+					LoadLocal(place),
+					LoadLocal(walked),
+					GetProperty("length", _),
+					Binary(Less, _),
+					JumpIfFalse(_),
+					LoadLocal(read),
+					LoadLocal(index),
+					GetIndex(_),
+					UpdateLocal({ slot: moved, step }),
+					Pop,
+				] if place == walked + 1 and read == walked and index == place => {
+					stepped = moved == place and is_one_up(step)
+					counts = stepped and only_counted(instructions, place)
+					if counts and !$places.contains(place) {
+						$places = $places.append(place)
+					}
+				}
+				_ => {}
+			}
+		}
+		$places
+	}
+
 	## Whether the `IterStart` at `at` starts a counted walk: no `IterNext`
 	## walks the slot it sets.
 	is_counted_start : Bytecode.Code, U64 -> Bool
@@ -90,6 +131,37 @@ CountedWalks :: [].{
 			Ok(SetLocal(slot)) => !code.ops.any(|instruction| walks_slot(instruction, slot))
 			_ => False
 		}
+}
+
+## Whether every write of `slot` in `instructions` is a counted walk's:
+## its start's `PushNumber(0.0) SetLocal(slot)`, or its step's `++`.
+only_counted : List(Bytecode.Op), U64 -> Bool
+only_counted = |instructions, slot|
+	instructions.map_with_index(|instruction, at| (instruction, at)).all(
+		|(instruction, at)|
+			match instruction {
+				SetLocal(written) if written == slot =>
+					at > 0 and is_zero_push(instructions.get(at - 1))
+				UpdateLocal({ slot: written, step }) if written == slot => is_one_up(step)
+				StoreLocal(written) | SetBoxed(written) => written != slot
+				NewBox(written) | CopyBox(written) => written != slot
+				StoreBoxed({ slot: written, .. }) => written != slot
+				AppendLocal({ slot: written, .. }) => written != slot
+				UpdateBoxed({ slot: written, .. }) => written != slot
+				IterNext({ slot: walked, .. }) => walked + 1 != slot and walked != slot
+				_ => True
+			},
+	)
+
+## Whether a step is a counted walk's `++`: up by 1, after its value.
+is_one_up : Bytecode.Update -> Bool
+is_one_up = |step| step.delta == 1.0 and step.fixity == Postfix
+
+## Whether an instruction pushes the number 0.
+is_zero_push : Try(Bytecode.Op, [OutOfBounds]) -> Bool
+is_zero_push = |found| match found {
+	Ok(PushNumber(number)) => number == 0.0
+	_ => False
 }
 
 ## How many instructions a counted step adds to the one it replaces.
@@ -243,4 +315,21 @@ step_instructions = |{ slot, spot, start, exit }| {
 		}),
 		Pop,
 	]
+}
+
+## A counted walk's place is found from its shape, and a code with no walk
+## (here, the program's own, whose function holds the walk) has none.
+expect {
+	places_of = |text| {
+		tree = Parser.program_of(text, Core) ?? crash "CountedWalks: a program that parses"
+		program = Compile.program(tree) ?? crash "CountedWalks: a program that compiles"
+		counted = CountedWalks.counted_program(program)
+		code = counted.program.codes.get(counted.program.main) ?? crash "CountedWalks: main"
+		CountedWalks.counted_places(code).len()
+	}
+	walked = Str.concat(
+		"function f() { const xs = [1, 2]; let s = 0;",
+		" for (const x of xs) s = s + x; return s; }\n",
+	)
+	places_of("let t = 0; for (const x of [1, 2]) t = t + x;") == 1 and places_of(walked) == 0
 }
