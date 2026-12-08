@@ -336,8 +336,9 @@ function day(seed: i32, talk: boolean): Day {
 
   for (let y: i32 = 0; y < WIDTH; y++) {
     for (let x: i32 = 0; x < WIDTH; x++) {
-      if (x + 1 < WIDTH) connect(streets, closed, corner(x, y), corner(x + 1, y), 1 + draw(inout random, 5));
-      if (y + 1 < WIDTH) connect(streets, closed, corner(x, y), corner(x, y + 1), 1 + draw(inout random, 5));
+      const here = corner(x, y);
+      if (x + 1 < WIDTH) connect(streets, closed, here, corner(x + 1, y), 1 + draw(inout random, 5));
+      if (y + 1 < WIDTH) connect(streets, closed, here, corner(x, y + 1), 1 + draw(inout random, 5));
     }
   }
 
