@@ -576,12 +576,12 @@ CityRace :: [].{
 			Err(Nobody) => crash "city: a census with no one in it"
 		}
 
-		for (district, { people, total_age }) in $by_district.to_list() {
-			$checksum = $checksum.add([district, people.to_str(), total_age.to_str()])
-		}
-		for (sector, count) in $sectors.to_list() {
-			$checksum = $checksum.add([sector, count.to_str()])
-		}
+		# Each Dict is walked in place, as the JS walks its Maps: no list made.
+		$checksum = $by_district.fold(
+			$checksum,
+			|running, district, { people, total_age }| running.add([district, people.to_str(), total_age.to_str()]),
+		)
+		$checksum = $sectors.fold($checksum, |running, sector, count| running.add([sector, count.to_str()]))
 		$sums = $sums.append($checksum.sum)
 		if talking {
 			people = residents.len().to_str()
@@ -616,7 +616,11 @@ CityRace :: [].{
 
 		# ── Stage 2: the clerk's office, where lookups can miss ──
 
-		registry = Dict.from_list(residents.map(|resident| (resident.id, resident)))
+		var $registry = Dict.empty()
+		for resident in residents {
+			$registry = $registry.insert(resident.id, resident)
+		}
+		registry = $registry
 		var $lookups = 0.U64
 		var $missing = 0.U64
 		for id in [3, -1, residents.len().to_i64_wrap(), 7] {
@@ -833,7 +837,7 @@ CityRace :: [].{
 			}
 		}
 		ranked : List(Usage)
-		ranked = $counts.to_list().map(|(word, count)| { word, count }).sort_with(
+		ranked = $counts.fold([], |usages, word, count| usages.append({ word, count })).sort_with(
 			|left, right|
 				if left.count != right.count {
 					if (right.count < left.count) Before else After
@@ -843,9 +847,9 @@ CityRace :: [].{
 					After
 				},
 		)
-		longest = $counts.keys().fold(
+		longest = $counts.fold(
 			"",
-			|best, word| if (word.count_utf8_bytes() > best.count_utf8_bytes()) word else best,
+			|best, word, _| if (word.count_utf8_bytes() > best.count_utf8_bytes()) word else best,
 		)
 		for { word, count } in ranked.take_first(10) {
 			$checksum = $checksum.add([word, count.to_str()])
