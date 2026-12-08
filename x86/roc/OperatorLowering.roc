@@ -678,7 +678,7 @@ OperatorLowering :: [].{
 	## flags keeps `held`'s: CF and ZF are clear only when the first is the
 	## greater and neither is a NaN (`cmova`), and CF alone when the first is
 	## at least the second (`cmovae`), so an ordering with a NaN keeps
-	## `otherwise`, as JavaScript's false.
+	## `otherwise`, as JavaScript's false: this is that rule's one home.
 	selected_items : LoweringBasics.Site,
 	{
 		state : LoweringBasics.State,
@@ -1547,8 +1547,8 @@ OperatorLowering :: [].{
 				dispatched_items(
 					dispatch,
 					{
-						fast: numbers_operated_items({ left, right, operation: Addsd }),
-						slow: [
+						fast_items: numbers_operated_items({ left, right, operation: Addsd }),
+						slow_items: [
 							Emit.load(Rdi, left),
 							Emit.load(Rsi, right),
 							Emit.call(Runtime.add),
@@ -1560,8 +1560,8 @@ OperatorLowering :: [].{
 				dispatched_items(
 					dispatch,
 					{
-						fast: numbers_ordered_items(order, left),
-						slow: [
+						fast_items: numbers_ordered_items(order, left),
+						slow_items: [
 							Emit.load(Rdi, left),
 							Emit.load(Rsi, right),
 							Emit.call(Runtime.compare),
@@ -1636,13 +1636,13 @@ OperatorLowering :: [].{
 				dispatched_items(
 					dispatch,
 					{
-						fast: [
+						fast_items: [
 							Instruction(MovsdLoad({ to: Xmm0, from: order.first })),
 							Instruction(MovsdLoad({ to: Xmm1, from: order.second })),
 							Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
 							Emit.jcc(order.fails, label),
 						],
-						slow: [
+						slow_items: [
 							Emit.load(Rdi, left),
 							Emit.load(Rsi, right),
 							Emit.call(Runtime.compare),
@@ -1672,12 +1672,12 @@ OperatorLowering :: [].{
 				dispatched_items(
 					dispatch,
 					{
-						fast: [
+						fast_items: [
 							Instruction(MovsdLoad({ to: Xmm0, from: left })),
 							Instruction(MovsdLoad({ to: Xmm1, from: right })),
 							Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
 						].concat(jumped),
-						slow: [
+						slow_items: [
 							Emit.load(Rdi, left),
 							Emit.load(Rsi, right),
 							Emit.call(Runtime.strict_equal),
@@ -1688,9 +1688,75 @@ OperatorLowering :: [].{
 					},
 				)
 			}
-			IntegerFloored(
-				{ left, right, receiver, way },
-			) => integer_floor_way_items({ left, right, receiver, way })
+			IntegerFloored({ left, right, receiver, way }) =>
+				match way {
+					ByOne => [Emit.load(Rax, left), Emit.store(receiver, Rax)]
+					Shifted(power) => [
+						Emit.load(Rax, left),
+						Instruction(
+							Shift({
+								operation: Sar,
+								reg: Rax,
+								count: power,
+							}),
+						),
+						Emit.store(receiver, Rax),
+					]
+					Multiplied({ size, signed }) => {
+						# The remainder's sign, -1 or 0, added to the quotient in `rdx`.
+						rounded =
+							if signed {
+								[
+									Emit.imm(Rax, size.to_i64_wrap()),
+									Instruction(Imul({ to: Rax, from: Rdx })),
+									Emit.minus(Rcx, Rax),
+									Instruction(
+										Shift({
+											operation: Sar,
+											reg: Rcx,
+											count: 63,
+										}),
+									),
+									Emit.plus(Rdx, Rcx),
+								]
+							} else {
+								[]
+							}
+						[Emit.load(Rcx, left)]
+							.concat(MagicDivision.magic_quotient_items({ divisor: size, signed }))
+							.concat(rounded)
+							.append(Emit.store(receiver, Rdx))
+					}
+					Divided32 => TypedLowering.div32_items({
+						left,
+						right,
+					}).append(Emit.store(receiver, Rax))
+					Divided64({ signed }) => {
+						rounded =
+							if signed {
+								[
+									Instruction(
+										Shift({
+											operation: Sar,
+											reg: Rdx,
+											count: 63,
+										}),
+									),
+									Emit.plus(Rax, Rdx),
+								]
+							} else {
+								[]
+							}
+						[
+							Emit.load(Rax, left),
+							Instruction(Cqo),
+							Emit.load(Rcx, right),
+							Instruction(Idiv(Rcx)),
+						]
+							.concat(rounded)
+							.append(Emit.store(receiver, Rax))
+					}
+				}
 			IntegersCompared({ left, right, condition }) =>
 				[
 					Emit.load(Rax, left),
@@ -1896,23 +1962,23 @@ compare_read_items = |
 		[Emit.cmp_imm(Rax, value)]
 	}
 
-## An operator's statements as its dispatch says: `fast`, in line, `slow`,
-## the runtime's routine, or `fast` when the tests find both numbers and
-## `slow` on the slow way.
+## An operator's statements as its dispatch says: `fast_items`, in line,
+## `slow_items`, the runtime's routine, or `fast_items` when the tests find
+## both numbers and `slow_items` on the slow way.
 dispatched_items : OperatorLowering.Dispatch,
 {
-	fast : List(Assembly.Statement),
-	slow : List(Assembly.Statement),
+	fast_items : List(Assembly.Statement),
+	slow_items : List(Assembly.Statement),
 } -> List(Assembly.Statement)
-dispatched_items = |dispatch, { fast, slow }|
+dispatched_items = |dispatch, { fast_items, slow_items }|
 	match dispatch {
-		InlineOnly => fast
-		RoutineOnly => slow
+		InlineOnly => fast_items
+		RoutineOnly => slow_items
 		NumbersFirst({ tests, way }) =>
 			tested_items(tests, way.slow)
-				.concat(fast)
+				.concat(fast_items)
 				.concat([Emit.jmp(way.done), Emit.slow_mark(way)])
-				.concat(slow)
+				.concat(slow_items)
 				.append(Emit.mark(way.done))
 	}
 
@@ -2227,83 +2293,6 @@ word_stored_items = |stored|
 			Instruction(MovsdStore({ to: place, from: Xmm0 })),
 		]
 		AsInteger(place) => [Emit.store(place, Rax)]
-	}
-
-## The statements of `Math.floor(a / b)` of the `Integer`s at `left` and
-## `right` the way `way` says, the quotient at `receiver`. A signed
-## dividend's quotient, rounded toward 0, takes 1 where the remainder is
-## negative.
-integer_floor_way_items : {
-	left : X86.Mem,
-	right : X86.Mem,
-	receiver : X86.Mem,
-	way : OperatorLowering.FloorWay,
-} -> List(Assembly.Statement)
-integer_floor_way_items = |{ left, right, receiver, way }|
-	match way {
-		ByOne => [Emit.load(Rax, left), Emit.store(receiver, Rax)]
-		Shifted(power) => [
-			Emit.load(Rax, left),
-			Instruction(
-				Shift({
-					operation: Sar,
-					reg: Rax,
-					count: power,
-				}),
-			),
-			Emit.store(receiver, Rax),
-		]
-		Multiplied({ size, signed }) => {
-			# The remainder's sign, -1 or 0, added to the quotient in `rdx`.
-			rounded =
-				if signed {
-					[
-						Emit.imm(Rax, size.to_i64_wrap()),
-						Instruction(Imul({ to: Rax, from: Rdx })),
-						Emit.minus(Rcx, Rax),
-						Instruction(
-							Shift({
-								operation: Sar,
-								reg: Rcx,
-								count: 63,
-							}),
-						),
-						Emit.plus(Rdx, Rcx),
-					]
-				} else {
-					[]
-				}
-			[Emit.load(Rcx, left)]
-				.concat(MagicDivision.magic_quotient_items({ divisor: size, signed }))
-				.concat(rounded)
-				.append(Emit.store(receiver, Rdx))
-		}
-		Divided32 => TypedLowering.div32_items({ left, right }).append(Emit.store(receiver, Rax))
-		Divided64({ signed }) => {
-			rounded =
-				if signed {
-					[
-						Instruction(
-							Shift({
-								operation: Sar,
-								reg: Rdx,
-								count: 63,
-							}),
-						),
-						Emit.plus(Rax, Rdx),
-					]
-				} else {
-					[]
-				}
-			[
-				Emit.load(Rax, left),
-				Instruction(Cqo),
-				Emit.load(Rcx, right),
-				Instruction(Idiv(Rcx)),
-			]
-				.concat(rounded)
-				.append(Emit.store(receiver, Rax))
-		}
 	}
 
 ## `%` of the value at `left` by a whole number known before the program

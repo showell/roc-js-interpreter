@@ -946,7 +946,9 @@ TypedLowering :: [].{
 		})
 	}
 
-	## The statements of a chain's compare's cold way (`ChainCompare`).
+	## The statements of a chain's compare's cold way (`ChainCompare`), the
+	## one home of its range tests' and throws' order, which this module's
+	## traps own and OperatorLowering's integer jump emits.
 	chain_compare_items : TypedLowering.ChainCompare -> List(Assembly.Statement)
 	chain_compare_items = |{ left, target, bound, tests }|
 		[
