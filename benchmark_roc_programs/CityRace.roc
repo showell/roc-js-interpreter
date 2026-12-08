@@ -434,19 +434,22 @@ CityRace :: [].{
 		var $done = Set.empty()
 		var $searching = True
 		while $searching {
-			var $nearest = Err(Nobody)
-			for (place, blocks) in $distance.to_list() {
-				if !$done.contains(place) {
-					closer = match $nearest {
-						Ok(near) => blocks < value_at($distance, near)
-						Err(Nobody) => True
-					}
-					if closer {
-						$nearest = Ok(place)
-					}
-				}
-			}
-			match $nearest {
+			# The scan walks the Dict in place, as the JS walks its Map: no copy.
+			done = $done
+			distance = $distance
+			nearest = distance.fold(
+				Err(Nobody),
+				|found, place, blocks|
+					if done.contains(place) {
+						found
+					} else {
+						match found {
+							Ok(near) => if (blocks < value_at(distance, near)) Ok(place) else found
+							Err(Nobody) => Ok(place)
+						}
+					},
+			)
+			match nearest {
 				Ok(near) => {
 					$done = $done.insert(near)
 					# The JS asks `has` before `get`, and so does the port.
