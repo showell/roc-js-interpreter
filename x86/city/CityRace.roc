@@ -449,16 +449,15 @@ CityRace :: [].{
 			match $nearest {
 				Ok(near) => {
 					$done = $done.insert(near)
-					ways = match streets.get(near) {
-						Ok(found) => found
-						Err(KeyNotFound) => []
-					}
-					for { to, length } in ways {
-						near_blocks = value_at($distance, near)
-						through = near_blocks + length
-						if !$distance.contains(to) or through < value_at($distance, to) {
-							$distance = $distance.insert(to, through)
-							$previous = $previous.insert(to, near)
+					# The JS asks `has` before `get`, and so does the port.
+					if streets.contains(near) {
+						for { to, length } in value_at(streets, near) {
+							near_blocks = value_at($distance, near)
+							through = near_blocks + length
+							if !$distance.contains(to) or through < value_at($distance, to) {
+								$distance = $distance.insert(to, through)
+								$previous = $previous.insert(to, near)
+							}
 						}
 					}
 				}
@@ -495,14 +494,15 @@ CityRace :: [].{
 	corners_walked : Dict(Str, U64), { previous : Dict(Str, Str), far : Str } -> List(Str)
 	corners_walked = |distance, { previous, far }| {
 		var $walk = []
-		var $at = if (distance.contains(far)) Ok(far) else Err(KeyNotFound)
-		while $at.is_ok() {
-			match $at {
-				Ok(place) => {
-					$walk = $walk.prepend(place)
-					$at = previous.get(place)
-				}
-				Err(KeyNotFound) => {}
+		var $at = far
+		var $walking = distance.contains(far)
+		while $walking {
+			$walk = $walk.prepend($at)
+			# The JS asks `has` before `get`, and so does the port.
+			if previous.contains($at) {
+				$at = value_at(previous, $at)
+			} else {
+				$walking = False
 			}
 		}
 		$walk
@@ -538,10 +538,8 @@ CityRace :: [].{
 		var $sectors = Dict.empty()
 		for { job, .. } in residents {
 			sector = sector_of(job)
-			before = match $sectors.get(sector) {
-				Ok(count) => count
-				Err(KeyNotFound) => 0.U64
-			}
+			# The JS asks `has` before `get`, and so does the port.
+			before = if ($sectors.contains(sector)) value_at($sectors, sector) else 0.U64
 			$sectors = $sectors.insert(sector, before + 1)
 		}
 
@@ -553,9 +551,10 @@ CityRace :: [].{
 		for person in residents {
 			{ district, age, job, .. } = person
 			counted : DistrictCount
-			counted = match $by_district.get(district) {
-				Ok(found) => found
-				Err(KeyNotFound) => { people: 0, total_age: 0 }
+			counted = if $by_district.contains(district) {
+				value_at($by_district, district)
+			} else {
+				{ people: 0, total_age: 0 }
 			}
 			$by_district = $by_district.insert(
 				district,
@@ -742,9 +741,10 @@ CityRace :: [].{
 		])
 		$sums = $sums.append($checksum.sum)
 		if talking {
-			far_text = match distance.get(far) {
-				Ok(blocks) => blocks.to_str()
-				Err(KeyNotFound) => "unreachable"
+			far_text = if distance.contains(far) {
+				value_at(distance, far).to_str()
+			} else {
+				"unreachable"
 			}
 			# Math.round of a positive number: the floor of it plus a half.
 			hundredths = (straight * 100.0 + 0.5).to_u64_wrap().to_str()
@@ -827,10 +827,7 @@ CityRace :: [].{
 				$word = $word.replace_each(mark, "")
 			}
 			if $word != "" {
-				before = match $counts.get($word) {
-					Ok(count) => count
-					Err(KeyNotFound) => 0.U64
-				}
+				before = if ($counts.contains($word)) value_at($counts, $word) else 0.U64
 				$counts = $counts.insert($word, before + 1)
 			}
 		}
