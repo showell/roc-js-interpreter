@@ -194,9 +194,11 @@ KavaTyping :: [].{
 					}
 				}
 				Ok({
-					traps: in_order(
-						judged.traps,
-						{ body_findings: |body| body.traps, given: |_| [] },
+					traps: KavaTyping.once_each(
+						in_order(
+							judged.traps,
+							{ body_findings: |body| body.traps, given: |_| [] },
+						),
 					),
 					declared_fields,
 					bindings: $bindings,
@@ -205,6 +207,30 @@ KavaTyping :: [].{
 				})
 			}
 		}
+	}
+
+	## Each trap once, in the order it was first met. A trap is one place's
+	## check, but an expression can be typed twice: `either` types a literal
+	## operand again with the wanted type, and a ternary of two literals is
+	## one, so `1 + (i % 2 === 0 ? 1 : 0)` met its `%` twice, and the
+	## checked build wrote two overlapping edits for it.
+	once_each : List(KavaTypingProved.Trap) -> List(KavaTypingProved.Trap)
+	once_each = |traps| {
+		# Traps met so far, by their place (a line and a column), so a
+		# trap is compared only with those at its own place.
+		var $at_place = Dict.empty()
+		var $kept = []
+		for trap in traps {
+			place = (trap.at.line, trap.at.column)
+			here = $at_place.get(place) ?? []
+			if !here.contains(trap) {
+				# Let go of the place's list before it grows, so it isn't copied.
+				$at_place = $at_place.insert(place, [])
+				$at_place = $at_place.insert(place, here.append(trap))
+				$kept = $kept.append(trap)
+			}
+		}
+		$kept
 	}
 
 	## What the walk found, in the order a walk that met each function body
