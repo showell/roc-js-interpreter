@@ -144,13 +144,15 @@ RuntimeBuilders :: [].{
 	## to it before the call is still there for a call after. Every other
 	## call writes both. Moves' busy fact reads this one list (a call reads
 	## the argument registers some way has written since a call that didn't
-	## keep them); `prefix` names a family of labels (the allocator's, one a
-	## kind).
-	argument_keepers : List({ label : Str, prefix : Bool, keeps : List(X86.Register) })
+	## keep them); `StartingWith` names a family of labels (the allocator's,
+	## one a kind).
+	argument_keepers : List(
+		{ label : [Exactly(Str), StartingWith(Str)], keeps : List(X86.Register) },
+	)
 	argument_keepers = [
-		{ label: "runtime_allocate_", prefix: True, keeps: [Rsi] },
-		{ label: "runtime_keep_item_kind", prefix: False, keeps: [Rsi, Rdi] },
-		{ label: "runtime_conversion_check", prefix: False, keeps: [Rsi, Rdi] },
+		{ label: StartingWith("runtime_allocate_"), keeps: [Rsi] },
+		{ label: Exactly("runtime_keep_item_kind"), keeps: [Rsi, Rdi] },
+		{ label: Exactly("runtime_conversion_check"), keeps: [Rsi, Rdi] },
 	]
 
 	stop_routines : List(Str)

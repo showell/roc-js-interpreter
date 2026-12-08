@@ -249,7 +249,11 @@ Moves :: [].{
 		# (`RuntimeBuilders.argument_keepers`): a forward walk along the
 		# jumps, met at each label as the union of what reaches it, so a
 		# value written before a branch counts at a call on either way.
+		# Each named label starts with nothing reaching it.
 		var $at_label = Dict.empty()
+		for label in named {
+			$at_label = $at_label.insert(label, 0)
+		}
 		var $call_reads = Dict.empty()
 		var $flowed = False
 		while !$flowed {
@@ -260,31 +264,44 @@ Moves :: [].{
 			for statement in statements {
 				match statement {
 					Mark(label) | SlowMark({ label, done: _ }) => {
-						reached = $at_label.get(label) ?? 0
+						fell = if $falls {
+							$state
+						} else {
+							0
+						}
 						$state =
 							if base.addressed.contains(label) {
 								arguments
-							} else if named.contains(label) or !$falls {
+							} else if named.contains(label) {
 								both(
-									if $falls {
-										$state
-									} else {
-										0
-									},
-									reached,
+									fell,
+									$at_label.get(label) ?? crash "Moves.busy_sets: a named label",
 								)
 							} else {
-								$state
+								fell
 							}
 						$falls = True
 					}
 					CallTo(label) => {
 						$call_reads = $call_reads.insert($forward, both(others, $state))
-						$state = U32.bitwise_and($state, kept_arguments(label))
+						kept = RuntimeBuilders.argument_keepers.keep_if(
+							|keeper|
+								match keeper.label {
+									Exactly(exact) => label == exact
+									StartingWith(start) => label.starts_with(start)
+								},
+						)
+						$state = U32.bitwise_and(
+							$state,
+							kept.fold(0, |bits, keeper| both(bits, units_of(keeper.keeps))),
+						)
 						$falls = True
 					}
 					JmpTo(label) | JccTo({ condition: _, label }) => {
-						now = both($at_label.get(label) ?? 0, $state)
+						now = both(
+							$at_label.get(label) ?? crash "Moves.busy_sets: a jump's label",
+							$state,
+						)
 						if $at_label.get(label) != Ok(now) {
 							$at_label = $at_label.insert(label, now)
 							$flowed = False
@@ -923,21 +940,6 @@ stop_units = {
 		$units = $units.insert(label, bits)
 	}
 	$units
-}
-
-## The argument registers (rsi, rdi) a call of `label` leaves as they
-## were, as bits: what `RuntimeBuilders.argument_keepers` declares; none
-## for any other routine.
-kept_arguments : Str -> U32
-kept_arguments = |label| {
-	kept = RuntimeBuilders.argument_keepers.keep_if(
-		|keeper| if keeper.prefix {
-			label.starts_with(keeper.label)
-		} else {
-			label == keeper.label
-		},
-	)
-	kept.fold(0, |bits, keeper| both(bits, units_of(keeper.keeps)))
 }
 
 ## Whether a label's address is taken, here or beside.
