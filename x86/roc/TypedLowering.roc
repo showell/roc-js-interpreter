@@ -2529,20 +2529,24 @@ typed_items = |site, plan|
 					}
 				_ => [Instruction(Imul({ to: Rax, from: Rcx }))]
 			}
-			thrown = thrown_items(site, { message: trap.overflow, label })
+			# The throw is made only where a test is: a `%`'s trap has no
+			# overflow text to number (`LoweringBasics.text_label`).
 			tested = match test {
 				Untested => []
-				OverflowTested => [Emit.jcc(No, label)].concat(thrown)
+				OverflowTested =>
+					[Emit.jcc(No, label)].concat(
+						thrown_items(site, { message: trap.overflow, label }),
+					)
 				OverflowAndRangeTested =>
 					[
 						[Emit.jcc(O, fail)],
 						range_tested_items({ scalar: trap.scalar, range: trap.range, label }),
 						[Emit.mark(fail)],
-						thrown,
+						thrown_items(site, { message: trap.overflow, label }),
 					].join()
 				RangeTested =>
 					range_tested_items({ scalar: trap.scalar, range: trap.range, label })
-						.concat(thrown)
+						.concat(thrown_items(site, { message: trap.overflow, label }))
 			}
 			[
 				loaded,
