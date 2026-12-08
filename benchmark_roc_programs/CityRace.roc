@@ -434,22 +434,19 @@ CityRace :: [].{
 		var $done = Set.empty()
 		var $searching = True
 		while $searching {
-			# The scan walks the Dict in place, as the JS walks its Map: no copy.
-			done = $done
-			distance = $distance
-			nearest = distance.fold(
-				Err(Nobody),
-				|found, place, blocks|
-					if done.contains(place) {
-						found
-					} else {
-						match found {
-							Ok(near) => if (blocks < value_at(distance, near)) Ok(place) else found
-							Err(Nobody) => Ok(place)
-						}
-					},
-			)
-			match nearest {
+			var $nearest = Err(Nobody)
+			for (place, blocks) in $distance {
+				if !$done.contains(place) {
+					closer = match $nearest {
+						Ok(near) => blocks < value_at($distance, near)
+						Err(Nobody) => True
+					}
+					if closer {
+						$nearest = Ok(place)
+					}
+				}
+			}
+			match $nearest {
 				Ok(near) => {
 					$done = $done.insert(near)
 					# The JS asks `has` before `get`, and so does the port.
@@ -576,12 +573,12 @@ CityRace :: [].{
 			Err(Nobody) => crash "city: a census with no one in it"
 		}
 
-		# Each Dict is walked in place, as the JS walks its Maps: no list made.
-		$checksum = $by_district.fold(
-			$checksum,
-			|running, district, { people, total_age }| running.add([district, people.to_str(), total_age.to_str()]),
-		)
-		$checksum = $sectors.fold($checksum, |running, sector, count| running.add([sector, count.to_str()]))
+		for (district, { people, total_age }) in $by_district {
+			$checksum = $checksum.add([district, people.to_str(), total_age.to_str()])
+		}
+		for (sector, count) in $sectors {
+			$checksum = $checksum.add([sector, count.to_str()])
+		}
 		$sums = $sums.append($checksum.sum)
 		if talking {
 			people = residents.len().to_str()
@@ -836,8 +833,12 @@ CityRace :: [].{
 				$counts = $counts.insert($word, before + 1)
 			}
 		}
+		var $usages = []
+		for (word, count) in $counts {
+			$usages = $usages.append({ word, count })
+		}
 		ranked : List(Usage)
-		ranked = $counts.fold([], |usages, word, count| usages.append({ word, count })).sort_with(
+		ranked = $usages.sort_with(
 			|left, right|
 				if left.count != right.count {
 					if (right.count < left.count) Before else After
@@ -847,10 +848,13 @@ CityRace :: [].{
 					After
 				},
 		)
-		longest = $counts.fold(
-			"",
-			|best, word, _| if (word.count_utf8_bytes() > best.count_utf8_bytes()) word else best,
-		)
+		var $longest = ""
+		for (word, _) in $counts {
+			if word.count_utf8_bytes() > $longest.count_utf8_bytes() {
+				$longest = word
+			}
+		}
+		longest = $longest
 		for { word, count } in ranked.take_first(10) {
 			$checksum = $checksum.add([word, count.to_str()])
 		}
