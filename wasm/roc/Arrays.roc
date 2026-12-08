@@ -240,38 +240,57 @@ Arrays :: [].{
 		])
 	}
 
+	## `word_item_routine(array, index)`: `item_routine`'s for an `i64[]`
+	## laid out as words (`Whole`, ItemLayouts' `Words64`), the item the
+	## `i64` integer itself.
+	word_item_routine : U64
+	word_item_routine = 12
+
+	## `word_store_routine(array, index, x)`: `store_routine`'s for an `i64[]`
+	## laid out as words, `x` an `i64` integer.
+	word_store_routine : U64
+	word_store_routine = 13
+
+	## `word_push_routine(array, x)`: `push_routine`'s for an `i64[]` laid out
+	## as words, `x` an `i64` integer, outgrown items moved to a RawItems block.
+	word_push_routine : U64
+	word_push_routine = 14
+
 	## How many routines `routines` gives; the objects' (wasm/roc/Objects.roc)
 	## follow them.
 	routines_count : U64
-	routines_count = 12
+	routines_count = 15
 
 	## How far an item's index is shifted to its place in an array of these
 	## items: 0 for booleans, one byte an item; 3 for any other, 8 bytes.
 	item_shift : Fields.Field -> I32
 	item_shift = |items| match items {
 		Boolean => 0
-		_ => value_shift
+		Number | Whole | Text | Array(_) | Object(_) => value_shift
 	}
 
 	## The routine for an array of these items that does what the numbers'
 	## routine `number` does (`item_routine`, `store_routine` or
 	## `push_routine`): that one for numbers, its byte twin for booleans, its
-	## value twin for any other, by what each item holds (`held`).
+	## word twin for an `i64[]`'s words, its value twin for any other, by what
+	## each item holds (`held`).
 	routine_of : { held : Fields.Field, number : U64 } -> U64
 	routine_of = |{ held, number }| match held {
 		Number => number
 		Boolean => number + Arrays.byte_item_routine - Arrays.item_routine
-		_ => number + Arrays.value_item_routine - Arrays.item_routine
+		Whole => number + Arrays.word_item_routine - Arrays.item_routine
+		Text | Array(_) | Object(_) => number + Arrays.value_item_routine - Arrays.item_routine
 	}
 
 	## The kind code of the record of an array of these items: a
-	## NumbersArray's for numbers, a BooleanBytes' for booleans, an Array's
-	## for any other.
+	## NumbersArray's for numbers, a BooleanBytes' for booleans, an
+	## I64Words' for an `i64[]`'s words, an Array's for any other.
 	record_code : Fields.Field -> I32
 	record_code = |items| match items {
 		Number => numbers_code
 		Boolean => booleans_code
-		_ => values_code
+		Whole => words_code
+		Text | Array(_) | Object(_) => values_code
 	}
 
 	## The code that makes an array of `count` items held as `held` says,
@@ -290,12 +309,13 @@ Arrays :: [].{
 	]
 
 	## The code that loads the item at the address on the stack as its wasm
-	## value: a number's double, a boolean's byte, any other's boxed `i64`.
+	## value: a number's double, a boolean's byte, a word's `i64` integer, any
+	## other's boxed `i64`.
 	item_load_instructions : Fields.Field -> List(Wasm.Instruction)
 	item_load_instructions = |items| match items {
 		Number => [F64Load(Arrays.item_place)]
 		Boolean => [I32Load8U(byte_place)]
-		_ => [I64Load(Arrays.item_place)]
+		Whole | Text | Array(_) | Object(_) => [I64Load(Arrays.item_place)]
 	}
 
 	## The code that stores a literal's items, each's wasm value made by its
@@ -365,6 +385,7 @@ Arrays :: [].{
 		push = first + Arrays.push_routine
 		value_push = first + Arrays.value_push_routine
 		byte_push = first + Arrays.byte_push_routine
+		word_push = first + Arrays.word_push_routine
 		numbers_stored = F64Store(Arrays.item_place)
 		bytes_stored = I32Store8(byte_place)
 		values_stored = I64Store(Arrays.item_place)
@@ -396,6 +417,7 @@ Arrays :: [].{
 					allocate,
 					free,
 					shift: value_shift,
+					grown: items_code,
 				}),
 			},
 			{
@@ -423,6 +445,7 @@ Arrays :: [].{
 					allocate,
 					free,
 					shift: value_shift,
+					grown: items_code,
 				}),
 			},
 			{
@@ -447,6 +470,7 @@ Arrays :: [].{
 					allocate,
 					free,
 					shift: 0,
+					grown: raw_items_code,
 				}),
 			},
 			{
@@ -458,6 +482,34 @@ Arrays :: [].{
 				signature: { parameters: [I64, I64], results: [I64] },
 				locals: List.repeat(I32, 10),
 				instructions: joining_instructions(allocate),
+			},
+			{
+				signature: { parameters: [I64, F64], results: [I64] },
+				locals: [I32],
+				instructions: reading_instructions({
+					shift: value_shift,
+					load: I64Load(Arrays.item_place),
+				}),
+			},
+			{
+				signature: { parameters: [I64, F64, I64], results: [I64] },
+				locals: [I32],
+				instructions: storing_instructions({
+					store: values_stored,
+					push: word_push,
+					shift: value_shift,
+				}),
+			},
+			{
+				signature: { parameters: [I64, I64], results: [F64] },
+				locals: [I32, I32, I32, I32, I32, I32],
+				instructions: appending_instructions({
+					store: values_stored,
+					allocate,
+					free,
+					shift: value_shift,
+					grown: raw_items_code,
+				}),
 			},
 		]
 	}
@@ -618,7 +670,9 @@ joining_instructions = |allocate| {
 }
 
 ## `reserve(array, count, shift)` (`reserve_routine`): when the length and
-## `count` pass the room, a block of the least power of two that holds that
+## `count` pass the room, the items moved to a RawItems block when the
+## record is raw (bytes or words: its header's code at least BooleanBytes'),
+## else to an Items block: a block of the least power of two that holds that
 ## room and its header (`class_payload_instructions`), the items copied in,
 ## its address and its whole room stored.
 reserving_instructions : { allocate : U64, free : Arrays.Frees } -> List(Wasm.Instruction)
@@ -664,8 +718,15 @@ reserving_instructions = |{ allocate, free }| {
 			LocalTee(items),
 			I64Const(Arrays.header_bits(raw_items_code)),
 			I64Const(Arrays.header_bits(items_code)),
-			LocalGet(shift),
-			I32Eqz,
+			# A raw record's (BooleanBytes 16, I64Words 18) items are raw.
+			LocalGet(record),
+			I32Const(8),
+			I32Sub,
+			I64Load(record_word(0)),
+			I64Const(48),
+			I64ShrU,
+			I64Const(booleans_code.to_i64()),
+			I64GeU,
 			Select,
 			LocalGet(asked),
 			I64ExtendI32U,
@@ -758,17 +819,13 @@ numbers_code = 14
 booleans_code : I32
 booleans_code = 16
 
+## I64Words (x86/ARRAY_LAYOUTS.md, D6): a record whose items are `i64`
+## integers, an `i64[]`'s words.
+words_code : I32
+words_code = 18
+
 raw_items_code : I64
 raw_items_code = 17
-
-## The kind code of an items block of 2^`shift` bytes an item: RawItems for
-## bytes, else Items.
-items_block_code : I32 -> I64
-items_block_code = |shift| if shift == 0 {
-	raw_items_code
-} else {
-	items_code
-}
 
 ## How far a value item's index is shifted to its place: 8 bytes an item.
 value_shift : I32
@@ -953,8 +1010,9 @@ storing_instructions = |{ store, push, shift }| {
 		])
 }
 
-## `push(array, x)`: a full record's items copied to an Items block (a
-## RawItems block for bytes) of the least power of two that holds twice the
+## `push(array, x)`: a full record's items copied to a block of kind
+## `grown` (Items for values and numbers, RawItems for bytes and words) of
+## the least power of two that holds twice the
 ## room and its header (`class_payload_instructions`), its address and whole
 ## room stored; then `x` stored past the last item by `store` and the length
 ## moved on.
@@ -963,8 +1021,9 @@ appending_instructions : {
 	allocate : U64,
 	free : Arrays.Frees,
 	shift : I32,
+	grown : I64,
 } -> List(Wasm.Instruction)
-appending_instructions = |{ store, allocate, free, shift }| {
+appending_instructions = |{ store, allocate, free, shift, grown }| {
 	array = 0
 	x = 1
 	record = 2
@@ -1003,7 +1062,7 @@ appending_instructions = |{ store, allocate, free, shift }| {
 			LocalTee(items),
 		])
 		.concat([
-			I64Const(Arrays.header_bits(items_block_code(shift))),
+			I64Const(Arrays.header_bits(grown)),
 			LocalGet(asked),
 			I64ExtendI32U,
 			I64Or,
@@ -1103,10 +1162,10 @@ expect {
 		}
 }
 
-## A grown block's code: RawItems (17) for bytes, shift 0, and Items (3)
-## for 8-byte items, shift 3; each push routine writes its own, and
-## `reserve`, which takes the shift as its argument 2, selects RawItems
-## when that shift is 0 and Items when it isn't.
+## A grown block's code: RawItems (17) for bytes and words, Items (3) for
+## numbers and values; each push routine writes its own, and `reserve`
+## selects RawItems when its record's header code is a raw record's (at
+## least 16) and Items when it isn't.
 expect {
 	routines = Arrays.routines({
 		first: 0,
@@ -1125,18 +1184,24 @@ expect {
 				)
 			Err(_) => []
 		}
-	items_block_code(0) == 17
-		and items_block_code(3) == 3
-		and header_codes(Arrays.byte_push_routine) == [17]
+	header_codes(Arrays.byte_push_routine) == [17]
+		and header_codes(Arrays.word_push_routine) == [17]
 		and header_codes(Arrays.push_routine) == [3]
 		and header_codes(Arrays.value_push_routine) == [3]
-		and header_codes(Arrays.reserve_routine) == [17, 3]
+		and header_codes(Arrays.reserve_routine) == [17, 3, 0, 0]
 		and match routines.get(Arrays.reserve_routine) {
 			Ok(routine) =>
 				routine.instructions.map_with_index(|each, at| (each, at)).any(
 					|(each, at)|
 						match (each, routine.instructions.drop_first(at + 1).take_first(3)) {
-							(I64Const(_), [I64Const(_), LocalGet(2), I32Eqz]) => True
+							(
+								I64Const(_),
+								[
+									I64Const(_),
+									LocalGet(3),
+									I32Const(8),
+								],
+							) => True
 							_ => False
 						},
 				)
@@ -1185,14 +1250,16 @@ expect {
 	loads_double and loads_byte
 }
 
-## Each numbers' routine has its value twin and its byte twin.
+## Each numbers' routine has its value twin, its byte twin and its word twin.
 expect {
 	numbers = [Arrays.item_routine, Arrays.store_routine, Arrays.push_routine]
 	twins = numbers.map(|number| Arrays.routine_of({ held: Text, number }))
 	bytes = numbers.map(|number| Arrays.routine_of({ held: Boolean, number }))
+	words = numbers.map(|number| Arrays.routine_of({ held: Whole, number }))
 	values = [Arrays.value_item_routine, Arrays.value_store_routine, Arrays.value_push_routine]
 	byte_twins = [Arrays.byte_item_routine, Arrays.byte_store_routine, Arrays.byte_push_routine]
-	twins == values and bytes == byte_twins
+	word_twins = [Arrays.word_item_routine, Arrays.word_store_routine, Arrays.word_push_routine]
+	twins == values and bytes == byte_twins and words == word_twins
 }
 
 ## An owned literal's free (`owned_freed_instructions`): nothing unless its

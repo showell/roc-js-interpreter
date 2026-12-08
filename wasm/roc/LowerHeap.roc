@@ -84,54 +84,73 @@ LowerHeap :: [].{
 
 	## An array literal of `count` items of one kind: the array made, each
 	## item stored in its place, through the scratch `i64`. An empty literal's
-	## items are its hint's, or pending while there is none.
+	## items are its hint's, or pending while there is none. A literal the
+	## program keeps as words (`words`, by its `[`'s `place`) holds `i64`
+	## words, each item made an `Integer` (kava proved it an i64, so exactly).
 	array_made : Context,
 	{
 		low : Low,
 		count : U64,
 		at : U64,
+		place : Ast.Where,
 	} -> Try(Low, Str)
-	array_made = |context, { low, count, at }| {
-		ready = LowerStack.spill(low)
-		size = ready.stack_entries.len()
+	array_made = |context, { low, count, at, place }| {
+		words = context.words.contains(place)
+		size = low.stack_entries.len()
 		base = size - count
-		items = ready.stack_entries.drop_first(base).map(|entry| entry.kind)
-		held = match items.first() {
-			Err(_) => {
-				site = { code: context.index, at }
-				# While the kinds are gathered the array's kind names its site, so
-				# it is the same from pass to pass; then it is its hint's.
-				if context.gathering {
-					Pending(site)
-				} else {
-					match context.hint_items.get(site) {
-						Ok(hinted) => hinted
-						Err(_) => Settled(Number)
-					}
-				}
+		var $whole = low
+		if words {
+			for depth in base..<size {
+				$whole = LowerStack.integer_at($whole, depth)
 			}
-			Ok(kind) => {
-				fields = items.map_try(
-					|each|
-						match LowerTypes.field_of_kind(each) {
-							Ok(found) => Ok(found)
-							Err(_) => Err("an array of ${LowerTypes.kind_said(each)}")
-						},
-				)?
-				# While the kinds are gathered, an empty literal among the items
-				# takes the others' field.
-				known = fields.find_first(|each| !Fields.is_pending(each))
-				chosen = known ?? (fields.first() ?? Number)
-				for i in 0..<fields.len() {
-					each_field = LowerTypes.item_at(fields, i)
-					pending = Fields.is_pending(each_field) or Fields.is_pending(chosen)
-					if each_field != chosen and !(context.gathering and pending) {
-						other = LowerTypes.item_at(items, i)
-						said = "${LowerTypes.kind_said(kind)} and ${LowerTypes.kind_said(other)}"
-						return Err("an array literal of ${said}")
+		}
+		ready = LowerStack.spill($whole)
+		items = ready.stack_entries.drop_first(base).map(|entry| entry.kind)
+		if words and !items.all(|kind| kind == Integer) {
+			return Err("an i64[] literal of an item that is no integer")
+		}
+		held = if words {
+			Settled(Whole)
+		} else {
+			match items.first() {
+				Err(_) => {
+					site = { code: context.index, at }
+					# While the kinds are gathered the array's kind names its site, so
+					# it is the same from pass to pass; then it is its hint's.
+					if context.gathering {
+						Pending(site)
+					} else {
+						match context.hint_items.get(site) {
+							Ok(hinted) => hinted
+							Err(_) => Settled(Number)
+						}
 					}
 				}
-				Settled(chosen)
+				Ok(kind) => {
+					fields = items.map_try(
+						|each|
+							match LowerTypes.field_of_kind(each) {
+								Ok(found) => Ok(found)
+								Err(_) => Err("an array of ${LowerTypes.kind_said(each)}")
+							},
+					)?
+					# While the kinds are gathered, an empty literal among the items
+					# takes the others' field.
+					known = fields.find_first(|each| !Fields.is_pending(each))
+					chosen = known ?? (fields.first() ?? Number)
+					for i in 0..<fields.len() {
+						each_field = LowerTypes.item_at(fields, i)
+						pending = Fields.is_pending(each_field) or Fields.is_pending(chosen)
+						if each_field != chosen and !(context.gathering and pending) {
+							other = LowerTypes.item_at(items, i)
+							first_said = LowerTypes.kind_said(kind)
+							other_said = LowerTypes.kind_said(other)
+							said = "${first_said} and ${other_said}"
+							return Err("an array literal of ${said}")
+						}
+					}
+					Settled(chosen)
+				}
 			}
 		}
 		# Rule O1 keeps the value for its free (`owned_sites`).
@@ -216,11 +235,8 @@ LowerHeap :: [].{
 						I32Add,
 					].concat(Arrays.item_load_instructions(emitted_field(context, items)))
 				} else {
-					read = array_routine(
-						taken.low,
-						{ held: emitted_field(context, items), number: Arrays.item_routine },
-					)
-					[read]
+					field = emitted_field(context, items)
+					checked_read_instructions(texts, { index: frame, field })
 				}
 				Ok(LowerStack.push(taken.low, { kind, instructions: code }))
 			}
@@ -239,11 +255,9 @@ LowerHeap :: [].{
 						I32Add,
 					].concat(Arrays.item_load_instructions(emitted_field(context, items)))
 				} else {
-					read = array_routine(
-						taken.low,
-						{ held: emitted_field(context, items), number: Arrays.item_routine },
-					)
-					[F64ConvertI64S, read]
+					field = emitted_field(context, items)
+					read = checked_read_instructions(texts, { index: frame, field })
+					[F64ConvertI64S].concat(read)
 				}
 				Ok(LowerStack.push(taken.low, { kind, instructions: code }))
 			}
@@ -265,6 +279,10 @@ LowerHeap :: [].{
 	item_put = |context, { low, place, unchecked }| {
 		taken = LowerStack.operands(low, 3)
 		(items, given) = match (place, taken.kinds) {
+			(AtIndex, [Array(found), Integer, Integer]) if found == Settled(Whole) => {
+				stored = word_stored(taken.low, unchecked)
+				return Ok(LowerStack.push(taken.low, { kind: Integer, instructions: stored }))
+			}
 			(AtIndex, [Array(found), Integer, kind]) if found == Settled(Number) => {
 				item_fits(context, { held: found, given: kind })?
 				store = array_routine(
@@ -368,7 +386,8 @@ LowerHeap :: [].{
 					taken.low,
 					{ held: emitted_field(context, items), number: Arrays.push_routine },
 				)
-				Ok(LowerStack.push(taken.low, { kind: Number, instructions: [appended] }))
+				code = word_made(items, given).append(appended)
+				Ok(LowerStack.push(taken.low, { kind: Number, instructions: code }))
 			}
 		}
 	}
@@ -404,6 +423,7 @@ LowerHeap :: [].{
 				dropped,
 				LowerStack.read_instructions(ready, array),
 				LowerStack.read_instructions(ready, depth),
+				word_made(items, given),
 				[appended],
 			])
 		}
@@ -592,6 +612,10 @@ LowerHeap :: [].{
 ## is still pending.
 item_fits : Context, { held : Fields.ArrayItem, given : Kind } -> Try({}, Str)
 item_fits = |context, { held: items, given }| {
+	# An `i64[]`'s words take an `Integer`, or a number kava proved an i64.
+	if items == Settled(Whole) and (given == Integer or given == Number) {
+		return Ok({})
+	}
 	field = LowerTypes.field_of_kind(given)
 		.map_err(|_| "an array's item that is ${LowerTypes.kind_said(given)}")?
 	pending = Fields.is_item_pending(items) or Fields.is_pending(field)
@@ -615,10 +639,127 @@ item_fits = |context, { held: items, given }| {
 	}
 }
 
+## `a[i]` of the array and the double index on top, in line, as the item
+## routine reads it: the index set into the scratch `f64` `index` and the
+## array into the scratch `i64` `array`, a trap (`unreachable`, the
+## routine's) unless the index is a whole number, not below 0 and below the
+## length, then the item at it loaded as its field's wasm value. It is the
+## routine's own test and load with no call.
+checked_read_instructions : U64, { index : U64, field : Fields.Field } -> List(Wasm.Instruction)
+checked_read_instructions = |array, { index, field }| {
+	record = [LocalGet(array), I32WrapI64]
+	List.join([
+		[
+			LocalSet(index),
+			LocalSet(array),
+			LocalGet(index),
+			F64Const(0.0),
+			F64Ge,
+			LocalGet(index),
+		],
+		record,
+		[
+			I64Load(Arrays.length_place),
+			F64ConvertI64U,
+			F64Lt,
+			I32And,
+			LocalGet(index),
+			F64Trunc,
+			LocalGet(index),
+			F64Eq,
+			I32And,
+			I32Eqz,
+			If(Empty),
+			Unreachable,
+			End,
+		],
+		record,
+		[
+			I32Load(Arrays.items_place),
+			LocalGet(index),
+			I32TruncF64U,
+			I32Const(Arrays.item_shift(field)),
+			I32Shl,
+			I32Add,
+		],
+		Arrays.item_load_instructions(field),
+	])
+}
+
+## The code that makes a number put in an `i64[]`'s words its word (exact:
+## kava proved it an i64); none for any other.
+word_made : Fields.ArrayItem, Kind -> List(Wasm.Instruction)
+word_made = |items, given|
+	if items == Settled(Whole) and given == Number {
+		[I64TruncF64S]
+	} else {
+		[]
+	}
+
+## `a[i] = x` into an `i64[]`'s words, the array, a whole index and an
+## `Integer` `x` on top, through the depth locals of the index and `x` and
+## the scratch `i64` for the array: an index inside the array (one unsigned
+## compare with the length, below 0 being past it) is stored in line, and
+## any other goes to the words' `store` routine, which pushes at the length
+## and traps elsewhere; a store its loop's test proved inside (`unchecked`)
+## is the in-line store alone. `x` is left.
+word_stored : Low, Bool -> List(Wasm.Instruction)
+word_stored = |low, unchecked| {
+	base = low.stack_entries.len()
+	index = low.integers + base + 1
+	x = low.integers + base + 2
+	array = low.texts
+	record = [LocalGet(array), I32WrapI64]
+	taken = [
+		LocalSet(x),
+		LocalSet(index),
+		LocalSet(array),
+	]
+	in_line = List.join([
+		record,
+		[
+			I32Load(Arrays.items_place),
+			LocalGet(index),
+			I32WrapI64,
+			I32Const(Arrays.item_shift(Whole)),
+			I32Shl,
+			I32Add,
+			LocalGet(x),
+			I64Store(Arrays.item_place),
+			LocalGet(x),
+		],
+	])
+	if unchecked {
+		return taken.concat(in_line)
+	}
+	store = array_routine(low, { held: Whole, number: Arrays.store_routine })
+	List.join([
+		taken,
+		[LocalGet(index)],
+		record,
+		[
+			I64Load(Arrays.length_place),
+			I64LtU,
+			If(Value(I64)),
+		],
+		in_line,
+		[
+			Else,
+			LocalGet(array),
+			LocalGet(index),
+			F64ConvertI64S,
+			LocalGet(x),
+			store,
+			End,
+		],
+	])
+}
+
 ## What an array of items of a kind holds, for a refusal.
 items_said : Kind -> Str
 items_said = |kind| match kind {
 	Number => "numbers"
+	Integer => "i64 words"
 	Text => "strings"
 	Boolean => "booleans"
 	Array(_) => "arrays"

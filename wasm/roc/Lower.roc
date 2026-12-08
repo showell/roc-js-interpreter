@@ -106,6 +106,7 @@ import kava.KavaTypes
 import kava.KavaTypingProved
 import x86.IntegerSlots
 import x86.Intermediate
+import x86.LaidOut
 import x86.LoweringBasics
 import LowerTypes
 import LowerStack
@@ -191,7 +192,14 @@ Lower :: [].{
 		# have one home.
 		match Kinds.facts_of(program) {
 			Ok(facts) => {
-				code_types = LowerSignatures.typed_signatures(facts.program, signatures)
+				# The `i64[]`s laid out as words: where LaidOut keeps the layout for
+				# the program (its one home, read by js-x86 too), each literal kava
+				# proves one, and each parameter typed so.
+				words = Lower.word_literals(program, proved)
+				code_types = LowerSignatures.typed_signatures(
+					facts.program,
+					{ signatures, words: !words.is_empty() },
+				)
 				# Each code's integer declarations, then the slots an inlined body's
 				# parameter took whose parameter kava proves an integer
 				# (IntegerSlots' `inlined_wholes`, the rule js-x86 reads too).
@@ -213,6 +221,7 @@ Lower :: [].{
 						operations,
 						exports,
 						top_scope,
+						words,
 					},
 				)
 			}
@@ -226,6 +235,24 @@ Lower :: [].{
 	refusal_text = |src| match module_of(src) {
 		Ok(_) => "compiled"
 		Err(why) => why
+	}
+
+	## The places of the array literals kava proves `i64[]`s (`Array(Words64)`)
+	## where LaidOut.roc keeps that layout for the program (its decision, the
+	## rule's one home, js-x86's too): none where it keeps them boxed, so every
+	## `i64[]` is then an array of numbers, as before.
+	word_literals : Bytecode.Program, LoweringBasics.Proved -> Set(Ast.Where)
+	word_literals = |program, proved| {
+		decided = LaidOut.decision_of(program, proved).proved.kinds.operations
+		Set.from_list(
+			decided.to_list().keep_oks(
+				|({ node, at }, kind)|
+					match (node, kind) {
+						(ArrayLit, Array(Words64)) => Ok(at)
+						_ => Err(NotWords)
+					},
+			),
+		)
 	}
 }
 
@@ -329,6 +356,7 @@ program_module : Kinds.Facts,
 	operations : Dict(KavaTypingProved.Site, KavaTypes.Shape),
 	exports : List(Str),
 	top_scope : U64,
+	words : Set(Ast.Where),
 } -> Try(Wasm.Module, Str)
 program_module = |facts, given| {
 	{
@@ -338,6 +366,7 @@ program_module = |facts, given| {
 		operations,
 		exports,
 		top_scope,
+		words,
 	} = given
 	program = facts.program
 	exported = exported_codes(program, exports)?
@@ -394,6 +423,7 @@ program_module = |facts, given| {
 		slot_uses: [],
 		clean_codes: Set.empty(),
 		allocating_codes: Set.empty(),
+		words,
 	}
 	top_constants = LowerContext.top_constants_of(program, { unknown, code_types })
 	slot_uses = LowerContext.slot_uses_of(
@@ -1112,11 +1142,14 @@ reset_states = |program, { index, shared, signatures, settled }|
 ## array's `push`; anything else, with no value at run time, `Inert`.
 reset_view : Kind -> PassReset.View
 reset_view = |kind| match kind {
+	# An array of any items, an `i64[]`'s words among them, is its record's
+	# address; its items are what its record's header says, never read here.
 	Text | Array(_) | Object(_) | Scalar(_) => Pointer
 	Number | Integer | Boolean => Value
 	Function(code) | MethodOf(code) => Callee(code)
 	ArrayPush => Pusher
-	_ => Inert
+	ArrayJoin | TextSlice | Console | Log | Undefined | MathObject | MathMethod(_) => Inert
+	ClassTable(_) | Conversion(_) | Process | NumberFunction => Inert
 }
 
 ## What the body's lowering adds at a planned item for the heap's hand back
@@ -1411,7 +1444,7 @@ expect {
 	made = Lower.module_of("console.log(\"hi\");") ?? crash "a module"
 	data = made.data_segments.first() ?? crash "a data segment"
 	exported = made.exports.map(|each| each.name)
-	made.functions.len() == 40 and exported == ["main", "_start", "memory"] and data.offset == 8
+	made.functions.len() == 43 and exported == ["main", "_start", "memory"] and data.offset == 8
 }
 
 ## An object literal compiles, its fields read, written and stepped, and so
@@ -1566,7 +1599,7 @@ expect {
 		F64Neg,
 		LocalSet(6),
 		LocalGet(6),
-		Call(31),
+		Call(34),
 		Return,
 	]
 	held = {
@@ -1594,6 +1627,7 @@ allocating_codes = |src| {
 			operations: Dict.empty(),
 			exports: [],
 			top_scope,
+			words: Set.empty(),
 		},
 	) ?? crash "Lower.allocating_codes: a module"
 	count = facts.program.codes.len()

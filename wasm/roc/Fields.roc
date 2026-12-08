@@ -3,10 +3,11 @@
 ## items of an array (wasm/roc/Arrays.roc). The lowering keeps it in a
 ## kind, so kinds compare by `==` and every reader matches on its tags.
 ##
-## **A field** is a number, a boolean, a string, an array by its items, or
-## an object by its shape: the keys its literal writes, in order, and what
-## each holds. An array of objects of one shape reads back each item as that
-## shape.
+## **A field** is a number, a boolean, a string, an `i64[]`'s word (`Whole`,
+## an array's item alone: ItemLayouts' `Words64`, where the program keeps
+## it), an array by its items, or an object by its shape: the keys its
+## literal writes, in order, and what each holds. An array of objects of one
+## shape reads back each item as that shape.
 ##
 ## **An array's items are an `ArrayItem`**: `Settled` with the field each item
 ## holds, or `Pending` while the lowering gathers the kinds, for an empty
@@ -19,6 +20,7 @@ Fields :: [].{
 		Number,
 		Boolean,
 		Text,
+		Whole,
 		Array(Fields.ArrayItem),
 		Object(Fields.Shape),
 	].{
@@ -29,6 +31,7 @@ Fields :: [].{
 			(Number, Number) => True
 			(Boolean, Boolean) => True
 			(Text, Text) => True
+			(Whole, Whole) => True
 			(Array(left), Array(right)) => left == right
 			(Object(left), Object(right)) => left == right
 			_ => False

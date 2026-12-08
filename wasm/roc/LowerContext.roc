@@ -241,6 +241,7 @@ LowerContext :: [].{
 			gathering,
 			operations: shared.operations,
 			integer_slots: Set.from_list(integer_slots),
+			words: shared.words,
 			scalar_sites: [],
 			traps: shared.traps,
 			bounded_steps: LowerLoops.bounded_steps(code.ops, Set.from_list(integer_slots)),

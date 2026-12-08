@@ -133,6 +133,12 @@ LowerInstructions :: [].{
 			) => {
 				$low = LowerStack.number_at($low, size - 1)
 			}
+			# A store into an `i64[]`'s words takes an `Integer` (`item_put`).
+			SetIndex(_) if size >= 3 and is_words_array(
+				LowerTypes.item_at(low.stack_entries, size - 3),
+			) => {
+				$low = LowerStack.integer_at($low, size - 1)
+			}
 			_ => {
 				first = match operand_count(instruction) {
 					Takes(count) if count <= size => size - count
@@ -811,7 +817,7 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 	SetProperty(key, _) => LowerHeap.property_written(low, key)
 	UpdateProperty({ key, step }) => LowerHeap.property_updated(low, { key, step })
 	CheckDestructurable(_) | PropertiesLeft(_) => Err("an object pattern")
-	MakeArray({ count, at: _ }) => LowerHeap.array_made(context, { low, count, at })
+	MakeArray({ count, at: place }) => LowerHeap.array_made(context, { low, count, at, place })
 	NewArray | AppendItem | AppendSpread(_) => Err("an array literal with a spread")
 	GetIndex(place) => LowerHeap.item_read(context, { low, at: place })
 	SetIndex(place) => {
@@ -860,6 +866,10 @@ is_fixed = |slot_kind| match slot_kind {
 ## The names kava reserves for its conversions (kava/README.md, "Numbers").
 conversion_names : List(Str)
 conversion_names = ["toI32", "toI64", "toNumber", "divTrunc", "divFloor", "wrapI32"]
+
+## Whether a stack entry is an `i64[]` laid out as words.
+is_words_array : StackEntry -> Bool
+is_words_array = |entry| entry.kind == Array(Settled(Whole))
 
 ## Whether a kind is an array of numbers.
 is_numbers_array : StackEntry -> Bool

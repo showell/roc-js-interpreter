@@ -251,16 +251,18 @@ typed_tree = |{ file, text }| {
 		Ok(unknown) => Err("refused: ${placed(unknown)}")
 		Err(NoneUnknown) => {
 			kinds = KavaProved.kinds(read.tree, { typing: read.typing, tokens: read.reader.tokens })
-			# wasm reads a program's traps and integer ranges alone: no kind or
-			# signature of js-x86's, whose arrays' kinds carry js-x86's layouts
-			# (x86/ARRAY_LAYOUTS.md, D8: wasm lays out by its own fields until it
-			# reads ItemLayouts), so none is given it (the expect below).
+			# wasm's lowering reads a program's traps and integer ranges; kava's
+			# kinds and signatures, whose arrays' kinds carry ItemLayouts'
+			# layouts, go to LaidOut.roc's decision alone (Lower.roc's
+			# `word_literals`), which says which `i64[]`s are words.
 			Ok({
 				tree: read.tree,
 				proved: {
 					..LoweringBasics.unannotated,
 					traps: KavaProved.traps(read.traps),
 					integers: LoweringBasics.kava_integers(kinds.bindings),
+					kinds: LoweringBasics.kava_kinds(kinds),
+					signatures: LoweringBasics.kava_signatures(KavaProved.signatures(read.typing)),
 				},
 				typing: read.typing,
 			})
@@ -595,7 +597,7 @@ free_calls = |text, exports| {
 		.sum()
 }
 
-## A module's growths free their old blocks (push's three, reserve's and
+## A module's growths free their old blocks (push's four, reserve's and
 ## objects' grow), and rule O1 frees `f`'s array at its return, its items'
 ## block and its record (Arrays.roc's `owned_freed_instructions`: two calls); a module with
 ## exports frees none, since its page sets the heap's address back without
@@ -609,13 +611,13 @@ expect {
 		],
 		"\n",
 	)
-	free_calls(text, []) == 7 and free_calls(text, ["f"]) == 0
+	free_calls(text, []) == 8 and free_calls(text, ["f"]) == 0
 }
 
 ## Rule O1's frees, each beside its near miss: the frees a module holds past
-## the five growths', two a freed literal at each `return`.
+## the six growths', two a freed literal at each `return`.
 owned_frees : List(Str) -> U64
-owned_frees = |lines| free_calls(Str.join_with(lines, "\n"), []) - 5
+owned_frees = |lines| free_calls(Str.join_with(lines, "\n"), []) - 6
 
 ## A literal returned escapes; one read and dropped is freed.
 expect {
@@ -735,16 +737,32 @@ expect {
 	typed_reset_counts(Str.join_with(text, "\n")) == [2, 0, 0]
 }
 
-## A typed program's facts for wasm hold no js-x86 kind, so no `i64[]`'s
-## layout (`Array(Words64)`) reaches wasm's lowering (x86/ARRAY_LAYOUTS.md,
-## D8).
+## A typed program's facts for wasm carry kava's kinds, an `i64[]`'s
+## literal's layout `Array(Words64)` among them, for LaidOut's decision.
 expect {
 	text = "function main(): void {\n  const a: i64[] = [1, 2];\n  console.log(a[0]);\n}\nmain();\n"
 	match typed_tree({ file: "layout.kava", text }) {
 		Ok({ proved, tree: _, typing: _ }) =>
-			proved.kinds.operations.is_empty()
-				and proved.kinds.bindings.is_empty()
-				and proved.signatures.is_empty()
+			proved.kinds.operations.to_list().any(|(_, kind)| kind == Array(Words64))
 		Err(_) => False
 	}
+}
+
+## LaidOut.roc's decision as wasm reads it (Lower's `word_literals`): a
+## program whose `i64[]` is read, pushed and measured keeps its literal as
+## words; one that puts an `i64[]` in an array of arrays keeps none.
+expect {
+	words_of = |text|
+		match typed_tree({ file: "words.kava", text }) {
+			Ok(typed) =>
+				match Compile.program(typed.tree) {
+					Ok(program) => Lower.word_literals(program, typed.proved).len()
+					Err(_) => 99
+				}
+			Err(_) => 99
+		}
+	made = "const xs: i64[] = [1, 2];\n"
+	kept = Str.concat(made, "xs.push(3);\nconsole.log(xs[0], xs.length);\n")
+	nested = Str.concat(made, "const rows: i64[][] = [xs];\nconsole.log(xs.length, rows.length);\n")
+	words_of(kept) == 1 and words_of(nested) == 0
 }

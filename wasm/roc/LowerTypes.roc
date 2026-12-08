@@ -220,6 +220,8 @@ LowerTypes :: [].{
 		# they prove integers, each an `i64` local.
 		operations : Dict(KavaTypingProved.Site, KavaTypes.Shape),
 		integer_slots : Set(U64),
+		# The array literals of `i64[]`s kept as words (Shared's `words`).
+		words : Set(Ast.Where),
 		# The places of the code's object literals scalar replaced (`Scalar`).
 		scalar_sites : List(U64),
 		# The traps kava found (KavaProgram.Read's `traps`), by place.
@@ -413,6 +415,9 @@ LowerTypes :: [].{
 		# allocate (wasm/roc/PassReset.roc), each by its index.
 		clean_codes : Set(U64),
 		allocating_codes : Set(U64),
+		# The array literals of `i64[]`s the program keeps as words, by their
+		# places (x86/roc/LaidOut.roc's decision, Lower.roc's `word_literals`).
+		words : Set(Ast.Where),
 	}
 
 	## A code's parameters' and result's kinds as kava's types prove them, by
@@ -574,6 +579,7 @@ LowerTypes :: [].{
 		Number => Number
 		Boolean => Boolean
 		Text => Text
+		Whole => Integer
 		Array(items) => Array(items)
 		Object(shape) => Object(shape)
 	}

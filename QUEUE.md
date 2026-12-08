@@ -75,6 +75,14 @@ Ranked by the estimated gain on a KavaScript contestant. The estimates are read 
 
 The listing's estimate: with all but the last, about 100 to 110 instructions a point; with the last, about 40 to 60. In time, the loop-carried items (the run's trip through the frame, register homes) matter more than the call: the quiet-box time ratio was 1.23 where instructions were 2.74x, because Roc's 64-bit `div` sets its time.
 
+**wasm (fib, nibble against roc-wasm).** After fix 1 (constant divisors, inlined integer parameters) and fix 2 (`i64[]` as words where LaidOut keeps them), small single runs put nibble at 2.41x roc-wasm and fib at 1.26x (2026-12-08, lane wasm-gaps).
+
+| item | serves | estimate | state |
+|---|---|---|---|
+| CountedWalks' index an integer slot in wasm: nibble's counted walk over `places` keeps its index a double, so each item read tests it in f64 (`checked_read_instructions`) and converts it | nibble | nibble's next gap: about 4 conversions and 3 f64 compares a line (read from the listing, not measured) | not built |
+| The quotient's f64 round trip: an integer `divTrunc` answers a double after an f64 range test (`integer_division_instructions`), truncated again for the `% 4` after it | nibble | 3 conversions and 2 f64 compares a line (read from the listing) | not built |
+| wasm's `boolean[]` bytes under LaidOut's decision too: wasm lays every `boolean[]` out as bytes by its own fields, where `i64[]` words now follow `LaidOut.decision_of`; one home for every layout | none (one home) | none | not built |
+
 **Allocation (rocco, text).** x86/ALLOCATION.md has the design and the measurements. Lanes A to C are merged.
 
 | lane | what | estimate | state |
