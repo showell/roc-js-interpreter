@@ -248,11 +248,8 @@ supervision.
   medians of wall and CPU time given; `node --no-liftoff` or `--liftoff-only` pins V8's wasm
   tier, and the report says which tier was asked for.
   [bench.shale](bench.shale) runs it, niced and under the box's heavy lock,
-  on the programs long enough to time, among them the race candidate
-  [race/fib_remainder_race.js](race/fib_remainder_race.js), F(n) mod 2^52 - 1
-  at about a second of node's CPU, and the Nibble machine race,
-  x86/nibble/nibble.js, and the Rocco math race, x86/rocco/rocco.js,
-  each at `rounds=` (300 unset). Timings are the orchestrator's to run.
+  on the test programs long enough to time. The races against Roc are
+  RACES.md's, not this bench's. Timings are the orchestrator's to run.
 
 ## Values
 
