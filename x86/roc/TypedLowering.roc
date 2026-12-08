@@ -2094,7 +2094,7 @@ conversion_items = |site, { state, count, name, trap }| {
 				LoweringBasics.falling(
 					LoweringBasics.site_items(
 						site,
-						|_| typed_items(site, Wrapped({ value: argument(0), kind, callee })),
+						|_| typed_items(site, Wrapped({ argument: argument(0), kind, callee })),
 					),
 					LoweringBasics.with_top(gone, Integer(trap.range)),
 				),
@@ -2106,7 +2106,7 @@ conversion_items = |site, { state, count, name, trap }| {
 				LoweringBasics.falling(
 					LoweringBasics.site_items(
 						site,
-						|_| typed_items(site, Copied({ value: argument(0), callee })),
+						|_| typed_items(site, Copied({ argument: argument(0), callee })),
 					),
 					LoweringBasics.with_top(gone, kind),
 				),
@@ -2124,7 +2124,7 @@ conversion_items = |site, { state, count, name, trap }| {
 						|_| typed_items(
 							site,
 							Converted({
-								value: argument(0),
+								argument: argument(0),
 								kind,
 								trap,
 								label,
@@ -2302,25 +2302,25 @@ TypedPlan : [
 		},
 	),
 
-	## `wrapI32` of the value at `value`: its low 32 bits, sign-extended,
+	## `wrapI32` of the value at `argument`: its low 32 bits, sign-extended,
 	## at `callee`.
 	Wrapped(
 		{
-			value : X86.Mem,
+			argument : X86.Mem,
 			kind : LoweringBasics.Kind,
 			callee : X86.Mem,
 		},
 	),
 
 	## A conversion that is its value (`toNumber`, `toI64` of an `i32`): the
-	## value at `value` copied to `callee`.
-	Copied({ value : X86.Mem, callee : X86.Mem }),
+	## value at `argument` copied to `callee`.
+	Copied({ argument : X86.Mem, callee : X86.Mem }),
 
-	## `toI32` or `toI64` of the value at `value`, tested whole and in the
+	## `toI32` or `toI64` of the value at `argument`, tested whole and in the
 	## trap's range, its message holding the value, the answer at `callee`.
 	Converted(
 		{
-			value : X86.Mem,
+			argument : X86.Mem,
 			kind : LoweringBasics.Kind,
 			trap : LoweringBasics.Trap,
 			label : Str,
@@ -2596,15 +2596,15 @@ typed_items = |site, plan|
 				truncated,
 			].join()
 		}
-		Wrapped({ value, kind, callee }) => {
+		Wrapped({ argument, kind, callee }) => {
 			whole =
 				if LoweringBasics.is_integer(kind) {
-					[Emit.load(Rax, value)]
+					[Emit.load(Rax, argument)]
 				} else {
 					done = ok_label(site, "wrapped")
 					[
 						[
-							Instruction(MovsdLoad({ to: Xmm0, from: value })),
+							Instruction(MovsdLoad({ to: Xmm0, from: argument })),
 							Instruction(Cvttsd2si({ to: Rax, from: Xmm0 })),
 							Emit.imm(Rcx, 1),
 							Emit.shl(Rcx, 63),
@@ -2621,12 +2621,12 @@ typed_items = |site, plan|
 				}
 			whole.concat([Instruction(Movsxd({ to: Rax, from: Rax })), Emit.store(callee, Rax)])
 		}
-		Copied({ value, callee }) => [Emit.load(Rax, value), Emit.store(callee, Rax)]
-		Converted({ value, kind, trap, label, callee }) => {
+		Copied({ argument, callee }) => [Emit.load(Rax, argument), Emit.store(callee, Rax)]
+		Converted({ argument, kind, trap, label, callee }) => {
 			range = trap.range
 			# The value made a string by the routine is a double's bits.
 			thrown = List.concat(
-				double_items({ place: value, kind, xmm: Xmm0 }),
+				double_items({ place: argument, kind, xmm: Xmm0 }),
 				[
 					Instruction(MovqFromXmm({ to: Rdi, from: Xmm0 })),
 					Emit.address_of(Rsi, LoweringBasics.text_label(site, trap.before)),
@@ -2647,11 +2647,11 @@ typed_items = |site, plan|
 			# the truncation's distance from the least is at most the span.
 			tested = match kind {
 				Integer({ low, high }) if low >= range.low and high <= range.high => []
-				Integer(_) => [[Emit.load(Rax, value)], in_range, thrown].join()
+				Integer(_) => [[Emit.load(Rax, argument)], in_range, thrown].join()
 				_ => {
 					fail = "${label}_fail"
 					whole = [
-						Instruction(MovsdLoad({ to: Xmm0, from: value })),
+						Instruction(MovsdLoad({ to: Xmm0, from: argument })),
 						Instruction(Cvttsd2si({ to: Rax, from: Xmm0 })),
 						Instruction(Cvtsi2sd({ to: Xmm1, from: Rax })),
 						Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
@@ -2663,7 +2663,7 @@ typed_items = |site, plan|
 			}
 			answered =
 				if LoweringBasics.is_integer(kind) {
-					[Emit.load(Rax, value), Emit.store(callee, Rax)]
+					[Emit.load(Rax, argument), Emit.store(callee, Rax)]
 				} else {
 					unsigned_items(callee)
 				}
