@@ -355,8 +355,11 @@ Webs :: [].{
 							Err(NotCarried),
 							|found, loop| {
 								inside = |at| loop.head <= at and at <= loop.back
-								loaded_inside = one.loads.any(|load| inside(load.at))
-								if one.stores.any(inside) and loaded_inside {
+								# Carried: loaded in the loop before its first store there,
+								# so the load reads the last trip's store.
+								first_store = one.stores.keep_if(inside).fold(loop.back + 1, |least, at| U64.min(least, at))
+								loaded_first = one.loads.any(|load| inside(load.at) and load.at < first_store)
+								if first_store <= loop.back and loaded_first {
 									Ok(depth_at(loop.head))
 								} else {
 									found

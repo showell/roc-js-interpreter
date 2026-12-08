@@ -189,7 +189,8 @@ Moves :: [].{
 	## **REGISTERS BUSY**, a prepared fact for Webs: before each statement's
 	## place, the general registers it writes or that are read after it
 	## before being written (by the walk `dead_dropped` makes, labels
-	## settled), as bits. A call reads every register but rsi and rdi, and
+	## settled), as bits, no way falling off the function's end (every way
+	## out is a `ret` or a jump). A call reads every register but rsi and rdi, and
 	## of those exactly the ones its own straight run wrote for it (the
 	## lowering writes a call's arguments just before it); a `ret` reads only
 	## the answer, since a register the function uses besides it is restored
@@ -252,7 +253,7 @@ Moves :: [].{
 		var $settled = False
 		while !$settled {
 			$settled = True
-			var $read = every_unit
+			var $read = frame_units
 			var $at = statements.len()
 			while $at > 0 {
 				$at = $at - 1
@@ -276,7 +277,7 @@ Moves :: [].{
 		}
 		labels = $labels
 		var $busy = []
-		var $read = every_unit
+		var $read = frame_units
 		var $at = statements.len()
 		while $at > 0 {
 			$at = $at - 1
