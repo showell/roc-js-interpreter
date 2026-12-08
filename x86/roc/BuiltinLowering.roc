@@ -18,6 +18,7 @@ import Assembly
 import Boxing
 import Emit
 import HeapElementKinds
+import ItemLayouts
 import LoweringBasics
 import NumberReading
 import RawArrays
@@ -215,86 +216,25 @@ BuiltinLowering :: [].{
 			}
 			_ => {}
 		}
-		taken = |_| {
-			array_label = LoweringBasics.inner_label(site, "take_array")
-			map_label = LoweringBasics.inner_label(site, "take_map")
-			other_label = LoweringBasics.inner_label(site, "take_other")
-			done_label = LoweringBasics.inner_label(site, "take_done")
-			# The key's bits as a value holds them, in its own place.
-			key_kind = LoweringBasics.kind_below(state, 0)
-			keyed = if LoweringBasics.is_integer(key_kind) {
-				[
-					Emit.load(Rax, argument),
-					Instruction(Cvtsi2sd({ to: Xmm0, from: Rax })),
-					Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })),
-					Emit.store(argument, Rax),
-				]
-			} else {
-				[]
-			}
-			# What `get` gave, held while `delete` runs: the lookup's place.
-			held = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 2)
-			loaded = [Emit.load(Rdi, receiver)]
-			tested = RuntimeBuilders.tag_load_items(Rdi)
-				.concat([
-					Emit.cmp_imm(Rcx, Boxing.array_tag),
-					Emit.jcc(E, array_label),
-					Emit.cmp_imm(Rcx, Boxing.collection_tag),
-					Emit.jcc(E, map_label),
-					Emit.jmp(other_label),
-				])
-			dispatch = [loaded, tested].join()
-			array_items = [
-				Emit.mark(array_label),
-				Emit.imm(Rdi, 2),
-				Emit.call(Runtime.new_array),
-				Emit.load(Rcx, argument),
-				Emit.store(Emit.mem(Rdx, 0), Rcx),
-				Emit.imm(Rcx, 0x3FF0000000000000),
-				Emit.store(Emit.mem(Rdx, 8), Rcx),
-				Emit.mov(Rsi, Rax),
-				Emit.load(Rdi, receiver),
-				Emit.call(Runtime.splice),
-				Emit.mov(Rdi, Rax),
-				Emit.zero(Rsi),
-				Emit.call(Runtime.get_index),
-				Emit.store(receiver, Rax),
-				Emit.jmp(done_label),
-			]
-			unboxed_receiver = [Emit.load(Rdi, receiver)].concat(RuntimeBuilders.unboxed_items(Rdi))
-			got = [
-				# A Set's record starts 1; only a Map takes.
-				Emit.load(Rcx, Emit.mem(Rdi, 0)),
-				Emit.test(Rcx, Rcx),
-				Emit.jcc(Ne, other_label),
-				Emit.load(Rsi, argument),
-				Emit.call(Runtime.collection_get),
-				Emit.store(held, Rax),
-			]
-			deleted = [
-				Emit.load(Rsi, argument),
-				Emit.call(Runtime.collection_delete),
-				Emit.load(Rax, held),
-				Emit.store(receiver, Rax),
-				Emit.jmp(done_label),
-			]
-			map_items = [
-				[Emit.mark(map_label)],
-				unboxed_receiver,
-				got,
-				unboxed_receiver,
-				deleted,
-			].join()
-			other_items = [
-				Emit.mark(other_label),
-				Emit.address_of(Rdi, Runtime.error_name_label("Error")),
-				Emit.address_of(Rsi, "runtime_text_take_other"),
-				Emit.call(Runtime.new_error),
-				Emit.jmp(Runtime.throw),
-				Emit.mark(done_label),
-			]
-			[keyed, dispatch, array_items, map_items, other_items].join()
-		}
+		taken = |_|
+			builtin_plan_items(
+				site,
+				Took({
+					receiver,
+					argument,
+					# What `get` gave, held while `delete` runs: the lookup's place.
+					held: LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 2),
+					key: if LoweringBasics.is_integer(LoweringBasics.kind_below(state, 0)) {
+						IntegerKey
+					} else {
+						ValueKey
+					},
+					array_label: LoweringBasics.inner_label(site, "take_array"),
+					map_label: LoweringBasics.inner_label(site, "take_map"),
+					other_label: LoweringBasics.inner_label(site, "take_other"),
+					done_label: LoweringBasics.inner_label(site, "take_done"),
+				}),
+			)
 		after = LoweringBasics.with_top(LoweringBasics.without_top(state, 3), Value)
 		Ok(LoweringBasics.falling(LoweringBasics.site_items(site, taken), after))
 	}
@@ -422,17 +362,13 @@ BuiltinLowering :: [].{
 		receiver_kind = LoweringBasics.kind_below(state, count + 1)
 		# An array laid out raw, by its layout's lowering (RawArrays').
 		raw = RawArrays.of_kind(receiver_kind)
-		# A join of an array laid out raw reads its boxed copy, put in the
-		# receiver's place (RawArrays' header).
-		copied =
-			match raw {
-				Ok(lowering) => [
-					Emit.load(Rdi, receiver),
-					Emit.call(lowering.boxed_label),
-					Emit.store(receiver, Rax),
-				]
-				Err(NotRaw) => []
-			}
+		planned = |plan, kind|
+			Ok(
+				LoweringBasics.falling(
+					LoweringBasics.site_items(site, |_| builtin_plan_items(site, plan({}))),
+					after(kind),
+				),
+			)
 		# Any method of an array laid out raw but its layout's `join`, which
 		# the arm below takes of the copy (LaidOut.roc lets only its layout's
 		# methods reach it): a push of one item when its layout takes `push`
@@ -440,14 +376,20 @@ BuiltinLowering :: [].{
 		match raw {
 			Ok(lowering) if !(name == "join" and lowering.methods.contains("join")) =>
 				return if name == "push" and count == 1 and lowering.methods.contains("push") {
-					pushed = { place: argument(0), kind: LoweringBasics.kind_below(state, 0) }
-					items = |_| raw_push_items(site, { lowering, receiver, pushed })
-					Ok(
-						LoweringBasics.falling(
-							LoweringBasics.site_items(site, items),
-							after(Number),
-						),
-					)
+					raw_pushed = |_|
+						RawPushed({
+							layout: lowering.layout,
+							receiver,
+							pushed: argument(0),
+							pushed_kind: LoweringBasics.kind_below(state, 0),
+							way: LoweringBasics.slow_way(site, "push"),
+							answer: if LoweringBasics.is_answer_dropped(site) {
+								Dropped
+							} else {
+								Made
+							},
+						})
+					planned(raw_pushed, Number)
 				} else {
 					LoweringBasics.refusal(site, "the method `${name}` of ${lowering.refusal_name}")
 				}
@@ -460,117 +402,91 @@ BuiltinLowering :: [].{
 			}
 			(_, _) if StringMethods.method_names.contains(name) =>
 				BuiltinLowering.string_method_items(site, { state, name, count })
-			("concat", _) if LoweringBasics.kind_below(state, count + 1) == String =>
+			("concat", _) if receiver_kind == String =>
 				Ok(BuiltinLowering.string_concat_items(site, { state, count }))
-			("push", 1) if is_pushed_in_line(LoweringBasics.kind_below(state, count + 1)) => {
-				items = |_| fast_push_items(
-					site,
-					{
-						receiver_kind: LoweringBasics.kind_below(state, count + 1),
-						item_kind: LoweringBasics.kind_below(state, 0),
+			("push", 1) if is_pushed_in_line(receiver_kind) => {
+				fast_pushed = |_| {
+					way = LoweringBasics.slow_way(site, "push")
+					FastPushed({
 						receiver,
 						base,
-					},
-				)
+						item: argument(0),
+						array: if receiver_kind == Value {
+							MaybeArray({
+								object_label: LoweringBasics.inner_label(site, "push_object"),
+								name_label: LoweringBasics.text_label(site, "push"),
+							})
+						} else {
+							KnownArray
+						},
+						stored: if LoweringBasics.kind_below(state, 0) == Number {
+							Number
+						} else {
+							Value
+						},
+						item_label: LoweringBasics.inner_label(site, "push_item"),
+						way,
+					})
+				}
 				# An object's own `push` answers any value.
-				answer = if LoweringBasics.kind_below(state, count + 1) == Value {
+				answer = if receiver_kind == Value {
 					Value
 				} else {
 					Number
 				}
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, items), after(answer)))
+				planned(fast_pushed, answer)
 			}
-			("push", given) if given > 0 => {
-				pushed = |_| {
-					var $pushed = []
-					for item in 0..<given {
-						$pushed = $pushed.concat([
-							Emit.load(Rdi, receiver),
-							Emit.load(Rsi, LoweringBasics.stack_place(site.code, base + item)),
-							Emit.call(Runtime.push),
-						])
-					}
-					$pushed.append(Emit.store(receiver, Rax))
-				}
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, pushed), after(Number)))
-			}
-			("pop", 0) =>
-				Ok(
-					LoweringBasics.falling(
-						LoweringBasics.site_items(
-							site,
-							|_|
-								[
-									Emit.load(Rdi, receiver),
-									Emit.call(Runtime.pop),
-									Emit.store(receiver, Rax),
-								],
-						),
-						after(Value),
-					),
+			("push", given) if given > 0 =>
+				planned(
+					|_| Pushed({ receiver, items: argument_places(site, { base, count }) }),
+					Number,
 				)
+			("pop", 0) => planned(|_| Popped(receiver), Value)
 			("map", 1) | ("filter", 1) | ("forEach", 1) => {
 				(routine, kind) = match name {
 					"map" => (Runtime.map, Array(Boxed))
 					"filter" => (Runtime.filter, Array(Boxed))
 					_ => (Runtime.for_each, Undefined)
 				}
-				called = |_| [
-					Emit.load(Rdi, receiver),
-					Emit.load(Rsi, argument(0)),
-					Emit.call(routine),
-					Emit.store(receiver, Rax),
-				]
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(kind)))
+				planned(|_| Walked({ receiver, function: argument(0), routine }), kind)
 			}
 			("reduce", 1) | ("reduce", 2) | ("slice", 0) | ("slice", 1) | ("slice", 2) => {
-				var $loaded = []
-				for (at, reg) in [(0, Rsi), (1, Rdx)].take_first(count) {
-					$loaded = $loaded.append(Emit.load(reg, argument(at)))
-				}
 				# A slice of a string is a string, of an array an array.
-				(routine, kind) = match (name, LoweringBasics.kind_below(state, count + 1)) {
+				(routine, kind) = match (name, receiver_kind) {
 					("reduce", _) => (Runtime.reduce, Value)
 					(_, String) => (Runtime.slice, String)
 					(_, Array(Boxed)) => (Runtime.slice, Array(Boxed))
 					_ => (Runtime.slice, Value)
 				}
-				loaded = $loaded
-				called = |_|
-					[Emit.load(Rdi, receiver)]
-						.concat(loaded)
-						.concat([
-							Emit.imm(Rcx, count.to_i64_wrap()),
-							Emit.call(routine),
-							Emit.store(receiver, Rax),
-						])
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(kind)))
+				reduced_or_sliced = |_|
+					ReducedOrSliced({
+						receiver,
+						arguments: argument_places(site, { base, count }),
+						count: count.to_i64_wrap(),
+						routine,
+					})
+				planned(reduced_or_sliced, kind)
 			}
 			("join", 0) | ("join", 1) => {
-				separator =
-					if count == 0 {
-						[Emit.address_of(Rsi, Runtime.comma_text)]
-					} else if LoweringBasics.kind_below(state, 0) == String {
-						[
-							Emit.load(Rsi, argument(0)),
-							Emit.shl(Rsi, 16),
-							Emit.shr(Rsi, 16),
-						]
-					} else {
-						return LoweringBasics.refusal(
-							site,
-							"`join` with a separator that is not a string",
-						)
-					}
-				joined = [Emit.call(Runtime.join), Emit.store(receiver, Rax)]
-				called = |_|
-					[
-						copied,
-						[Emit.load(Rdi, receiver)],
-						separator,
-						joined,
-					].join()
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(String)))
+				if count == 1 and LoweringBasics.kind_below(state, 0) != String {
+					return LoweringBasics.refusal(
+						site,
+						"`join` with a separator that is not a string",
+					)
+				}
+				joined = |_|
+					Joined({
+						receiver,
+						# A join of an array laid out raw reads its boxed copy, put
+						# in the receiver's place (RawArrays' header).
+						boxed: raw.map_ok(|lowering| lowering.boxed_label),
+						separator: if count == 0 {
+							Comma
+						} else {
+							Separator(argument(0))
+						},
+					})
+				planned(joined, String)
 			}
 			("some", 1) | ("every", 1) | ("find", 1) | ("findIndex", 1) => {
 				(searched, kind) = match name {
@@ -579,14 +495,7 @@ BuiltinLowering :: [].{
 					"find" => (2, Value)
 					_ => (3, Number)
 				}
-				called = |_| [
-					Emit.load(Rdi, receiver),
-					Emit.load(Rsi, argument(0)),
-					Emit.imm(Rdx, searched),
-					Emit.call(Runtime.search),
-					Emit.store(receiver, Rax),
-				]
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(kind)))
+				planned(|_| Searched({ receiver, function: argument(0), searched }), kind)
 			}
 			("indexOf", 1) | ("indexOf", 2) | ("includes", 1) | ("includes", 2) => {
 				(sought, kind) = if name == "indexOf" {
@@ -594,168 +503,79 @@ BuiltinLowering :: [].{
 				} else {
 					(1, Boolean)
 				}
-				from = if count == 2 {
-					[Emit.load(Rdx, argument(1))]
-				} else {
-					[]
-				}
-				called = |_|
-					[Emit.load(Rdi, receiver), Emit.load(Rsi, argument(0))]
-						.concat(from)
-						.concat([
-							Emit.imm(Rcx, count.to_i64_wrap()),
-							Emit.imm(R8, sought),
-							Emit.call(Runtime.index_of),
-							Emit.store(receiver, Rax),
-						])
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(kind)))
+				index_sought = |_|
+					IndexSought({
+						receiver,
+						item: argument(0),
+						from: if count == 2 {
+							Ok(argument(1))
+						} else {
+							Err(NoStart)
+						},
+						count: count.to_i64_wrap(),
+						sought,
+					})
+				planned(index_sought, kind)
 			}
 			# A `Value` may be a string, whose `concat` is not an array's.
-			("concat", _) => {
-				made = |_| {
-					var $made = [Emit.load(Rdi, receiver)]
-						.concat(RuntimeBuilders.array_check_items)
-						.concat([
-							Emit.zero(Rcx),
-							Emit.call(Runtime.slice),
-							Emit.store(receiver, Rax),
-						])
-					for at in 0..<count {
-						$made = $made.concat([
-							Emit.load(Rdi, receiver),
-							Emit.shl(Rdi, 16),
-							Emit.shr(Rdi, 16),
-							Emit.load(Rsi, argument(at)),
-							Emit.call(Runtime.concat_item),
-						])
-					}
-					$made
-				}
-				Ok(
-					LoweringBasics.falling(
-						LoweringBasics.site_items(site, made),
-						after(Array(Boxed)),
-					),
+			("concat", _) =>
+				planned(
+					|_| ArrayConcatenated({
+						receiver,
+						items: argument_places(site, { base, count }),
+					}),
+					Array(Boxed),
 				)
-			}
 			("sort", 0) | ("sort", 1) | ("reverse", 0) => {
-				(routine, compared) =
-					if name == "reverse" {
-						(Runtime.reverse, [])
+				reordered = |_| {
+					order = if name == "reverse" {
+						Reversed
 					} else if count == 1 {
-						(Runtime.sort, [Emit.load(Rsi, argument(0))])
+						Sorted(Given(argument(0)))
 					} else {
-						(Runtime.sort, [Emit.imm(Rsi, Boxing.undefined_bits)])
+						Sorted(Missing)
 					}
-				called = |_|
-					[Emit.load(Rdi, receiver)]
-						.concat(compared)
-						.concat([Emit.call(routine), Emit.store(receiver, Rax)])
+					Reordered({ receiver, order })
+				}
 				# The receiver itself comes back (LoweringBasics.kept_receiver_kind).
-				sorted = LoweringBasics.kept_receiver_kind(
-					LoweringBasics.kind_below(state, count + 1),
-				)
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(sorted)))
+				planned(reordered, LoweringBasics.kept_receiver_kind(receiver_kind))
 			}
 			(_, _) if collection_methods.contains(name) => {
 				numbered = collection_methods.find_first_index(|known| known == name)
 				number = numbered ?? crash "BuiltinLowering.array_method_items: a method's number"
 				called = |_|
-					LoweringBasics.arguments_array_items(site, { base, count })
-						.concat([
-							Emit.mov(Rdx, Rax),
-							Emit.load(Rdi, receiver),
-							Emit.address_of(Rsi, LoweringBasics.text_label(site, name)),
-							Emit.imm(Rcx, number.to_i64_wrap()),
-							Emit.call(Runtime.collection_method),
-							Emit.store(receiver, Rax),
-						])
-				items = |_|
-					match collection_fast_path(name, count) {
-						Ok(fast) =>
-							collection_fast_items(
-								site,
-								{ fast, receiver, base, slow_items: called({}) },
-							)
-						Err(NoFastPath) => called({})
-					}
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, items), after(Value)))
+					CollectionCalled({
+						receiver,
+						base,
+						count,
+						name_label: LoweringBasics.text_label(site, name),
+						number: number.to_i64_wrap(),
+						fast: collection_fast_path(name, count).map_ok(
+							|fast| {
+								fast,
+								key: argument(0),
+								value: if fast.holds == MapOnly and fast.answer == Receiver {
+									Ok(argument(1))
+								} else {
+									Err(NoValue)
+								},
+								way: LoweringBasics.slow_way(site, "collection"),
+							},
+						),
+					})
+				planned(called, Value)
 			}
-			("splice", _) => {
-				called = |_|
-					LoweringBasics.arguments_array_items(site, { base, count })
-						.concat([
-							Emit.mov(Rsi, Rax),
-							Emit.load(Rdi, receiver),
-							Emit.call(Runtime.splice),
-							Emit.store(receiver, Rax),
-						])
-				Ok(
-					LoweringBasics.falling(
-						LoweringBasics.site_items(site, called),
-						after(Array(Boxed)),
-					),
-				)
-			}
+			("splice", _) => planned(|_| Spliced({ receiver, base, count }), Array(Boxed))
 			# `shift` and `unshift` as splices at the start: `splice(0, 1)`'s
 			# item, and `splice(0, 0, ...items)` then the length.
-			("shift", 0) => {
-				called = |_| [
-					Emit.imm(Rdi, 2),
-					Emit.call(Runtime.new_array),
-					Emit.zero(Rcx),
-					Emit.store(Emit.mem(Rdx, 0), Rcx),
-					Emit.imm(Rcx, 0x3FF0000000000000),
-					Emit.store(Emit.mem(Rdx, 8), Rcx),
-					Emit.mov(Rsi, Rax),
-					Emit.load(Rdi, receiver),
-					Emit.call(Runtime.splice),
-					Emit.mov(Rdi, Rax),
-					Emit.zero(Rsi),
-					Emit.call(Runtime.get_index),
-					Emit.store(receiver, Rax),
-				]
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(Value)))
-			}
-			("unshift", _) => {
-				called = |_| {
-					var $filled = [
-						Emit.imm(Rdi, (count + 2).to_i64_wrap()),
-						Emit.call(Runtime.new_array),
-						Emit.zero(Rcx),
-						Emit.store(Emit.mem(Rdx, 0), Rcx),
-						Emit.store(Emit.mem(Rdx, 8), Rcx),
-					]
-					for item in 0..<count {
-						$filled = $filled.concat([
-							Emit.load(Rcx, argument(item)),
-							Emit.store(Emit.mem(Rdx, (16 + 8 * item).to_i64_wrap()), Rcx),
-						])
-					}
-					$filled.concat([
-						Emit.mov(Rsi, Rax),
-						Emit.load(Rdi, receiver),
-						Emit.call(Runtime.splice),
-						Emit.load(Rdi, receiver),
-						Emit.shl(Rdi, 16),
-						Emit.shr(Rdi, 16),
-						Emit.load(Rax, Emit.mem(Rdi, 0)),
-						Instruction(Cvtsi2sd({ to: Xmm0, from: Rax })),
-						Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })),
-						Emit.store(receiver, Rax),
-					])
-				}
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(Number)))
-			}
-			("lastIndexOf", 1) => {
-				called = |_| [
-					Emit.load(Rdi, receiver),
-					Emit.load(Rsi, argument(0)),
-					Emit.call(Runtime.last_index_of),
-					Emit.store(receiver, Rax),
-				]
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(Number)))
-			}
+			("shift", 0) => planned(|_| Shifted(receiver), Value)
+			("unshift", _) =>
+				planned(
+					|_| Unshifted({ receiver, items: argument_places(site, { base, count }) }),
+					Number,
+				)
+			("lastIndexOf", 1) =>
+				planned(|_| LastIndexSought({ receiver, item: argument(0) }), Number)
 			_ => {
 				given = LoweringBasics.count_text(count, "argument")
 				LoweringBasics.refusal(site, "`${name}` with ${given} is not compiled yet")
@@ -1467,24 +1287,33 @@ string_method_kind = |name|
 ## A loop that pushes keeps no array's facts (LoopInvariants'
 ## `keeps_facts_of`), so none is loaded again after the call.
 raw_push_items :
-	LoweringBasics.Site,
 	{
-		lowering : RawArrays.RawLowering,
+		layout : ItemLayouts.ItemLayout,
 		receiver : X86.Mem,
-		pushed : { place : X86.Mem, kind : LoweringBasics.Kind },
+		pushed : X86.Mem,
+		pushed_kind : LoweringBasics.Kind,
+		way : { slow : Str, done : Str },
+		answer : [Made, Dropped],
 	} -> List(Assembly.Statement)
-raw_push_items = |site, { lowering, receiver, pushed }| {
-	way = LoweringBasics.slow_way(site, "push")
-	answered =
-		if LoweringBasics.is_answer_dropped(site) {
-			[]
-		} else {
-			[
-				Instruction(Cvtsi2sd({ to: Xmm0, from: Rcx })),
-				Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })),
-				Emit.store(receiver, Rax),
-			]
-		}
+raw_push_items = |
+	{
+		layout,
+		receiver,
+		pushed,
+		pushed_kind,
+		way,
+		answer,
+	},
+| {
+	lowering = RawArrays.lowering_of(layout)
+	answered = match answer {
+		Dropped => []
+		Made => [
+			Instruction(Cvtsi2sd({ to: Xmm0, from: Rcx })),
+			Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })),
+			Emit.store(receiver, Rax),
+		]
+	}
 	length_place = Emit.mem(Rdi, 0)
 	in_line = [
 		[
@@ -1492,20 +1321,20 @@ raw_push_items = |site, { lowering, receiver, pushed }| {
 			Emit.load(R8, Emit.mem(Rdi, 8)),
 			Emit.cmp(Rcx, R8),
 			Emit.jcc(Ae, way.slow),
-			Emit.load(Rax, pushed.place),
+			Emit.load(Rax, pushed),
 		],
-		(lowering.prepared)({ register: Rax, kind: pushed.kind }),
+		(lowering.prepared)({ register: Rax, kind: pushed_kind }),
 		[Emit.load(R8, Emit.mem(Rdi, 16))],
-		(lowering.stored)(RawArrays.indexed_place(lowering.layout)),
+		(lowering.stored)(RawArrays.indexed_place(layout)),
 		[Emit.plus_imm(Rcx, 1), Emit.store(length_place, Rcx)],
 	].join()
 	grown = [
 		[
 			Emit.jmp(way.done),
 			Emit.slow_mark(way),
-			Emit.load(Rsi, pushed.place),
+			Emit.load(Rsi, pushed),
 		],
-		(lowering.prepared)({ register: Rsi, kind: pushed.kind }),
+		(lowering.prepared)({ register: Rsi, kind: pushed_kind }),
 		[Emit.call(lowering.pushed_label), Emit.mov(Rcx, Rax)],
 	].join()
 	[
@@ -1543,38 +1372,34 @@ is_pushed_in_line = |kind|
 ## `Runtime.push`, which stops as it always did.
 fast_push_items : LoweringBasics.Site,
 {
-	receiver_kind : LoweringBasics.Kind,
-	item_kind : LoweringBasics.Kind,
 	receiver : X86.Mem,
 	base : U64,
+	item : X86.Mem,
+	array : [KnownArray, MaybeArray({ object_label : Str, name_label : Str })],
+	stored : HeapElementKinds.ItemStored,
+	item_label : Str,
+	way : { slow : Str, done : Str },
 } -> List(Assembly.Statement)
-fast_push_items = |site, { receiver_kind, item_kind, receiver, base }| {
-	way = LoweringBasics.slow_way(site, "push")
+fast_push_items = |
+	site,
+	{
+		receiver,
+		base,
+		item,
+		array,
+		stored,
+		item_label,
+		way,
+	},
+| {
 	slow_label = way.slow
-	object_label = LoweringBasics.inner_label(site, "push_object")
 	done_label = way.done
-	item = LoweringBasics.stack_place(site.code, base)
-	known_array = receiver_kind != Value
-	stored = if item_kind == Number {
-		Number
-	} else {
-		Value
-	}
-	tag_tested =
-		if known_array {
-			[]
-		} else {
-			RuntimeBuilders.tag_load_items(Rdi)
-				.concat([Emit.cmp_imm(Rcx, Boxing.array_tag), Emit.jcc(Ne, slow_label)])
-		}
-	# The property path's method number: none of a Map's or a Set's, so a
-	# receiver that is neither has its own property called.
-	number = BuiltinLowering.collection_methods.len().to_i64_wrap()
-	(object_tested, object_items) =
-		if known_array {
-			([], [])
-		} else {
+	(tag_tested, object_tested, object_items) = match array {
+		KnownArray => ([], [], [])
+		MaybeArray({ object_label, name_label }) =>
 			(
+				RuntimeBuilders.tag_load_items(Rdi)
+					.concat([Emit.cmp_imm(Rcx, Boxing.array_tag), Emit.jcc(Ne, slow_label)]),
 				[Emit.load(Rdi, receiver)]
 					.concat(RuntimeBuilders.tag_load_items(Rdi))
 					.concat([Emit.cmp_imm(Rcx, Boxing.object_tag), Emit.jcc(E, object_label)]),
@@ -1583,14 +1408,17 @@ fast_push_items = |site, { receiver_kind, item_kind, receiver, base }| {
 					.concat([
 						Emit.mov(Rdx, Rax),
 						Emit.load(Rdi, receiver),
-						Emit.address_of(Rsi, LoweringBasics.text_label(site, "push")),
-						Emit.imm(Rcx, number),
+						Emit.address_of(Rsi, name_label),
+						# The property path's method number: none of a Map's or a
+						# Set's, so a receiver that is neither has its own
+						# property called.
+						Emit.imm(Rcx, BuiltinLowering.collection_methods.len().to_i64_wrap()),
 						Emit.call(Runtime.collection_method),
 						Emit.store(receiver, Rax),
 						Emit.jmp(done_label),
 					]),
 			)
-		}
+	}
 	[Emit.load(Rdi, receiver)]
 		.concat(tag_tested)
 		.concat(RuntimeBuilders.unboxed_items(Rdi))
@@ -1601,13 +1429,7 @@ fast_push_items = |site, { receiver_kind, item_kind, receiver, base }| {
 			Emit.jcc(Ae, slow_label),
 			Emit.load(Rsi, item),
 		])
-		.concat(
-			HeapElementKinds.kind_kept_items({
-				bits: Rsi,
-				stored,
-				label: LoweringBasics.inner_label(site, "push_item"),
-			}),
-		)
+		.concat(HeapElementKinds.kind_kept_items({ bits: Rsi, stored, label: item_label }))
 		.concat([
 			Emit.load(Rcx, Emit.mem(Rdi, 0)),
 			Emit.load(R8, Emit.mem(Rdi, 16)),
@@ -1683,15 +1505,25 @@ collection_fast_path = |name, count|
 ## object with a method of that name, an iterator, a Set's `get`) takes
 ## `slow_items`, the generic dispatch, which answers or stops as it always
 ## did.
-collection_fast_items : LoweringBasics.Site,
-{
-	fast : CollectionFast,
-	receiver : X86.Mem,
-	base : U64,
-	slow_items : List(Assembly.Statement),
-} -> List(Assembly.Statement)
-collection_fast_items = |site, { fast, receiver, base, slow_items }| {
-	way = LoweringBasics.slow_way(site, "collection")
+collection_fast_items :
+	{
+		fast : CollectionFast,
+		receiver : X86.Mem,
+		key : X86.Mem,
+		value : Try(X86.Mem, [NoValue]),
+		way : { slow : Str, done : Str },
+		slow_items : List(Assembly.Statement),
+	} -> List(Assembly.Statement)
+collection_fast_items = |
+	{
+		fast,
+		receiver,
+		key,
+		value: valued,
+		way,
+		slow_items,
+	},
+| {
 	slow_label = way.slow
 	done_label = way.done
 	held = match fast.holds {
@@ -1699,12 +1531,10 @@ collection_fast_items = |site, { fast, receiver, base, slow_items }| {
 		SetOnly => [Emit.cmp_imm(Rcx, 1), Emit.jcc(Ne, slow_label)]
 		MapOrSet => [Emit.cmp_imm(Rcx, 2), Emit.jcc(Ae, slow_label)]
 	}
-	value =
-		if fast.routine == Runtime.collection_put and fast.holds == MapOnly {
-			[Emit.load(Rdx, LoweringBasics.stack_place(site.code, base + 1))]
-		} else {
-			[]
-		}
+	value = match valued {
+		Ok(place) => [Emit.load(Rdx, place)]
+		Err(NoValue) => []
+	}
 	answered = match fast.answer {
 		Routine => [Emit.store(receiver, Rax)]
 		Receiver => []
@@ -1715,7 +1545,7 @@ collection_fast_items = |site, { fast, receiver, base, slow_items }| {
 		.concat(RuntimeBuilders.unboxed_items(Rdi))
 		.append(Emit.load(Rcx, Emit.mem(Rdi, 0)))
 		.concat(held)
-		.append(Emit.load(Rsi, LoweringBasics.stack_place(site.code, base)))
+		.append(Emit.load(Rsi, key))
 		.concat(value)
 		.append(Emit.call(fast.routine))
 		.concat(answered)
@@ -1796,7 +1626,160 @@ BuiltinPlan : [
 	## A known string's `concat`: each of `pieces` added to the string at
 	## `receiver` as `+` adds, in turn.
 	StringConcatenated({ receiver : X86.Mem, pieces : List(X86.Mem) }),
+
+	## `take(k)` of the receiver at `receiver`, `k` at `argument`, by its tag
+	## as the program runs (`took_items`): an `IntegerKey` boxed first, a
+	## Map's `get` held at `held` while `delete` runs.
+	Took(
+		{
+			receiver : X86.Mem,
+			argument : X86.Mem,
+			held : X86.Mem,
+			key : [IntegerKey, ValueKey],
+			array_label : Str,
+			map_label : Str,
+			other_label : Str,
+			done_label : Str,
+		},
+	),
+
+	## `a.push(x)` of an array laid out raw in `layout` (`raw_push_items`),
+	## its slow way `way`; the new length `Made` the answer unless it is
+	## `Dropped` unread.
+	RawPushed(
+		{
+			layout : ItemLayouts.ItemLayout,
+			receiver : X86.Mem,
+			pushed : X86.Mem,
+			pushed_kind : LoweringBasics.Kind,
+			way : { slow : Str, done : Str },
+			answer : [Made, Dropped],
+		},
+	),
+
+	## `a.push(x)` of one item in line (`fast_push_items`): a `KnownArray`'s,
+	## or a `MaybeArray`'s, whose tag is tested and which, as an object, has
+	## its own `push` called; the item kept as `stored`.
+	FastPushed(
+		{
+			receiver : X86.Mem,
+			base : U64,
+			item : X86.Mem,
+			array : [KnownArray, MaybeArray({ object_label : Str, name_label : Str })],
+			stored : HeapElementKinds.ItemStored,
+			item_label : Str,
+			way : { slow : Str, done : Str },
+		},
+	),
+
+	## An array's `push` of each of `items` in turn by `runtime_push`, the
+	## last length the answer.
+	Pushed({ receiver : X86.Mem, items : List(X86.Mem) }),
+
+	## An array's `pop`, the item at the receiver's place.
+	Popped(X86.Mem),
+
+	## `map`, `filter` or `forEach` of the function at `function`, by
+	## `routine`.
+	Walked(
+		{
+			receiver : X86.Mem,
+			function : X86.Mem,
+			routine : Str,
+		},
+	),
+
+	## `reduce` or `slice` by `routine`, of its `count` `arguments` (two at
+	## most), in `rsi` and `rdx`.
+	ReducedOrSliced(
+		{
+			receiver : X86.Mem,
+			arguments : List(X86.Mem),
+			count : I64,
+			routine : Str,
+		},
+	),
+
+	## `join`, of the `boxed` copy first for an array laid out raw, by a
+	## `Comma` or the string at `Separator`'s place.
+	Joined(
+		{
+			receiver : X86.Mem,
+			boxed : Try(Str, [NotRaw]),
+			separator : [Comma, Separator(X86.Mem)],
+		},
+	),
+
+	## `some`, `every`, `find` or `findIndex` of the function at `function`,
+	## by `runtime_search` and its number `searched`.
+	Searched(
+		{
+			receiver : X86.Mem,
+			function : X86.Mem,
+			searched : I64,
+		},
+	),
+
+	## `indexOf` (`sought` 0) or `includes` (1) of `item`, `from` a start.
+	IndexSought(
+		{
+			receiver : X86.Mem,
+			item : X86.Mem,
+			from : Try(X86.Mem, [NoStart]),
+			count : I64,
+			sought : I64,
+		},
+	),
+
+	## An array's `concat`: the receiver checked an array and copied, then
+	## each of `items` added.
+	ArrayConcatenated({ receiver : X86.Mem, items : List(X86.Mem) }),
+
+	## `reverse`, or `sort` by the comparer given or `undefined`.
+	Reordered({ receiver : X86.Mem, order : [Reversed, Sorted(Argument)] }),
+
+	## A Map's or a Set's method, or an iterator's, by
+	## `runtime_collection_method` with the `count` arguments from `base` in
+	## an array, the name's text and the method's `number`; behind the
+	## guard of its `fast` way when it has one (`collection_fast_items`).
+	CollectionCalled(
+		{
+			receiver : X86.Mem,
+			base : U64,
+			count : U64,
+			name_label : Str,
+			number : I64,
+			fast : Try(CollectionFastCall, [NoFastPath]),
+		},
+	),
+
+	## `splice` of the `count` arguments from `base`, in an array.
+	Spliced(
+		{
+			receiver : X86.Mem,
+			base : U64,
+			count : U64,
+		},
+	),
+
+	## `shift`: `splice(0, 1)`'s item.
+	Shifted(X86.Mem),
+
+	## `unshift`: `splice(0, 0, ...items)`, then the length.
+	Unshifted({ receiver : X86.Mem, items : List(X86.Mem) }),
+
+	## `lastIndexOf` of `item`.
+	LastIndexSought({ receiver : X86.Mem, item : X86.Mem }),
 ]
+
+## A collection method's fast way at a site: its path, the key and the
+## value (`set`'s alone) it passes, and its slow way's labels.
+CollectionFastCall : {
+	fast : CollectionFast,
+	key : X86.Mem,
+	value : Try(X86.Mem, [NoValue]),
+	way : { slow : Str, done : Str },
+}
 
 ## An argument a call passes in a register: one given at its place, or
 ## one missing, `undefined`.
@@ -1886,6 +1869,212 @@ builtin_plan_items = |site, plan|
 					Emit.call(StringMethods.listed_dispatch),
 					Emit.store(receiver, Rax),
 				])
+		Took(took) => took_items(took)
+		RawPushed(raw) => raw_push_items(raw)
+		FastPushed(fast) => fast_push_items(site, fast)
+		Pushed({ receiver, items }) =>
+			items
+				.join_map(
+					|item| [
+						Emit.load(Rdi, receiver),
+						Emit.load(Rsi, item),
+						Emit.call(Runtime.push),
+					],
+				)
+				.append(Emit.store(receiver, Rax))
+		Popped(receiver) => [
+			Emit.load(Rdi, receiver),
+			Emit.call(Runtime.pop),
+			Emit.store(receiver, Rax),
+		]
+		Walked({ receiver, function, routine }) => [
+			Emit.load(Rdi, receiver),
+			Emit.load(Rsi, function),
+			Emit.call(routine),
+			Emit.store(receiver, Rax),
+		]
+		ReducedOrSliced({ receiver, arguments, count, routine }) => {
+			var $loaded = [Emit.load(Rdi, receiver)]
+			for (place, reg) in arguments.map_with_index(
+				|place, at| (
+					place,
+					if at == 0 {
+						Rsi
+					} else {
+						Rdx
+					},
+				),
+			) {
+				$loaded = $loaded.append(Emit.load(reg, place))
+			}
+			$loaded.concat([
+				Emit.imm(Rcx, count),
+				Emit.call(routine),
+				Emit.store(receiver, Rax),
+			])
+		}
+		Joined({ receiver, boxed, separator }) => {
+			copied = match boxed {
+				Ok(boxed_label) => [
+					Emit.load(Rdi, receiver),
+					Emit.call(boxed_label),
+					Emit.store(receiver, Rax),
+				]
+				Err(NotRaw) => []
+			}
+			separated = match separator {
+				Comma => [Emit.address_of(Rsi, Runtime.comma_text)]
+				Separator(place) => [
+					Emit.load(Rsi, place),
+					Emit.shl(Rsi, 16),
+					Emit.shr(Rsi, 16),
+				]
+			}
+			[
+				copied,
+				[Emit.load(Rdi, receiver)],
+				separated,
+				[Emit.call(Runtime.join), Emit.store(receiver, Rax)],
+			].join()
+		}
+		Searched({ receiver, function, searched }) => [
+			Emit.load(Rdi, receiver),
+			Emit.load(Rsi, function),
+			Emit.imm(Rdx, searched),
+			Emit.call(Runtime.search),
+			Emit.store(receiver, Rax),
+		]
+		IndexSought({ receiver, item, from, count, sought }) => {
+			started = match from {
+				Ok(start) => [Emit.load(Rdx, start)]
+				Err(NoStart) => []
+			}
+			[Emit.load(Rdi, receiver), Emit.load(Rsi, item)]
+				.concat(started)
+				.concat([
+					Emit.imm(Rcx, count),
+					Emit.imm(R8, sought),
+					Emit.call(Runtime.index_of),
+					Emit.store(receiver, Rax),
+				])
+		}
+		ArrayConcatenated({ receiver, items }) =>
+			[Emit.load(Rdi, receiver)]
+				.concat(RuntimeBuilders.array_check_items)
+				.concat([
+					Emit.zero(Rcx),
+					Emit.call(Runtime.slice),
+					Emit.store(receiver, Rax),
+				])
+				.concat(
+					items.join_map(
+						|item| [
+							Emit.load(Rdi, receiver),
+							Emit.shl(Rdi, 16),
+							Emit.shr(Rdi, 16),
+							Emit.load(Rsi, item),
+							Emit.call(Runtime.concat_item),
+						],
+					),
+				)
+		Reordered({ receiver, order }) => {
+			ordered = match order {
+				Reversed => [Emit.call(Runtime.reverse)]
+				Sorted(comparer) => [argument_item(Rsi, comparer), Emit.call(Runtime.sort)]
+			}
+			[Emit.load(Rdi, receiver)]
+				.concat(ordered)
+				.append(Emit.store(receiver, Rax))
+		}
+		CollectionCalled(
+			{
+				receiver,
+				base,
+				count,
+				name_label,
+				number,
+				fast,
+			},
+		) => {
+			slow_items =
+				LoweringBasics.arguments_array_items(site, { base, count })
+					.concat([
+						Emit.mov(Rdx, Rax),
+						Emit.load(Rdi, receiver),
+						Emit.address_of(Rsi, name_label),
+						Emit.imm(Rcx, number),
+						Emit.call(Runtime.collection_method),
+						Emit.store(receiver, Rax),
+					])
+			match fast {
+				Ok({ fast: path, key, value, way }) =>
+					collection_fast_items({
+						fast: path,
+						receiver,
+						key,
+						value,
+						way,
+						slow_items,
+					})
+				Err(NoFastPath) => slow_items
+			}
+		}
+		Spliced({ receiver, base, count }) =>
+			LoweringBasics.arguments_array_items(site, { base, count })
+				.concat([
+					Emit.mov(Rsi, Rax),
+					Emit.load(Rdi, receiver),
+					Emit.call(Runtime.splice),
+					Emit.store(receiver, Rax),
+				])
+		Shifted(receiver) => [
+			Emit.imm(Rdi, 2),
+			Emit.call(Runtime.new_array),
+			Emit.zero(Rcx),
+			Emit.store(Emit.mem(Rdx, 0), Rcx),
+			Emit.imm(Rcx, 0x3FF0000000000000),
+			Emit.store(Emit.mem(Rdx, 8), Rcx),
+			Emit.mov(Rsi, Rax),
+			Emit.load(Rdi, receiver),
+			Emit.call(Runtime.splice),
+			Emit.mov(Rdi, Rax),
+			Emit.zero(Rsi),
+			Emit.call(Runtime.get_index),
+			Emit.store(receiver, Rax),
+		]
+		Unshifted({ receiver, items }) => {
+			var $filled = [
+				Emit.imm(Rdi, (items.len() + 2).to_i64_wrap()),
+				Emit.call(Runtime.new_array),
+				Emit.zero(Rcx),
+				Emit.store(Emit.mem(Rdx, 0), Rcx),
+				Emit.store(Emit.mem(Rdx, 8), Rcx),
+			]
+			for (item, at) in items.map_with_index(|item, at| (item, at)) {
+				$filled = $filled.concat([
+					Emit.load(Rcx, item),
+					Emit.store(Emit.mem(Rdx, (16 + 8 * at).to_i64_wrap()), Rcx),
+				])
+			}
+			$filled.concat([
+				Emit.mov(Rsi, Rax),
+				Emit.load(Rdi, receiver),
+				Emit.call(Runtime.splice),
+				Emit.load(Rdi, receiver),
+				Emit.shl(Rdi, 16),
+				Emit.shr(Rdi, 16),
+				Emit.load(Rax, Emit.mem(Rdi, 0)),
+				Instruction(Cvtsi2sd({ to: Xmm0, from: Rax })),
+				Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })),
+				Emit.store(receiver, Rax),
+			])
+		}
+		LastIndexSought({ receiver, item }) => [
+			Emit.load(Rdi, receiver),
+			Emit.load(Rsi, item),
+			Emit.call(Runtime.last_index_of),
+			Emit.store(receiver, Rax),
+		]
 		StringConcatenated({ receiver, pieces }) =>
 			pieces.join_map(
 				|piece| [
@@ -1896,3 +2085,101 @@ builtin_plan_items = |site, plan|
 				],
 			)
 	}
+
+## `take(k)`'s statements (BuiltinLowering.take_items): the receiver's tag
+## tested, then an Array's `splice(k, 1)[0]`, a Map's `get(k)` then
+## `delete(k)`, or the Error thrown.
+took_items :
+	{
+		receiver : X86.Mem,
+		argument : X86.Mem,
+		held : X86.Mem,
+		key : [IntegerKey, ValueKey],
+		array_label : Str,
+		map_label : Str,
+		other_label : Str,
+		done_label : Str,
+	} -> List(Assembly.Statement)
+took_items = |
+	{
+		receiver,
+		argument,
+		held,
+		key,
+		array_label,
+		map_label,
+		other_label,
+		done_label,
+	},
+| {
+	# The key's bits as a value holds them, in its own place.
+	keyed = match key {
+		IntegerKey => [
+			Emit.load(Rax, argument),
+			Instruction(Cvtsi2sd({ to: Xmm0, from: Rax })),
+			Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })),
+			Emit.store(argument, Rax),
+		]
+		ValueKey => []
+	}
+	loaded = [Emit.load(Rdi, receiver)]
+	tested = RuntimeBuilders.tag_load_items(Rdi)
+		.concat([
+			Emit.cmp_imm(Rcx, Boxing.array_tag),
+			Emit.jcc(E, array_label),
+			Emit.cmp_imm(Rcx, Boxing.collection_tag),
+			Emit.jcc(E, map_label),
+			Emit.jmp(other_label),
+		])
+	dispatch = [loaded, tested].join()
+	array_items = [
+		Emit.mark(array_label),
+		Emit.imm(Rdi, 2),
+		Emit.call(Runtime.new_array),
+		Emit.load(Rcx, argument),
+		Emit.store(Emit.mem(Rdx, 0), Rcx),
+		Emit.imm(Rcx, 0x3FF0000000000000),
+		Emit.store(Emit.mem(Rdx, 8), Rcx),
+		Emit.mov(Rsi, Rax),
+		Emit.load(Rdi, receiver),
+		Emit.call(Runtime.splice),
+		Emit.mov(Rdi, Rax),
+		Emit.zero(Rsi),
+		Emit.call(Runtime.get_index),
+		Emit.store(receiver, Rax),
+		Emit.jmp(done_label),
+	]
+	unboxed_receiver = [Emit.load(Rdi, receiver)].concat(RuntimeBuilders.unboxed_items(Rdi))
+	got = [
+		# A Set's record starts 1; only a Map takes.
+		Emit.load(Rcx, Emit.mem(Rdi, 0)),
+		Emit.test(Rcx, Rcx),
+		Emit.jcc(Ne, other_label),
+		Emit.load(Rsi, argument),
+		Emit.call(Runtime.collection_get),
+		Emit.store(held, Rax),
+	]
+	deleted = [
+		Emit.load(Rsi, argument),
+		Emit.call(Runtime.collection_delete),
+		Emit.load(Rax, held),
+		Emit.store(receiver, Rax),
+		Emit.jmp(done_label),
+	]
+	map_items = [
+		[Emit.mark(map_label)],
+		unboxed_receiver,
+		got,
+		unboxed_receiver,
+		deleted,
+	].join()
+	other_items = [
+		Emit.mark(other_label),
+		Emit.address_of(Rdi, Runtime.error_name_label("Error")),
+		Emit.address_of(Rsi, "runtime_text_take_other"),
+		Emit.call(Runtime.new_error),
+		Emit.jmp(Runtime.throw),
+		Emit.mark(done_label),
+	]
+	[keyed, dispatch, array_items, map_items, other_items].join()
+}
