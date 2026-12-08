@@ -186,6 +186,37 @@ Moves :: [].{
 	stores_nothing = |instruction|
 		!reads_every_register(instruction) and !InstructionTable.operands_of(instruction).stores
 
+	## **REGISTERS READ AFTER**, a prepared fact for Sinking: after each
+	## statement, the registers some way from there reads before writing
+	## them, by the walk `dead_dropped` makes, labels settled, as bits.
+	reads_after : List(Assembly.Statement) -> List(U32)
+	reads_after = |statements| {
+		labels = settled_labels(
+			statements,
+			{ named: Assembly.named_labels(statements), beside: alone, walk: 0 },
+		)
+		var $backward = List.with_capacity(statements.len())
+		var $read = every_unit
+		var $at = statements.len()
+		while $at > 0 {
+			$at = $at - 1
+			statement = statements.get($at) ?? crash "Moves.reads_after: a statement"
+			$backward = $backward.append($read)
+			$read = match statement {
+				Mark(_) | SlowMark(_) => $read
+				Instruction(instruction) => read_before(instruction, $read)
+				_ => read_before_flow(statement, { after: $read, labels })
+			}
+		}
+		var $running = List.with_capacity($backward.len())
+		var $back = $backward.len()
+		while $back > 0 {
+			$back = $back - 1
+			$running = $running.append($backward.get($back) ?? crash "Moves.reads_after: a set")
+		}
+		$running
+	}
+
 	## A general register's bit in an `Access`.
 	register_bit : X86.Register -> U32
 	register_bit = |register| general_unit(register)

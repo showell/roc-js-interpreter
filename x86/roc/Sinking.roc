@@ -118,6 +118,7 @@ Sinking :: [].{
 		context = {
 			statements,
 			live_sets,
+			register_reads: Moves.reads_after(statements),
 			marks: $marks,
 			passed: |label| !named.contains(label) and !outside(label),
 			stops,
@@ -137,7 +138,10 @@ Sinking :: [].{
 				) => {
 					chain = statements.sublist({ start, len: $store + 1 - start })
 					$sinks = $sinks.append({
-						offset: (0 - offset).to_u64_wrap(),
+						offset: match offset {
+							Place(displacement) => (0 - displacement).to_u64_wrap()
+							Register(_) => 0
+						},
 						moved: chain.keep_if(|statement| !is_label(statement)).len(),
 					})
 					$out = [
@@ -165,8 +169,9 @@ Sinking :: [].{
 		}
 	}
 
-	## A sink made: the store's place, `rbp - offset`, and the instructions
-	## moved with it, the store's included.
+	## A sink made: the store's place, `rbp - offset` (0 for a value whose
+	## home is a register), and the instructions moved with it, the store's
+	## included.
 	Sink : { offset : U64, moved : U64 }
 }
 
@@ -206,6 +211,7 @@ is_label = |statement|
 FunctionCode : {
 	statements : List(Assembly.Statement),
 	live_sets : List(FrameValues.Live),
+	register_reads : List(U32),
 	marks : Dict(Str, U64),
 	passed : Str -> Bool,
 	stops : Str -> Bool,
@@ -252,18 +258,18 @@ sink_of : FunctionCode,
 		to : U64,
 		end : U64,
 		seen : Set(U64),
-		offset : I32,
+		offset : Home,
 	},
 	[NoSink],
 )
 sink_of = |context, { store, floor }| {
 	stored = match context.statements.get(store) {
-		Ok(Instruction(instruction)) => stored_place(instruction)?
+		Ok(Instruction(instruction)) => value_home(instruction)?
 		_ => return Err(NoSink)
 	}
 	chain = chain_of(context, { store, floor, unit: stored.unit })
 	flagged = chain.start < store
-	{ to, walked } = region_of(context, { store, offset: stored.offset, chain, flagged })?
+	{ to, walked } = region_of(context, { store, home: stored.home, chain, flagged })?
 	landed = landing(
 		context,
 		{
@@ -278,24 +284,42 @@ sink_of = |context, { store, floor }| {
 		to,
 		end: walked,
 		seen: Set.from_list(landed.keys()),
-		offset: stored.offset,
+		offset: stored.home,
 	})
 }
 
-## A store of a register to a place at `rbp`: the place's offset and the
-## register's bit.
-stored_place : X86.Instruction -> Try({ offset : I32, unit : U32 }, [NoSink])
-stored_place = |instruction| {
-	unit = match instruction {
-		MovMemReg({ to: _, from }) => Moves.register_bit(from)
-		MovsdStore({ to: _, from }) => Moves.xmm_bit(from)
-		_ => return Err(NoSink)
-	}
-	match FrameValues.place_of(instruction) {
-		Ok({ offset, stores: True }) => Ok({ offset, unit })
+## Where a value lives: a place of the frame, by its offset, or a register,
+## by its bit (a place Registers keeps there, its store a move).
+Home : [Place(I32), Register(U32)]
+
+## **A VALUE'S LAST WRITE**, what a sink moves with its chain: a store of a
+## register to a place at `rbp`, or a move of a register into another (not
+## `rsp` or `rbp`), the value's home either way, with the register the
+## value comes from.
+value_home : X86.Instruction -> Try({ home : Home, unit : U32 }, [NoSink])
+value_home = |instruction|
+	match instruction {
+		MovRegReg({ to, from }) => {
+			to_unit = Moves.register_bit(to)
+			same = X86.register_index(to) == X86.register_index(from)
+			if same or U32.bitwise_and(to_unit, frame_units) != 0 {
+				Err(NoSink)
+			} else {
+				Ok({ home: Register(to_unit), unit: Moves.register_bit(from) })
+			}
+		}
+		MovMemReg({ to: _, from }) =>
+			match FrameValues.place_of(instruction) {
+				Ok({ offset, stores: True }) => Ok({ home: Place(offset), unit: Moves.register_bit(from) })
+				_ => Err(NoSink)
+			}
+		MovsdStore({ to: _, from }) =>
+			match FrameValues.place_of(instruction) {
+				Ok({ offset, stores: True }) => Ok({ home: Place(offset), unit: Moves.xmm_bit(from) })
+				_ => Err(NoSink)
+			}
 		_ => Err(NoSink)
 	}
-}
 
 ## The chain of the store at `store` whose register is `unit`, walked back
 ## no further than `floor`, past labels nothing names (which stay where
@@ -415,11 +439,11 @@ chain_step = |instruction, need| {
 region_of : FunctionCode,
 {
 	store : U64,
-	offset : I32,
+	home : Home,
 	chain : Chain,
 	flagged : Bool,
 } -> Try({ to : U64, walked : U64 }, [NoSink])
-region_of = |context, { store, offset, chain, flagged }| {
+region_of = |context, { store, home, chain, flagged }| {
 	var $pending = chain.writes
 	var $flags = flagged
 	var $to = 0
@@ -430,7 +454,7 @@ region_of = |context, { store, offset, chain, flagged }| {
 			context,
 			{
 				statement,
-				offset,
+				home,
 				chain,
 				pending: $pending,
 				flags: $flags,
@@ -465,7 +489,7 @@ region_found = |to, walked|
 region_step : FunctionCode,
 {
 	statement : Assembly.Statement,
-	offset : I32,
+	home : Home,
 	chain : Chain,
 	pending : U32,
 	flags : Bool,
@@ -474,7 +498,7 @@ region_step : FunctionCode,
 	Jumped,
 	Halted,
 ]
-region_step = |context, { statement, offset, chain, pending, flags }|
+region_step = |context, { statement, home, chain, pending, flags }|
 	match statement {
 		Mark(label) | SlowMark({ label, done: _ }) =>
 			if (context.passed)(label) {
@@ -483,14 +507,29 @@ region_step = |context, { statement, offset, chain, pending, flags }|
 				Halted
 			}
 		JccTo({ condition: _, label }) => {
-			# The stored place at the jump's label: by FrameValues' live sets
-			# for a label the function marks, dead at a stop, live elsewhere.
+			# The value at the jump's label: a place by FrameValues' live sets,
+			# a register by Moves' reads, for a label the function marks; dead
+			# at a stop, live elsewhere.
 			dead = match context.marks.get(label) {
-				Ok(at) => {
-					live = context.live_sets.get(at) ?? crash "Sinking.region_step: live places"
-					!FrameValues.may_be_live(live, offset)
-				}
-				Err(_) => (context.stops)(label)
+				Ok(at) =>
+					match home {
+						Place(offset) => {
+							live = context.live_sets.get(at) ?? crash "Sinking.region_step: live places"
+							!FrameValues.may_be_live(live, offset)
+						}
+						Register(unit) => {
+							reads = context.register_reads.get(at) ?? crash "Sinking.region_step: reads"
+							U32.bitwise_and(reads, unit) == 0
+						}
+					}
+				Err(_) =>
+					(context.stops)(label)
+						and (
+							match home {
+								Place(_) => True
+								Register(unit) => U32.bitwise_and(stop_reads, unit) == 0
+							}
+						)
 			}
 			if pending == 0 and !flags and dead {
 				Jumped
@@ -505,10 +544,19 @@ region_step = |context, { statement, offset, chain, pending, flags }|
 					# The stored place and the chain's loaded places left as
 					# they are: a plain move of another place, a load of one
 					# the chain loads, or no naming of `rbp` at all.
+					touched = U32.bitwise_or(access.reads, access.writes)
+					held_apart = match home {
+						Place(_) => True
+						Register(unit) => U32.bitwise_and(touched, unit) == 0
+					}
+					home_offset = match home {
+						Place(offset) => Ok(offset)
+						Register(_) => Err(NoPlace)
+					}
 					frame_kept = match FrameValues.place_of(instruction) {
 						Ok(move) =>
-							move.offset
-								!= offset
+							Ok(move.offset)
+								!= home_offset
 								and !(move.stores and chain.places.contains(move.offset))
 						Err(NotPlain) =>
 							U32.bitwise_and(
@@ -522,6 +570,7 @@ region_step = |context, { statement, offset, chain, pending, flags }|
 							== 0
 						and !(flags and (flags_use == Reads or flags_use == Returns))
 						and frame_kept
+						and held_apart
 					if kept {
 						Passed({
 							pending: without(pending, access.writes),
