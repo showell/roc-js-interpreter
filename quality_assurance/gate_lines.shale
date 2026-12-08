@@ -48,7 +48,7 @@ function script_check(board, script, what, args?, limit_ms?, summary?)
   local reports = false
   for l in lines(trim(r.out)) do
     if starts_with(l, "──") and not starts_with(l, "── budgets") then reports = true end
-    if summary == nil and not reports and trim(l) ~= "" and not starts_with(l, "…") then said = ": " .. l end
+    if summary == nil and not reports and trim(l) ~= "" and not starts_with(l, "…") and not starts_with(l, "──") then said = ": " .. l end
     if summary ~= nil and starts_with(l, summary) then said = ": " .. l end
   end
   say(board, r.code == 0, script .. ", " .. what .. said)
