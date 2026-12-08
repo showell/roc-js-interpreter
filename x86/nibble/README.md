@@ -94,6 +94,12 @@ Measured in the same copies after fixes 1 to 4 and the in-line rounding (300 rou
 - **The call of `step`,** six a point: two arguments pushed, the four spare registers stored before the call and two loaded after, `step`'s frame made and its saves, though `step` keeps them itself now. Inlining a small function known by its code, or a caller that knows its callee keeps the spare registers, would take most of it out.
 - **The frame between the instructions:** each value of the bytecode's stack is still stored to the frame and loaded back (the walk's place is stored as a double each step and loaded and made an integer the next, a chain round the loop).
 
+## The wasm contestants (2026-12-07)
+
+As x86/squares.shale races them, `contestants=` names those that race, a comma list of `compiled`, `roc`, `roc-wasm` and `kava-wasm` (`compiled` and `roc` unless given, the pair x86/ladder.shale reads). `roc-wasm` is `nibble_wasm.roc`, built by Roc's release build for wasm32 (`--opt=speed --target=wasm32`) on the Roc wasm races' platform, `x86/roc_wasm_race_platform/`; `kava-wasm` is `nibble_machine.kava` compiled by js-to-wasm. Both are WASI commands run by `node wasm/host.mjs <module> N` (x86/wasm_contestants.shale builds both), and each one's output is held to the three lines the count fixes, as the others' are. `NibbleRace.roc` holds f (`step`, `is_accepted`) for both Roc apps; the rounds' loop is in each app, `nibble.roc`'s `main!` as it was, since moving the loop into the module changed the native executable's machine code. With the loop left there, the native machine code is the same as before the split, instruction for instruction.
+
+    shale x86/nibble.shale rounds=300 contestants=compiled,roc,roc-wasm,kava-wasm runs=3
+
 ## The KavaScript contestant (2026-12-06)
 
 `nibble_machine.kava` (in `benchmark_kava_programs/`) is nibble.js in typed KavaScript, and it is the race's compiled contestant, compiled by js-x86's kava mode (`js-x86 kava`). nibble.js stays as a gate program, held to node by x86/programs.shale. The port keeps nibble.js's machine, loops and output. Every number is an `i64`, as every number in nibble.roc is a U64, so neither side does less work by its types.

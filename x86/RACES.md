@@ -10,6 +10,17 @@ Each race has its own README, which says what it runs and how (x86/race for fib,
 
 **The method, for every row below:** the median of three runs, on a quiet box (a shared 2-core VM), each run timed from outside the program, from its start to its exit. Times are wall times. The box's load is its load average while the runs went.
 
+## 2026-12-07, 23:28 to 23:31, master 2b45606c, load 2.0 to 2.2
+
+Squares, all five contestants (`x86/squares.shale runs=3`), 400 maps of 200 by 200 at 40% trees, every run's output matched. The wasm pair runs under one node (v22.23.2) and one host, on the Roc wasm races' platform (x86/roc_wasm_race_platform/, moved there today). Same method: pinned, health bounds held (one kava-x86 try refused and retried; steal at most 2.9% in one kava-x86 run), a warm-up discarded, the median of 3. Two agents' builds were running on the other core: the x86 pair's spread is wide, so its ratio is a guide until a quiet-box run.
+
+| race | KavaScript | Roc | against Roc | the three rounds |
+|---|---|---|---|---|
+| squares on wasm (kava-wasm, roc-wasm) | 5.89 s | 10.58 s | 44% faster | 0.55, 0.61, 0.58 |
+| squares on x86 (kava-x86, roc) | 5.82 s | 5.19 s | 12% slower (noisy) | 1.02, 1.38, 1.10 |
+
+A forced difference on wasm, disclosed: Roc's overflow-checked U64 multiply compiles, on wasm32, to a call of compiler-rt's 128-bit multiply (`__multi3`), which a cold audit measured at about 27% of roc-wasm's work a map; Kava's checked multiply is inline. wasm32 has no 64×64→128 multiply, and taking Roc's check out would leave it checking less than Kava, so it stays. js-to-wasm pays one extra division a tree (QUEUE).
+
 ## 2026-12-07, 20:57 to 21:00, master 8dcb592b, load 1.00 to 1.01
 
 Nibble alone, after the i64-items lane: a loop whose only calls are kava's conversions is planned, so its walk over `places` is counted, and an inlined callee's typed integer parameters are integer slots in the caller, so `run` stays an integer through the inlined `step` (c41bccde, 6a3f982a, 72cf410d; the port ran 42.6% fewer instructions, 1.80 G to 1.04 G at 300 rounds, counted). Same method: pinned, health bounds held (steal at most 0.3%, others on core 1 at most 0.3%), a warm-up discarded, the median of 3.

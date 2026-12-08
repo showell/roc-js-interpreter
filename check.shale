@@ -120,9 +120,11 @@
 use("./x86/heavy_lock.shale")
 
 const WANT = "roc-pin: the repository's pinned nightly"
--- Every app root, held exactly: 37 since city-roc added
--- x86/city/city.roc, city's Roc contestant (36 before).
-const ROOTS = {"js-book/app/main.roc", "js/roc/JsApp.roc", "js/roc/JsCanvas.roc", "js/roc/JsDump.roc", "js/roc/JsMachineSize.roc", "js/roc/JsVm.roc", "kava/roc/Kava.roc", "kava/roc/KavaDrafts.roc", "native/parity/Parity.roc", "wasm/roc/JsToWasm.roc", "wasm/roc/WasmStructure.roc", "x86/bank/bank_race.roc", "x86/city/city.roc", "x86/kernels/append_read.roc", "x86/kernels/call.roc", "x86/kernels/call_loop.roc", "x86/kernels/concat.roc", "x86/kernels/dot.roc", "x86/kernels/fibonacci_remainder.roc", "x86/kernels/fields.roc", "x86/kernels/map_get.roc", "x86/kernels/method.roc", "x86/kernels/push.roc", "x86/kernels/select.roc", "x86/kernels/sum_array.roc", "x86/kernels/sum_i32.roc", "x86/kernels/text_keys.roc", "x86/kernels/threaded.roc", "x86/kernels/walk.roc", "x86/nibble/nibble.roc", "x86/race/fibonacci_race.roc", "x86/roc/Hello.roc", "x86/roc/JsToX86.roc", "x86/rocco/rocco.roc", "x86/squares/examples.roc", "x86/squares/race.roc", "x86/squares/race_wasm.roc", "x86/textrace/textrace.roc"}
+-- Every app root, held exactly: 41 since roc-wasm-opponents added
+-- x86/race/fibonacci_race_wasm.roc, x86/nibble/nibble_wasm.roc and
+-- x86/city/city_wasm.roc, the races' roc-wasm contestants (38 before, which
+-- this line still gave as city-roc's 37).
+const ROOTS = {"js-book/app/main.roc", "js/roc/JsApp.roc", "js/roc/JsCanvas.roc", "js/roc/JsDump.roc", "js/roc/JsMachineSize.roc", "js/roc/JsVm.roc", "kava/roc/Kava.roc", "kava/roc/KavaDrafts.roc", "native/parity/Parity.roc", "wasm/roc/JsToWasm.roc", "wasm/roc/WasmStructure.roc", "x86/bank/bank_race.roc", "x86/city/city.roc", "x86/city/city_wasm.roc", "x86/kernels/append_read.roc", "x86/kernels/call.roc", "x86/kernels/call_loop.roc", "x86/kernels/concat.roc", "x86/kernels/dot.roc", "x86/kernels/fibonacci_remainder.roc", "x86/kernels/fields.roc", "x86/kernels/map_get.roc", "x86/kernels/method.roc", "x86/kernels/push.roc", "x86/kernels/select.roc", "x86/kernels/sum_array.roc", "x86/kernels/sum_i32.roc", "x86/kernels/text_keys.roc", "x86/kernels/threaded.roc", "x86/kernels/walk.roc", "x86/nibble/nibble.roc", "x86/nibble/nibble_wasm.roc", "x86/race/fibonacci_race.roc", "x86/race/fibonacci_race_wasm.roc", "x86/roc/Hello.roc", "x86/roc/JsToX86.roc", "x86/rocco/rocco.roc", "x86/squares/examples.roc", "x86/squares/race.roc", "x86/squares/race_wasm.roc", "x86/textrace/textrace.roc"}
 named_files("check.shale", "ROOTS", ROOTS)
 -- The roots whose expects `roc test` runs, one for each set of expects,
 -- each held to all of them passing (no count is held). Each other root's
