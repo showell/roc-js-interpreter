@@ -42,7 +42,9 @@
 ##    (2 moves each, at their depth).
 ##
 ## **THE INVARIANT:** a load and every store that may reach it have one
-## home: all renamed to one register, or all left in the frame. Webs give
+## home: all renamed to one register, or all left in the frame, but for a
+## split web, whose stores before its reload stay in the frame and reach
+## its loads only through the reload into their register. Webs give
 ## it by construction (a load joins every store reaching it), and a place
 ## any load reads an unknown value of stays in the frame whole, since the
 ## frame is where that value is. `colored` checks it on every compile and
@@ -83,6 +85,7 @@ Webs :: [].{
 
 	Answer : {
 		moves : Dict(U64, X86.Register),
+		reloads : Dict(U64, List({ displacement : I32, register : X86.Register })),
 		around : Dict(U64, List({ displacement : I32, register : X86.Register })),
 		registers : List(X86.Register),
 		colored_webs : List(Webs.Colored),
@@ -231,6 +234,24 @@ Webs :: [].{
 			$marked_at = $marked_at + 1
 		}
 		label_at = $label_at
+		var $jumps_to = Dict.empty()
+		var $slow_done = Dict.empty()
+		var $walked = 0
+		for statement in statements {
+			match statement {
+				JmpTo(label) | JccTo({ condition: _, label }) => {
+					before = $jumps_to.get(label) ?? []
+					$jumps_to = $jumps_to.insert(label, before.append($walked))
+				}
+				SlowMark({ label, done }) => {
+					$slow_done = $slow_done.insert(label, done)
+				}
+				_ => {}
+			}
+			$walked = $walked + 1
+		}
+		jumps_to = $jumps_to
+		slow_done = $slow_done
 		# Whether a web is live just before statement `at`.
 		live_before = |web, at, displacement|
 			match statements.get(at) {
@@ -447,6 +468,58 @@ Webs :: [].{
 					) == 0 or !(live_after(web, one.at) or stores.contains(one.at)),
 				)
 		}
+		# A web whose only clashes with an extra register come before its
+		# first load is split: its stores before the point after the last
+		# clash stay in the frame, and one reload into the register there
+		# serves every load after it. The stores before it must sit in one
+		# straight run up to the point, so every way from them to a load
+		# passes the reload.
+		split_point = |web, register| {
+			stores = (webs.get(web) ?? crash "Webs.coloring: a web").stores
+			loads = (webs.get(web) ?? crash "Webs.coloring: a web").loads
+			clashes = busy
+				.map_with_index(|bits, at| { bits, at })
+				.keep_if(
+					|one| U32.bitwise_and(one.bits, bit_of(register)) != 0
+						and (live_after(web, one.at) or stores.contains(one.at)),
+				)
+				.map(|one| one.at)
+			point = clashes.fold(0, |most, at| U64.max(most, at + 1))
+			before = stores.keep_if(|at| at < point)
+			first = before.fold(point, |least, at| U64.min(least, at))
+			inside = |label|
+				match label_at.get(label) {
+					Ok(marked) => marked >= first and marked < point
+					Err(_) => False
+				}
+			# No way into the run but its start, and none out of it but a
+			# call that comes back or a slow way that comes back into it.
+			entered_only_inside = |label|
+				(jumps_to.get(label) ?? []).all(|at| at >= first and at < point)
+			straight = statements
+				.sublist({ start: first, len: point - first })
+				.all(
+					|statement|
+						match statement {
+							Instruction(_) | CallTo(_) => True
+							Mark(label) | SlowMark({ label, done: _ }) => entered_only_inside(label)
+							JmpTo(label) | JccTo({ condition: _, label }) =>
+								inside(label)
+									or (
+										match slow_done.get(label) {
+											Ok(done) => inside(done)
+											Err(_) => False
+										}
+									)
+							_ => False
+						},
+				)
+			if !clashes.is_empty() and !before.is_empty() and loads.all(|load| load.at >= point) and straight {
+				Ok(point)
+			} else {
+				Err(NoSplit)
+			}
+		}
 		var $chosen = []
 		for one in ranked {
 			if one.weight > spill_cost(one.web) {
@@ -467,18 +540,25 @@ Webs :: [].{
 					if $given.is_empty() {
 						holders = $chosen.keep_if(|pick| same_register(pick.register, register))
 						precolored = extra.any(|other| same_register(other, register))
-						if holders.all(
-							|pick| !interferes(pick.web, one.web),
-						) and (!precolored or free_along(one.web, register)) {
-							$given = [register]
+						apart_from_holders = holders.all(|pick| !interferes(pick.web, one.web))
+						if apart_from_holders and (!precolored or free_along(one.web, register)) {
+							$given = [{ register, from: 0 }]
+						} else if apart_from_holders and precolored {
+							match split_point(one.web, register) {
+								Ok(point) => {
+									$given = [{ register, from: point }]
+								}
+								Err(_) => {}
+							}
 						}
 					}
 				}
-				for register in $given {
+				for { register, from } in $given {
 					$chosen = $chosen.append({
 						web: one.web,
 						displacement: one.displacement,
 						register,
+						from,
 						weight: one.weight,
 						count: one.count,
 					})
@@ -486,17 +566,30 @@ Webs :: [].{
 			}
 		}
 		chosen = $chosen
-		register_of = |web| chosen.find_first(|pick| pick.web == web).map_ok(|pick| pick.register)
+		pick_of = |web| chosen.find_first(|pick| pick.web == web)
 		var $renamed = Dict.empty()
+		var $split_stores = Dict.empty()
 		for one in moves {
-			match register_of(web_of(one)) {
-				Ok(register) => {
-					$renamed = $renamed.insert(one.at, register)
+			match pick_of(web_of(one)) {
+				Ok(pick) if one.stores and one.at < pick.from => {
+					$split_stores = $split_stores.insert(one.at, pick.register)
+				}
+				Ok(pick) => {
+					$renamed = $renamed.insert(one.at, pick.register)
 				}
 				Err(_) => {}
 			}
 		}
 		renamed = $renamed
+		split_stores = $split_stores
+		var $reloads = Dict.empty()
+		for pick in chosen {
+			if pick.from > 0 {
+				before = $reloads.get(pick.from) ?? []
+				reload = { displacement: pick.displacement, register: pick.register }
+				$reloads = $reloads.insert(pick.from, before.append(reload))
+			}
+		}
 		# THE INVARIANT, held at every compile: a load and every store
 		# reaching it are renamed to one register, or all left in the frame.
 		for one in moves {
@@ -508,10 +601,15 @@ Webs :: [].{
 					displacement: one.displacement,
 					unknown,
 				}) {
+					# A split web's store before its reload reaches the load
+					# through the reload, into the load's register.
 					store_home = if store == unknown {
 						Err(Frame)
 					} else {
-						renamed.get(store)
+						match renamed.get(store) {
+							Ok(register) => Ok(register)
+							Err(_) => split_stores.get(store)
+						}
 					}
 					same_home = match (home, store_home) {
 						(Ok(left), Ok(right)) => same_register(left, right)
@@ -548,6 +646,7 @@ Webs :: [].{
 		}
 		{
 			moves: renamed,
+			reloads: $reloads,
 			around: $around,
 			registers: $registers,
 			colored_webs: chosen.map(

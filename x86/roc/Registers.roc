@@ -100,6 +100,7 @@ Registers :: [].{
 	choice_of = |{ statements, worth_renaming, stops }| {
 		nothing = {
 			moves: Dict.empty(),
+			reloads: Dict.empty(),
 			around: Dict.empty(),
 			registers: [],
 			colored_webs: [],
@@ -233,6 +234,14 @@ Registers :: [].{
 			at = $at
 			$at = $at + 1
 			around = answer.around.get(at) ?? []
+			# A split web's reload, before the statement at its point.
+			reloads = answer.reloads.get(at) ?? []
+			reloaded = reloads.map(
+				|kept| Assembly.Statement.Instruction(
+					MovRegMem({ to: kept.register, from: place(kept.displacement) }),
+				),
+			)
+			$out = $out.concat(reloaded)
 			made_frame = $after_frame_pointer
 			$after_frame_pointer = match statement {
 				Instruction(MovRegReg({ to: Rbp, from: Rsp })) => True
