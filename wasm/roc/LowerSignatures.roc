@@ -65,9 +65,8 @@ LowerSignatures :: [].{
 
 	## Each code's kinds from kava's signatures (KavaTypingProved.Proved's
 	## `signatures`, by each function's definition, which the `MakeClosure`
-	## that makes its code carries); a parameter typed `i64[]` is an array of
-	## words where the program keeps them (`words`, Lower.roc's
-	## `word_literals`).
+	## that makes its code carries), each parameter and the result by
+	## `signature_kind`.
 	typed_signatures : Bytecode.Program,
 	{
 		signatures : Dict(Ast.Where, KavaTypingProved.Signature),
@@ -98,13 +97,9 @@ LowerSignatures :: [].{
 						match signatures.get(at) {
 							Ok(signature) if signature.parameters.len() == count => {
 								parameters: signature.parameters.map(
-									|parameter|
-										match parameter.proof {
-											Proved(Items(Whole64)) if words => Typed(words_kind)
-											_ => proof_kind(parameter.proof)
-										},
+									|parameter| signature_kind(parameter.proof, words),
 								),
-								result: proof_kind(signature.result),
+								result: signature_kind(signature.result, words),
 								wholes: signature.parameters
 									.map_with_index(|parameter, slot| (parameter.proof, slot))
 									.keep_oks(
@@ -348,9 +343,15 @@ whole_range = |proof| match proof {
 	_ => Err(NotWhole)
 }
 
-## An `i64[]` laid out as words.
-words_kind : Kind
-words_kind = Array(Settled(Whole))
+## The kind of a signature's slot, a parameter or the result, of a proved
+## type: an `i64[]` an array of words where the program keeps them
+## (`words`, Lower.roc's `word_literals`), any other `proof_kind`'s. Its
+## one home, so a parameter and a result typed alike take one kind.
+signature_kind : KavaTypingProved.Proof, Bool -> [Typed(Kind), Untyped]
+signature_kind = |proof, words| match proof {
+	Proved(Items(Whole64)) if words => Typed(Array(Settled(Whole)))
+	_ => proof_kind(proof)
+}
 
 ## The kind of a value of a proved type.
 proof_kind : KavaTypingProved.Proof -> [Typed(Kind), Untyped]

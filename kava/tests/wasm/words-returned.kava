@@ -1,0 +1,38 @@
+// `i64[]`s laid out as words that functions return (the review's shapes
+// of 2026-12-08): a literal returned, a typed parameter returned, a
+// top-level arrow's answer, a recursive builder, and one of two arrays
+// chosen by a conditional and returned.
+function mk(): i64[] {
+  return [4, 5];
+}
+function id(a: i64[]): i64[] {
+  return a;
+}
+const made = (): i64[] => [8, 9, 10];
+function build(n: i64): i64[] {
+  if (n === 0) {
+    const e: i64[] = [];
+    return e;
+  }
+  const r: i64[] = build(n - 1);
+  r.push(n * 1000000000000);
+  return r;
+}
+function pick(c: boolean, a: i64[], b: i64[]): i64[] {
+  return c ? a : b;
+}
+function main(): void {
+  const xs: i64[] = mk();
+  console.log(xs[1], xs.length);
+  const ys: i64[] = id(xs);
+  ys.push(6);
+  console.log(ys[2], xs.length);
+  const zs: i64[] = made();
+  console.log(zs[2], zs.length);
+  const b: i64[] = build(40);
+  console.log(b.length, b[0], b[39]);
+  const h: i64[] = pick(b.length > 100, b, id([7, 8, 9]));
+  h.push(10);
+  console.log(h[3], h.length);
+}
+main();

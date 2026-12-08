@@ -3,7 +3,9 @@
 // (inside, and at the length, which pushes), pushed past the record's room
 // so its items move, its length, walked by `for ... of` and by a counted
 // loop, passed to a function typed so and returned from one, and items at
-// 2^53's edges and negative, which a word holds as it is.
+// 2^53's edges and negative, which a word holds as it is. The arrays are
+// `main`'s locals: a top-level `const` is a cell once the program has
+// functions, which LaidOut keeps boxed.
 function filled(n: i64): i64[] {
   const out: i64[] = [];
   for (let i: i64 = 0; i < n; i++) out.push(i * i - 7);
@@ -20,18 +22,21 @@ function swapEnds(xs: i64[]): void {
   xs[0] = xs[last];
   xs[last] = first;
 }
-const edges: i64[] = [9007199254740991, -9007199254740991, 0, -1];
-console.log(edges[0], edges[1], edges[2], edges[3], edges.length);
-const grown: i64[] = filled(40);
-console.log(grown.length, grown[0], grown[39], total(grown));
-swapEnds(grown);
-console.log(grown[0], grown[39]);
-grown[40] = 5;
-console.log(grown.length, grown[40]);
-let counted: i64 = 0;
-for (let i: i64 = 0; i < grown.length; i++) counted = counted + grown[i] % 7;
-console.log(counted);
-const small: i64[] = [3, -4];
-small[1] = small[0] * 10;
-small.push(-2);
-console.log(small[0], small[1], small[2], small.length, total(small));
+function main(): void {
+  const edges: i64[] = [9007199254740991, -9007199254740991, 0, -1];
+  console.log(edges[0], edges[1], edges[2], edges[3], edges.length);
+  const grown: i64[] = filled(40);
+  console.log(grown.length, grown[0], grown[39], total(grown));
+  swapEnds(grown);
+  console.log(grown[0], grown[39]);
+  grown[40] = 5;
+  console.log(grown.length, grown[40]);
+  let counted: i64 = 0;
+  for (let i: i64 = 0; i < grown.length; i++) counted = counted + grown[i] % 7;
+  console.log(counted);
+  const small: i64[] = [3, -4];
+  small[1] = small[0] * 10;
+  small.push(-2);
+  console.log(small[0], small[1], small[2], small.length, total(small));
+}
+main();
