@@ -1,4 +1,3 @@
-sinking code_0 - direct sink:0 applied:sunk saved=2 budget=- count=-
 bounds code_0_34 11:33 direct array-tag applied:by-kind saved=5 budget=- count=-
 bounds code_0_34 11:33 direct whole missed:index-not-from-slot saved=4 budget=- count=-
 bounds code_0_34 11:33 direct in-range missed:index-not-from-slot saved=3 budget=- count=-

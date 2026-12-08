@@ -1,5 +1,4 @@
-sinking code_0 - direct sink:80 applied:sunk saved=10 budget=- count=-
-sinking code_0 - direct sink:0 applied:sunk saved=2 budget=- count=-
+sinking code_0 - direct sink:80 applied:sunk saved=4 budget=- count=-
 division code_0_18 - direct narrow-divide applied:div32 saved=0 budget=- count=-
 inlining code_1_19 29:26 direct inline-call:0 declined:call-not-in-loop saved=0 budget=- count=-
 inlining code_1_34 30:26 direct inline-call:0 declined:call-not-in-loop saved=0 budget=- count=-
