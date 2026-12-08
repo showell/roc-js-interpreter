@@ -1379,11 +1379,18 @@ LoweringBasics :: [].{
 			)
 		}
 		receiver = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)
+		fixity = match step.fixity {
+			Postfix => 0
+			Prefix => 1
+		}
 		Ok(
 			LoweringBasics.falling(
 				LoweringBasics.site_items(
 					site,
-					|_| LoweringBasics.step_items(site, PropertyStepped({ receiver, key, step })),
+					|_| LoweringBasics.step_items(
+						site,
+						PropertyStepped({ receiver, key, delta: step.delta, fixity }),
+					),
 				),
 				LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Number),
 			),
@@ -1404,13 +1411,15 @@ LoweringBasics :: [].{
 			},
 		),
 
-		## The property `key` of the receiver at `receiver` stepped by the
-		## runtime, its old number or its new in the receiver's place.
+		## The property `key` of the receiver at `receiver` stepped by `delta`
+		## in the runtime, its old number (`fixity` 0) or its new (1) in the
+		## receiver's place.
 		PropertyStepped(
 			{
 				receiver : X86.Mem,
 				key : Str,
-				step : Bytecode.Update,
+				delta : F64,
+				fixity : I64,
 			},
 		),
 	]
@@ -1446,21 +1455,15 @@ LoweringBasics :: [].{
 				}
 				checked.concat(pushing)
 			}
-			PropertyStepped({ receiver, key, step }) => {
-				fixity = match step.fixity {
-					Postfix => 0
-					Prefix => 1
-				}
-				[
-					Emit.load(Rdi, receiver),
-					Emit.address_of(Rsi, LoweringBasics.text_label(site, key)),
-					Emit.imm(R8, ObjectTable.key_hash(key)),
-					Emit.imm(Rdx, step.delta.to_bits().to_i64_wrap()),
-					Emit.imm(Rcx, fixity),
-					Emit.call(ObjectTable.update_property_hashed),
-					Emit.store(receiver, Rax),
-				]
-			}
+			PropertyStepped({ receiver, key, delta, fixity }) => [
+				Emit.load(Rdi, receiver),
+				Emit.address_of(Rsi, LoweringBasics.text_label(site, key)),
+				Emit.imm(R8, ObjectTable.key_hash(key)),
+				Emit.imm(Rdx, delta.to_bits().to_i64_wrap()),
+				Emit.imm(Rcx, fixity),
+				Emit.call(ObjectTable.update_property_hashed),
+				Emit.store(receiver, Rax),
+			]
 		}
 
 	## Whether a kind may be a number: arithmetic on it is checked or free.
