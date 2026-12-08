@@ -236,24 +236,33 @@ TypedLowering :: [].{
 						signed: True,
 					},
 				)
+				zeroed =
+					if shares.is_ok() {
+						[]
+					} else {
+						LoweringBasics.site_items(
+							site,
+							|_| typed_items(
+								site,
+								ZeroTested({
+									place: divisor,
+									kind: right,
+									message: trap.zero,
+									label: ok_label(site, "zero"),
+								}),
+							),
+						)
+					}
+				answered = LoweringBasics.site_items(
+					site,
+					|_| typed_items(
+						site,
+						RemainderAnswered({ answer, kind, after, range: trap.range }),
+					),
+				)
 				Ok({
 					..lowered,
-					statements: LoweringBasics.site_items(
-						site,
-						|_| TypedLowering.plan_items(
-							site,
-							TrapLowering({
-								shares,
-								divisor,
-								right,
-								trap,
-								lowered,
-								kind,
-								answer,
-								after,
-							}),
-						),
-					),
+					statements: [zeroed, lowered.statements, answered].join(),
 					falls: Falls(made.state),
 				})
 			}
@@ -266,11 +275,18 @@ TypedLowering :: [].{
 					..lowered,
 					statements: LoweringBasics.site_items(
 						site,
-						|_| TypedLowering.plan_items(
+						|_| typed_items(
 							site,
-							TrapLowering2({ depth, state, trap, lowered }),
+							BoundsTested({
+								receiver: LoweringBasics.stack_place(site.code, depth - 2),
+								index: LoweringBasics.stack_place(site.code, depth - 1),
+								index_kind: LoweringBasics.kind_below(state, 0),
+								message: trap.overflow,
+								label: ok_label(site, "item"),
+								reach: Below,
+							}),
 						),
-					),
+					).concat(lowered.statements),
 				})
 			}
 			# An item store's trap (R1), its message in `overflow`: the value on
@@ -285,11 +301,18 @@ TypedLowering :: [].{
 					..lowered,
 					statements: LoweringBasics.site_items(
 						site,
-						|_| TypedLowering.plan_items(
+						|_| typed_items(
 							site,
-							TrapLowering3({ depth, state, trap, lowered }),
+							BoundsTested({
+								receiver: LoweringBasics.stack_place(site.code, depth - 3),
+								index: LoweringBasics.stack_place(site.code, depth - 2),
+								index_kind: LoweringBasics.kind_below(state, 1),
+								message: trap.overflow,
+								label: ok_label(site, "store"),
+								reach: AtMost,
+							}),
 						),
-					),
+					).concat(lowered.statements),
 				})
 			}
 			# A Map's `get`, its message in `overflow`: a typed Map holds no
@@ -301,11 +324,13 @@ TypedLowering :: [].{
 					Value => {
 						Ok({
 							..lowered,
-							statements: LoweringBasics.site_items(
-								site,
-								|_| TypedLowering.plan_items(
+							statements: lowered.statements.concat(
+								LoweringBasics.site_items(
 									site,
-									TrapLowering4({ lowered, answer, label, trap }),
+									|_| typed_items(
+										site,
+										MissingTested({ answer, label, message: trap.overflow }),
+									),
 								),
 							),
 						})
@@ -351,19 +376,20 @@ TypedLowering :: [].{
 				)
 				Ok({
 					..lowered,
-					statements: LoweringBasics.site_items(
-						site,
-						|_| TypedLowering.plan_items(
+					statements: lowered.statements.concat(
+						LoweringBasics.site_items(
 							site,
-							TrapLowering5({
-								lowered,
-								moved,
-								answer,
-								kind,
-								trap,
-								after,
-								signed,
-							}),
+							|_| typed_items(
+								site,
+								ArithmeticTested({
+									moved,
+									answer,
+									kind,
+									after,
+									signed,
+									trap,
+								}),
+							),
 						),
 					),
 					falls: Falls(made.state),
@@ -406,11 +432,18 @@ TypedLowering :: [].{
 				}
 				Ok({
 					..lowered,
-					statements: LoweringBasics.site_items(
-						site,
-						|_| TypedLowering.plan_items(
+					statements: lowered.statements.concat(
+						LoweringBasics.site_items(
 							site,
-							TrapLowering6({ lowered, slot, kind, trap, restored }),
+							|_| typed_items(
+								site,
+								SlotTested({
+									place: LoweringBasics.slot_place(slot),
+									kind,
+									trap,
+									restored,
+								}),
+							),
 						),
 					),
 					falls: Falls(narrowed),
@@ -446,11 +479,23 @@ TypedLowering :: [].{
 				}
 				Ok({
 					..lowered,
-					statements: LoweringBasics.site_items(
-						site,
-						|_| TypedLowering.plan_items(
+					statements: lowered.statements.concat(
+						LoweringBasics.site_items(
 							site,
-							TrapLowering7({ lowered, after, range, shift, trap }),
+							|_| typed_items(
+								site,
+								StepTested({
+									place: LoweringBasics.stack_place(
+										site.code,
+										after.stack_kinds.len() - 1,
+									),
+									kind: LoweringBasics.kind_below(after, 0),
+									low: range.low - shift,
+									high: range.high - shift,
+									message: trap.overflow,
+									label: ok_label(site, "range"),
+								}),
+							),
 						),
 					),
 					falls: Falls({ ..after, slots }),
@@ -1010,13 +1055,12 @@ TypedLowering :: [].{
 		narrow = TypedLowering.fits_div32(
 			{ dividend: dividend_kind, divisor: nonzero_divisor(divisor_kind) },
 		)
-		trap = answer.trap
 		LoweringBasics.falling(
 			LoweringBasics.site_items(
 				site,
-				|_| TypedLowering.plan_items(
+				|_| typed_items(
 					site,
-					TrappedIntegerItemsStatements({
+					IntegerOperated({
 						kept,
 						left,
 						right,
@@ -1025,7 +1069,6 @@ TypedLowering :: [].{
 						dividend_signed,
 						narrow,
 						answer,
-						trap,
 						label,
 						fail,
 					}),
@@ -1052,16 +1095,12 @@ TypedLowering :: [].{
 		top = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)
 		place = LoweringBasics.slot_place(slot)
 		label = ok_label(site, "range")
-		trap = answer.trap
 		slots = state.slots.set(slot, Ready(answer.kind))
 			?? crash "TypedLowering.appended_integer_items: a slot"
 		LoweringBasics.falling(
 			LoweringBasics.site_items(
 				site,
-				|_| TypedLowering.plan_items(
-					site,
-					AppendedIntegerItemsStatements({ place, top, answer, trap, label }),
-				),
+				|_| typed_items(site, IntegerAppended({ place, top, answer, label })),
 			),
 			LoweringBasics.with_top(LoweringBasics.without_top({ ..state, slots }, 1), answer.kind),
 		)
@@ -1771,7 +1810,7 @@ is_number_kind = |kind| LoweringBasics.holds_double_bits(kind) or LoweringBasics
 
 ## `divTrunc` or `divFloor` (`floored`) of two `Integer`s, the dividend at
 ## `dividend`, of `range`, and the divisor at `divisor`, in the callee's
-## place (x86/INTEGERS.md, §3): the zero test (`zeroed`), then `cqo; idiv`,
+## place (x86/INTEGERS.md, §3): the divisor's `zero` test, then `cqo; idiv`,
 ## always 64-bit, so -2^31 by -1 can't fault, and no dividend is -2^63. A
 ## floor is the truncation less 1 where the remainder isn't 0 and its sign
 ## differs from the divisor's. A quotient's size is at most the dividend's,
@@ -1782,7 +1821,12 @@ is_number_kind = |kind| LoweringBasics.holds_double_bits(kind) or LoweringBasics
 integer_quotient_items : LoweringBasics.Site,
 {
 	gone : LoweringBasics.State,
-	zeroed : List(Assembly.Statement),
+	zero : {
+		place : X86.Mem,
+		kind : LoweringBasics.Kind,
+		message : Str,
+		label : Str,
+	},
 	dividend : X86.Mem,
 	divisor : X86.Mem,
 	callee : X86.Mem,
@@ -1792,11 +1836,62 @@ integer_quotient_items : LoweringBasics.Site,
 	shared : Bool,
 	divisor_kind : LoweringBasics.Kind,
 } -> LoweringBasics.Lowered
-integer_quotient_items = |
+integer_quotient_items = |site, divided| {
+	bound = nearest_64_bit_value(largest_size(wide_bounds(divided.range)))
+	# A dividend and a divisor at least 0 make a quotient at least 0.
+	least = match divided.divisor_kind {
+		Integer({ low, high: _ }) if divided.range.low >= 0 and low >= 0 => 0
+		_ => 0 - bound
+	}
+	LoweringBasics.falling(
+		LoweringBasics.site_items(
+			site,
+			|_| typed_items(
+				site,
+				IntegerDivided({
+					zero: divided.zero,
+					dividend: divided.dividend,
+					divisor: divided.divisor,
+					callee: divided.callee,
+					range: divided.range,
+					floored: divided.floored,
+					trap: divided.trap,
+					shared: divided.shared,
+					divisor_kind: divided.divisor_kind,
+				}),
+			),
+		),
+		LoweringBasics.with_top(
+			divided.gone,
+			LoweringBasics.integer_within_type({ low: least, high: bound }, divided.trap.range),
+		),
+	)
+}
+
+## The statements of `integer_quotient_items`'s quotient: the divisor's
+## zero test, the division, the remainder kept, the floor, and the range
+## test where the quotient may pass the type's.
+integer_divided_items : LoweringBasics.Site,
+{
+	zero : {
+		place : X86.Mem,
+		kind : LoweringBasics.Kind,
+		message : Str,
+		label : Str,
+	},
+	dividend : X86.Mem,
+	divisor : X86.Mem,
+	callee : X86.Mem,
+	range : { low : I64, high : I64 },
+	floored : Bool,
+	trap : LoweringBasics.Trap,
+	shared : Bool,
+	divisor_kind : LoweringBasics.Kind,
+} -> List(Assembly.Statement)
+integer_divided_items = |
 	site,
 	{
-		gone,
-		zeroed,
+		zero,
 		dividend,
 		divisor,
 		callee,
@@ -1851,11 +1946,6 @@ integer_quotient_items = |
 			Instruction(Idiv(Rcx)),
 		]
 	}
-	# A dividend and a divisor at least 0 make a quotient at least 0.
-	least = match divisor_kind {
-		Integer({ low, high: _ }) if range.low >= 0 and low >= 0 => 0
-		_ => 0 - bound
-	}
 	# The remainder kept in the divisor's place for the `%` that shares this
 	# `idiv` (`shared_remainder`).
 	kept =
@@ -1891,24 +1981,14 @@ integer_quotient_items = |
 			range_tested_items({ scalar: trap.scalar, range: trap.range, label })
 				.concat(thrown_items(site, { message: trap.overflow, label }))
 		}
-	LoweringBasics.falling(
-		LoweringBasics.site_items(
-			site,
-			|_|
-				[
-					zeroed,
-					divided,
-					kept,
-					rounded,
-					tested,
-					[Emit.store(callee, Rax)],
-				].join(),
-		),
-		LoweringBasics.with_top(
-			gone,
-			LoweringBasics.integer_within_type({ low: least, high: bound }, trap.range),
-		),
-	)
+	[
+		zero_items(site, zero),
+		divided,
+		kept,
+		rounded,
+		tested,
+		[Emit.store(callee, Rax)],
+	].join()
 }
 
 ## A conversion's call, `count` arguments over its name's place.
@@ -1942,15 +2022,12 @@ conversion_items = |site, { state, count, name, trap }| {
 			# of 1 or -1). The answer is the truncation as a double, so a
 			# quotient of 0 is 0 whatever the signs (`Math.trunc(-1 / 2)` is
 			# -0 in doubles; an integer holds no -0).
-			zeroed = zero_items(
-				site,
-				{
-					place: argument(0),
-					kind: right,
-					message: trap.zero,
-					label: ok_label(site, "zero"),
-				},
-			)
+			zero = {
+				place: argument(0),
+				kind: right,
+				message: trap.zero,
+				label: ok_label(site, "zero"),
+			}
 			match (left, right) {
 				(Integer(dividend), Integer(_)) if !site.context.trying =>
 					return Ok(
@@ -1958,7 +2035,7 @@ conversion_items = |site, { state, count, name, trap }| {
 							site,
 							{
 								gone,
-								zeroed,
+								zero,
 								dividend: argument(1),
 								divisor: argument(0),
 								callee,
@@ -1979,19 +2056,27 @@ conversion_items = |site, { state, count, name, trap }| {
 			# A double operand's quotient is the integer the test truncated
 			# (x86/INTEGERS.md, §3, "Mixed answers"), but in a program with a
 			# `try`, which makes no `Integer`.
+			answered =
+				if site.context.trying {
+					Number
+				} else {
+					Integer(trap.range)
+				}
 			Ok(
 				LoweringBasics.falling(
 					LoweringBasics.site_items(
 						site,
-						|_| TypedLowering.plan_items(
+						|_| typed_items(
 							site,
-							ConversionItems({
-								depth,
-								right,
-								trap,
+							DoublesDivided({
+								zero,
+								dividend: argument(1),
+								divisor: argument(0),
 								left,
+								right,
 								callee,
-								name,
+								trap,
+								floored: name == "divFloor",
 							}),
 						),
 					),
@@ -2009,10 +2094,7 @@ conversion_items = |site, { state, count, name, trap }| {
 				LoweringBasics.falling(
 					LoweringBasics.site_items(
 						site,
-						|_| TypedLowering.plan_items(
-							site,
-							ConversionItems2({ kind, depth, callee }),
-						),
+						|_| typed_items(site, Wrapped({ value: argument(0), kind, callee })),
 					),
 					LoweringBasics.with_top(gone, Integer(trap.range)),
 				),
@@ -2024,7 +2106,7 @@ conversion_items = |site, { state, count, name, trap }| {
 				LoweringBasics.falling(
 					LoweringBasics.site_items(
 						site,
-						|_| TypedLowering.plan_items(site, ConversionItems3({ depth, callee })),
+						|_| typed_items(site, Copied({ value: argument(0), callee })),
 					),
 					LoweringBasics.with_top(gone, kind),
 				),
@@ -2032,7 +2114,6 @@ conversion_items = |site, { state, count, name, trap }| {
 		}
 		(_, 1, Converted) => {
 			kind = LoweringBasics.kind_below(state, 0)
-			range = trap.range
 			label = ok_label(site, "converted")
 			# A double's answer is its truncation, which the test left in
 			# `rax`: `toI64(-0)` is 0, as an integer holds no -0.
@@ -2040,14 +2121,13 @@ conversion_items = |site, { state, count, name, trap }| {
 				LoweringBasics.falling(
 					LoweringBasics.site_items(
 						site,
-						|_| TypedLowering.plan_items(
+						|_| typed_items(
 							site,
-							ConversionItems4({
-								depth,
+							Converted({
+								value: argument(0),
 								kind,
 								trap,
 								label,
-								range,
 								callee,
 							}),
 						),
@@ -2063,75 +2143,97 @@ conversion_items = |site, { state, count, name, trap }| {
 	}
 }
 
-## The plans of this module's `site_items` closures, a tag each, its
-## payload the closure's captures (cookbook's turn_closures_into_tags).
-TypedLoweringPlan : [
-	TrapLowering(
+## What this module's lowerings decided to emit for an integer type's
+## operation: a test its trap needs, the operation done in int64, or a
+## conversion's call.
+TypedPlan : [
+	## A divisor at `place` tested for zero before a `%`, throwing `message`
+	## (`zero_items`).
+	ZeroTested(
 		{
-			shares : Try(TypedLowering.TrappedInteger, [NotShared]),
-			divisor : X86.Mem,
-			right : LoweringBasics.Kind,
-			trap : LoweringBasics.Trap,
-			lowered : LoweringBasics.Lowered,
+			place : X86.Mem,
 			kind : LoweringBasics.Kind,
+			message : Str,
+			label : Str,
+		},
+	),
+
+	## A `%`'s answer at `answer`, after the `%`, made the integer of `range`
+	## it is: a double's truncated first (`trapped_answer`).
+	RemainderAnswered(
+		{
 			answer : X86.Mem,
+			kind : LoweringBasics.Kind,
 			after : LoweringBasics.State,
+			range : { low : I64, high : I64 },
 		},
 	),
-	TrapLowering2(
+
+	## An index tested whole and inside the array before an item's read
+	## (`Below` its length) or store (`AtMost` it), throwing `message`
+	## (`bounds_items`).
+	BoundsTested(
 		{
-			depth : U64,
-			state : LoweringBasics.State,
-			trap : LoweringBasics.Trap,
-			lowered : LoweringBasics.Lowered,
+			receiver : X86.Mem,
+			index : X86.Mem,
+			index_kind : LoweringBasics.Kind,
+			message : Str,
+			label : Str,
+			reach : [Below, AtMost],
 		},
 	),
-	TrapLowering3(
+
+	## A Map's `get` answer at `answer` tested for `undefined` after the call,
+	## a missing key throwing `message`.
+	MissingTested(
 		{
-			depth : U64,
-			state : LoweringBasics.State,
-			trap : LoweringBasics.Trap,
-			lowered : LoweringBasics.Lowered,
-		},
-	),
-	TrapLowering4(
-		{
-			lowered : LoweringBasics.Lowered,
 			answer : X86.Mem,
 			label : Str,
-			trap : LoweringBasics.Trap,
+			message : Str,
 		},
 	),
-	TrapLowering5(
+
+	## An arithmetic answer at `answer` tested in the trap's range, unless the
+	## test `moved` to a later instruction, then made the integer it is.
+	ArithmeticTested(
 		{
-			lowered : LoweringBasics.Lowered,
 			moved : Bool,
 			answer : X86.Mem,
 			kind : LoweringBasics.Kind,
-			trap : LoweringBasics.Trap,
 			after : LoweringBasics.State,
 			signed : Bool,
+			trap : LoweringBasics.Trap,
 		},
 	),
-	TrapLowering6(
+
+	## A slot's new number at `place` tested in the trap's range, and its
+	## truncation stored back as an integer when `restored`.
+	SlotTested(
 		{
-			lowered : LoweringBasics.Lowered,
-			slot : U64,
+			place : X86.Mem,
 			kind : LoweringBasics.Kind,
 			trap : LoweringBasics.Trap,
 			restored : Bool,
 		},
 	),
-	TrapLowering7(
+
+	## A step's answer at `place` tested within `low` to `high`, throwing
+	## `message` (`bounded_items`).
+	StepTested(
 		{
-			lowered : LoweringBasics.Lowered,
-			after : LoweringBasics.State,
-			range : IntegerSlots.TypeRange,
-			shift : I64,
-			trap : LoweringBasics.Trap,
+			place : X86.Mem,
+			kind : LoweringBasics.Kind,
+			low : I64,
+			high : I64,
+			message : Str,
+			label : Str,
 		},
 	),
-	TrappedIntegerItemsStatements(
+
+	## An `Integer`'s `+`, `-`, `*` or `%` of the operands at `left` and
+	## `right` (or the product its loop `kept`) in int64, its answer tested
+	## in the type's range unless the test moved, and stored at `left`.
+	IntegerOperated(
 		{
 			kept : Try(LoweringBasics.KeptProduct, [NotKept]),
 			left : X86.Mem,
@@ -2141,89 +2243,98 @@ TypedLoweringPlan : [
 			dividend_signed : Bool,
 			narrow : Bool,
 			answer : TypedLowering.TrappedInteger,
-			trap : LoweringBasics.Trap,
 			label : Str,
 			fail : Str,
 		},
 	),
-	AppendedIntegerItemsStatements(
+
+	## `s += x` of an integer slot at `place` and an `Integer` at `top`, in
+	## int64, the sum tested where it may pass the type's range, then
+	## written to both.
+	IntegerAppended(
 		{
 			place : X86.Mem,
 			top : X86.Mem,
 			answer : TypedLowering.TrappedInteger,
-			trap : {
-				after : Str,
-				at : { column : U64, line : U64 },
-				before : Str,
-				kind : [Arithmetic, Converted, Divided, Indexed, Kept, Missing, Remainder, Stored],
-				overflow : Str,
-				range : { high : I64, low : I64 },
-				scalar : [Whole32, Whole64],
-				zero : Str,
+			label : Str,
+		},
+	),
+
+	## `divTrunc` or `divFloor` (`floored`) of two `Integer`s by an `idiv`
+	## or a magic multiply, after the divisor's `zero` test, the remainder
+	## kept in the divisor's place when `shared`, the quotient at `callee`.
+	IntegerDivided(
+		{
+			zero : {
+				place : X86.Mem,
+				kind : LoweringBasics.Kind,
+				message : Str,
+				label : Str,
 			},
-			label : Str,
+			dividend : X86.Mem,
+			divisor : X86.Mem,
+			callee : X86.Mem,
+			range : { low : I64, high : I64 },
+			floored : Bool,
+			trap : LoweringBasics.Trap,
+			shared : Bool,
+			divisor_kind : LoweringBasics.Kind,
 		},
 	),
-	ConversionItems(
+
+	## `divTrunc` or `divFloor` (`floored`) of doubles, after the divisor's
+	## `zero` test: the quotient tested in range and truncated, at `callee`.
+	DoublesDivided(
 		{
-			depth : U64,
-			right : LoweringBasics.Kind,
-			trap : LoweringBasics.Trap,
+			zero : {
+				place : X86.Mem,
+				kind : LoweringBasics.Kind,
+				message : Str,
+				label : Str,
+			},
+			dividend : X86.Mem,
+			divisor : X86.Mem,
 			left : LoweringBasics.Kind,
+			right : LoweringBasics.Kind,
 			callee : X86.Mem,
-			name : Str,
+			trap : LoweringBasics.Trap,
+			floored : Bool,
 		},
 	),
-	ConversionItems2(
+
+	## `wrapI32` of the value at `value`: its low 32 bits, sign-extended,
+	## at `callee`.
+	Wrapped(
 		{
+			value : X86.Mem,
 			kind : LoweringBasics.Kind,
-			depth : U64,
 			callee : X86.Mem,
 		},
 	),
-	ConversionItems3({ depth : U64, callee : X86.Mem }),
-	ConversionItems4(
+
+	## A conversion that is its value (`toNumber`, `toI64` of an `i32`): the
+	## value at `value` copied to `callee`.
+	Copied({ value : X86.Mem, callee : X86.Mem }),
+
+	## `toI32` or `toI64` of the value at `value`, tested whole and in the
+	## trap's range, its message holding the value, the answer at `callee`.
+	Converted(
 		{
-			depth : U64,
+			value : X86.Mem,
 			kind : LoweringBasics.Kind,
 			trap : LoweringBasics.Trap,
 			label : Str,
-			range : IntegerSlots.TypeRange,
 			callee : X86.Mem,
 		},
 	),
 ]
 
-## The statements a plan emits at a site: each arm a closure's old body.
-plan_items : LoweringBasics.Site, TypedLowering.TypedLoweringPlan -> List(Assembly.Statement)
-plan_items = |site, plan|
+## The statements that carry out a typed plan at a site.
+typed_items : LoweringBasics.Site, TypedPlan -> List(Assembly.Statement)
+typed_items = |site, plan|
 	match plan {
-		TrapLowering(
-			{
-				shares,
-				divisor,
-				right,
-				trap,
-				lowered,
-				kind,
-				answer,
-				after,
-			},
-		) => {
-			zeroed =
-				if shares.is_ok() {
-					[]
-				} else {
-					zero_items(
-						site,
-						{
-							place: divisor,
-							kind: right,
-							message: trap.zero,
-							label: ok_label(site, "zero"),
-						},
-					)
-				}
+		ZeroTested(zero) => zero_items(site, zero)
+		RemainderAnswered({ answer, kind, after, range }) => {
 			truncated =
 				if LoweringBasics.is_integer(kind) {
 					[]
@@ -2239,59 +2350,28 @@ plan_items = |site, plan|
 					after,
 					answer,
 					kind,
-					range: trap.range,
+					range,
 					signed: True,
 				},
 			)
-			[zeroed, lowered.statements, truncated, made.statements].join()
+			List.concat(truncated, made.statements)
 		}
-		TrapLowering2({ depth, state, trap, lowered }) => {
-			bounded = bounds_items(
-				site,
-				{
-					receiver: LoweringBasics.stack_place(site.code, depth - 2),
-					index: LoweringBasics.stack_place(site.code, depth - 1),
-					index_kind: LoweringBasics.kind_below(state, 0),
-					message: trap.overflow,
-					label: ok_label(site, "item"),
-					reach: Below,
-				},
-			)
-			List.concat(bounded, lowered.statements)
-		}
-		TrapLowering3({ depth, state, trap, lowered }) => {
-			bounded = bounds_items(
-				site,
-				{
-					receiver: LoweringBasics.stack_place(site.code, depth - 3),
-					index: LoweringBasics.stack_place(site.code, depth - 2),
-					index_kind: LoweringBasics.kind_below(state, 1),
-					message: trap.overflow,
-					label: ok_label(site, "store"),
-					reach: AtMost,
-				},
-			)
-			List.concat(bounded, lowered.statements)
-		}
-		TrapLowering4({ lowered, answer, label, trap }) => {
-			tested = [
+		BoundsTested(bounds) => bounds_items(site, bounds)
+		MissingTested({ answer, label, message }) =>
+			[
 				Emit.load(Rax, answer),
 				Emit.imm(Rcx, Boxing.undefined_bits),
 				Emit.cmp(Rax, Rcx),
 				Emit.jcc(Ne, label),
-			]
-			thrown = thrown_items(site, { message: trap.overflow, label })
-			[lowered.statements, tested, thrown].join()
-		}
-		TrapLowering5(
+			].concat(thrown_items(site, { message, label }))
+		ArithmeticTested(
 			{
-				lowered,
 				moved,
 				answer,
 				kind,
-				trap,
 				after,
 				signed,
+				trap,
 			},
 		) => {
 			checked =
@@ -2320,13 +2400,13 @@ plan_items = |site, plan|
 					signed,
 				},
 			)
-			[lowered.statements, checked, made.statements].join()
+			List.concat(checked, made.statements)
 		}
-		TrapLowering6({ lowered, slot, kind, trap, restored }) => {
+		SlotTested({ place, kind, trap, restored }) => {
 			checked = range_items(
 				site,
 				{
-					place: LoweringBasics.slot_place(slot),
+					place,
 					kind,
 					scalar: trap.scalar,
 					range: trap.range,
@@ -2334,29 +2414,14 @@ plan_items = |site, plan|
 					label: ok_label(site, "range"),
 				},
 			)
-			integer_stored =
-				if restored {
-					[Emit.store(LoweringBasics.slot_place(slot), Rax)]
-				} else {
-					[]
-				}
-			[lowered.statements, checked, integer_stored].join()
+			if restored {
+				checked.append(Emit.store(place, Rax))
+			} else {
+				checked
+			}
 		}
-		TrapLowering7({ lowered, after, range, shift, trap }) => {
-			checked = bounded_items(
-				site,
-				{
-					place: LoweringBasics.stack_place(site.code, after.stack_kinds.len() - 1),
-					kind: LoweringBasics.kind_below(after, 0),
-					low: range.low - shift,
-					high: range.high - shift,
-					message: trap.overflow,
-					label: ok_label(site, "range"),
-				},
-			)
-			List.concat(lowered.statements, checked)
-		}
-		TrappedIntegerItemsStatements(
+		StepTested(bounded) => bounded_items(site, bounded)
+		IntegerOperated(
 			{
 				kept,
 				left,
@@ -2366,11 +2431,11 @@ plan_items = |site, plan|
 				dividend_signed,
 				narrow,
 				answer,
-				trap,
 				label,
 				fail,
 			},
 		) => {
+			trap = answer.trap
 			loaded = match kept {
 				Ok(product) => [Emit.load(Rax, LoweringBasics.slot_place(product.slot))]
 				Err(NotKept) => [Emit.load(Rax, left), Emit.load(Rcx, right)]
@@ -2412,7 +2477,7 @@ plan_items = |site, plan|
 			tested =
 				if is_moved(site, { state, operator, answer, kept }) {
 					[]
-				} else if is_compared(site, state) {
+				} else if TypedLowering.is_compared(site, state) {
 					# The range test moved to the chain's compare (`chain_moved`); a
 					# product that may pass int64 keeps its `jo`, the same message.
 					if answer.overflows {
@@ -2441,7 +2506,8 @@ plan_items = |site, plan|
 				[Emit.store(left, Rax)],
 			].join()
 		}
-		AppendedIntegerItemsStatements({ place, top, answer, trap, label }) => {
+		IntegerAppended({ place, top, answer, label }) => {
+			trap = answer.trap
 			tested =
 				if answer.tested {
 					range_tested_items({ scalar: trap.scalar, range: trap.range, label })
@@ -2459,34 +2525,27 @@ plan_items = |site, plan|
 				[Emit.store(place, Rax), Emit.store(top, Rax)],
 			].join()
 		}
-		ConversionItems(
+		IntegerDivided(divided) => integer_divided_items(site, divided)
+		DoublesDivided(
 			{
-				depth,
-				right,
-				trap,
+				zero,
+				dividend,
+				divisor,
 				left,
+				right,
 				callee,
-				name,
+				trap,
+				floored,
 			},
 		) => {
-			argument = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-			zeroed = zero_items(
-				site,
-				{
-					place: argument(0),
-					kind: right,
-					message: trap.zero,
-					label: ok_label(site, "zero"),
-				},
-			)
 			divided = [
 				double_items({
-					place: argument(1),
+					place: dividend,
 					kind: left,
 					xmm: Xmm0,
 				}),
 				double_items({
-					place: argument(0),
+					place: divisor,
 					kind: right,
 					xmm: Xmm1,
 				}),
@@ -2506,120 +2565,109 @@ plan_items = |site, plan|
 					label: ok_label(site, "range"),
 				},
 			)
-			floored = if name == "divFloor" {
-				done = ok_label(site, "floored")
-				[
-					Instruction(MovsdLoad({ to: Xmm0, from: callee })),
-					Instruction(Cvtsi2sd({ to: Xmm1, from: Rax })),
-					Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
-					Emit.jcc(Ae, done),
-					Emit.minus_imm(Rax, 1),
-					Emit.mark(done),
-				]
-			} else {
-				[]
-			}
-			(truncated, answered) =
-				if site.context.trying {
-					(unsigned_items(callee), Number)
+			rounded =
+				if floored {
+					done = ok_label(site, "floored")
+					[
+						Instruction(MovsdLoad({ to: Xmm0, from: callee })),
+						Instruction(Cvtsi2sd({ to: Xmm1, from: Rax })),
+						Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
+						Emit.jcc(Ae, done),
+						Emit.minus_imm(Rax, 1),
+						Emit.mark(done),
+					]
 				} else {
-					([Emit.store(callee, Rax)], Integer(trap.range))
+					[]
 				}
-			[zeroed, divided, checked, floored, truncated].join()
+			# A double operand's quotient is the integer the test truncated
+			# (x86/INTEGERS.md, §3, "Mixed answers"), but in a program with a
+			# `try`, which makes no `Integer`.
+			truncated =
+				if site.context.trying {
+					unsigned_items(callee)
+				} else {
+					[Emit.store(callee, Rax)]
+				}
+			[
+				zero_items(site, zero),
+				divided,
+				checked,
+				rounded,
+				truncated,
+			].join()
 		}
-		ConversionItems2({ kind, depth, callee }) => {
-			argument = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-			whole = |_| if LoweringBasics.is_integer(kind) {
-				[Emit.load(Rax, argument(0))]
-			} else {
-				done = ok_label(site, "wrapped")
-				[
+		Wrapped({ value, kind, callee }) => {
+			whole =
+				if LoweringBasics.is_integer(kind) {
+					[Emit.load(Rax, value)]
+				} else {
+					done = ok_label(site, "wrapped")
 					[
-						Instruction(MovsdLoad({ to: Xmm0, from: argument(0) })),
-						Instruction(Cvttsd2si({ to: Rax, from: Xmm0 })),
-						Emit.imm(Rcx, 1),
-						Emit.shl(Rcx, 63),
-						Emit.cmp(Rax, Rcx),
-						Emit.jcc(Ne, done),
-						Emit.double_copy(Xmm1, Xmm0),
-						Emit.double_difference(Xmm1, Xmm1),
-						Instruction(Ucomisd({ left: Xmm1, right: Xmm1 })),
-						Emit.jcc(P, done),
-					],
-					RuntimeBuilders.stopping_items("runtime_text_wrap_past"),
-					[Emit.mark(done)],
-				].join()
-			}
-			whole({}).concat([Instruction(Movsxd({ to: Rax, from: Rax })), Emit.store(callee, Rax)])
-		}
-		ConversionItems3({ depth, callee }) => {
-			argument = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-			[Emit.load(Rax, argument(0)), Emit.store(callee, Rax)]
-		}
-		ConversionItems4(
-			{
-				depth,
-				kind,
-				trap,
-				label,
-				range,
-				callee,
-			},
-		) => {
-			argument = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-			tested = |_| {
-				# The value made a string by the routine is a double's bits.
-				thrown = List.concat(
-					double_items({
-						place: argument(0),
-						kind,
-						xmm: Xmm0,
-					}),
-					[
-						Instruction(MovqFromXmm({ to: Rdi, from: Xmm0 })),
-						Emit.address_of(Rsi, LoweringBasics.text_label(site, trap.before)),
-						Emit.address_of(Rdx, LoweringBasics.text_label(site, trap.after)),
-						Emit.jmp(TypedLowering.conversion_routine),
-						Emit.mark(label),
-					],
-				)
-				in_range = [
-					Emit.imm(Rcx, 0 - range.low),
-					Emit.mov(Rdx, Rax),
-					Emit.plus(Rdx, Rcx),
-					Emit.imm(Rcx, range.high - range.low),
-					Emit.cmp(Rdx, Rcx),
-					Emit.jcc(Be, label),
-				]
-				# Whole: the double back from its truncation is itself; in range:
-				# the truncation's distance from the least is at most the span.
-				match kind {
-					Integer({ low, high }) if low >= range.low and high <= range.high => []
-					Integer(_) => [
-						[Emit.load(Rax, argument(0))],
-						in_range,
-						thrown,
-					].join()
-					_ => {
-						fail = "${label}_fail"
-						whole = [
-							Instruction(MovsdLoad({ to: Xmm0, from: argument(0) })),
+						[
+							Instruction(MovsdLoad({ to: Xmm0, from: value })),
 							Instruction(Cvttsd2si({ to: Rax, from: Xmm0 })),
-							Instruction(Cvtsi2sd({ to: Xmm1, from: Rax })),
-							Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
-							Emit.jcc(P, fail),
-							Emit.jcc(Ne, fail),
-						]
-						[whole, in_range, [Emit.mark(fail)], thrown].join()
-					}
+							Emit.imm(Rcx, 1),
+							Emit.shl(Rcx, 63),
+							Emit.cmp(Rax, Rcx),
+							Emit.jcc(Ne, done),
+							Emit.double_copy(Xmm1, Xmm0),
+							Emit.double_difference(Xmm1, Xmm1),
+							Instruction(Ucomisd({ left: Xmm1, right: Xmm1 })),
+							Emit.jcc(P, done),
+						],
+						RuntimeBuilders.stopping_items("runtime_text_wrap_past"),
+						[Emit.mark(done)],
+					].join()
+				}
+			whole.concat([Instruction(Movsxd({ to: Rax, from: Rax })), Emit.store(callee, Rax)])
+		}
+		Copied({ value, callee }) => [Emit.load(Rax, value), Emit.store(callee, Rax)]
+		Converted({ value, kind, trap, label, callee }) => {
+			range = trap.range
+			# The value made a string by the routine is a double's bits.
+			thrown = List.concat(
+				double_items({ place: value, kind, xmm: Xmm0 }),
+				[
+					Instruction(MovqFromXmm({ to: Rdi, from: Xmm0 })),
+					Emit.address_of(Rsi, LoweringBasics.text_label(site, trap.before)),
+					Emit.address_of(Rdx, LoweringBasics.text_label(site, trap.after)),
+					Emit.jmp(TypedLowering.conversion_routine),
+					Emit.mark(label),
+				],
+			)
+			in_range = [
+				Emit.imm(Rcx, 0 - range.low),
+				Emit.mov(Rdx, Rax),
+				Emit.plus(Rdx, Rcx),
+				Emit.imm(Rcx, range.high - range.low),
+				Emit.cmp(Rdx, Rcx),
+				Emit.jcc(Be, label),
+			]
+			# Whole: the double back from its truncation is itself; in range:
+			# the truncation's distance from the least is at most the span.
+			tested = match kind {
+				Integer({ low, high }) if low >= range.low and high <= range.high => []
+				Integer(_) => [[Emit.load(Rax, value)], in_range, thrown].join()
+				_ => {
+					fail = "${label}_fail"
+					whole = [
+						Instruction(MovsdLoad({ to: Xmm0, from: value })),
+						Instruction(Cvttsd2si({ to: Rax, from: Xmm0 })),
+						Instruction(Cvtsi2sd({ to: Xmm1, from: Rax })),
+						Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
+						Emit.jcc(P, fail),
+						Emit.jcc(Ne, fail),
+					]
+					[whole, in_range, [Emit.mark(fail)], thrown].join()
 				}
 			}
-			answered = if LoweringBasics.is_integer(kind) {
-				[Emit.load(Rax, argument(0)), Emit.store(callee, Rax)]
-			} else {
-				unsigned_items(callee)
-			}
-			tested({}).concat(answered)
+			answered =
+				if LoweringBasics.is_integer(kind) {
+					[Emit.load(Rax, value), Emit.store(callee, Rax)]
+				} else {
+					unsigned_items(callee)
+				}
+			tested.concat(answered)
 		}
 	}
 
