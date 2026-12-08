@@ -9,12 +9,12 @@
 ##
 ## **THE INPUTS, PREPARED** (`Prepared`): the statements; what is live
 ## after each (`FrameValues.live_sets_after`); the stores reaching each
-## (`FrameValues.reaching_before`); each statement's loop depth and the
+## (`FrameValues.reaching_sets_before`); each statement's loop depth and the
 ## innermost loops (Registers); the free registers; the places some access
 ## other than a plain move names (`barred`); and what each statement
 ## spoils of the free registers (a call all of them, `syscall` r11).
 ##
-## **THE ALGORITHM** (`colored`), four steps:
+## **THE ALGORITHM** (`coloring`), four steps:
 ## 1. **Webs.** Union-find over the stores: each load joins every store
 ##    reaching it. A load an unknown value reaches (from before the
 ##    function, or a way the walk can't follow) makes its web unknown, and
@@ -62,13 +62,13 @@ import X86
 Webs :: [].{
 	Prepared : {
 		statements : List(Assembly.Statement),
-		live : List(FrameValues.Live),
-		reaching : List(Try(FrameValues.Reaching, [Unreached])),
+		live_sets : List(FrameValues.Live),
+		reaching_sets : List(Try(FrameValues.Reaching, [Unreached])),
 		depths : List(U64),
-		innermost : List({ head : U64, back : U64 }),
-		free : List(X86.Register),
-		extra : List(X86.Register),
-		busy : List(U32),
+		innermost_loops : List({ head : U64, back : U64 }),
+		free_registers : List(X86.Register),
+		extra_registers : List(X86.Register),
+		busy_sets : List(U32),
 		barred : Set(I32),
 		spoils : List(List(X86.Register)),
 	}
@@ -85,32 +85,39 @@ Webs :: [].{
 		moves : Dict(U64, X86.Register),
 		around : Dict(U64, List({ displacement : I32, register : X86.Register })),
 		registers : List(X86.Register),
-		colored : List(Webs.Colored),
+		colored_webs : List(Webs.Colored),
 	}
 
 	## The answer for one function's prepared facts, by the four steps above.
-	colored : Webs.Prepared -> Webs.Answer
-	colored = |prepared| {
+	coloring : Webs.Prepared -> Webs.Answer
+	coloring = |prepared| {
 		{
 			statements,
-			live,
-			reaching,
+			live_sets: live,
+			reaching_sets: reaching,
 			depths,
-			innermost,
-			free,
-			extra,
-			busy,
+			innermost_loops: innermost,
+			free_registers: free,
+			extra_registers: extra,
+			busy_sets: busy,
 			barred,
 			spoils,
 		} = prepared
-		unknown = FrameValues.unknown_store(statements)
+		# The number FrameValues' reaching sets give a value from before the
+		# function or from a way its walk can't follow: the statements' count.
+		unknown = statements.len()
 		moves = place_moves(statements)
 		# 1. Webs: each load joins the stores reaching it.
 		var $parents = Dict.empty()
 		var $unknown_roots = []
 		for one in moves {
 			if !one.stores {
-				stores = reaching_at(reaching, one.at, one.displacement, unknown)
+				stores = reaching_stores({
+					reaching_sets: reaching,
+					at: one.at,
+					displacement: one.displacement,
+					unknown,
+				})
 				node = |store| if store == unknown {
 					unknown_node(unknown, one.displacement)
 				} else {
@@ -118,7 +125,11 @@ Webs :: [].{
 				}
 				first = node(stores.first() ?? unknown)
 				for store in stores {
-					$parents = joined($parents, first, node(store))
+					first_root = root_of($parents, first)
+					store_root = root_of($parents, node(store))
+					if first_root != store_root {
+						$parents = $parents.insert(store_root, first_root)
+					}
 				}
 				if stores.contains(unknown) {
 					$unknown_roots = $unknown_roots.append(first)
@@ -130,18 +141,26 @@ Webs :: [].{
 		# A place any load reads an unknown value of stays in the frame, every
 		# web of it: the frame is where that value is.
 		unknown_places = moves.keep_if(
-			|one| !one.stores and reaching_at(
-				reaching,
-				one.at,
-				one.displacement,
-				unknown,
-			).contains(unknown),
+			|one| {
+				stores = reaching_stores({
+					reaching_sets: reaching,
+					at: one.at,
+					displacement: one.displacement,
+					unknown,
+				})
+				!one.stores and stores.contains(unknown)
+			},
 		).map(|one| one.displacement)
 		web_of = |one|
 			if one.stores {
 				root_of(parents, one.at)
 			} else {
-				stores = reaching_at(reaching, one.at, one.displacement, unknown)
+				stores = reaching_stores({
+					reaching_sets: reaching,
+					at: one.at,
+					displacement: one.displacement,
+					unknown,
+				})
 				first = stores.first() ?? unknown
 				root_of(
 					parents,
@@ -169,7 +188,7 @@ Webs :: [].{
 		# 3's liveness: a web is live after `at` when its place is, and one of
 		# its stores reaches past `at`.
 		live_after = |web, at| {
-			one = webs.get(web) ?? crash "Webs.colored: a web"
+			one = webs.get(web) ?? crash "Webs.coloring: a web"
 			place_live = match live.get(at) {
 				Ok(set) => FrameValues.may_be_live(set, one.displacement)
 				Err(_) => True
@@ -181,9 +200,19 @@ Webs :: [].{
 					Ok(Instruction(instruction)) =>
 						match FrameValues.place_of(instruction) {
 							Ok({ offset, stores: True }) if offset == one.displacement => [at]
-							_ => reaching_at(reaching, at, one.displacement, unknown)
+							_ => reaching_stores({
+								reaching_sets: reaching,
+								at,
+								displacement: one.displacement,
+								unknown,
+							})
 						}
-					_ => reaching_at(reaching, at, one.displacement, unknown)
+					_ => reaching_stores({
+						reaching_sets: reaching,
+						at,
+						displacement: one.displacement,
+						unknown,
+					})
 				}
 				past.any(|store| store != unknown and root_of(parents, store) == web)
 			}
@@ -251,11 +280,14 @@ Webs :: [].{
 		for one in moves {
 			$place_moves = $place_moves.insert(
 				one.displacement,
-				($place_moves.get(one.displacement) ?? 0) + 1,
+				match $place_moves.get(one.displacement) {
+					Ok(before) => before + 1
+					Err(_) => 1
+				},
 			)
 		}
 		place_moves_of = $place_moves
-		depth_at = |at| depths.get(at) ?? 0
+		depth_at = |at| depths.get(at) ?? crash "Webs.coloring: a statement's depth"
 		weighed =
 			webs
 				.to_list()
@@ -279,7 +311,8 @@ Webs :: [].{
 						# Sinking computes it on that way alone.
 						# Sinking moves a store along its way, never into a loop, so a
 						# value a deeper loop reads isn't sunk.
-						read_deeper = |store| one.loads.any(|load| depth_at(load.at) > depth_at(store))
+						deeper_than = |store, load| depth_at(load.at) > depth_at(store)
+						read_deeper = |store| one.loads.any(|load| deeper_than(store, load))
 						sunk = one.stores.any(
 							|store| read_one_way(
 								web,
@@ -287,17 +320,22 @@ Webs :: [].{
 								one.displacement,
 							) and !read_deeper(store),
 						)
+						moves_of_place =
+							place_moves_of.get(one.displacement) ?? crash "Webs: a place's moves"
+						place_moved_often = moves_of_place >= 4
+						loaded_innermost = one.loads.any(|load| in_innermost(load.at))
 						may =
 							one.displacement < 0
 								and !barred.contains(one.displacement)
 								and !unknown_roots.contains(web)
 								and !unknown_places.contains(one.displacement)
-								and ((place_moves_of.get(one.displacement) ?? 0) >= 4 or one.loads.any(|load| in_innermost(load.at)))
+								and (place_moved_often or loaded_innermost)
 						carried_depth = innermost.fold(
 							Err(NotCarried),
 							|found, loop| {
 								inside = |at| loop.head <= at and at <= loop.back
-								if one.stores.any(inside) and one.loads.any(|load| inside(load.at)) {
+								loaded_inside = one.loads.any(|load| inside(load.at))
+								if one.stores.any(inside) and loaded_inside {
 									Ok(depth_at(loop.head))
 								} else {
 									found
@@ -332,7 +370,9 @@ Webs :: [].{
 					|one| {
 						rank = match one.carried_depth {
 							Ok(depth) => {
-								shallower = weighed.keep_if(|other| !is_carried(other.carried_depth) and other.deepest <= depth)
+								no_deeper = |other|
+									!is_carried(other.carried_depth) and other.deepest <= depth
+								shallower = weighed.keep_if(no_deeper)
 								U64.max(
 									one.weight,
 									shallower.fold(
@@ -348,9 +388,29 @@ Webs :: [].{
 				)
 				.sort_with(rank_order)
 		# 3. Interference, with copies.
-		copies = copies_of(statements, moves, web_of)
+		# Each copy of one web's value into another place: a load of the
+		# first right before a store of the same register to the second.
+		var $copies = []
+		var $before = Err(NoMove)
+		for one in moves {
+			match $before {
+				Ok(load) if !load.stores and one.stores and one.at == load.at + 1 and same_unit(
+					load.moved,
+					one.moved,
+				) => {
+					from = web_of(load)
+					to = web_of(one)
+					if from != to {
+						$copies = $copies.append({ from, to })
+					}
+				}
+				_ => {}
+			}
+			$before = Ok(one)
+		}
+		copies = $copies
 		stored_while_live = |one, other|
-			(webs.get(one) ?? crash "Webs.colored: a web").stores.any(|at| live_after(other, at))
+			(webs.get(one) ?? crash "Webs.coloring: a web").stores.any(|at| live_after(other, at))
 		apart = |one, other| !stored_while_live(one, other) and !stored_while_live(other, one)
 		interferes = |one, other| {
 			copied = |web| copies.keep_if(|pair| pair.from == web).map(|pair| pair.to)
@@ -377,7 +437,7 @@ Webs :: [].{
 		# web's life (`busy`, Moves' walk of the statements as written).
 		bit_of = |register| U32.shl_wrap(1, X86.register_index(register))
 		free_along = |web, register| {
-			stores = (webs.get(web) ?? crash "Webs.colored: a web").stores
+			stores = (webs.get(web) ?? crash "Webs.coloring: a web").stores
 			busy
 				.map_with_index(|bits, at| { bits, at })
 				.all(
@@ -405,8 +465,8 @@ Webs :: [].{
 				)
 				for register in candidates {
 					if $given.is_empty() {
-						holders = $chosen.keep_if(|pick| X86.register_index(pick.register) == X86.register_index(register))
-						precolored = extra.any(|other| X86.register_index(other) == X86.register_index(register))
+						holders = $chosen.keep_if(|pick| same_register(pick.register, register))
+						precolored = extra.any(|other| same_register(other, register))
 						if holders.all(
 							|pick| !interferes(pick.web, one.web),
 						) and (!precolored or free_along(one.web, register)) {
@@ -442,22 +502,26 @@ Webs :: [].{
 		for one in moves {
 			if !one.stores {
 				home = renamed.get(one.at)
-				for store in reaching_at(reaching, one.at, one.displacement, unknown) {
+				for store in reaching_stores({
+					reaching_sets: reaching,
+					at: one.at,
+					displacement: one.displacement,
+					unknown,
+				}) {
 					store_home = if store == unknown {
 						Err(Frame)
 					} else {
 						renamed.get(store)
 					}
 					same_home = match (home, store_home) {
-						(
-							Ok(left),
-							Ok(right),
-						) => X86.register_index(left) == X86.register_index(right)
+						(Ok(left), Ok(right)) => same_register(left, right)
 						(Err(_), Err(_)) => True
 						_ => False
 					}
 					if !same_home {
-						crash "Webs.colored: the load at ${one.at.to_str()} and a store reaching it (${store.to_str()}) have different homes"
+						load_at = one.at.to_str()
+						store_at = store.to_str()
+						crash "Webs.coloring: load ${load_at}, store ${store_at}: two homes"
 					}
 				}
 			}
@@ -466,7 +530,7 @@ Webs :: [].{
 		for one in spoiling {
 			kept = chosen.keep_if(
 				|pick|
-					one.spoiled.any(|register| X86.register_index(register) == X86.register_index(pick.register))
+					one.spoiled.any(|register| same_register(register, pick.register))
 						and live_after(pick.web, one.at),
 			)
 			if !kept.is_empty() {
@@ -478,7 +542,7 @@ Webs :: [].{
 		}
 		var $registers = []
 		for pick in chosen {
-			if !$registers.any(|register| X86.register_index(register) == X86.register_index(pick.register)) {
+			if !$registers.any(|register| same_register(register, pick.register)) {
 				$registers = $registers.append(pick.register)
 			}
 		}
@@ -486,7 +550,7 @@ Webs :: [].{
 			moves: renamed,
 			around: $around,
 			registers: $registers,
-			colored: chosen.map(
+			colored_webs: chosen.map(
 				|pick| {
 					displacement: pick.displacement,
 					register: pick.register,
@@ -572,9 +636,14 @@ place_moves = |statements| {
 
 ## The stores of `displacement` reaching statement `at`, `unknown` for a
 ## place no store names there, none where no way reaches.
-reaching_at : List(Try(FrameValues.Reaching, [Unreached])), U64, I32, U64 -> List(U64)
-reaching_at = |reaching, at, displacement, unknown|
-	match reaching.get(at) {
+reaching_stores : {
+	reaching_sets : List(Try(FrameValues.Reaching, [Unreached])),
+	at : U64,
+	displacement : I32,
+	unknown : U64,
+} -> List(U64)
+reaching_stores = |{ reaching_sets, at, displacement, unknown }|
+	match reaching_sets.get(at) {
 		Ok(Ok(sets)) => sets.get(displacement) ?? [unknown]
 		Ok(Err(Unreached)) => []
 		Err(_) => [unknown]
@@ -605,18 +674,6 @@ root_of = |parents, node| {
 	$at
 }
 
-## The sets of `one` and `other` joined.
-joined : Dict(U64, U64), U64, U64 -> Dict(U64, U64)
-joined = |parents, one, other| {
-	one_root = root_of(parents, one)
-	other_root = root_of(parents, other)
-	if one_root == other_root {
-		parents
-	} else {
-		parents.insert(other_root, one_root)
-	}
-}
-
 ## Whether a load's register is read before it is written again, along
 ## the straight run after it: any statement but an instruction or a label
 ## (a jump, a call) may read it.
@@ -632,8 +689,9 @@ load_read = |statements, load| {
 				implicit = InstructionTable.form_of(instruction).implicit
 				same = |unit| same_unit(unit, load.moved)
 				based = operands.mems.any(|mem| mem_names(mem, load.moved))
-				reads = operands.reads.any(same) or implicit.reads.any(|register| same(General(register))) or based
-				writes = operands.writes.any(same) or implicit.writes.any(|register| same(General(register)))
+				same_general = |register| same(General(register))
+				reads = operands.reads.any(same) or implicit.reads.any(same_general) or based
+				writes = operands.writes.any(same) or implicit.writes.any(same_general)
 				if reads {
 					$answer = True
 					$settled = True
@@ -661,7 +719,7 @@ load_read = |statements, load| {
 same_unit : InstructionTable.OperandRegister, InstructionTable.OperandRegister -> Bool
 same_unit = |one, other|
 	match (one, other) {
-		(General(left), General(right)) => X86.register_index(left) == X86.register_index(right)
+		(General(left), General(right)) => same_register(left, right)
 		(Xmm(left), Xmm(right)) => X86.xmm_index(left) == X86.xmm_index(right)
 		_ => False
 	}
@@ -680,40 +738,11 @@ mem_names = |mem, unit|
 			),
 			General(register),
 		) =>
-			X86.register_index(base) == X86.register_index(register) or X86.register_index(reg) == X86.register_index(register)
+			same_register(base, register) or same_register(reg, register)
 		(Based({ base, index: NoIndex, displacement: _ }), General(register)) =>
-			X86.register_index(base) == X86.register_index(register)
+			same_register(base, register)
 		_ => False
 	}
-
-## Each copy of one web's value into another place: a load of the first
-## right before a store of the same register to the second.
-copies_of : List(Assembly.Statement),
-List(PlaceMove),
-(PlaceMove -> U64) -> List(
-	{ from : U64, to : U64 },
-)
-copies_of = |_, moves, web_of| {
-	var $copies = []
-	var $before = Err(NoMove)
-	for one in moves {
-		match $before {
-			Ok(load) if !load.stores and one.stores and one.at == load.at + 1 and same_unit(
-				load.moved,
-				one.moved,
-			) => {
-				from = web_of(load)
-				to = web_of(one)
-				if from != to {
-					$copies = $copies.append({ from, to })
-				}
-			}
-			_ => {}
-		}
-		$before = Ok(one)
-	}
-	$copies
-}
 
 ## What one move weighs at a loop depth: 8 times what it weighs one loop
 ## out, to four loops deep.
@@ -771,7 +800,7 @@ is_carried = |carried|
 ## `body` in a frame made at its start and taken down before its `ret`,
 ## promoted, with a routine for its calls after it.
 promoted_body : List(Assembly.Statement) -> List(Assembly.Statement)
-promoted_body = |body| {
+promoted_body = |body_statements| {
 	framed = [
 		[
 			Assembly.Statement.Instruction(Push(Rbp)),
@@ -784,7 +813,7 @@ promoted_body = |body| {
 				}),
 			),
 		],
-		body,
+		body_statements,
 		[
 			Instruction(MovRegReg({ to: Rsp, from: Rbp })),
 			Instruction(Pop(Rbp)),
@@ -795,15 +824,20 @@ promoted_body = |body| {
 	].join()
 	live = FrameValues.live_sets_after(framed, |_| False)
 	loops = loops_of(framed)
-	answer = Webs.colored({
+	answer = Webs.coloring({
 		statements: framed,
-		live,
-		reaching: FrameValues.reaching_before(framed),
-		depths: depths_of(framed, loops),
-		innermost: loops,
-		free: [R9, R10, R11, Rbx],
-		extra: [],
-		busy: List.repeat(0, framed.len()),
+		live_sets: live,
+		reaching_sets: FrameValues.reaching_sets_before(framed),
+		depths: framed.map_with_index(
+			|
+				_,
+				at,
+			| loops.keep_if(|loop| loop.head <= at and at <= loop.back).len(),
+		),
+		innermost_loops: loops,
+		free_registers: [R9, R10, R11, Rbx],
+		extra_registers: [],
+		busy_sets: List.repeat(0, framed.len()),
 		barred: Set.empty(),
 		spoils: framed.map(
 			|statement|
@@ -886,16 +920,6 @@ loops_of = |statements| {
 	}
 	$loops
 }
-
-## Each statement's loop depth, for the expects.
-depths_of : List(Assembly.Statement), List({ head : U64, back : U64 }) -> List(U64)
-depths_of = |statements, loops|
-	statements.map_with_index(
-		|
-			_,
-			at,
-		| loops.keep_if(|loop| loop.head <= at and at <= loop.back).len(),
-	)
 
 ## The moves of the frame's place at `displacement` in `statements`.
 frame_moves : List(Assembly.Statement), I32 -> U64
@@ -1095,7 +1119,8 @@ expect {
 ## stored and loaded back: four values live across it take the four
 ## registers, and one of them is stored before it and loaded after.
 expect {
-	places = [-8, -16, -24, -32].map(|displacement| Based({ base: Rbp, index: NoIndex, displacement }))
+	place = |displacement| Based({ base: Rbp, index: NoIndex, displacement })
+	places = [-8, -16, -24, -32].map(place)
 	stored = places.map(|one| Assembly.Statement.Instruction(MovMemReg({ to: one, from: Rax })))
 	read = places.join_map(
 		|one| [
@@ -1128,5 +1153,10 @@ expect {
 			],
 		].join(),
 	)
-	[-8, -16, -24, -32].map(|displacement| frame_moves(promoted, displacement)).fold(0, |sum, moves| sum + moves) == 2
+	moved = [-8, -16, -24, -32].map(|displacement| frame_moves(promoted, displacement))
+	moved.fold(0, |sum, moves| sum + moves) == 2
 }
+
+## Whether two general registers are one.
+same_register : X86.Register, X86.Register -> Bool
+same_register = |one, other| X86.register_index(one) == X86.register_index(other)

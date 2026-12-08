@@ -195,8 +195,8 @@ Moves :: [].{
 	## the answer, since a register the function uses besides it is restored
 	## before the `ret` (Registers); data, and any instruction Moves reads as
 	## reading every register, read every register.
-	registers_busy : List(Assembly.Statement) -> List(U32)
-	registers_busy = |statements| {
+	busy_sets : List(Assembly.Statement) -> List(U32)
+	busy_sets = |statements| {
 		named = Assembly.named_labels(statements)
 		base = settled_labels(statements, { named, beside: alone, walk: 0 })
 		arguments = both(general_unit(Rsi), general_unit(Rdi))
@@ -236,7 +236,14 @@ Moves :: [].{
 				# A divide or `rep movsb` reads what the table says: its fault ends
 				# the program, which reads no register after.
 				Instruction(Div(_)) | Instruction(Idiv(_)) | Instruction(RepMovsb) =>
-					with_access(table_access(statement_instruction(statement)), after)
+					match statement {
+						Instruction(instruction) => {
+							{ reads, writes } = table_access(instruction)
+							kept = U32.bitwise_and(after, U32.bitwise_xor(writes, every_unit))
+							both(both(kept, reads), frame_units)
+						}
+						_ => after
+					}
 				Instruction(instruction) => read_before(instruction, after)
 				CallTo(_) => call_reads.get(at) ?? every_unit
 				_ => read_before_flow(statement, { after, labels })
@@ -249,7 +256,7 @@ Moves :: [].{
 			var $at = statements.len()
 			while $at > 0 {
 				$at = $at - 1
-				statement = statements.get($at) ?? crash "Moves.registers_busy: a statement"
+				statement = statements.get($at) ?? crash "Moves.busy_sets: a statement"
 				match statement {
 					Mark(label) | SlowMark({ label, done: _ }) => {
 						walked = !is_addressed($labels, label) and !stop_units.contains(label)
@@ -273,11 +280,18 @@ Moves :: [].{
 		var $at = statements.len()
 		while $at > 0 {
 			$at = $at - 1
-			statement = statements.get($at) ?? crash "Moves.registers_busy: a statement"
+			statement = statements.get($at) ?? crash "Moves.busy_sets: a statement"
 			$busy = $busy.append(both($read, written_by(statement)))
 			$read = read_from(statement, $at, $read, labels)
 		}
-		reverse_busy($busy)
+		# Found last first: put in running order.
+		var $running = List.with_capacity($busy.len())
+		var $back = $busy.len()
+		while $back > 0 {
+			$back = $back - 1
+			$running = $running.append($busy.get($back) ?? crash "Moves.busy_sets: a set")
+		}
+		$running
 	}
 
 	## A general register's bit in an `Access`.
@@ -2136,29 +2150,3 @@ expect {
 		and trims_to(past_named, past_named)
 		and trims_to(call_between, call_between)
 }
-
-## The busy sets, found last first, in running order.
-reverse_busy : List(U32) -> List(U32)
-reverse_busy = |backward| {
-	var $out = List.with_capacity(backward.len())
-	var $at = backward.len()
-	while $at > 0 {
-		$at = $at - 1
-		$out = $out.append(backward.get($at) ?? crash "Moves.reverse_busy")
-	}
-	$out
-}
-
-## The registers read before an instruction whose access is `access`, given
-## those read after it.
-with_access : Access, U32 -> U32
-with_access = |{ reads, writes }, after|
-	both(both(U32.bitwise_and(after, U32.bitwise_xor(writes, every_unit)), reads), frame_units)
-
-## A statement's instruction, for one known to be an instruction.
-statement_instruction : Assembly.Statement -> X86.Instruction
-statement_instruction = |statement|
-	match statement {
-		Instruction(instruction) => instruction
-		_ => crash "Moves.statement_instruction: not an instruction"
-	}

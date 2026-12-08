@@ -1298,15 +1298,7 @@ items_passes = |setup, { arrays, seed, trail }| {
 
 ## How a code's statements get their registers (`Registers.promote_statements`),
 ## or none, in a program with a `try`.
-Promotion : [
-	Kept,
-	Promote(
-		{
-			frame_bytes : U64,
-			worth_renaming : Bool,
-		},
-	),
-]
+Promotion : [Kept, Promote({ frame_bytes : U64, worth_renaming : Bool })]
 
 ## A settled code's statements, written once and with their registers
 ## promoted, on the lowering a program keeps (`finished_code`), never in a
@@ -1362,7 +1354,10 @@ written_function = |
 			choice = Registers.choice_of({ statements, worth_renaming, stops })
 			{
 				index,
-				statements: Registers.promoted_with(statements, { frame_bytes, answer: choice.answer }),
+				statements: Registers.promoted_with(
+					statements,
+					{ frame_bytes, answer: choice.answer },
+				),
 				choice: Chosen(choice),
 			}
 		}

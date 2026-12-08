@@ -167,8 +167,8 @@ FrameValues :: [].{
 
 	## **REACHING STORES**, a prepared fact for Webs: for each place, the
 	## plain stores (`place_of`) whose value it may hold, by the store's
-	## statement. A place no key names, and the number `unknown_store` (the
-	## statements' count) among a key's stores, stand for a value from
+	## statement. A place no key names, and the statements' count among a
+	## key's stores, stand for a value from
 	## before the function or from a way the walk can't follow.
 	Reaching : Dict(I32, List(U64))
 
@@ -184,8 +184,8 @@ FrameValues :: [].{
 	## is. Any other label nothing reaches (a slow way its fast way never
 	## takes) is unreached. A statement no way reaches is `Unreached`: no store reaches it, and
 	## no load of it runs.
-	reaching_before : List(Assembly.Statement) -> List(Try(FrameValues.Reaching, [Unreached]))
-	reaching_before = |statements| {
+	reaching_sets_before : List(Assembly.Statement) -> List(Try(FrameValues.Reaching, [Unreached]))
+	reaching_sets_before = |statements| {
 		jumped = jumped_labels(statements)
 		var $named_else = Set.empty()
 		for statement in statements {
@@ -212,8 +212,9 @@ FrameValues :: [].{
 							Reached(_) => True
 							Unreached => False
 						}
+						outside = !falls_in and makes_frame_next(statements, $out.len())
 						entered =
-							if named_else.contains(label) or (!jumped.contains(label) and !falls_in and makes_frame_next(statements, $out.len())) {
+							if named_else.contains(label) or (!jumped.contains(label) and outside) {
 								Reached(Dict.empty())
 							} else {
 								Unreached
@@ -260,11 +261,6 @@ FrameValues :: [].{
 		}
 		$out
 	}
-
-	## The number that stands for a store from before the function or from
-	## a way the walk can't follow, in `reaching_before`'s sets.
-	unknown_store : List(Assembly.Statement) -> U64
-	unknown_store = |statements| statements.len()
 
 	## Whether the place at `offset` may be live in `live`: an untracked
 	## place always may.
@@ -1704,17 +1700,17 @@ ways_met = |one, other|
 
 ## Two sorted lists of stores as one, sorted, each once.
 stores_joined : List(U64), List(U64) -> List(U64)
-stores_joined = |one, other| {
+stores_joined = |one, theirs| {
 	var $joined = one
-	for store in other {
+	for store in theirs {
 		if !$joined.contains(store) {
 			$joined = $joined.append(store)
 		}
 	}
 	$joined.sort_with(
-		|a, b| if a < b {
+		|left, right| if left < right {
 			Before
-		} else if a > b {
+		} else if left > right {
 			After
 		} else {
 			Same
@@ -1739,7 +1735,7 @@ expect {
 		JccTo({ condition: L, label: "head" }),
 		Instruction(Ret),
 	]
-	reaching = FrameValues.reaching_before(statements)
+	reaching = FrameValues.reaching_sets_before(statements)
 	at = |index|
 		match reaching.get(index) {
 			Ok(Ok(sets)) => sets.get(-8)
@@ -1761,7 +1757,7 @@ expect {
 		CallTo("entry"),
 		Instruction(Ret),
 	]
-	reaching = FrameValues.reaching_before(statements)
+	reaching = FrameValues.reaching_sets_before(statements)
 	at = |index|
 		match reaching.get(index) {
 			Ok(Ok(sets)) => sets.get(-8)
@@ -1792,4 +1788,22 @@ makes_frame_next = |statements, at| {
 		}
 	}
 	$answer
+}
+
+## A frame made at the function's entry and taken down before its `ret`
+## follows the frame rule; a second `push rbp` a jump reaches doesn't.
+expect {
+	body = [
+		Assembly.Statement.Instruction(MovRegMem({ to: Rax, from: slot(-8) })),
+		Instruction(MovRegReg({ to: Rsp, from: Rbp })),
+		Instruction(Pop(Rbp)),
+		Instruction(Ret),
+	]
+	looped = [
+		[Assembly.Statement.Mark("again"), Instruction(Push(Rbp))],
+		body,
+		[JmpTo("again")],
+	].join()
+	made = |statements| FrameValues.frame_made_at_entries(framed_body(statements))
+	made(body) and !made(looped)
 }

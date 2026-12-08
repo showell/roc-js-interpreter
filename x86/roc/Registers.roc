@@ -1,13 +1,16 @@
-## This module keeps a function's busiest places of the frame in registers.
-## The lowering moves every value through the frame, an instruction at a
-## time, so a loop's variables and the bytecode's stack places are stored
-## and loaded back again and again, each load waiting for its store.
-## `promote_statements` takes one function's statements and renames each of
-## its four busiest places at `rbp` to a register of its own (`r9`, `r10`,
-## `r11`, which no lowered instruction uses, only the runtime's routines,
-## and `rbx`, which only a function that captures cells uses, for its
-## closure record): a load of the place becomes a move from the register, a
-## store a move to it.
+## This module keeps a function's values at `rbp` in registers. The
+## lowering moves every value through the frame, an instruction at a time,
+## so a loop's variables and the bytecode's stack places are stored and
+## loaded back again and again, each load waiting for its store.
+## `promote_statements` prepares one function's facts (its live sets, its
+## reaching stores, its loop depths, the registers each statement keeps
+## busy, what each spoils) and renames each move of a value Webs colors
+## (Webs.roc, the one algorithm that chooses) to its register: a load of the
+## place becomes a move from the register, a store a move to it. The four
+## spare registers are `r9`, `r10`, `r11`, which no lowered instruction
+## uses, only the runtime's routines, and `rbx`, which only a function that
+## captures cells uses, for its closure record; `rsi` and `rdi`, the
+## lowering's own, Webs takes only where they are free (`extra_registers`).
 ##
 ## **THE RULE, KEPT CONSERVATIVE.** A place is renamed only when every
 ## instruction that names it is one of the four plain moves (`mov` to or
@@ -20,53 +23,11 @@
 ## (`FrameValues.frame_made_at_entries`: made at its entries, taken down
 ## before `pop rbp`, `rbp` otherwise only a memory operand's base);
 ## and a spare register the function names itself (`rbx` in a function that
-## captures cells) is left to it, the places going to the others. The caller
-## (`Lowering.code_walk`) renames nothing in a program with a `try`: a throw
-## a handler catches would skip the restores below, and the handler's
-## function would carry on with its caller's registers spoiled. With no
-## `try`, a throw ends the program, and so does every way out of a function
-## but its `ret`.
-##
-## **WEIGHED BY LOOP DEPTH.** Each plain move of a place weighs 8 times
-## more for each loop that holds it (`loop_depths`, `depth_weight`), so an
-## innermost loop's places come before those named often outside it. A
-## bytecode stack place competes with the slots: FrameValues and Forwarding
-## leave much of its traffic in an inner loop (the squares race measured
-## 59.6 instructions a step with slots alone, 55.9 with stack places too).
-## `slot_bytes` tells the two apart for `text_of` alone.
-## **THE RULE: places an innermost loop carries come first, against places
-## no deeper than its loop, and the rest rank by their moves weighed by loop
-## depth.** A carried place
-## (`loop_carried`): between a label and a jump back to it, with no other
-## loop inside, a place whose first plain move is a load and which is also
-## stored there, such as a counter or a carry. Its store and the next time
-## round's load are a chain through memory that the loop waits on and
-## Forwarding can't take out, since it forgets at the loop's label; a bonus
-## of half a move lost nibble's step its two counters (6.6% more
-## instructions), so it is a rank (`places_ranked`): a carried place comes
-## before every place whose moves are all at its loop's depth or
-## shallower, but a place with moves in a deeper loop keeps its rank by
-## weight, so a cold counter a depth-1 loop carries can't take a depth-2
-## loop's busy place's register. Between equal ranks the heavier comes
-## first (the bonus, half a move at the loop's depth, counted in). In the
-## fib race's addInto this keeps `i` and `carry` in registers. **THE KNOWN
-## LIMIT:** depth is static and can't see how often a function is called:
-## nibble's code_2 runs its depth-0 code on every call, so a stack place
-## with 31 moves there beats one with moves in its loops at run time, but
-## the weights pick the loop's (0.62% more instructions than raw counts).
-## Call frequency from counted runs is the next step.
-##
-## **EVERY COPY OF A VERSIONED LOOP COUNTS.** A versioned loop's fast copy
-## names slots of its own (Versioning.roc), so its places and its generic
-## copy's compete for the four registers. Which copy runs is the guard's to
-## say, at run time, and the lowering doesn't know it: in the squares race
-## the guard fails every time and only the generic copy runs; in another
-## program the fast copy may run every time. So every statement is counted,
-## and the innermost loops of both copies carry places, each with its
-## bonus, so a copy's loop-carried place can come before the other copy's
-## busier one. Only code known
-## never to run could be left out of the counts, and the lowering marks
-## none.
+## captures cells) is left to it. The caller (`Lowering.code_walk`) renames
+## nothing in a program with a `try`: a throw a handler catches would skip
+## the restores below, and the handler's function would carry on with its
+## caller's registers spoiled. With no `try`, a throw ends the program, and
+## so does every way out of a function but its `ret`.
 ##
 ## **WHAT THE FRAME STILL HOLDS.** Around an instruction that spoils a
 ## register holding a place, as InstructionTable.roc's form of it says
@@ -141,7 +102,7 @@ Registers :: [].{
 			moves: Dict.empty(),
 			around: Dict.empty(),
 			registers: [],
-			colored: [],
+			colored_webs: [],
 		}
 		if !worth_renaming {
 			return { outcome: NotWorth, named_spares: [], answer: nothing }
@@ -154,7 +115,8 @@ Registers :: [].{
 		for statement in statements {
 			match statement {
 				Instruction(instruction) => {
-					$named_spares = $named_spares.concat(registers_named(instruction).keep_if(is_spare))
+					named_here = registers_named(instruction).keep_if(is_spare)
+					$named_spares = $named_spares.concat(named_here)
 					match plain_place(instruction) {
 						Ok(_) => {}
 						Err(NotPlain) =>
@@ -193,19 +155,22 @@ Registers :: [].{
 						} else {
 							spoiled_by(InstructionTable.form_of(Call(0)).implicit.writes)
 						}
-					Instruction(instruction) => spoiled_by(InstructionTable.form_of(instruction).implicit.writes)
+					Instruction(instruction) => {
+						form = InstructionTable.form_of(instruction)
+						spoiled_by(form.implicit.writes)
+					}
 					_ => []
 				},
 		)
-		answer = Webs.colored({
+		answer = Webs.coloring({
 			statements,
-			live: FrameValues.live_sets_after(statements, stops),
-			reaching: FrameValues.reaching_before(statements),
+			live_sets: FrameValues.live_sets_after(statements, stops),
+			reaching_sets: FrameValues.reaching_sets_before(statements),
 			depths: loop_depths(statements),
-			innermost,
-			free,
-			extra: extra_registers,
-			busy: Moves.registers_busy(statements),
+			innermost_loops: innermost,
+			free_registers: free,
+			extra_registers,
+			busy_sets: Moves.busy_sets(statements),
 			barred: $barred,
 			spoils,
 		})
@@ -223,13 +188,20 @@ Registers :: [].{
 			NotWorth => "not-worth-renaming"
 			FrameRule => "frame-rule"
 		}
-		chosen_words = answer.colored.map(|web| "${register_word(web.register)}=${web.displacement.to_str()}")
+		chosen_word = |web| {
+			register = register_word(web.register)
+			"${register}=${web.displacement.to_str()}"
+		}
+		chosen_words = answer.colored_webs.map(chosen_word)
 		chosen_text = Str.join_with(chosen_words, ",")
 		kept_text = Str.join_with(named_spares.map(register_word), ",")
-		var $text = "registers ${label}: ${outcome_word} chosen=[${chosen_text}] named-by-the-function=[${kept_text}]\n"
-		for web in answer.colored {
+		kept = "named-by-the-function=[${kept_text}]"
+		var $text = "registers ${label}: ${outcome_word} chosen=[${chosen_text}] ${kept}\n"
+		for web in answer.colored_webs {
 			at = web.displacement.to_str()
-			$text = $text.concat("  ${at} ${register_word(web.register)} weight=${web.weight.to_str()} moves=${web.moves.to_str()}\n")
+			register = register_word(web.register)
+			counts = "weight=${web.weight.to_str()} moves=${web.moves.to_str()}"
+			$text = $text.concat("  ${at} ${register} ${counts}\n")
 		}
 		$text
 	}
