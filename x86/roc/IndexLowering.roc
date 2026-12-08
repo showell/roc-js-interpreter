@@ -242,6 +242,13 @@ IndexLowering :: [].{
 				as_it_is = unproved((receiver, index))
 				match receiver {
 					Int32Items => unproved((Array(Boxed), index))
+					Integers(
+						{
+							low: _,
+							high: _,
+							laid: Words64,
+						},
+					) => by_proofs((Array(Words64), index))
 					Numbers | Integers(_) => by_proofs((Array(Boxed), index))
 					Array(Boxed) | String => as_it_is
 					Array(_) => by_proofs((receiver, index))
@@ -257,6 +264,13 @@ IndexLowering :: [].{
 				match receiver {
 					Int32Items if valued => unproved((Array(Boxed), index))
 					Int32Items => Err(NoFastWay)
+					Integers(
+						{
+							low: _,
+							high: _,
+							laid: Words64,
+						},
+					) => by_proofs((Array(Words64), index))
 					Numbers | Integers(_) => by_proofs((Array(Boxed), index))
 					Array(Boxed) | Object | Value | Null | Undefined => as_it_is
 					Array(_) => by_proofs((receiver, index))

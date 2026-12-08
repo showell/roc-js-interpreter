@@ -1,0 +1,16 @@
+// One function given two `i64[]` literals of two ranges: its parameter
+// can't settle at one range, so the lowering's INTEGER ARRAYS rule refuses
+// and the program is lowered again with the weaker rule, both arrays still
+// words, their items of the whole i64 range (x86/ARRAY_LAYOUTS.md, §4a).
+// js-x86 prints what node prints.
+function total(items: i64[]): i64 {
+  let sum: i64 = 0;
+  for (const x of items) sum = sum + x;
+  return sum;
+}
+function main(): void {
+  const small: i64[] = [1, 2, 3];
+  const large: i64[] = [1000000, -2000000];
+  console.log(total(small), total(large));
+}
+main();

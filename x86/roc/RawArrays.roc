@@ -50,9 +50,9 @@ RawArrays :: [].{
 	## - `refusal_name`, the array's words in a refusal's text;
 	## - `methods`, the methods the lowering takes on such an array;
 	## - `prints`, whether `console.log` writes one (its boxed copy);
-	## - `walks`, whether `for ... of` walks one laid out (an `i64[]`'s words
-	##   don't yet: a walked one stays boxed, where the lowering's own
-	##   analysis gives its items a range, x86/ARRAY_LAYOUTS.md, W1b);
+	## - `walks`, whether `for ... of` walks one laid out (both do: an
+	##   `i64[]`'s words keep the lowering's item range, `Integers`,
+	##   x86/ARRAY_LAYOUTS.md, §4a);
 	## - `prepared`: the statements that make the bits of a value of a kind,
 	##   in a register, its item's (a boolean's low bit; an i64's integer,
 	##   made from a double's bits unless the kind is an `Integer`, exact,
@@ -199,7 +199,7 @@ raw_layouts = [
 		refusal_name: "an i64[] laid out as words",
 		methods: ["push"],
 		prints: False,
-		walks: False,
+		walks: True,
 		prepared: |{ register, kind }|
 			if LoweringBasics.is_integer(kind) {
 				[]

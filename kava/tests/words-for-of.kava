@@ -2,9 +2,10 @@
 // `i64[]` walked while the walk pushes to it (node walks the pushed items
 // too, as the step reads the length anew), one walked while each item
 // passes the array on to a function, and a `boolean[]` walked beside them.
-// A walked `i64[]` stays boxed, its items' range the lowering's own
-// (RawArrays' `walks`: words don't walk yet, ReadOffList), while the
-// `boolean[]` keeps its bytes; js-x86 prints what node prints.
+// js-x86 keeps both layouts walked (x86/ARRAY_LAYOUTS.md, §4a): the pushed
+// `i64[]` leaves its literal's hull, so the program is lowered under the
+// weaker rule, its words of the whole i64 range. It prints what node
+// prints.
 function count_below(items: i64[], limit: i64): i64 {
   let n: i64 = 0;
   for (const x of items) {
