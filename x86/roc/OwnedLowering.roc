@@ -125,7 +125,6 @@ OwnedLowering :: [].{
 			return Ok(Plain)
 		}
 		depth = state.stack_kinds.len()
-		top = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
 		match instruction {
 			Binary(Add, plus_at) if owned.appends.contains(plus_at) => {
 				left = LoweringBasics.kind_below(state, 1)
@@ -149,16 +148,16 @@ OwnedLowering :: [].{
 				match LoweringBasics.added_kind((left, LoweringBasics.kind_below(state, 0))) {
 					Ok(kind) => {
 						after = LoweringBasics.with_top(LoweringBasics.without_top(state, 2), kind)
-						items = |_| [
-							Emit.load(Rdi, top(1)),
-							Emit.load(Rsi, top(0)),
-							Emit.call(OwnedLowering.append_routine),
-							Emit.store(top(1), Rax),
-						]
 						Ok(
 							Lowered(
 								LoweringBasics.falling(
-									LoweringBasics.site_items(site, items),
+									LoweringBasics.site_items(
+										site,
+										|_| OwnedLowering.plan_items(
+											site,
+											LoweringWayItems({ depth: depth }),
+										),
+									),
 									after,
 								),
 							),
@@ -179,17 +178,16 @@ OwnedLowering :: [].{
 							LoweringBasics.without_top({ ..state, slots }, 1),
 							kind,
 						)
-						items = |_| [
-							Emit.load(Rdi, LoweringBasics.slot_place(slot)),
-							Emit.load(Rsi, top(0)),
-							Emit.call(OwnedLowering.append_routine),
-							Emit.store(LoweringBasics.slot_place(slot), Rax),
-							Emit.store(top(0), Rax),
-						]
 						Ok(
 							Lowered(
 								LoweringBasics.falling(
-									LoweringBasics.site_items(site, items),
+									LoweringBasics.site_items(
+										site,
+										|_| OwnedLowering.plan_items(
+											site,
+											LoweringWayItems2({ slot, depth }),
+										),
+									),
 									after,
 								),
 							),
@@ -206,16 +204,84 @@ OwnedLowering :: [].{
 				if appended or is_unowned_kind(LoweringBasics.kind_below(state, 0)) {
 					Ok(Plain)
 				} else {
-					Ok(Before(LoweringBasics.site_items(site, |_| taken_items(top(0)))))
+					Ok(
+						Before(
+							LoweringBasics.site_items(
+								site,
+								|_| OwnedLowering.plan_items(site, LoweringWay({ depth: depth })),
+							),
+						),
+					)
 				}
 			}
 			SetIndex(_) if depth >= 3 and is_owned_origin(site, { owned, place: depth - 2 }) =>
-				Ok(Before(LoweringBasics.site_items(site, |_| taken_items(top(1)))))
+				Ok(
+					Before(
+						LoweringBasics.site_items(
+							site,
+							|_| OwnedLowering.plan_items(site, LoweringWay2({ depth: depth })),
+						),
+					),
+				)
 			UpdateIndex(_) if depth >= 2 and is_owned_origin(site, { owned, place: depth - 1 }) =>
-				Ok(Before(LoweringBasics.site_items(site, |_| taken_items(top(0)))))
+				Ok(
+					Before(
+						LoweringBasics.site_items(
+							site,
+							|_| OwnedLowering.plan_items(site, LoweringWay3({ depth: depth })),
+						),
+					),
+				)
 			_ => Ok(Plain)
 		}
 	}
+
+	## The plans of this module's `site_items` closures, a tag each, its
+	## payload the closure's captures (cookbook's turn_closures_into_tags).
+	OwnedLoweringPlan : [
+		LoweringWayItems({ depth : U64 }),
+		LoweringWayItems2({ slot : U64, depth : U64 }),
+		LoweringWay({ depth : U64 }),
+		LoweringWay2({ depth : U64 }),
+		LoweringWay3({ depth : U64 }),
+	]
+
+	## The statements a plan emits at a site: each arm a closure's old body.
+	plan_items : LoweringBasics.Site, OwnedLowering.OwnedLoweringPlan -> List(Assembly.Statement)
+	plan_items = |site, plan|
+		match plan {
+			LoweringWayItems({ depth }) => {
+				top = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
+				[
+					Emit.load(Rdi, top(1)),
+					Emit.load(Rsi, top(0)),
+					Emit.call(OwnedLowering.append_routine),
+					Emit.store(top(1), Rax),
+				]
+			}
+			LoweringWayItems2({ slot, depth }) => {
+				top = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
+				[
+					Emit.load(Rdi, LoweringBasics.slot_place(slot)),
+					Emit.load(Rsi, top(0)),
+					Emit.call(OwnedLowering.append_routine),
+					Emit.store(LoweringBasics.slot_place(slot), Rax),
+					Emit.store(top(0), Rax),
+				]
+			}
+			LoweringWay({ depth }) => {
+				top = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
+				taken_items(top(0))
+			}
+			LoweringWay2({ depth }) => {
+				top = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
+				taken_items(top(1))
+			}
+			LoweringWay3({ depth }) => {
+				top = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
+				taken_items(top(0))
+			}
+		}
 
 	## The remark of an index write at `site` whose key comes from an owned
 	## slot, which `lowering_way` copies at the write: none for any other

@@ -1341,8 +1341,6 @@ LoweringBasics :: [].{
 			return LoweringBasics.refusal(site, "`++` or `--` of a value that is not a number")
 		}
 		top = LoweringBasics.stack_place(site.code, state.stack_kinds.len())
-		checked = |_|
-			LoweringBasics.number_check_items({ kind, place: LoweringBasics.slot_place(slot) })
 		numbered = {
 			..state,
 			slots: state.slots.set(
@@ -1350,31 +1348,12 @@ LoweringBasics :: [].{
 				Ready(Number),
 			) ?? crash "LoweringBasics.update_items: a slot",
 		}
-		items = |_| {
-			stepped = [
-				Instruction(MovsdLoad({ to: Xmm0, from: LoweringBasics.slot_place(slot) })),
-				Instruction(MovRegImm({ to: Rax, value: step.delta.to_bits().to_i64_wrap() })),
-				Instruction(MovqToXmm({ to: Xmm1, from: Rax })),
-				Instruction(
-					Sse({
-						operation: Addsd,
-						to: Xmm0,
-						from: Xmm1,
-					}),
-				),
-				Instruction(MovsdStore({ to: LoweringBasics.slot_place(slot), from: Xmm0 })),
-			]
-			match step.fixity {
-				Postfix => LoweringBasics.copy_items({
-					from: LoweringBasics.slot_place(slot),
-					to: top,
-				}).concat(stepped)
-				Prefix => stepped.append(Instruction(MovsdStore({ to: top, from: Xmm0 })))
-			}
-		}
 		Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_items(site, |_| checked({}).concat(items({}))),
+				LoweringBasics.site_items(
+					site,
+					|_| LoweringBasics.plan_items(site, UpdateItems({ kind, slot, step, top })),
+				),
 				LoweringBasics.with_top(numbered, Number),
 			),
 		)
@@ -1404,22 +1383,89 @@ LoweringBasics :: [].{
 			Postfix => 0
 			Prefix => 1
 		}
-		items = |_| [
-			Emit.load(Rdi, top),
-			Emit.address_of(Rsi, LoweringBasics.text_label(site, key)),
-			Emit.imm(R8, ObjectTable.key_hash(key)),
-			Emit.imm(Rdx, step.delta.to_bits().to_i64_wrap()),
-			Emit.imm(Rcx, fixity),
-			Emit.call(ObjectTable.update_property_hashed),
-			Emit.store(top, Rax),
-		]
 		Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_items(site, items),
+				LoweringBasics.site_items(
+					site,
+					|_| LoweringBasics.plan_items(
+						site,
+						PropertyUpdateItemsItems({ top, key, step, fixity }),
+					),
+				),
 				LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Number),
 			),
 		)
 	}
+
+	## The plans of this module's `site_items` closures, a tag each, its
+	## payload the closure's captures (cookbook's turn_closures_into_tags).
+	LoweringBasicsPlan : [
+		UpdateItems(
+			{
+				kind : LoweringBasics.Kind,
+				slot : U64,
+				step : Bytecode.Update,
+				top : X86.Mem,
+			},
+		),
+		PropertyUpdateItemsItems(
+			{
+				top : X86.Mem,
+				key : Str,
+				step : Bytecode.Update,
+				fixity : I64,
+			},
+		),
+	]
+
+	## The statements a plan emits at a site: each arm a closure's old body.
+	plan_items : LoweringBasics.Site, LoweringBasics.LoweringBasicsPlan -> List(Assembly.Statement)
+	plan_items = |site, plan|
+		match plan {
+			UpdateItems({ kind, slot, step, top }) => {
+				checked = |_|
+					LoweringBasics.number_check_items({
+						kind,
+						place: LoweringBasics.slot_place(slot),
+					})
+				items = |_| {
+					stepped = [
+						Instruction(MovsdLoad({ to: Xmm0, from: LoweringBasics.slot_place(slot) })),
+						Instruction(
+							MovRegImm({ to: Rax, value: step.delta.to_bits().to_i64_wrap() }),
+						),
+						Instruction(MovqToXmm({ to: Xmm1, from: Rax })),
+						Instruction(
+							Sse({
+								operation: Addsd,
+								to: Xmm0,
+								from: Xmm1,
+							}),
+						),
+						Instruction(
+							MovsdStore({ to: LoweringBasics.slot_place(slot), from: Xmm0 }),
+						),
+					]
+					match step.fixity {
+						Postfix => LoweringBasics.copy_items({
+							from: LoweringBasics.slot_place(slot),
+							to: top,
+						}).concat(stepped)
+						Prefix => stepped.append(Instruction(MovsdStore({ to: top, from: Xmm0 })))
+					}
+				}
+				checked({}).concat(items({}))
+			}
+			PropertyUpdateItemsItems({ top, key, step, fixity }) => [
+				Emit.load(Rdi, top),
+				Emit.address_of(Rsi, LoweringBasics.text_label(site, key)),
+				Emit.imm(R8, ObjectTable.key_hash(key)),
+				Emit.imm(Rdx, step.delta.to_bits().to_i64_wrap()),
+				Emit.imm(Rcx, fixity),
+				Emit.call(ObjectTable.update_property_hashed),
+				Emit.store(top, Rax),
+			]
+		}
 
 	## Whether a kind may be a number: arithmetic on it is checked or free.
 	is_numeric : LoweringBasics.Kind -> Bool
