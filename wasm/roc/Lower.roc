@@ -85,6 +85,8 @@
 ## - LowerOwned: freeing what a code made (rules O1 and O2).
 ## - LowerHoisting: a loop's index tests hoisted before it.
 ## - LowerBranchFree: an `if` lowered as a `select`.
+## - LowerSelects: a conditional of two integer arms as an `i64` `select`,
+##   and the products its arms' ranges bound.
 ## - LowerDivisions: a division and a `%` of the same two integers paired,
 ##   one `div_s` between them.
 import js.Ast
@@ -116,6 +118,7 @@ import LowerOwned
 import LowerInstructions
 import LowerHoisting
 import LowerBranchFree
+import LowerSelects
 import LowerDivisions
 import LowerWalk
 import LowerContext
@@ -933,10 +936,17 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 	# places lowered as one (`branch_free_lowered`); the structure of the
 	# code as it was decides any refusal first.
 	tests = LowerBranchFree.branch_free_tests(context, states)
-	items = if tests.is_empty() {
+	# So are each integer select's (`select_lowered`), none inside a
+	# branch-free `if`.
+	in_test = |place| tests.any(|test| place >= test.first and place <= test.last)
+	selects = LowerSelects.integer_selects(context, states).keep_if(
+		|select| !in_test(select.at) and !in_test(select.last),
+	)
+	items = if tests.is_empty() and selects.is_empty() {
 		structured_items
 	} else {
-		jumps = Set.from_list(tests.join_map(|test| test.jumps))
+		test_jumps = tests.join_map(|test| test.jumps)
+		jumps = Set.from_list(test_jumps.concat(selects.join_map(|select| select.jumps)))
 		straight = code.ops.map_with_index(
 			|instruction, at|
 				if jumps.contains(at) {
@@ -1003,7 +1013,8 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 	# Each loop-invariant product's local, after the others; none before a
 	# loop whose instruction before it a branch-free `if` lowers, which
 	# `hoists_added` never sees.
-	in_free = |place| tests.any(|test| place >= test.first and place <= test.last)
+	in_free = |place|
+		in_test(place) or selects.any(|select| place >= select.at and place <= select.last)
 	var $hoisted = Dict.empty()
 	var $hoists = Dict.empty()
 	for invariant in context.invariants {
@@ -1069,6 +1080,11 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 	lowering = {
 		..context,
 		branch_free,
+		selects: LowerTypes.first_by_key(
+			selects,
+			{ key: |select| select.at, value: |select| select },
+		),
+		small_products: LowerSelects.small_products(context, { selects, parameters }),
 		hoisted: $hoisted,
 		hoists: $hoists,
 		resets: $resets,
@@ -1323,13 +1339,18 @@ body_instructions = |context, { states, items, layout }| {
 					LowerStack.run_start(LowerStack.state_at(states, at), { layout, out: $low.out })
 				}
 				instruction = LowerTypes.item_at(context.code.ops, at)
-				lowered = match context.branch_free.get(at) {
-					Ok(test) => {
+				lowered = match (context.branch_free.get(at), context.selects.get(at)) {
+					(Ok(test), _) => {
 						$free_first = at
 						$free_last = test.last
 						Ok(LowerBranchFree.branch_free_lowered(context_here, { low, test }))
 					}
-					Err(_) => LowerInstructions.instruction_lowered(
+					(_, Ok(select)) => {
+						$free_first = at
+						$free_last = select.last
+						LowerSelects.select_lowered(context_here, { low, select })
+					}
+					_ => LowerInstructions.instruction_lowered(
 						context_here,
 						{ at, instruction, low },
 					)

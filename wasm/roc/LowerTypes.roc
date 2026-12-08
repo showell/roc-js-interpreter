@@ -239,6 +239,12 @@ LowerTypes :: [].{
 		# The `if`s lowered branch-free (`branch_free_tests`), by the place of
 		# their first jump: empty but in the last lowering's body.
 		branch_free : Dict(U64, BranchFree),
+		# The conditionals lowered as an `i64` `select` (`integer_selects`), by
+		# the place of their comparison, and the products of `Integer`s whose
+		# range their operands prove (`small_products`), by the place of their
+		# `*`: both empty but in the last lowering's body.
+		selects : Dict(U64, Selected),
+		small_products : Dict(U64, IntegerRange),
 		# The products made before their loop (`invariant_products`), and once
 		# their locals are placed, each one's local by the place of its `*`, and
 		# each loop's products by the place of the instruction before it: empty
@@ -518,6 +524,22 @@ LowerTypes :: [].{
 
 	## A comparison's side: an `Integer` local or a whole literal.
 	Leaf : [Slot(U64), Whole(I64)]
+
+	## A conditional of two integer arms after a comparison, lowered as an
+	## `i64` `select` (LowerSelects.roc's `integer_selects`): `at` is the
+	## comparison's place, lowered as it was; `last` the second arm's last;
+	## `jumps` the conditional's two, straight code to the structure; `held`
+	## the arm taken when the comparison holds, `otherwise` the other.
+	Selected : {
+		at : U64,
+		last : U64,
+		jumps : List(U64),
+		held : Leaf,
+		otherwise : Leaf,
+	}
+
+	## An `Integer`'s range, both ends in it, as kava's facts carry a type's.
+	IntegerRange : { low : I64, high : I64 }
 
 	## A kind's name, for a refusal.
 	kind_said : Kind -> Str

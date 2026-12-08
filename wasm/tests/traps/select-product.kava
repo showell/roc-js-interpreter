@@ -1,0 +1,11 @@
+// trap: kava: i64 overflow: `*`
+// A product of a variable only selects write keeps its range trap when the
+// arms' range times the other operand can pass 2^53 (wasm/roc/LowerSelects.roc,
+// `small_products`): 1 times 2^52 prints, 3 times 2^52 traps at the `*`.
+function grown(k: i64): i64 {
+  let c: i64 = 0;
+  c = k > 0 ? 3 : 1;
+  return c * 4503599627370496;
+}
+console.log(grown(0));
+console.log(grown(1));

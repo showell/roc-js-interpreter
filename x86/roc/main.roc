@@ -3,7 +3,8 @@
 # `analysis` (Facts.roc), with the kinds and states they are written in
 # (LoweringBasics), the closure analysis (KnownFunctions), the NaN-boxed
 # layout (Boxing), the typed IR both backends write from (Intermediate), the
-# rule for which slots keep a typed integer (IntegerSlots), what a constant
+# rule for which slots keep a typed integer (IntegerSlots), an integer
+# select's shape (IntegerSelect), what a constant
 # divisor's division becomes (ConstantDivisor), how an
 # array's items are laid out by their type (ItemLayouts) and which programs
 # keep a layout (LaidOut), and which object
@@ -19,6 +20,7 @@ package
 		Escapes,
 		Facts,
 		Inlining,
+		IntegerSelect,
 		IntegerSlots,
 		Intermediate,
 		ItemLayouts,

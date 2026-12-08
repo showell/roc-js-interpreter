@@ -118,6 +118,7 @@ import ColdPaths
 import ConstantDivisor
 import Emit
 import FrameValues
+import IntegerSelect
 import KnownFunctions
 import LaidOut
 import LoopInvariants
@@ -4516,26 +4517,14 @@ integer_select : LoweringBasics.Site,
 )
 integer_select = |site, { joined_at, state }| {
 	instructions = site.code.ops
-	skip = match instructions.get(site.at + 1) {
-		Ok(JumpIfFalse(distance)) if distance == 2 or distance == 3 => distance
-		_ => return Err(NoShape)
+	# The conditional's shape is IntegerSelect.roc's, js-to-wasm's too.
+	shape = match IntegerSelect.conditional_after(instructions, site.at) {
+		Ok(found) => found
+		Err(NoShape) => return Err(NoShape)
 	}
-	# The arm before the `Jump`, the `Jump`'s length, and the arm after it.
-	chosen = instructions.sublist({ start: site.at + 2, len: skip - 1 })
-	length = match instructions.get(site.at + 1 + skip) {
-		Ok(Jump(distance)) if distance == 1 or distance == 2 => distance
-		_ => return Err(NoShape)
-	}
-	other = instructions.sublist({ start: site.at + 2 + skip, len: length })
-	through = skip + 1 + length
-	short = |arm|
-		match arm {
-			[_] | [PushNumber(_), Unary(Negate, _)] => True
-			_ => False
-		}
-	if other.len() != length or !short(chosen) or !short(other) {
-		return Err(NoShape)
-	}
+	chosen = shape.held_instructions
+	other = shape.otherwise_instructions
+	through = shape.through
 	for step in 1..=through + 1 {
 		if joined_at(site.at + step) {
 			return Err(Missed(JoinedInside))

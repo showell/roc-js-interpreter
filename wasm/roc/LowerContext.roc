@@ -248,6 +248,8 @@ LowerContext :: [].{
 			presized: LowerLoops.presized_loops(code.ops, Set.from_list(integer_slots)),
 			unchecked: Set.empty(),
 			branch_free: Dict.empty(),
+			selects: Dict.empty(),
+			small_products: Dict.empty(),
 			invariants: LowerLoops.invariant_products(code.ops, Set.from_list(integer_slots)),
 			hoisted: Dict.empty(),
 			hoists: Dict.empty(),

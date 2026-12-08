@@ -737,6 +737,68 @@ expect {
 	typed_reset_counts(Str.join_with(text, "\n")) == [2, 0, 0]
 }
 
+## How many of the instructions of a typed program's codes' functions are
+## `Select`s, and how many are a checked product's `if` of an `i64`
+## (LowerOperators.roc's `checked_product_instructions`).
+selects_and_checked : List(Str) -> { selected : U64, checked : U64 }
+selects_and_checked = |lines| {
+	text = Str.join_with(lines, "\n")
+	typed = typed_tree({ file: "select.kava", text })
+		?? crash "JsToWasm.selects_and_checked: a typed program"
+	made = Lower.tree_module(
+		typed.tree,
+		{
+			proved: typed.proved,
+			signatures: typed.typing.signatures,
+			operations: typed.typing.expressions,
+			exports: [],
+		},
+	) ?? crash "JsToWasm.selects_and_checked: a module"
+	program = Compile.program(typed.tree) ?? crash "JsToWasm.selects_and_checked: a program"
+	functions = made.functions.take_first(program.codes.len())
+	codes = functions.join_map(|function| function.instructions)
+	selected = codes.keep_if(
+		|instruction|
+			match instruction {
+				Select => True
+				_ => False
+			},
+	).len()
+	checked = codes.keep_if(
+		|instruction|
+			match instruction {
+				If(Value(I64)) => True
+				_ => False
+			},
+	).len()
+	{ selected, checked }
+}
+
+## A conditional of two integer arms is a `select` (LowerSelects.roc), and
+## one with a fraction's arm keeps its branch; a carry's product is a plain
+## `i64.mul` when only the select and a literal write the carry, and checked
+## when a parameter writes it too.
+expect {
+	picked = selects_and_checked([
+		"function f(a: i64, b: i64, x: i64): i64 { const r: i64 = a < b ? x : -5; return r; }",
+		"console.log(f(1, 2, 3), f(2, 1, 3));",
+	])
+	fraction = selects_and_checked([
+		"function f(a: i64, b: i64): number { const r: number = a < b ? 0.5 : 1; return r; }",
+		"console.log(f(1, 2), f(2, 1));",
+	])
+	carried = |extra| selects_and_checked([
+		"function f(s: i64, k: i64): i64 { let c: i64 = 0; c = s >= 7 ? 1 : 0;",
+		extra,
+		"return s - c * 7; }",
+		"console.log(f(9, 1), f(3, 2));",
+	])
+	picked.selected >= 1
+		and fraction.selected == 0
+		and carried("").checked == 0
+		and carried("c = k;").checked >= 1
+}
+
 ## A typed program's facts for wasm carry kava's kinds, an `i64[]`'s
 ## literal's layout `Array(Words64)` among them, for LaidOut's decision.
 expect {
