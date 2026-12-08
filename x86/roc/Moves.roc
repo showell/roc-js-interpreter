@@ -234,7 +234,9 @@ Moves :: [].{
 	busy_sets : List(Assembly.Statement) -> List({ read_after : U32, written : U32 })
 	busy_sets = |statements| {
 		named = Assembly.named_labels(statements)
-		base = settled_labels(statements, { named, beside: alone, walk: 0 })
+		# Its own settling below finds what is read at each label; none
+		# other is needed first.
+		base = unsettled_labels(statements, { named, beside: alone, walk: 0 })
 		arguments = both(general_unit(Rsi), general_unit(Rdi))
 		others = U32.bitwise_xor(arguments, every_unit)
 		written_by = |statement|
@@ -345,7 +347,7 @@ Moves :: [].{
 				CallTo(_) => call_reads.get(at) ?? every_unit
 				_ => read_before_flow(statement, { after, labels })
 			}
-		var $labels = { ..base, reads: Dict.empty() }
+		var $labels = base
 		var $settled = False
 		while !$settled {
 			$settled = True
@@ -965,6 +967,27 @@ read_before_flow = |statement, { after, labels }|
 		_ => every_unit
 	}
 
+## The labels as a walk starts them, before any is settled: nothing yet
+## found read at any.
+unsettled_labels : List(Assembly.Statement),
+{
+	named : Set(Str),
+	beside : Moves.Beside,
+	walk : U64,
+} -> Labels
+unsettled_labels = |statements, { named, beside, walk }| {
+	named,
+	addressed: addressed_labels(statements),
+	reads: Dict.empty(),
+	outside_addressed: beside.addressed,
+	outside: beside.reads.get(walk) ?? Dict.empty(),
+	marked: if beside.reads.all(|reads| reads.is_empty()) {
+		Set.empty()
+	} else {
+		marked_labels(statements)
+	},
+}
+
 ## What is read at each label only jumps reach, found by walking the
 ## statements backward again until no label's set grows: each set only
 ## grows, and a walk that grows none has found them all.
@@ -975,18 +998,7 @@ settled_labels : List(Assembly.Statement),
 	walk : U64,
 } -> Labels
 settled_labels = |statements, { named, beside, walk }| {
-	var $labels = {
-		named,
-		addressed: addressed_labels(statements),
-		reads: Dict.empty(),
-		outside_addressed: beside.addressed,
-		outside: beside.reads.get(walk) ?? Dict.empty(),
-		marked: if beside.reads.all(|reads| reads.is_empty()) {
-			Set.empty()
-		} else {
-			marked_labels(statements)
-		},
-	}
+	var $labels = unsettled_labels(statements, { named, beside, walk })
 	for _ in 0..<statements.len() {
 		var $read = every_unit
 		var $grown = False
