@@ -97,8 +97,10 @@ LowerSignatures :: [].{
 								result: proof_kind(signature.result),
 								wholes: signature.parameters
 									.map_with_index(|parameter, slot| (parameter.proof, slot))
-									.keep_if(|(proof, _)| is_whole(proof))
-									.map(|(_, slot)| slot),
+									.keep_oks(
+										|(proof, slot)|
+											whole_range(proof).map_ok(|range| { slot, range }),
+									),
 							}
 							_ => untyped
 						}
@@ -133,7 +135,7 @@ LowerSignatures :: [].{
 				parameters = signature.parameters.map_with_index(
 					|kind, slot| {
 						plain = IntegerSlots.is_plain_integer(code, { boxed, slot })
-						if kind == Number and integers.contains(slot) and plain {
+						if kind == Number and integers.any(|whole| whole.slot == slot) and plain {
 							Integer
 						} else {
 							kind
@@ -327,11 +329,13 @@ found_hints = |context, { states, earlier_hints }| {
 	$found
 }
 
-## Whether a proof is of an integer type, `i32` or `i64`.
-is_whole : KavaTypingProved.Proof -> Bool
-is_whole = |proof| match proof {
-	Proved(Whole32) | Proved(Whole64) => True
-	_ => False
+## The range of a proof's integer type, `i32` or `i64` (KavaTypes'
+## `integer_range`, the ranges' one home).
+whole_range : KavaTypingProved.Proof -> Try(IntegerSlots.TypeRange, [NotWhole])
+whole_range = |proof| match proof {
+	Proved(Whole32) => Ok(KavaTypes.integer_range(Whole32))
+	Proved(Whole64) => Ok(KavaTypes.integer_range(Whole64))
+	_ => Err(NotWhole)
 }
 
 ## The kind of a value of a proved type.

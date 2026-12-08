@@ -13,35 +13,20 @@
 ## ones) and dividends at 0, ±1, ±(2^53 - 1) and either side of each
 ## divisor's multiples.
 import Assembly
+import ConstantDivisor
 import Emit
 import LoweringBasics
 
 MagicDivision :: [].{
 
-	## The size of an `Integer` divisor whose range is one value, not 0.
+	## The size of an `Integer` divisor whose range is one value, not 0
+	## (ConstantDivisor's `size_of`, the rule's one home).
 	constant_size : LoweringBasics.Kind -> Try(U64, [Unknown])
 	constant_size = |kind|
 		match kind {
-			Integer({ low, high }) if low == high and low > 0 => Ok(low.to_u64_wrap())
-			Integer({ low, high }) if low == high and low < 0 => Ok((0 - low).to_u64_wrap())
+			Integer(range) => ConstantDivisor.size_of(range)
 			_ => Err(Unknown)
 		}
-
-	## Whether a size is a power of two.
-	is_power_of_two : U64 -> Bool
-	is_power_of_two = |size| size > 0 and size.bitwise_and(size - 1) == 0
-
-	## The power of two a size that is one is: 16 is 2^4.
-	power_of : U64 -> U8
-	power_of = |size| {
-		var $power = 0
-		var $left = size
-		while $left > 1 {
-			$left = $left.shr_wrap(1)
-			$power = $power + 1
-		}
-		$power
-	}
 
 	## The quotient of the integer in `rcx` by `divisor`, at least 2, rounded
 	## toward 0, in `rdx`, by the magic multiply (`remainder_magic`; `rax`

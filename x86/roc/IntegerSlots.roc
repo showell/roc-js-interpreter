@@ -61,6 +61,40 @@ IntegerSlots :: [].{
 			),
 		)
 
+	## The slots of code `index` that an inlined body's parameter took
+	## (Inlining.roc's `parameters`), the rule's one home, whose parameter kava proves an `i32` or
+	## an `i64` (`range_of` the callee's parameter gives its type's range),
+	## each with that range: integer slots, as a typed `let`'s are
+	## (x86/INTEGERS.md, §6). The argument set into one is a value kava held
+	## to the parameter's type, as at a direct call (kava refuses an untyped
+	## argument to a typed parameter), so its store's truncation is exact;
+	## without this the slot met its first pass's `undefined` at the loop's
+	## head and the parameter was a double all through the body. js-x86 gives
+	## `range_of` from its typed parameters (Lowering's `inlined_integers`),
+	## js-to-wasm from its signatures (Lower.roc's `parameter_range`).
+	inlined_wholes :
+		List(
+			{
+				code : U64,
+				slot : U64,
+				callee : U64,
+				parameter : U64,
+			},
+		),
+		{
+			index : U64,
+			range_of : U64, U64 -> Try(IntegerSlots.TypeRange, [NotInteger]),
+		} -> List(IntegerSlots.Whole)
+	inlined_wholes = |parameters, { index, range_of }|
+		parameters.keep_oks(
+			|{ code, slot, callee, parameter }|
+				if code != index {
+					Err(NotInteger)
+				} else {
+					range_of(callee, parameter).map_ok(|range| { slot, range })
+				},
+		)
+
 	## Whether a slot is a plain variable of the frame that may keep an
 	## integer: in the frame, not `boxed`, and no `for ... of`'s array or
 	## place (`IterNext`'s slot and the one after it).

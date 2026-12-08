@@ -115,6 +115,7 @@ import Assembly
 import Boxing
 import BuiltinLowering
 import ColdPaths
+import ConstantDivisor
 import Emit
 import FrameValues
 import KnownFunctions
@@ -1619,31 +1620,26 @@ integer_parameter = |context, { code, slot }| {
 	}
 }
 
-## The slots of code `index` that an inlined body's parameter took
-## (Inlining.roc, `LoweringBasics.InlinedParameter`) whose parameter kava
-## proves an `i32` or an `i64`, each with its type's range: integer slots,
-## as a typed `let`'s are (x86/INTEGERS.md, §6). The argument set into one
-## is a value kava held to the parameter's type, as at a direct call (kava
-## refuses an untyped argument to a typed parameter), so its store's
-## truncation is exact; without this the slot met its first pass's
-## `undefined` at the loop's head and the parameter was a double all
-## through the body.
+## The slots of code `index` that an inlined body's parameter took whose
+## parameter kava proves an `i32` or an `i64`, each with its type's range
+## (IntegerSlots' `inlined_wholes`, the rule's one home), from the typed
+## parameters by each code.
 inlined_integers : List(LoweringBasics.InlinedParameter),
 {
 	typed_by_code : List(List(LoweringBasics.Kind)),
 	index : U64,
 } -> List(IntegerSlots.Whole)
 inlined_integers = |parameters, { typed_by_code, index }|
-	parameters.keep_oks(
-		|{ code, slot, callee, parameter }|
-			if code != index {
-				Err(OtherCode)
-			} else {
+	IntegerSlots.inlined_wholes(
+		parameters,
+		{
+			index,
+			range_of: |callee, parameter|
 				match (typed_by_code.get(callee) ?? []).get(parameter) {
-					Ok(Integer(range)) => Ok({ slot, range })
+					Ok(Integer(range)) => Ok(range)
 					_ => Err(NotInteger)
-				}
-			},
+				},
+		},
 	)
 
 ## An instruction's lowering with the value it leaves on top narrowed to
@@ -4658,7 +4654,7 @@ remainder_outcome = |dividend, divisor|
 		(Integer({ low, high: _ }), Ok(size)) =>
 			if low < 0 {
 				Ok(Missed(DividendSigned))
-			} else if !MagicDivision.is_power_of_two(size) {
+			} else if !is_power_way(ConstantDivisor.way_of(size)) {
 				Ok(Missed(NotPowerOfTwo))
 			} else if size > 2147483648 {
 				Ok(Missed(MaskPastImmediate))
@@ -4667,6 +4663,13 @@ remainder_outcome = |dividend, divisor|
 			}
 		_ => narrow_outcome(dividend, divisor)
 	}
+
+## Whether a constant divisor's way is a power of two's.
+is_power_way : ConstantDivisor.DivisorWay -> Bool
+is_power_way = |way| match way {
+	Power(_) => True
+	_ => False
+}
 
 ## The outcome of a divide of two `Integer`s past kava's zero test: a
 ## 32-bit `div` where both ranges fit one (TypedLowering's `fits_div32`,

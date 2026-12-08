@@ -70,13 +70,17 @@ Kinds :: [].{
 		reached : List(Bool),
 		replaceable_sites : List(List(U64)),
 		owned_sites : List(List(U64)),
+		# The slots the calls put in line gave their bodies' parameters
+		# (Inlining's `parameters`), as js-x86's analysis reads them.
+		inlined_parameters : List(LoweringBasics.InlinedParameter),
 	}
 
 	## The facts of a compiled program (the header), or why it has none: a
 	## function made at two places, whose captures would differ.
 	facts_of : Bytecode.Program -> Try(Kinds.Facts, Str)
 	facts_of = |compiled| {
-		program = lowered_program(compiled)
+		lowered = lowered_program(compiled)
+		program = lowered.program
 		makers = match KnownFunctions.makers_of(program) {
 			Ok(found) => found
 			Err(Refused(why)) => return Err(why)
@@ -93,6 +97,7 @@ Kinds :: [].{
 			reached: reached_codes(known),
 			replaceable_sites: plans.map(|plan| plan.sites.map(|decided| decided.site)),
 			owned_sites: sites_by_code(known, sites.keep_if(is_owned)),
+			inlined_parameters: lowered.parameters,
 		})
 	}
 
@@ -148,8 +153,13 @@ Kinds :: [].{
 }
 
 ## The program wasm lowers (the header): its skips threaded, its walks
-## counted, its calls put in line and its walks counted again.
-lowered_program : Bytecode.Program -> Bytecode.Program
+## counted, its calls put in line and its walks counted again; with the
+## slots the inlined bodies' parameters took (none when no call went in
+## line).
+lowered_program : Bytecode.Program -> {
+	program : Bytecode.Program,
+	parameters : List(LoweringBasics.InlinedParameter),
+}
 lowered_program = |compiled| {
 	threaded = { ..compiled, codes: compiled.codes.map(SkipThreading.threaded_code) }
 	counted = CountedWalks.counted_program(threaded)
@@ -160,14 +170,15 @@ lowered_program = |compiled| {
 	}
 	inlining = Inlining.inlined_program(walked)
 	if inlining.sites == 0 {
-		return walked
+		return { program: walked, parameters: [] }
 	}
 	recounted = CountedWalks.counted_program(inlining.program)
-	if recounted.walks > 0 {
+	program = if recounted.walks > 0 {
 		recounted.program
 	} else {
 		inlining.program
 	}
+	{ program, parameters: inlining.parameters }
 }
 
 ## By each code's index, whether it is reached (the header's rule).

@@ -187,6 +187,43 @@ LowerStack :: [].{
 	integer_at : Low, U64 -> Low
 	integer_at = |low, depth| kind_converted(low, { depth, from: Number, to: Integer })
 
+	## The two values on top made `Integer`s (`integer_at`), the rule's one
+	## home for an operator's two `Integer`s. A whole literal on
+	## top (`literal_on_top`) is taken off while the value under it is made
+	## one and put back as an `i64.const`, so it is never set aside into a
+	## local and stays a constant wasm's compiler sees (and a constant
+	## divisor's way, LowerOperators' `constant_remainder_instructions`).
+	integers_on_top : Low -> Low
+	integers_on_top = |low| {
+		size = low.stack_entries.len()
+		match literal_on_top(low) {
+			Ok(whole) => {
+				under = {
+					..low,
+					stack_entries: low.stack_entries.drop_last(1),
+					out: low.out.drop_last(1),
+				}
+				literal = { kind: Integer, instructions: [I64Const(whole)] }
+				push(integer_at(under, size - 2), literal)
+			}
+			Err(NotLiteral) => integer_at(integer_at(low, size - 2), size - 1)
+		}
+	}
+
+	## The whole literal on top, when the value on top is on wasm's stack and
+	## its code is one constant: an `i64.const`, or an `f64.const` of a whole
+	## number within 2^53.
+	literal_on_top : Low -> Try(I64, [NotLiteral])
+	literal_on_top = |low| match (low.stack_entries.last(), low.out.last()) {
+		(Ok({ held: OnStack, kind: Integer }), Ok(I64Const(whole))) => Ok(whole)
+		(Ok({ held: OnStack, kind: Number }), Ok(F64Const(x))) =>
+			match x.to_i64_try() {
+				Ok(whole) if whole.to_f64() == x and is_exact(whole) => Ok(whole)
+				_ => Err(NotLiteral)
+			}
+		_ => Err(NotLiteral)
+	}
+
 	## The top `count` values' kinds, bottom first, taken off the stack with
 	## their values on wasm's stack in that picks.
 	operands : Low, U64 -> { low : Low, kinds : List(Kind) }
@@ -669,3 +706,8 @@ changed_slot = |context, { low, slot }| match written_use(context, slot) {
 	Table(_) => Err("a class's table updated")
 	Constant(_) | Captured => Err("a variable a closure captures")
 }
+
+## Whether an integer is within 2^53 - 1 of 0, where a double holds every
+## integer exactly.
+is_exact : I64 -> Bool
+is_exact = |whole| whole >= -9007199254740991 and whole <= 9007199254740991

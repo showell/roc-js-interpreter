@@ -49,6 +49,7 @@ import js.Bytecode
 import js.ValueRules
 import Assembly
 import Boxing
+import ConstantDivisor
 import Emit
 import IndexLowering
 import LoweringBasics
@@ -688,20 +689,21 @@ OperatorLowering :: [].{
 			Integer({ low, high: _ }) => low < 0
 			_ => crash "OperatorLowering.integer_floor_items: an Integer dividend"
 		}
-		statements = |_| match MagicDivision.constant_size(divisor) {
-			Ok(1) => [Emit.load(Rax, left), Emit.store(receiver, Rax)]
-			Ok(size) if MagicDivision.is_power_of_two(size) => [
+		way = MagicDivision.constant_size(divisor).map_ok(ConstantDivisor.way_of)
+		statements = |_| match way {
+			Ok(One) => [Emit.load(Rax, left), Emit.store(receiver, Rax)]
+			Ok(Power(power)) => [
 				Emit.load(Rax, left),
 				Instruction(
 					Shift({
 						operation: Sar,
 						reg: Rax,
-						count: MagicDivision.power_of(size),
+						count: power,
 					}),
 				),
 				Emit.store(receiver, Rax),
 			]
-			Ok(size) => {
+			Ok(Other(size)) => {
 				# The remainder's sign, -1 or 0, added to the quotient in `rdx`.
 				rounded =
 					if signed {
@@ -1987,14 +1989,14 @@ integer_remainder_items : {
 	divisor : LoweringBasics.Kind,
 } -> List(Assembly.Statement)
 integer_remainder_items = |{ left, right, dividend, divisor }|
-	match MagicDivision.constant_size(divisor) {
-		Ok(1) => [Emit.zero(Rax), Emit.store(left, Rax)]
-		Ok(size) if MagicDivision.is_power_of_two(size) and size <= 2147483648 => [
+	match MagicDivision.constant_size(divisor).map_ok(|size| (size, ConstantDivisor.way_of(size))) {
+		Ok((_, One)) => [Emit.zero(Rax), Emit.store(left, Rax)]
+		Ok((size, Power(_))) if size <= 2147483648 => [
 			Emit.load(Rax, left),
 			Emit.bit_and_imm(Rax, (size - 1).to_i64_wrap()),
 			Emit.store(left, Rax),
 		]
-		Ok(size) =>
+		Ok((size, _)) =>
 			[Emit.load(Rcx, left)]
 				.concat(MagicDivision.magic_remainder_items({ divisor: size, signed: False }))
 				.append(Emit.store(left, Rcx))

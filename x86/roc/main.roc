@@ -3,7 +3,8 @@
 # `analysis` (Facts.roc), with the kinds and states they are written in
 # (LoweringBasics), the closure analysis (KnownFunctions), the NaN-boxed
 # layout (Boxing), the typed IR both backends write from (Intermediate), the
-# rule for which slots keep a typed integer (IntegerSlots), how an
+# rule for which slots keep a typed integer (IntegerSlots), what a constant
+# divisor's division becomes (ConstantDivisor), how an
 # array's items are laid out by their type (ItemLayouts), and which object
 # literals are scalar replaced (ScalarSites). It reads kava's
 # package for the facts kava proves (KavaProved's kinds and item types,
@@ -12,6 +13,7 @@
 package
 	[
 		Boxing,
+		ConstantDivisor,
 		CountedWalks,
 		Escapes,
 		Facts,

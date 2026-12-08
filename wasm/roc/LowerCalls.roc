@@ -83,6 +83,41 @@ LowerCalls :: [].{
 			rest = { ..ready, stack_entries: ready.stack_entries.take_first(size - 3) }
 			return Ok(LowerStack.push(rest, { kind: Number, instructions: code }))
 		}
+		# A whole dividend over a literal divisor of at least 1 (`is_safe_divisor`
+		# kept it whole) is divided in `i64` by the divisor's way
+		# (`constant_quotient_instructions`), the quotient an `Integer`, through
+		# the scratch `i64`.
+		literal = match LowerStack.literal_on_top(low) {
+			Ok(divisor) if divides and size >= 3 and divisor >= 1 =>
+				LowerTypes.item_at(low.stack_entries, size - 2).kind == Integer
+			_ => False
+		}
+		if literal {
+			divisor = LowerStack.literal_on_top(low) ?? 1
+			under = {
+				..low,
+				stack_entries: low.stack_entries.drop_last(1),
+				out: low.out.drop_last(1),
+			}
+			made = LowerOperators.constant_quotient_instructions({
+				dividend_instructions: [LocalGet(low.texts)],
+				size: divisor.to_u64_wrap(),
+				floored: name == "divFloor",
+			})
+			match made {
+				Ok(divided) => {
+					taken_dividend = LowerStack.operands(under, 1)
+					# The conversion's name under the dividend leaves with it.
+					rest = {
+						..taken_dividend.low,
+						stack_entries: taken_dividend.low.stack_entries.drop_last(1),
+					}
+					code = [LocalSet(low.texts)].concat(divided)
+					return Ok(LowerStack.push(rest, { kind: Integer, instructions: code }))
+				}
+				Err(NoWay) => {}
+			}
+		}
 		taken = LowerStack.operands(low, count)
 		# `instruction_lowered` leaves a whole dividend as it is over a literal
 		# that can't trap it (`is_safe_divisor`): the quotient is whole, and no
