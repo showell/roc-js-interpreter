@@ -193,11 +193,29 @@ KavaTyping :: [].{
 						Untyped => {}
 					}
 				}
+				# Each trap once, in the order it was first met. A trap is one
+				# place's check, but an expression can be typed twice: `either`
+				# types a literal operand again with the wanted type, and a
+				# ternary of two literals is one, so `1 + (i % 2 === 0 ? 1 : 0)`
+				# met its `%` twice, and the checked build wrote two
+				# overlapping edits for it. Traps met so far are kept by their
+				# place (a line and a column), so a trap is compared only with
+				# those at its own place.
+				var $at_place = Dict.empty()
+				var $traps = []
+				met = in_order(judged.traps, { body_findings: |body| body.traps, given: |_| [] })
+				for trap in met {
+					place = (trap.at.line, trap.at.column)
+					here = $at_place.get(place) ?? []
+					if !here.contains(trap) {
+						# Let go of the place's list before it grows, so it isn't copied.
+						$at_place = $at_place.insert(place, [])
+						$at_place = $at_place.insert(place, here.append(trap))
+						$traps = $traps.append(trap)
+					}
+				}
 				Ok({
-					traps: in_order(
-						judged.traps,
-						{ body_findings: |body| body.traps, given: |_| [] },
-					),
+					traps: $traps,
 					declared_fields,
 					bindings: $bindings,
 					expressions: judged.expressions,

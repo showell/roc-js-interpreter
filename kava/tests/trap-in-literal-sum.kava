@@ -1,0 +1,15 @@
+// A ternary of two literals is a literal, so `1 + (...)` types it twice
+// (KavaTyping's `once_each`): its test's `%` is met twice, and the checked
+// build once wrote two overlapping edits for it and stopped. Each trap is
+// written once now. The sum counts the even numbers below n; the near miss,
+// `*` in the same place, wrote its check twice but ran.
+function evens(n: i64): i64 {
+  let picked: i64 = 0;
+  for (let i: i64 = 0; i < n; i++) picked = picked + (i % 2 === 0 ? 1 : 0);
+  return picked;
+}
+function doubled(i: i64): i64 {
+  return 1 + (i * 2 === 0 ? 1 : 0);
+}
+console.log(evens(5));
+console.log(doubled(0), doubled(3));
