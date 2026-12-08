@@ -128,11 +128,7 @@ Webs :: [].{
 				}
 				first = node(stores.first() ?? unknown)
 				for store in stores {
-					first_root = root_of($parents, first)
-					store_root = root_of($parents, node(store))
-					if first_root != store_root {
-						$parents = $parents.insert(store_root, first_root)
-					}
+					$parents = joined($parents, { first, other: node(store) })
 				}
 				if stores.contains(unknown) {
 					$unknown_roots = $unknown_roots.append(first)
@@ -241,6 +237,8 @@ Webs :: [].{
 			match statement {
 				JmpTo(label) | JccTo({ condition: _, label }) => {
 					before = $jumps_to.get(label) ?? []
+					# Let go of the list first, so the append grows it in place.
+					$jumps_to = $jumps_to.insert(label, [])
 					$jumps_to = $jumps_to.insert(label, before.append($walked))
 				}
 				SlowMark({ label, done }) => {
@@ -595,6 +593,8 @@ Webs :: [].{
 			if pick.from > 0 {
 				before = $reloads.get(pick.from) ?? []
 				reload = { displacement: pick.displacement, register: pick.register }
+				# Let go of the list first, so the append grows it in place.
+				$reloads = $reloads.insert(pick.from, [])
 				$reloads = $reloads.insert(pick.from, before.append(reload))
 			}
 		}
@@ -762,6 +762,18 @@ unknown_node = |
 	unknown,
 	displacement,
 | unknown + 1 + (displacement.to_i64() + 2147483648).to_u64_wrap()
+
+## The sets with two nodes' sets made one, the first's root the root.
+joined : Dict(U64, U64), { first : U64, other : U64 } -> Dict(U64, U64)
+joined = |parents, { first, other }| {
+	first_root = root_of(parents, first)
+	other_root = root_of(parents, other)
+	if first_root == other_root {
+		parents
+	} else {
+		parents.insert(other_root, first_root)
+	}
+}
 
 ## The root of a node's set.
 root_of : Dict(U64, U64), U64 -> U64

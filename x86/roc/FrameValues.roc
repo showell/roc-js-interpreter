@@ -595,12 +595,14 @@ meet = |one, other, next| {
 		$unit = $unit + 1
 	}
 	var $places = Dict.empty()
+	# The homes taken out of other first, so their growth copies nothing.
 	var $homes = other.homes
+	rest = { ..other, homes: Dict.empty() }
 	for (number, home) in one.homes.to_list() {
 		$homes = $homes.insert(number, home)
 	}
 	for (offset, number) in one.places.to_list() {
-		match other.places.get(offset) {
+		match rest.places.get(offset) {
 			Ok(theirs) if theirs == number => {
 				$places = $places.insert(offset, number)
 			}
@@ -623,10 +625,10 @@ meet = |one, other, next| {
 		}
 	}
 	var $immediates = one.immediates
-	for (number, value) in other.immediates.to_list() {
+	for (number, value) in rest.immediates.to_list() {
 		$immediates = $immediates.insert(number, value)
 	}
-	unread = one.unread.union(other.unread)
+	unread = one.unread.union(rest.unread)
 	{
 		numbering: {
 			units: $units,
