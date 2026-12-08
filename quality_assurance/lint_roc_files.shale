@@ -194,7 +194,7 @@ const HELD = {
   -- kava's 1 went to 0 with kava-typing: KavaOutput's checked edits are named
   -- steps now, each one concat, the counted build's built on them.
   ["wasm/find_calls_nested_three_deep/concat_chain"] = 72, -- wasm-anyarrays: one routine reads both kinds of items, and a literal's items are stored in a loop; wasm-page: kind_kept's chain went with it
-  ["x86/find_calls_nested_three_deep/concat_chain"] = 178, -- emit-call: CallLowering's emitter joins its pieces' lists instead of chaining them; squares-next: posts' fallback names the rest once; generic-registers: the hot-copy expect's chain went with it; kava-step3b: OwnedLowering's two routines, built as the runtime's are; bytes-booleans: BuiltinLowering's join, its receiver's load chained no more; x86-fixes-4: char_at's runtime routine, one joined list
+  ["x86/find_calls_nested_three_deep/concat_chain"] = 177, -- emit-call: CallLowering's emitter joins its pieces' lists instead of chaining them; squares-next: posts' fallback names the rest once; generic-registers: the hot-copy expect's chain went with it; kava-step3b: OwnedLowering's two routines, built as the runtime's are; bytes-booleans: BuiltinLowering's join, its receiver's load chained no more; x86-fixes-4: char_at's runtime routine, one joined list
 }
 
 -- The number a summary gives for a check: "check N", or "N check" for

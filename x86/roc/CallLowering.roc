@@ -11,9 +11,11 @@
 ## the walk: Lowering's dispatch hands each its site and state, and takes
 ## back what it lowered.
 ##
-## Each lowering decides, then emits: it decides what to emit as a
-## `CallPlan` of plain data, and `call_plan_items` emits that plan, making
-## no decision of its own.
+## Each lowering that hands its code to `site_items` decides, then emits:
+## it decides what to emit as a `CallPlan` of plain data, and
+## `call_plan_items` emits that plan, making no decision of its own.
+## `record_items`, `boxed_load_items` and `boxed_store_items` still emit
+## directly.
 import Heap
 import js.Bytecode
 import Assembly
@@ -71,11 +73,12 @@ CallLowering :: [].{
 			TimerFunction(name) => BuiltinLowering.timer_items(site, { state, count, name })
 			# node's TypeError for `Map()` or `Set()` without `new`.
 			CollectionClass(name) => {
-				thrown = ConstructorRequired(Runtime.new_required_text(name))
 				Ok({
 					statements: LoweringBasics.site_items(
 						site,
-						|_| CallLowering.call_plan_items(thrown),
+						|_| CallLowering.call_plan_items(
+							ConstructorRequired(Runtime.new_required_text(name)),
+						),
 					),
 					falls: Ends,
 					branch: NoBranch,
@@ -142,34 +145,36 @@ CallLowering :: [].{
 			Packed(_) => Ok(count.to_i64_wrap())
 		}
 		base = state.stack_kinds.len() - count - 1
-		arguments = argument_places(site, { state, count })?
+		arguments_checked(site, { state, count })?
 		result = site.context.returns.get(made) ?? crash "CallLowering.direct_call_items: a result"
-		called = DirectCalled({
-			record,
-			arguments,
-			counted,
-			code: LoweringBasics.code_label(made),
-			popped: pushed_bytes(count),
-			result: LoweringBasics.stack_place(site.code, base),
-		})
+		called = |_|
+			CallLowering.call_plan_items(
+				DirectCalled({
+					record,
+					arguments: argument_places(site, { state, count }),
+					counted,
+					code: LoweringBasics.code_label(made),
+					popped: pushed_bytes(count),
+					result: LoweringBasics.stack_place(site.code, base),
+				}),
+			)
 		Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_items(site, |_| CallLowering.call_plan_items(called)),
+				LoweringBasics.site_items(site, called),
 				LoweringBasics.with_top(LoweringBasics.without_top(state, count + 1), result),
 			),
 		)
 	}
 
-	## The places of the `count` arguments on top of the stack, the last
-	## first, the order they are pushed in, an `Integer` as it is
-	## (`LoweringBasics.is_argument_kind`).
-	argument_places : LoweringBasics.Site,
+	## The `count` arguments on top of the stack held to what a call can
+	## push (`LoweringBasics.is_argument_kind`, an `Integer` as it is): a
+	## refusal for a function, `console` or a method among them.
+	arguments_checked : LoweringBasics.Site,
 	{
 		state : LoweringBasics.State,
 		count : U64,
-	} -> Try(List(X86.Mem), [Refused(Str)])
-	argument_places = |site, { state, count }| {
-		base = state.stack_kinds.len() - count
+	} -> Try({}, [Refused(Str)])
+	arguments_checked = |site, { state, count }| {
 		for back in 0..<count {
 			if !LoweringBasics.is_argument_kind(LoweringBasics.kind_below(state, back)) {
 				return LoweringBasics.refusal(
@@ -178,11 +183,24 @@ CallLowering :: [].{
 				)
 			}
 		}
+		Ok({})
+	}
+
+	## The places of the `count` arguments on top of the stack, the last
+	## first, the order they are pushed in (`arguments_checked` held them to
+	## what a call can push).
+	argument_places : LoweringBasics.Site,
+	{
+		state : LoweringBasics.State,
+		count : U64,
+	} -> List(X86.Mem)
+	argument_places = |site, { state, count }| {
+		base = state.stack_kinds.len() - count
 		var $places = []
 		for back in 0..<count {
 			$places = $places.append(LoweringBasics.stack_place(site.code, base + count - 1 - back))
 		}
-		Ok($places)
+		$places
 	}
 
 	## The bytes a call's `count` pushed arguments take on the machine's
@@ -206,34 +224,39 @@ CallLowering :: [].{
 	}
 
 	## The call through the value below the `count` arguments on top of the
-	## stack, its result in the place of the `taken` values on top (the
-	## callee and the arguments, and a method call's receiver, which it
-	## passes in `rdx`).
+	## stack (`arguments_checked` held them), its result in the place of the
+	## `taken` values on top (the callee and the arguments, and a method
+	## call's receiver, which it passes in `rdx`).
 	value_call : LoweringBasics.Site,
 	{
 		state : LoweringBasics.State,
 		count : U64,
 		taken : U64,
-	} -> Try(CallLowering.ValueCall, [Refused(Str)])
+	} -> CallLowering.ValueCall
 	value_call = |site, { state, count, taken }| {
 		depth = state.stack_kinds.len()
-		arguments = argument_places(site, { state, count })?
 		# A method's receiver, or `undefined` (Lowering's `entry_items`).
 		receiver =
 			if taken == count + 2 {
-				Ok(LoweringBasics.stack_place(site.code, depth - count - 2))
+				Ok(receiver_place(site, { state, count }))
 			} else {
 				Err(NoReceiver)
 			}
-		Ok({
+		{
 			callee: LoweringBasics.stack_place(site.code, depth - count - 1),
-			arguments,
+			arguments: argument_places(site, { state, count }),
 			count: count.to_i64_wrap(),
 			receiver,
 			popped: pushed_bytes(count),
 			result: LoweringBasics.stack_place(site.code, depth - taken),
-		})
+		}
 	}
+
+	## The place of a method call's receiver, below its callee and its
+	## `count` arguments on top of the stack.
+	receiver_place : LoweringBasics.Site, { state : LoweringBasics.State, count : U64 } -> X86.Mem
+	receiver_place = |site, { state, count }|
+		LoweringBasics.stack_place(site.code, state.stack_kinds.len() - count - 2)
 
 	## A call through the value below the `count` arguments on top of the
 	## stack: stopped unless it is a function, else its record in `rbx`, the
@@ -247,21 +270,26 @@ CallLowering :: [].{
 		taken : U64,
 	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
 	value_call_items = |site, { state, count, taken }| {
-		call = value_call(site, { state, count, taken })?
-		Ok(value_lowered(site, { state, taken, call }))
+		arguments_checked(site, { state, count })?
+		Ok(value_lowered(site, { state, count, taken }))
 	}
 
-	## The call `value_call` decided, lowered: its result, a `Value`, in
-	## the place of the `taken` values on top.
+	## The call through a value `value_call` decides, lowered: its result,
+	## a `Value`, in the place of the `taken` values on top.
 	value_lowered : LoweringBasics.Site,
 	{
 		state : LoweringBasics.State,
+		count : U64,
 		taken : U64,
-		call : CallLowering.ValueCall,
 	} -> LoweringBasics.Lowered
-	value_lowered = |site, { state, taken, call }|
+	value_lowered = |site, { state, count, taken }|
 		LoweringBasics.falling(
-			LoweringBasics.site_items(site, |_| CallLowering.call_plan_items(ValueCalled(call))),
+			LoweringBasics.site_items(
+				site,
+				|_| CallLowering.call_plan_items(
+					ValueCalled(value_call(site, { state, count, taken })),
+				),
+			),
 			LoweringBasics.with_top(LoweringBasics.without_top(state, taken), Value),
 		)
 
@@ -281,8 +309,7 @@ CallLowering :: [].{
 		key : Str,
 	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
 	method_call_items = |site, { state, count, key }| {
-		call = value_call(site, { state, count, taken: count + 2 })?
-		slow = value_lowered(site, { state, taken: count + 2, call })
+		arguments_checked(site, { state, count })?
 		context = site.context
 		takes_count = |made|
 			match context.program.codes.get(made) {
@@ -293,32 +320,35 @@ CallLowering :: [].{
 		guessed = (context.methods.codes.get(key) ?? []).keep_if(takes_count)
 		receiver_kind = LoweringBasics.kind_below(state, count + 1)
 		if guessed.is_empty() or !(receiver_kind == Object or receiver_kind == Value) {
-			return Ok(slow)
+			return Ok(value_lowered(site, { state, count, taken: count + 2 }))
 		}
-		depth = state.stack_kinds.len()
+		(first, others) = match guessed {
+			[one, .. as rest] => (one, rest)
+			[] => crash "CallLowering.method_call_items: a guess, tested above"
+		}
 		guess = |made| {
 			entry: LoweringBasics.value_label(made),
 			direct: LoweringBasics.inner_label(site, "method_call_${made.to_str()}"),
 			code: LoweringBasics.code_label(made),
 		}
-		(first, others) = match guessed {
-			[one, .. as rest] => (guess(one), rest.map(guess))
-			[] => crash "CallLowering.method_call_items: a guess, tested above"
-		}
 		# The guesses' tests and direct calls, then the call through a value.
-		guessing = MethodGuessed({
-			callee: LoweringBasics.stack_place(site.code, depth - count - 1),
-			receiver: LoweringBasics.stack_place(site.code, depth - count - 2),
-			first,
-			others,
-			popped: (8 * (count + 1)).to_i64_wrap(),
-			way: LoweringBasics.slow_way(site, "method_call"),
-			slow: call,
-		})
-		Ok({
-			..slow,
-			statements: LoweringBasics.site_items(site, |_| CallLowering.call_plan_items(guessing)),
-		})
+		guessing = |_|
+			CallLowering.call_plan_items(
+				MethodGuessed({
+					receiver: receiver_place(site, { state, count }),
+					first: guess(first),
+					others: others.map(guess),
+					popped: pushed_bytes(count + 1),
+					way: LoweringBasics.slow_way(site, "method_call"),
+					slow: value_call(site, { state, count, taken: count + 2 }),
+				}),
+			)
+		Ok(
+			LoweringBasics.falling(
+				LoweringBasics.site_items(site, guessing),
+				LoweringBasics.with_top(LoweringBasics.without_top(state, count + 2), Value),
+			),
+		)
 	}
 
 	## A closure made as the program runs: its record taken from the heap, the
@@ -407,18 +437,21 @@ CallLowering :: [].{
 	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
 	cell_update_items = |site, { state, slot, step }| {
 		_ = LoweringBasics.slot_kind(site, { state, slot, name: "a variable" })?
-		stepped = CellStepped({
-			cell: LoweringBasics.slot_place(slot),
-			delta: step.delta.to_bits().to_i64_wrap(),
-			top: LoweringBasics.stack_place(site.code, state.stack_kinds.len()),
-			pushed: match step.fixity {
-				Postfix => Old
-				Prefix => New
-			},
-		})
+		stepped = |_|
+			CallLowering.call_plan_items(
+				CellStepped({
+					cell: LoweringBasics.slot_place(slot),
+					delta: step.delta.to_bits().to_i64_wrap(),
+					top: LoweringBasics.stack_place(site.code, state.stack_kinds.len()),
+					pushed: match step.fixity {
+						Postfix => Old
+						Prefix => New
+					},
+				}),
+			)
 		Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_items(site, |_| CallLowering.call_plan_items(stepped)),
+				LoweringBasics.site_items(site, stepped),
 				LoweringBasics.with_top(state, Number),
 			),
 		)
@@ -443,32 +476,33 @@ CallLowering :: [].{
 				"a spread or a rest of ${LoweringBasics.kind_phrase(top_kind)}",
 			)
 		}
-		lowered = |plan, after|
+		# Each plan is made only where code is written (`site_items`).
+		lowered = |planned, after|
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(site, |_| CallLowering.call_plan_items(plan)),
+					LoweringBasics.site_items(site, |_| CallLowering.call_plan_items(planned({}))),
 					after,
 				),
 			)
 		match instruction {
 			AppendItem =>
 				lowered(
-					ItemAppended({ array: top_place(1), appended: top_place(0) }),
+					|_| ItemAppended({ array: top_place(1), appended: top_place(0) }),
 					LoweringBasics.without_top(state, 1),
 				)
 			AppendSpread(_) =>
 				lowered(
-					SpreadAppended({ array: top_place(1), spread: top_place(0) }),
+					|_| SpreadAppended({ array: top_place(1), spread: top_place(0) }),
 					LoweringBasics.without_top(state, 1),
 				)
 			SpreadFields(_) =>
 				lowered(
-					FieldsSpread({ object: top_place(1), spread: top_place(0) }),
+					|_| FieldsSpread({ object: top_place(1), spread: top_place(0) }),
 					LoweringBasics.without_top(state, 1),
 				)
 			PropertiesLeft({ keys, at: _ }) =>
 				lowered(
-					RestTaken({
+					|_| RestTaken({
 						keys: keys.map(|key| LoweringBasics.text_label(site, key)),
 						object: top_place(0),
 					}),
@@ -478,7 +512,7 @@ CallLowering :: [].{
 				match LoweringBasics.kind_below(state, 1) {
 					Closure(_) | Value =>
 						lowered(
-							SpreadCalled({
+							|_| SpreadCalled({
 								callee: top_place(1),
 								spread: top_place(0),
 								receiver: Err(NoReceiver),
@@ -495,7 +529,7 @@ CallLowering :: [].{
 				receiver = top_place(2)
 				after = |kind| LoweringBasics.with_top(LoweringBasics.without_top(state, 3), kind)
 				match LoweringBasics.kind_below(state, 1) {
-					Log => lowered(SpreadLogged(top_place(0)), after(Undefined))
+					Log => lowered(|_| SpreadLogged(top_place(0)), after(Undefined))
 					StaticMethod({ owner: "Math", name }) if name == "max" or name == "min" => {
 						extreme = if name == "max" {
 							0
@@ -503,7 +537,7 @@ CallLowering :: [].{
 							1
 						}
 						lowered(
-							ExtremeSpread({
+							|_| ExtremeSpread({
 								spread: top_place(0),
 								extreme,
 								result: receiver,
@@ -513,7 +547,7 @@ CallLowering :: [].{
 					}
 					Value =>
 						lowered(
-							SpreadCalled({
+							|_| SpreadCalled({
 								callee: top_place(1),
 								spread: top_place(0),
 								receiver: Ok(receiver),
@@ -574,14 +608,17 @@ CallLowering :: [].{
 				),
 			)
 		}
-		entered = TryEntered({
-			landing: "${LoweringBasics.place_label(site.context, site.at)}_thrown",
-			after: "${LoweringBasics.place_label(site.context, site.at)}_tried",
-			thrown,
-			handler: LoweringBasics.place_label(site.context, target),
-		})
+		entered = |_|
+			CallLowering.call_plan_items(
+				TryEntered({
+					landing: "${LoweringBasics.place_label(site.context, site.at)}_thrown",
+					after: "${LoweringBasics.place_label(site.context, site.at)}_tried",
+					thrown,
+					handler: LoweringBasics.place_label(site.context, target),
+				}),
+			)
 		Ok({
-			statements: LoweringBasics.site_items(site, |_| CallLowering.call_plan_items(entered)),
+			statements: LoweringBasics.site_items(site, entered),
 			falls: Falls(state),
 			branch: Branch({ target, state: sent }),
 			result: GivesNothing,
@@ -622,19 +659,19 @@ CallLowering :: [].{
 		## of its value entry, and the result stored at `result`.
 		ValueCalled(CallLowering.ValueCall),
 
-		## A method call that guesses its code: the value at `callee` tested a
-		## function and its entry each guess's, the `first` guess falling
+		## A method call that guesses its code: the `slow` call's callee tested
+		## a function and its entry each guess's, the `first` guess falling
 		## through to its direct call, each of the `others` jumping to its
 		## own; each direct call takes the `slow` call's arguments and the
-		## receiver at `receiver`, its result stored there; a miss takes
-		## `way`'s slow way, the `slow` call through the value.
+		## receiver at `receiver`, the `popped` bytes taken off after it, its
+		## result stored at `receiver`; a miss takes `way`'s slow way, the
+		## `slow` call through the value.
 		MethodGuessed(
 			{
-				callee : X86.Mem,
 				receiver : X86.Mem,
 				first : CallLowering.Guess,
 				others : List(CallLowering.Guess),
-				popped : I64,
+				popped : Try(I64, [NonePushed]),
 				way : { slow : Str, done : Str },
 				slow : CallLowering.ValueCall,
 			},
@@ -694,8 +731,8 @@ CallLowering :: [].{
 		),
 
 		## A `try`'s handler pushed, its throw entering at `landing`, which
-		## places the exception as `thrown` says and jumps to `handler`; the code goes on
-		## at `after`.
+		## places the exception as `thrown` says and jumps to `handler`; the
+		## code goes on at `after`.
 		TryEntered(
 			{
 				landing : Str,
@@ -750,7 +787,7 @@ CallLowering :: [].{
 					arguments,
 					counted,
 					code,
-					popped: taken_off,
+					popped,
 					result,
 				},
 			) => {
@@ -771,25 +808,24 @@ CallLowering :: [].{
 					pushed_items(arguments),
 					count_items,
 					[CallTo(code)],
-					popped_items(taken_off),
+					popped_items(popped),
 					[Instruction(MovMemReg({ to: result, from: Rax }))],
 				].join()
 			}
 			ValueCalled(call) => value_called_items(call)
 			MethodGuessed(
 				{
-					callee,
 					receiver,
 					first,
 					others,
-					popped: taken_off,
+					popped,
 					way,
 					slow,
 				},
 			) => {
 				slow_label = way.slow
 				opened =
-					[Emit.load(Rax, callee)]
+					[Emit.load(Rax, slow.callee)]
 						.concat(RuntimeBuilders.tag_load_items(Rax))
 						.concat([
 							Emit.cmp_imm(Rcx, Boxing.function_tag),
@@ -812,16 +848,17 @@ CallLowering :: [].{
 						.concat(others)
 						.map(
 							|guess|
-								[Emit.mark(guess.direct)]
-									.concat(pushed_items(slow.arguments))
-									.concat([
+								[
+									[Emit.mark(guess.direct)],
+									pushed_items(slow.arguments),
+									[
 										Emit.load(Rax, receiver),
 										Emit.save(Rax),
 										CallTo(guess.code),
-										Emit.plus_imm(Rsp, taken_off),
-										Emit.store(receiver, Rax),
-										Emit.jmp(way.done),
-									]),
+									],
+									popped_items(popped),
+									[Emit.store(receiver, Rax), Emit.jmp(way.done)],
+								].join(),
 						)
 						.join()
 				opened
@@ -902,10 +939,7 @@ CallLowering :: [].{
 			SpreadCalled({ callee, spread, receiver, result }) => [
 				Emit.load(Rdi, callee),
 				Emit.load(Rsi, spread),
-				match receiver {
-					Ok(place) => Emit.load(Rdx, place)
-					Err(NoReceiver) => Emit.imm(Rdx, Boxing.undefined_bits)
-				},
+				receiver_item(receiver),
 				Emit.call(Runtime.call_spread),
 				Emit.store(result, Rax),
 			]
@@ -951,14 +985,10 @@ CallLowering :: [].{
 			arguments,
 			count,
 			receiver,
-			popped: taken_off,
+			popped,
 			result,
 		},
 	| {
-		this = match receiver {
-			Ok(place) => Emit.load(Rdx, place)
-			Err(NoReceiver) => Emit.imm(Rdx, Boxing.undefined_bits)
-		}
 		[
 			[
 				Emit.load(Rax, callee),
@@ -972,10 +1002,10 @@ CallLowering :: [].{
 				Emit.load(Rax, Emit.mem(Rbx, 0)),
 				Emit.plus(Rax, Rbx),
 				Emit.imm(Rcx, count),
-				this,
+				receiver_item(receiver),
 				Instruction(CallReg(Rax)),
 			],
-			popped_items(taken_off),
+			popped_items(popped),
 			[Emit.store(result, Rax)],
 		].join()
 	}
@@ -986,9 +1016,17 @@ CallLowering :: [].{
 
 	## The pushed arguments' bytes taken off the machine's stack, if any.
 	popped_items : Try(I64, [NonePushed]) -> List(Assembly.Statement)
-	popped_items = |taken_off|
-		match taken_off {
+	popped_items = |popped|
+		match popped {
 			Ok(bytes) => [Emit.plus_imm(Rsp, bytes)]
 			Err(NonePushed) => []
+		}
+
+	## A call's receiver in `rdx`: the one at the place given, or `undefined`.
+	receiver_item : Try(X86.Mem, [NoReceiver]) -> Assembly.Statement
+	receiver_item = |receiver|
+		match receiver {
+			Ok(place) => Emit.load(Rdx, place)
+			Err(NoReceiver) => Emit.imm(Rdx, Boxing.undefined_bits)
 		}
 }
