@@ -614,7 +614,7 @@ TypedLowering :: [].{
 	##   (`compared_chain`) whose head and every `+`, kava's i64 trap at each,
 	##   no jump landing past the head up to the `JumpIfFalse`, and no slot it
 	##   sets one it adds or takes the length of. Where `chain_moved` holds,
-	##   each range test moves to the compare's cold way (`compared_items`).
+	##   each range test moves to the compare's cold way (`chain_compare`).
 	index_sums_of : Bytecode.Code,
 	{ traps : List(LoweringBasics.Trap), landed : List(Bool) } -> {
 		sums : Set(U64),
@@ -857,23 +857,47 @@ TypedLowering :: [].{
 		}
 
 	## The cold way of a compare whose chain's range tests moved to it
-	## (`index_sums_of`'s `compared`, then `chain_moved`), `left` the sum,
-	## `right` the length, both `Integer`s, the length's within [0, 2^32]:
-	## each partial sum rebuilt from the sum by taking off the slots added
-	## after it (exact mod 2^64, as none is written in the chain), then tested
-	## in checked mode's order, the head's first, each throwing its own
-	## message. A test that ran in line passes again. First, a sum of at most
-	## 2^53 - 1 - A (unsigned), so at least 0, is past the length and in range
-	## with every partial sum (the same proof as the length's): it jumps at
-	## once to `target`, where the compare is false. `NotCompared` for any
-	## other compare, and for a chain `index_sums_of` refused.
-	compared_items : LoweringBasics.Site,
+	## (`index_sums_of`'s `compared`, then `chain_moved`), as
+	## `chain_compare` decides it and `chain_compare_items` emits it: `left`
+	## the sum, `target` where the compare is false, `bound` the most a sum
+	## may be, unsigned, and still be past the length, and each partial
+	## sum's test in checked mode's order.
+	ChainCompare : {
+		left : X86.Mem,
+		target : Str,
+		bound : I64,
+		tests : List(TypedLowering.ChainTest),
+	}
+
+	## One partial sum's test in a chain's compare: the slots added after it,
+	## taken off the sum; its trap's type and range; `label`, where the test's
+	## way on lands; and `text`, its message's label.
+	ChainTest : {
+		taken : List(X86.Mem),
+		scalar : [Whole32, Whole64],
+		range : { low : I64, high : I64 },
+		label : Str,
+		text : Str,
+	}
+
+	## The `ChainCompare` of a compare whose chain's range tests moved to it,
+	## `left` the sum, `right` the length, both `Integer`s, the length's
+	## within [0, 2^32]: each partial sum rebuilt from the sum by taking off
+	## the slots added after it (exact mod 2^64, as none is written in the
+	## chain), then tested in checked mode's order, the head's first, each
+	## throwing its own message. A test that ran in line passes again. First,
+	## a sum of at most 2^53 - 1 - A (unsigned), so at least 0, is past the
+	## length and in range with every partial sum (the same proof as the
+	## length's): it jumps at once to `target`, where the compare is false.
+	## `NotCompared` for any other compare, and for a chain `index_sums_of`
+	## refused.
+	chain_compare : LoweringBasics.Site,
 	{
 		state : LoweringBasics.State,
 		left : X86.Mem,
 		target : Str,
-	} -> Try(List(Assembly.Statement), [NotCompared])
-	compared_items = |site, { state, left, target }| {
+	} -> Try(TypedLowering.ChainCompare, [NotCompared])
+	chain_compare = |site, { state, left, target }| {
 		if state.stack_kinds.len() < 2 {
 			return Err(NotCompared)
 		}
@@ -894,39 +918,57 @@ TypedLowering :: [].{
 		if !operators.all(|place| compared.get(place) == Ok(site.at)) {
 			return Err(NotCompared)
 		}
-		var $items = [
+		tests = operators.map_with_index(
+			|place, index| {
+				trap = match site.code.ops.get(place) {
+					Ok(Binary(_, placed)) =>
+						match trap_at(site, placed) {
+							Ok(found) => found
+							Err(NoTrap) => crash "TypedLowering.chain_compare: a chain's trap"
+						}
+					_ => crash "TypedLowering.chain_compare: a chain's operator"
+				}
+				later = chain.links.drop_first(index)
+				{
+					taken: later.map(|link| LoweringBasics.slot_place(link.slot)),
+					scalar: trap.scalar,
+					range: trap.range,
+					label: ok_label(site, "chain_${index.to_str()}"),
+					text: LoweringBasics.text_label(site, trap.overflow),
+				}
+			},
+		)
+		Ok({
+			left,
+			target,
+			bound: (most_in_range - sizes).to_i64_wrap(),
+			tests,
+		})
+	}
+
+	## The statements of a chain's compare's cold way (`ChainCompare`).
+	chain_compare_items : TypedLowering.ChainCompare -> List(Assembly.Statement)
+	chain_compare_items = |{ left, target, bound, tests }|
+		[
 			Emit.load(Rax, left),
-			Emit.imm(Rcx, (most_in_range - sizes).to_i64_wrap()),
+			Emit.imm(Rcx, bound),
 			Emit.cmp(Rax, Rcx),
 			Emit.jcc(Be, target),
-		]
-		for (place, index) in operators.map_with_index(|place, index| (place, index)) {
-			trap = match site.code.ops.get(place) {
-				Ok(Binary(_, placed)) =>
-					match trap_at(site, placed) {
-						Ok(found) => found
-						Err(NoTrap) => crash "TypedLowering.compared_items: a chain's trap"
-					}
-				_ => crash "TypedLowering.compared_items: a chain's operator"
-			}
-			label = ok_label(site, "chain_${index.to_str()}")
-			later = chain.links.drop_first(index)
-			taken = later.join_map(
-				|link| {
-					added = LoweringBasics.slot_place(link.slot)
-					[Emit.load(Rcx, added), Emit.minus(Rax, Rcx)]
-				},
-			)
-			$items = [
-				$items,
-				[Emit.load(Rax, left)],
-				taken,
-				range_tested_items({ scalar: trap.scalar, range: trap.range, label }),
-				thrown_items(site, { message: trap.overflow, label }),
-			].join()
-		}
-		Ok($items)
-	}
+		].concat(
+			tests.join_map(
+				|{ taken, scalar, range, label, text }|
+					[
+						[Emit.load(Rax, left)],
+						taken.join_map(|added| [Emit.load(Rcx, added), Emit.minus(Rax, Rcx)]),
+						range_tested_items({ scalar, range, label }),
+						[
+							Emit.address_of(Rsi, text),
+							Emit.jmp(TypedLowering.trap_routine),
+							Emit.mark(label),
+						],
+					].join(),
+			),
+		)
 
 	## What `+`, `-`, `*` or `%` of two `Integer`s gives where kava traps its
 	## answer and `LoweringBasics.integer_arithmetic` gives no `Integer`: an

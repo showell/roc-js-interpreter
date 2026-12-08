@@ -107,54 +107,6 @@ OperatorLowering :: [].{
 				),
 				LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Boolean),
 			)
-		# Two doubles are equal when ZF is set and PF, the NaN's flag, is not.
-		equality = |{ same, parity, joined }|
-			LoweringBasics.falling(
-				LoweringBasics.site_items(
-					site,
-					|_|
-						loaded.concat([
-							Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
-							Instruction(Setcc({ condition: same, to: Al })),
-							Instruction(Setcc({ condition: parity, to: Cl })),
-							Instruction(MovzxByte({ to: Rax, from: Al })),
-							Instruction(MovzxByte({ to: Rcx, from: Cl })),
-							Instruction(
-								Alu({
-									operation: joined,
-									to: Rax,
-									from: Rcx,
-								}),
-							),
-							Emit.imm(Rcx, Boxing.false_bits),
-							Emit.plus(Rax, Rcx),
-							Instruction(MovMemReg({ to: left, from: Rax })),
-						]),
-				),
-				LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Boolean),
-			)
-		booleans_compared = |condition|
-			LoweringBasics.falling(
-				LoweringBasics.site_items(
-					site,
-					|_|
-						[
-							Instruction(MovRegMem({ to: Rax, from: left })),
-							Instruction(MovRegMem({ to: Rcx, from: right })),
-							Instruction(
-								Alu({
-									operation: Cmp,
-									to: Rax,
-									from: Rcx,
-								}),
-							),
-							Instruction(Setcc({ condition, to: Al })),
-						]
-							.concat(LoweringBasics.boolean_items)
-							.append(Instruction(MovMemReg({ to: left, from: Rax }))),
-				),
-				LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Boolean),
-			)
 		match (operator, kinds) {
 			(Add, (Number, Number)) => Ok(arithmetic(Addsd))
 			(Subtract, (Number, Number)) => Ok(arithmetic(Subsd))
@@ -188,24 +140,18 @@ OperatorLowering :: [].{
 					condition: Ae,
 				}),
 			)
-			(StrictEqual, (Number, Number)) => Ok(
-				equality({
-					same: E,
-					parity: Np,
-					joined: And,
-				}),
-			)
-			(StrictNotEqual, (Number, Number)) => Ok(
-				equality({
-					same: Ne,
-					parity: P,
-					joined: Or,
-				}),
-			)
-			(StrictEqual, (Boolean, Boolean)) => Ok(booleans_compared(E))
-			(StrictNotEqual, (Boolean, Boolean)) => Ok(booleans_compared(Ne))
-			(StrictEqual, _) | (StrictNotEqual, _) =>
-				dynamic_equality_items(site, { state, operator, kinds })
+			(StrictEqual, _) | (StrictNotEqual, _) => {
+				equality_checked(site, kinds)?
+				Ok(
+					LoweringBasics.falling(
+						LoweringBasics.site_items(
+							site,
+							|_| operator_items(equality_plan({ operator, kinds, left, right })),
+						),
+						LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Boolean),
+					),
+				)
+			}
 			(Add, _) =>
 				match LoweringBasics.added_kind(kinds) {
 					Ok(kind) => {
@@ -631,35 +577,23 @@ OperatorLowering :: [].{
 		depth = state.stack_kinds.len()
 		left = LoweringBasics.stack_place(site.code, depth - 2)
 		right = LoweringBasics.stack_place(site.code, depth - 1)
-		literal =
-			if checked.origins.len() == depth {
-				match checked.origins.last() {
-					Ok(Literal(number)) if number >= -2147483648.0 and number <= 2147483647.0 =>
-						Ok(LoweringBasics.whole_of_literal(number))
-					_ => Err(Unknown)
-				}
-			} else {
-				Err(Unknown)
-			}
-		operated = match (operator, literal) {
-			(Add, Ok(whole)) => [Emit.plus_imm(Rax, whole)]
-			(Subtract, Ok(whole)) => [Emit.minus_imm(Rax, whole)]
-			(Add, _) => [Emit.load(Rcx, right), Emit.plus(Rax, Rcx)]
-			(Subtract, _) => [Emit.load(Rcx, right), Emit.minus(Rax, Rcx)]
-			_ => [Emit.load(Rcx, right), Instruction(Imul({ to: Rax, from: Rcx }))]
-		}
-		statements = |_| match operator {
+		planned = |_| match operator {
 			Remainder =>
-				integer_remainder_items({
+				IntegerRemaindered({
 					left,
 					right,
-					dividend: LoweringBasics.kind_below(state, 1),
-					divisor: LoweringBasics.kind_below(state, 0),
+					way: integer_remainder_way({
+						dividend: LoweringBasics.kind_below(state, 1),
+						divisor: LoweringBasics.kind_below(state, 0),
+					}),
 				})
-			_ => [Emit.load(Rax, left)].concat(operated).append(Emit.store(left, Rax))
+			_ => IntegerOperated({
+				left,
+				operation: integer_operation({ operator, right, checked, depth }),
+			})
 		}
 		LoweringBasics.falling(
-			LoweringBasics.site_items(site, statements),
+			LoweringBasics.site_items(site, |_| operator_items(planned({}))),
 			LoweringBasics.with_top(LoweringBasics.without_top(state, 2), kind),
 		)
 	}
@@ -888,40 +822,28 @@ OperatorLowering :: [].{
 			StrictNotEqual => equal({})
 			_ => after
 		}
-		compared = [
-			Emit.load(Rax, left),
-			Emit.load(Rcx, right),
-			Emit.cmp(Rax, Rcx),
-		]
-		# A chain's range tests moved here (TypedLowering's `chain_moved`): a
-		# sum below the length unsigned, so in [0, length), falls through, and
-		# any other takes the slow way, which tests the chain in order, then
-		# compares signed.
-		statements = |_| {
-			chained = match operator {
-				Less => TypedLowering.compared_items(site, { state, left, target: label })
-				_ => Err(NotCompared)
-			}
-			match chained {
-				Ok(tested) => {
-					{ slow, done } = LoweringBasics.slow_way(site, "chain")
-					[
-						compared,
-						[
-							Emit.jcc(Ae, slow),
-							Emit.jmp(done),
-							Emit.slow_mark({ slow, done }),
-						],
-						tested,
-						compared,
-						[Emit.jcc(falsy, label), Emit.mark(done)],
-					].join()
+		# A chain's range tests moved here (TypedLowering's `chain_moved`).
+		chained = |_| match operator {
+			Less =>
+				match TypedLowering.chain_compare(site, { state, left, target: label }) {
+					Ok(compare) => Chained({ compare, way: LoweringBasics.slow_way(site, "chain") })
+					Err(NotCompared) => Unchained
 				}
-				Err(NotCompared) => compared.append(Emit.jcc(falsy, label))
-			}
+			_ => Unchained
 		}
 		{
-			statements: LoweringBasics.site_items(site, statements),
+			statements: LoweringBasics.site_items(
+				site,
+				|_| operator_items(
+					IntegerJumped({
+						left,
+						right,
+						falsy,
+						label,
+						chain: chained({}),
+					}),
+				),
+			),
 			falls: Falls(narrowed),
 			branch: Branch({ target, state: failed }),
 			result: GivesNothing,
@@ -1172,56 +1094,6 @@ OperatorLowering :: [].{
 		)
 	}
 
-	## `===` or `!==` of two values whose kinds aren't both numbers or both
-	## booleans: settled here when their kinds are known to differ, and by
-	## `runtime_strict_equal` otherwise.
-	dynamic_equality_items : LoweringBasics.Site,
-	{
-		state : LoweringBasics.State,
-		operator : Ast.BinaryOperator,
-		kinds : (LoweringBasics.Kind, LoweringBasics.Kind),
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
-	dynamic_equality_items = |site, { state, operator, kinds }| {
-		left = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 2)
-		right = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)
-		(one, other) = kinds
-		if !LoweringBasics.is_value_kind(one) or !LoweringBasics.is_value_kind(other) {
-			one_phrase = LoweringBasics.kind_phrase(one)
-			other_phrase = LoweringBasics.kind_phrase(other)
-			return LoweringBasics.refusal(site, "`===` of ${one_phrase} and ${other_phrase}")
-		}
-		flipped = match operator {
-			StrictNotEqual => [
-				Instruction(
-					AluImm({
-						operation: Xor,
-						to: Rax,
-						value: 1,
-					}),
-				),
-			]
-			_ => []
-		}
-		settled = one != other and one != Value and other != Value
-		compared = |_|
-			if settled {
-				[Emit.imm(Rax, Boxing.false_bits)]
-			} else {
-				[
-					Emit.load(Rdi, left),
-					Emit.load(Rsi, right),
-					Emit.call(Runtime.strict_equal),
-				]
-			}
-		Ok(
-			LoweringBasics.falling(
-				LoweringBasics.site_items(site, |_|
-					compared({}).concat(flipped).append(Emit.store(left, Rax))),
-				LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Boolean),
-			),
-		)
-	}
-
 	## A unary operator on the value on top of the stack.
 	unary_items : LoweringBasics.Site,
 	{
@@ -1281,16 +1153,12 @@ OperatorLowering :: [].{
 					),
 				)
 			(Not, Number) => {
-				tested = LoweringBasics.truth_items(site, state)?
+				truth = truth_test(site, state)?
 				Ok(
 					LoweringBasics.falling(
 						LoweringBasics.site_items(
 							site,
-							|_|
-								tested({})
-									.append(Instruction(Setcc({ condition: E, to: Al })))
-									.concat(LoweringBasics.boolean_items)
-									.append(Instruction(MovMemReg({ to: top, from: Rax }))),
+							|_| operator_items(TruthNot({ truth, top })),
 						),
 						LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Boolean),
 					),
@@ -1324,16 +1192,12 @@ OperatorLowering :: [].{
 				)
 			}
 			(Not, kind) if LoweringBasics.is_value_kind(kind) => {
-				tested = LoweringBasics.truth_items(site, state)?
+				truth = truth_test(site, state)?
 				Ok(
 					LoweringBasics.falling(
 						LoweringBasics.site_items(
 							site,
-							|_|
-								tested({})
-									.append(Instruction(Setcc({ condition: E, to: Al })))
-									.concat(LoweringBasics.boolean_items)
-									.append(Emit.store(top, Rax)),
+							|_| operator_items(TruthNot({ truth, top })),
 						),
 						LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Boolean),
 					),
@@ -1440,33 +1304,19 @@ OperatorLowering :: [].{
 		skip : U64,
 	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
 	same_jump_items = |site, { state, skip }| {
-		compared = binary_items(
-			site,
-			{
-				state,
-				operator: StrictEqual,
-				checked: IndexLowering.nothing_proved(state.stack_kinds.len()),
-			},
-		)?
-		after = match compared.falls {
-			Falls(next) => next
-			Ends => crash "OperatorLowering.same_jump_items: a comparison falls through"
-		}
+		kinds = (LoweringBasics.kind_below(state, 1), LoweringBasics.kind_below(state, 0))
+		equality_checked(site, kinds)?
+		left = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 2)
+		right = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)
+		after = LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Boolean)
 		target = LoweringBasics.forward(site, skip)
 		dropped = LoweringBasics.without_top(after, 1)
+		planned = |_| [
+			equality_plan({ operator: StrictEqual, kinds, left, right }),
+			SameJumped({ answer: left, label: LoweringBasics.place_label(site.context, target) }),
+		]
 		Ok({
-			statements: LoweringBasics.site_items(
-				site,
-				|_| compared.statements.concat([
-					Emit.load(
-						Rax,
-						LoweringBasics.stack_place(site.code, after.stack_kinds.len() - 1),
-					),
-					Emit.imm(Rcx, Boxing.true_bits),
-					Emit.cmp(Rax, Rcx),
-					Emit.jcc(E, LoweringBasics.place_label(site.context, target)),
-				]),
-			),
+			statements: LoweringBasics.site_items(site, |_| planned({}).join_map(operator_items)),
 			falls: Falls(dropped),
 			branch: Branch({ target, state: dropped }),
 			result: GivesNothing,
@@ -1538,21 +1388,405 @@ OperatorLowering :: [].{
 		kept : [Kept, Dropped],
 	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
 	test_jump_items = |site, { state, skip, condition, kept }| {
-		tested = LoweringBasics.truth_items(site, state)?
+		truth = truth_test(site, state)?
 		target = LoweringBasics.forward(site, skip)
 		sent = match kept {
 			Kept => state
 			Dropped => LoweringBasics.without_top(state, 1)
 		}
-		jump = JccTo({ condition, label: LoweringBasics.place_label(site.context, target) })
 		Ok({
-			statements: LoweringBasics.site_items(site, |_| tested({}).append(jump)),
+			statements: LoweringBasics.site_items(
+				site,
+				|_| operator_items(
+					TruthJumped({
+						truth,
+						condition,
+						label: LoweringBasics.place_label(site.context, target),
+					}),
+				),
+			),
 			falls: Falls(LoweringBasics.without_top(state, 1)),
 			branch: Branch({ target, state: sent }),
 			result: GivesNothing,
 		})
 	}
+
+	## How a truth test reads the value at its place (`truth_test`), the
+	## flags set so that `E` holds when it is falsy (false, 0, -0 or NaN): a
+	## boolean compared with `false`'s bits, a number with 0 by `ucomisd`, any
+	## other value by `runtime_truthy`.
+	TruthTest : [
+		BooleanTested(X86.Mem),
+		NumberTested(X86.Mem),
+		ValueTested(X86.Mem),
+	]
+
+	## The truth test of the value on top of the stack, refused for a kind
+	## that is no value.
+	truth_test : LoweringBasics.Site,
+	LoweringBasics.State -> Try(
+		OperatorLowering.TruthTest,
+		[Refused(Str)],
+	)
+	truth_test = |site, state| {
+		top = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)
+		match LoweringBasics.kind_below(state, 0) {
+			Boolean => Ok(BooleanTested(top))
+			Number => Ok(NumberTested(top))
+			kind if LoweringBasics.is_value_kind(kind) => Ok(ValueTested(top))
+			kind => LoweringBasics.refusal(site, "a test of ${LoweringBasics.kind_phrase(kind)}")
+		}
+	}
+
+	## What this module's lowerings decided to emit for an operator or a
+	## jump, as plain data: `operator_items` emits it.
+	OperatorPlan : [
+		## `===` (`same` `E`, `parity` `Np`, `joined` `And`) or `!==` (`Ne`,
+		## `P`, `Or`) of the two numbers at `left` and `right`, the boolean at
+		## `left`: two doubles are equal when ZF is set and PF, the NaN's flag,
+		## is not.
+		NumbersEqual(
+			{
+				left : X86.Mem,
+				right : X86.Mem,
+				same : X86.Condition,
+				parity : X86.Condition,
+				joined : X86.AluOperation,
+			},
+		),
+
+		## `===` (`E`) or `!==` (`Ne`) of the two booleans at `left` and
+		## `right` by their bits, the boolean at `left`.
+		BooleansCompared(
+			{
+				left : X86.Mem,
+				right : X86.Mem,
+				condition : X86.Condition,
+			},
+		),
+
+		## `===` of two values whose kinds aren't both numbers or both
+		## booleans, the boolean at `left`: `false` when their kinds are
+		## known to differ (`Unequal`), else `runtime_strict_equal`'s answer
+		## (`Asked`), turned over for `!==` (`flipped`).
+		DynamicallyEqual(
+			{
+				left : X86.Mem,
+				right : X86.Mem,
+				answer : [Unequal, Asked],
+				flipped : Bool,
+			},
+		),
+
+		## A `switch`'s case after its `===`: the jump to `label` when the
+		## boolean at `answer` is `true`.
+		SameJumped({ answer : X86.Mem, label : Str }),
+
+		## `!` of the value at `top` by its truth test, the boolean in its
+		## place.
+		TruthNot({ truth : OperatorLowering.TruthTest, top : X86.Mem }),
+
+		## The jump to `label` when the truth test's flags meet `condition`
+		## (`E` for falsy, `Ne` for truthy).
+		TruthJumped(
+			{
+				truth : OperatorLowering.TruthTest,
+				condition : X86.Condition,
+				label : Str,
+			},
+		),
+
+		## `+`, `-` or `*` of the `Integer` at `left` and a second
+		## (`operation`), in int64, the answer at `left`.
+		IntegerOperated({ left : X86.Mem, operation : OperatorLowering.IntegerOperation }),
+
+		## `%` of the `Integer` at `left` by the one at `right`, the way
+		## `integer_remainder_way` chose, the remainder at `left`.
+		IntegerRemaindered(
+			{
+				left : X86.Mem,
+				right : X86.Mem,
+				way : OperatorLowering.IntegerRemainder,
+			},
+		),
+
+		## A `cmp` of the `Integer`s at `left` and `right` and the signed jump
+		## to `label` on `falsy`, after a chain's cold way where its range
+		## tests moved here (`chain`).
+		IntegerJumped(
+			{
+				left : X86.Mem,
+				right : X86.Mem,
+				falsy : X86.Condition,
+				label : Str,
+				chain : OperatorLowering.ChainWay,
+			},
+		),
+	]
+
+	## The second operand of an `Integer`'s `+`, `-` or `*`: a literal's
+	## integer added or taken as an immediate, or the `Integer` at a place.
+	IntegerOperation : [
+		AddedImmediate(I64),
+		TakenImmediate(I64),
+		Added(X86.Mem),
+		Taken(X86.Mem),
+		Multiplied(X86.Mem),
+	]
+
+	## How `%` of two `Integer`s finds its remainder (`integer_remainder_way`):
+	## 0 by a divisor of size 1, an `and` with `Masked`'s mask by a power of
+	## two up to 2^31, the magic multiply by any other constant of its size, a
+	## 32-bit `div` where both ranges fit one, else an `idiv`.
+	IntegerRemainder : [
+		ByOne,
+		Masked(I64),
+		Magic(U64),
+		Divided32,
+		Divided64,
+	]
+
+	## Whether an integer compare's chain's range tests moved to it
+	## (TypedLowering's `chain_compare`): a sum below the length unsigned, so
+	## in [0, length), falls through, and any other takes the slow way
+	## (`way`), which tests the chain in order, then compares signed.
+	ChainWay : [
+		Unchained,
+		Chained({ compare : TypedLowering.ChainCompare, way : { slow : Str, done : Str } }),
+	]
+
+	## The statements that carry out an operator plan.
+	operator_items : OperatorLowering.OperatorPlan -> List(Assembly.Statement)
+	operator_items = |plan|
+		match plan {
+			NumbersEqual({ left, right, same, parity, joined }) => [
+				Instruction(MovsdLoad({ to: Xmm0, from: left })),
+				Instruction(MovsdLoad({ to: Xmm1, from: right })),
+				Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
+				Instruction(Setcc({ condition: same, to: Al })),
+				Instruction(Setcc({ condition: parity, to: Cl })),
+				Instruction(MovzxByte({ to: Rax, from: Al })),
+				Instruction(MovzxByte({ to: Rcx, from: Cl })),
+				Instruction(
+					Alu({
+						operation: joined,
+						to: Rax,
+						from: Rcx,
+					}),
+				),
+				Emit.imm(Rcx, Boxing.false_bits),
+				Emit.plus(Rax, Rcx),
+				Emit.store(left, Rax),
+			]
+			BooleansCompared({ left, right, condition }) =>
+				[
+					Emit.load(Rax, left),
+					Emit.load(Rcx, right),
+					Emit.cmp(Rax, Rcx),
+					Instruction(Setcc({ condition, to: Al })),
+				]
+					.concat(LoweringBasics.boolean_items)
+					.append(Emit.store(left, Rax))
+			DynamicallyEqual({ left, right, answer, flipped }) => {
+				compared = match answer {
+					Unequal => [Emit.imm(Rax, Boxing.false_bits)]
+					Asked => [
+						Emit.load(Rdi, left),
+						Emit.load(Rsi, right),
+						Emit.call(Runtime.strict_equal),
+					]
+				}
+				turned =
+					if flipped {
+						[
+							Instruction(
+								AluImm({
+									operation: Xor,
+									to: Rax,
+									value: 1,
+								}),
+							),
+						]
+					} else {
+						[]
+					}
+				compared.concat(turned).append(Emit.store(left, Rax))
+			}
+			SameJumped({ answer, label }) => [
+				Emit.load(Rax, answer),
+				Emit.imm(Rcx, Boxing.true_bits),
+				Emit.cmp(Rax, Rcx),
+				Emit.jcc(E, label),
+			]
+			TruthNot({ truth, top }) =>
+				truth_tested_items(truth)
+					.append(Instruction(Setcc({ condition: E, to: Al })))
+					.concat(LoweringBasics.boolean_items)
+					.append(Emit.store(top, Rax))
+			TruthJumped({ truth, condition, label }) =>
+				truth_tested_items(truth).append(JccTo({ condition, label }))
+			IntegerOperated({ left, operation }) =>
+				[Emit.load(Rax, left)]
+					.concat(integer_operation_items(operation))
+					.append(Emit.store(left, Rax))
+			IntegerRemaindered(
+				{ left, right, way },
+			) => integer_remainder_items({ left, right, way })
+			IntegerJumped({ left, right, falsy, label, chain }) => {
+				compared = [
+					Emit.load(Rax, left),
+					Emit.load(Rcx, right),
+					Emit.cmp(Rax, Rcx),
+				]
+				match chain {
+					Chained({ compare, way }) =>
+						[
+							compared,
+							[
+								Emit.jcc(Ae, way.slow),
+								Emit.jmp(way.done),
+								Emit.slow_mark(way),
+							],
+							TypedLowering.chain_compare_items(compare),
+							compared,
+							[Emit.jcc(falsy, label), Emit.mark(way.done)],
+						].join()
+					Unchained => compared.append(Emit.jcc(falsy, label))
+				}
+			}
+		}
 }
+
+## The statements of a truth test (`OperatorLowering.TruthTest`).
+truth_tested_items : OperatorLowering.TruthTest -> List(Assembly.Statement)
+truth_tested_items = |truth|
+	match truth {
+		BooleanTested(top) => [
+			Emit.load(Rax, top),
+			Emit.imm(Rcx, Boxing.false_bits),
+			Emit.cmp(Rax, Rcx),
+		]
+		NumberTested(top) => [
+			Instruction(MovsdLoad({ to: Xmm0, from: top })),
+			Instruction(
+				Alu({
+					operation: Xor,
+					to: Rcx,
+					from: Rcx,
+				}),
+			),
+			Instruction(MovqToXmm({ to: Xmm1, from: Rcx })),
+			Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
+		]
+		ValueTested(top) => [
+			Emit.load(Rdi, top),
+			Emit.call(Runtime.truthy),
+			Emit.test(Rax, Rax),
+		]
+	}
+
+## `===` or `!==` of two values refused unless both are numbers, both
+## booleans, or both values.
+equality_checked : LoweringBasics.Site,
+(LoweringBasics.Kind, LoweringBasics.Kind) -> Try(
+	{},
+	[Refused(Str)],
+)
+equality_checked = |site, (one, other)|
+	match (one, other) {
+		(Number, Number) | (Boolean, Boolean) => Ok({})
+		_ if LoweringBasics.is_value_kind(one) and LoweringBasics.is_value_kind(other) => Ok({})
+		_ => {
+			one_phrase = LoweringBasics.kind_phrase(one)
+			other_phrase = LoweringBasics.kind_phrase(other)
+			LoweringBasics.refusal(site, "`===` of ${one_phrase} and ${other_phrase}")
+		}
+	}
+
+## The plan of `===` or `!==` of the values at `left` and `right`, of
+## `kinds`, which `equality_checked` took: two numbers by `ucomisd`, two
+## booleans by their bits, and any other two settled when their kinds are
+## known to differ, else by `runtime_strict_equal`.
+equality_plan : {
+	operator : Ast.BinaryOperator,
+	kinds : (LoweringBasics.Kind, LoweringBasics.Kind),
+	left : X86.Mem,
+	right : X86.Mem,
+} -> OperatorLowering.OperatorPlan
+equality_plan = |{ operator, kinds, left, right }| {
+	flipped = match operator {
+		StrictNotEqual => True
+		_ => False
+	}
+	match kinds {
+		(Number, Number) if flipped =>
+			NumbersEqual({
+				left,
+				right,
+				same: Ne,
+				parity: P,
+				joined: Or,
+			})
+		(Number, Number) => NumbersEqual({
+			left,
+			right,
+			same: E,
+			parity: Np,
+			joined: And,
+		})
+		(Boolean, Boolean) if flipped => BooleansCompared({ left, right, condition: Ne })
+		(Boolean, Boolean) => BooleansCompared({ left, right, condition: E })
+		(one, other) => {
+			answer =
+				if one != other and one != Value and other != Value {
+					Unequal
+				} else {
+					Asked
+				}
+			DynamicallyEqual({ left, right, answer, flipped })
+		}
+	}
+}
+
+## The second operand of `+`, `-` or `*` of two `Integer`s, the top at
+## `right`: a literal's integer of 32 bits (`checked`'s origins say where
+## the top came from) as an immediate of a sum or a difference.
+integer_operation : {
+	operator : Ast.BinaryOperator,
+	right : X86.Mem,
+	checked : IndexLowering.Checked,
+	depth : U64,
+} -> OperatorLowering.IntegerOperation
+integer_operation = |{ operator, right, checked, depth }| {
+	literal =
+		if checked.origins.len() == depth {
+			match checked.origins.last() {
+				Ok(Literal(number)) if number >= -2147483648.0 and number <= 2147483647.0 =>
+					Ok(LoweringBasics.whole_of_literal(number))
+				_ => Err(Unknown)
+			}
+		} else {
+			Err(Unknown)
+		}
+	match (operator, literal) {
+		(Add, Ok(whole)) => AddedImmediate(whole)
+		(Subtract, Ok(whole)) => TakenImmediate(whole)
+		(Add, _) => Added(right)
+		(Subtract, _) => Taken(right)
+		_ => Multiplied(right)
+	}
+}
+
+## The statements of an `Integer`'s second operand on `rax`.
+integer_operation_items : OperatorLowering.IntegerOperation -> List(Assembly.Statement)
+integer_operation_items = |operation|
+	match operation {
+		AddedImmediate(whole) => [Emit.plus_imm(Rax, whole)]
+		TakenImmediate(whole) => [Emit.minus_imm(Rax, whole)]
+		Added(right) => [Emit.load(Rcx, right), Emit.plus(Rax, Rcx)]
+		Taken(right) => [Emit.load(Rcx, right), Emit.minus(Rax, Rcx)]
+		Multiplied(right) => [Emit.load(Rcx, right), Instruction(Imul({ to: Rax, from: Rcx }))]
+	}
 
 ## A bitwise operator's symbol, for its refusal.
 bitwise_symbol : Ast.BinaryOperator -> Str
@@ -1975,34 +2209,47 @@ constant_remainder_items = |site, { kind, left, divisor, slow_items }| {
 		.append(Emit.mark(done_label))
 }
 
-## `%` of the `Integer` at `left`, at least 0, by the one at `right`, whose
-## range holds no 0 (`LoweringBasics.integer_arithmetic` says so), the
-## remainder at `left`. A divisor whose range is one value is a constant of
-## that size (`n % -d` is `n % d`): 1 gives 0, a power of two up to 2^31 an
-## `and`, any other the magic multiply. Any other divisor takes a 32-bit
-## `div` when both ranges fit one (TypedLowering's `fits_div32`), else an `idiv`, whose
-## remainder has the dividend's sign, as `%`'s has.
+## How `%` of an `Integer`, at least 0, by one whose range holds no 0
+## (`LoweringBasics.integer_arithmetic` says so) finds its remainder. A
+## divisor whose range is one value is a constant of that size (`n % -d` is
+## `n % d`): 1 gives 0, a power of two up to 2^31 an `and`, any other the
+## magic multiply. Any other divisor takes a 32-bit `div` when both ranges
+## fit one (TypedLowering's `fits_div32`), else an `idiv`, whose remainder
+## has the dividend's sign, as `%`'s has.
+integer_remainder_way : {
+	dividend : LoweringBasics.Kind,
+	divisor : LoweringBasics.Kind,
+} -> OperatorLowering.IntegerRemainder
+integer_remainder_way = |{ dividend, divisor }|
+	match MagicDivision.constant_size(divisor).map_ok(|size| (size, ConstantDivisor.way_of(size))) {
+		Ok((_, One)) => ByOne
+		Ok((size, Power(_))) if size <= 2147483648 => Masked((size - 1).to_i64_wrap())
+		Ok((size, _)) => Magic(size)
+		Err(Unknown) if TypedLowering.fits_div32({ dividend, divisor }) => Divided32
+		Err(Unknown) => Divided64
+	}
+
+## The statements of `%` of the `Integer` at `left` by the one at `right`,
+## the way `integer_remainder_way` chose, the remainder at `left`.
 integer_remainder_items : {
 	left : X86.Mem,
 	right : X86.Mem,
-	dividend : LoweringBasics.Kind,
-	divisor : LoweringBasics.Kind,
+	way : OperatorLowering.IntegerRemainder,
 } -> List(Assembly.Statement)
-integer_remainder_items = |{ left, right, dividend, divisor }|
-	match MagicDivision.constant_size(divisor).map_ok(|size| (size, ConstantDivisor.way_of(size))) {
-		Ok((_, One)) => [Emit.zero(Rax), Emit.store(left, Rax)]
-		Ok((size, Power(_))) if size <= 2147483648 => [
+integer_remainder_items = |{ left, right, way }|
+	match way {
+		ByOne => [Emit.zero(Rax), Emit.store(left, Rax)]
+		Masked(mask) => [
 			Emit.load(Rax, left),
-			Emit.bit_and_imm(Rax, (size - 1).to_i64_wrap()),
+			Emit.bit_and_imm(Rax, mask),
 			Emit.store(left, Rax),
 		]
-		Ok((size, _)) =>
+		Magic(size) =>
 			[Emit.load(Rcx, left)]
 				.concat(MagicDivision.magic_remainder_items({ divisor: size, signed: False }))
 				.append(Emit.store(left, Rcx))
-		Err(Unknown) if TypedLowering.fits_div32({ dividend, divisor }) =>
-			TypedLowering.div32_items({ left, right }).append(Emit.store(left, Rdx))
-		Err(Unknown) => [
+		Divided32 => TypedLowering.div32_items({ left, right }).append(Emit.store(left, Rdx))
+		Divided64 => [
 			Emit.load(Rax, left),
 			Instruction(Cqo),
 			Emit.load(Rcx, right),
