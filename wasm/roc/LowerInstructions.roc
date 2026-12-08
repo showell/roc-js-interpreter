@@ -16,7 +16,6 @@ import Math
 import Objects
 import Strings
 import Wasm
-import x86.LoweringBasics
 import LowerTypes
 import LowerStack
 import LowerTraps
@@ -191,7 +190,8 @@ LowerInstructions :: [].{
 			Ok(found) => found.scalar == Whole64 and context.bounded_steps.contains(at)
 			Err(_) => False
 		}
-		small = is_small_product(context, { at, trap })
+		# A product LowerProducts.roc's `small_products` proves needs no check.
+		small = context.small_products.contains(at)
 		if bounded or small or LowerTraps.index_sum_trap(context, { at, low: made }).is_ok() {
 			Ok(made)
 		} else {
@@ -453,17 +453,6 @@ is_whole_answer = |context, place| match context.operations.get({ node: Binary, 
 	_ => False
 }
 
-## Whether the `*` at `at` is a product its operands' ranges hold within the
-## range of its trap's type (LowerSelects.roc's `small_products`): `i64.mul`
-## of two `Integer`s is exact there and the trap can't fire, so it is made
-## with neither the size test nor the range trap.
-is_small_product : Context, { at : U64, trap : Try(LoweringBasics.Trap, [NoTrap]) } -> Bool
-is_small_product = |context, { at, trap }|
-	match (context.small_products.get(at), trap) {
-		(Ok(range), Ok(found)) => range.low >= found.range.low and range.high <= found.range.high
-		_ => False
-	}
-
 ## One instruction lowered onto the run (`instruction_lowered`).
 instruction_made : Context,
 {
@@ -687,13 +676,11 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 	Binary(operator, place) => {
 		# An `i64` product whose range kava traps may be past 2^63, where
 		# `i64.mul` wraps (`checked_product_instructions`), unless its operands'
-		# ranges hold it within its type's (`is_small_product`).
-		product_trap = LowerTraps.trap_of(context, Binary(Multiply, place))
-		checked = match product_trap {
-			Ok(found) => {
-				small = is_small_product(context, { at, trap: product_trap })
+		# ranges hold it within its type's (LowerProducts.roc's `small_products`).
+		small = context.small_products.contains(at)
+		checked = match LowerTraps.trap_of(context, Binary(Multiply, place)) {
+			Ok(found) =>
 				operator == Multiply and found.scalar == Whole64 and found.overflow != "" and !small
-			}
 			Err(_) => False
 		}
 		size = low.stack_entries.len()
