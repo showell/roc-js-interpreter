@@ -533,7 +533,13 @@ Webs :: [].{
 						},
 				)
 			none_loaded_before = loads.all(|load| load.at >= point)
-			if !clashes.is_empty() and !before.is_empty() and none_loaded_before and straight {
+			# The reload writes the register: the lowering reads it no more
+			# from the point on before writing it again.
+			read_on = match busy_parts.get(point - 1) {
+				Ok(one) => U32.bitwise_and(one.read_after, bit_of(register)) != 0
+				Err(_) => True
+			}
+			if !clashes.is_empty() and !before.is_empty() and none_loaded_before and straight and !read_on {
 				Ok(point)
 			} else {
 				Err(NoSplit)
