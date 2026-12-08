@@ -136,7 +136,7 @@ Each: x86/kava.shale's corpus and transcripts, the new tests under
 `record_code` and `routine_of` are a second home for the boolean layout. A
 follow-up lane makes it read ItemLayouts.
 
-## 4a. Ranged words: an `i64[]`'s items with a range (design, for review)
+## 4a. Ranged words: an `i64[]`'s items with a range (built, W1c)
 
 **Why.** Walking nibble's `places` as words cost 46.6% at rung 1 (W1b's
 first build): a word read is an `Integer` of the whole i64 range, where the

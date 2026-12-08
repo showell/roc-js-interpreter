@@ -6119,7 +6119,6 @@ numbers_escaping = |site, { instruction, state }| {
 			Ok(Ready(kind)) => numbers(kind)
 			_ => False
 		}
-	all_numbers = |count| kinds.drop_first(kinds.len() - count).all(|kind| kind == Number)
 	takes_each = |made, count|
 		match site.context.program.codes.get(made) {
 			Ok(callee) => callee.arguments == Each(count)
@@ -6138,7 +6137,7 @@ numbers_escaping = |site, { instruction, state }| {
 		GetIndex(_) => numbers(below(0)) or (numbers(below(1)) and !is_number_index(below(0)))
 		SetIndex(_) =>
 			if numbers(below(2)) {
-				!is_number_index(below(1)) or below(0) != Number
+				!is_number_index(below(1)) or !item_storable(below(2), below(0))
 			} else {
 				within(2)
 			}
@@ -6147,7 +6146,7 @@ numbers_escaping = |site, { instruction, state }| {
 		CallIndexed({ count, written: _, at: _ }) => within(count + 2)
 		CallMethod({ name: _, site: { count, written: _, at: _ } }) =>
 			if below(count) == Method("push") and numbers(below(count + 1)) {
-				!all_numbers(count)
+				!kinds.take_last(count).all(|kind| item_storable(below(count + 1), kind))
 			} else {
 				within(count + 2)
 			}
@@ -6164,6 +6163,13 @@ numbers_escaping = |site, { instruction, state }| {
 		_ => within(kinds.len())
 	}
 }
+
+## Whether a value of kind `item` may be stored into an array of numbers
+## without escaping it: a number, or an `Integer` where the array's items
+## are words, which take an `Integer` as it is (RawArrays' `holds_integers`).
+item_storable : LoweringBasics.Kind, LoweringBasics.Kind -> Bool
+item_storable = |array, item|
+	item == Number or (LoweringBasics.is_integer(item) and RawArrays.holds_integers(array))
 
 ## Whether the value a `for ... of` walks, on top of the stack, is known to
 ## be an array or a string, which `IterStart` makes one.
@@ -6220,19 +6226,36 @@ literal_array_kind : LoweringBasics.Site,
 } -> LoweringBasics.Kind
 literal_array_kind = |site, { item_kinds, unconverted }| {
 	rule = site.context.arrays
-	whole = !unconverted.is_empty() and unconverted.all(LoweringBasics.is_integer)
-	match unconverted.first() {
-		Ok(first) if rule == IntegerItems and whole =>
-			match unconverted.drop_first(1).fold(first, LoweringBasics.integer_hull) {
-				Integer(range) => Integers(range)
-				_ => crash "Lowering.literal_array_kind: a hull of Integers"
-			}
-		_ =>
+	match literal_hull(site, unconverted) {
+		Ok({ low, high }) => Integers({ low, high, laid: Boxed })
+		Err(NotWhole) =>
 			if rule != AnyItems and item_kinds.all(|kind| kind == Number) {
 				Numbers
 			} else {
 				Array(Boxed)
 			}
+	}
+}
+
+## The hull of an array literal's items under the `IntegerItems` rule
+## (`INTEGER ARRAYS` in the header, the one home of an array's item range),
+## when each was an `Integer` before it was made a double (`unconverted`);
+## `NotWhole` under any other rule or for any other items. A boxed literal
+## (`literal_array_kind`) and an `i64[]`'s words (`raw_made`) take it.
+literal_hull : LoweringBasics.Site,
+List(LoweringBasics.Kind) -> Try(
+	{ low : I64, high : I64 },
+	[NotWhole],
+)
+literal_hull = |site, unconverted| {
+	whole = !unconverted.is_empty() and unconverted.all(LoweringBasics.is_integer)
+	match unconverted.first() {
+		Ok(first) if site.context.arrays == IntegerItems and whole =>
+			match unconverted.drop_first(1).fold(first, LoweringBasics.integer_hull) {
+				Integer(range) => Ok(range)
+				_ => crash "Lowering.literal_hull: a hull of Integers"
+			}
+		_ => Err(NotWhole)
 	}
 }
 
@@ -6300,15 +6323,24 @@ RawAccess : {
 
 ## A literal kava types an array laid out raw (LaidOut.roc): made with room
 ## for its `count` items, each item's bits made its layout's. Its items lie
-## on the stack, so the allocation's collection finds them.
+## on the stack, so the allocation's collection finds them. An `i64[]`'s
+## words of whole-number literals take their hull (`literal_hull`), as a
+## boxed literal does (x86/ARRAY_LAYOUTS.md, §4a); `unconverted` are the
+## items' kinds before they were made doubles.
 raw_made :
 	LoweringBasics.Site,
 	{
 		lowering : RawArrays.RawLowering,
 		state : LoweringBasics.State,
 		count : U64,
+		unconverted : List(LoweringBasics.Kind),
 	} -> LoweringBasics.Lowered
-raw_made = |site, { lowering, state, count }| {
+raw_made = |site, { lowering, state, count, unconverted }| {
+	made_kind =
+		match (lowering.layout, literal_hull(site, unconverted)) {
+			(Words64, Ok({ low, high })) => Integers({ low, high, laid: Words64 })
+			_ => Array(lowering.layout)
+		}
 	base = state.stack_kinds.len() - count
 	made = |_| {
 		var $made = [
@@ -6335,7 +6367,7 @@ raw_made = |site, { lowering, state, count }| {
 	}
 	LoweringBasics.falling(
 		LoweringBasics.site_items(site, made),
-		LoweringBasics.with_top(LoweringBasics.without_top(state, count), Array(lowering.layout)),
+		LoweringBasics.with_top(LoweringBasics.without_top(state, count), made_kind),
 	)
 }
 
@@ -6353,6 +6385,7 @@ raw_read = |site, { lowering, instruction, state, checked }| {
 			Err(NoTrap) => [Emit.jmp(lowering.outside_stop_label)]
 		}
 	access = item_access(state, { checked, instruction })
+	item = raw_item_kind(LoweringBasics.kind_below(state, 1), lowering)
 	LoweringBasics.falling(
 		LoweringBasics.site_items(
 			site,
@@ -6371,9 +6404,19 @@ raw_read = |site, { lowering, instruction, state, checked }| {
 					},
 				),
 		),
-		LoweringBasics.with_top(LoweringBasics.without_top(state, 2), lowering.item_kind),
+		LoweringBasics.with_top(LoweringBasics.without_top(state, 2), item),
 	)
 }
+
+## The kind of an item read from an array laid out raw: its layout's, or an
+## `Integer` within the array's range where the lowering knows one
+## (`Integers`, x86/ARRAY_LAYOUTS.md, §4a).
+raw_item_kind : LoweringBasics.Kind, RawArrays.RawLowering -> LoweringBasics.Kind
+raw_item_kind = |array, lowering|
+	match array {
+		Integers({ low, high, laid: _ }) => Integer({ low, high })
+		_ => lowering.item_kind
+	}
 
 ## An item of an array laid out raw written in line; at the length, an
 ## append (its layout's `stored_at_end_label`), after which a loop's kept
@@ -6431,9 +6474,9 @@ X86.Mem -> {
 }
 item_integer = |array, place|
 	match array {
-		Integers(range) => {
+		Integers({ low, high, laid: _ }) => {
 			statements: LoweringBasics.truncated_items({ from: place, to: place }),
-			kind: Integer(range),
+			kind: Integer({ low, high }),
 		}
 		_ => { statements: [], kind: Number }
 	}
@@ -6671,7 +6714,15 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				match site.context.proved_kinds.operations.get({ node: ArrayLit, at }) {
 					Ok(kind) =>
 						RawArrays.of_kind(kind).map_ok(
-							|lowering| raw_made(site, { lowering, state, count }),
+							|lowering| raw_made(
+								site,
+								{
+									lowering,
+									state,
+									count,
+									unconverted: unconverted.take_last(count),
+								},
+							),
 						)
 					Err(_) => Err(NotRaw)
 				}
@@ -7411,40 +7462,41 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			target = LoweringBasics.forward(site, exit)
 			exit_label = LoweringBasics.place_label(site.context, target)
 			walked = LoweringBasics.slot_kind(site, { state, slot, name: "a walk" })?
-			{ stepped, item } = match walked {
-				Array(Boxed) | Numbers | Integers(_) => {
-					boxed = walked == Array(Boxed)
-					read = item_integer(walked, next_place)
-					item_kind =
-						if boxed {
-							Value
-						} else {
-							read.kind
-						}
-					{
-						stepped: IndexLowering.walk_step_items({
-							slot,
-							stored: next_place,
-							exit: exit_label,
-							laid: Boxed,
-						}).concat(read.statements),
-						item: item_kind,
-					}
+			{ stepped, item } = match RawArrays.of_kind(walked) {
+				# An array laid out raw: its item read by its layout's lowering, a
+				# value of its item's kind (within the array's range where the
+				# lowering knows one, `raw_item_kind`).
+				Ok(lowering) => {
+					stepped: IndexLowering.walk_step_items({
+						slot,
+						stored: next_place,
+						exit: exit_label,
+						laid: Raw(lowering),
+					}),
+					item: raw_item_kind(walked, lowering),
 				}
-				_ =>
-					match RawArrays.of_kind(walked) {
-						# An array laid out raw: its item read by its layout's
-						# lowering, a value of its item's kind.
-						Ok(lowering) => {
-							stepped: IndexLowering.walk_step_items({
-								slot,
-								stored: next_place,
-								exit: exit_label,
-								laid: Raw(lowering),
-							}),
-							item: lowering.item_kind,
+				Err(NotRaw) =>
+					match walked {
+						Array(Boxed) | Numbers | Integers(_) => {
+							boxed = walked == Array(Boxed)
+							read = item_integer(walked, next_place)
+							item_kind =
+								if boxed {
+									Value
+								} else {
+									read.kind
+								}
+							{
+								stepped: IndexLowering.walk_step_items({
+									slot,
+									stored: next_place,
+									exit: exit_label,
+									laid: Boxed,
+								}).concat(read.statements),
+								item: item_kind,
+							}
 						}
-						Err(NotRaw) => {
+						_ => {
 							called = [
 								Emit.load(Rdi, LoweringBasics.slot_place(slot)),
 								Emit.load(Rsi, LoweringBasics.slot_place(slot + 1)),
