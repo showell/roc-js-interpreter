@@ -447,8 +447,8 @@ LowerOperators :: [].{
 			(Other(_), True) => Err(NoWay)
 		}
 
-	## `divTrunc` or `divFloor` of two `Integer`s, each read by its code, as a
-	## double: the zero divisor trapped first, as the doubles' path traps it;
+	## `divTrunc` or `divFloor` of two `Integer`s, each read by its code, as an
+	## `Integer`: the zero divisor trapped first, as the doubles' path traps it;
 	## then i64's `div_s` (never a trap: -1 can't meet -2^63 here), less one for
 	## `divFloor` where a remainder is left and the signs differ. A division
 	## paired with a `%` (LowerDivisions.roc) makes its truncated quotient into
@@ -459,7 +459,11 @@ LowerOperators :: [].{
 	## of a whole n by 1/b or more can't round to n, since n · b < 2^53. A
 	## quotient of 0 is 0 whatever the signs: an integer holds no -0
 	## (kava/LANGUAGE.md, "No -0"). Then the quotient's range trapped by the
-	## trap's type (`-2^31 / -1` past `i32`'s), with the doubles' message.
+	## trap's type (`-2^31 / -1` past `i32`'s), with the doubles' message, in
+	## `i64` as `range_guarded` tests a range: the quotient, waiting in the
+	## `i64` local `kept`, less the range's lowest is past its width unsigned
+	## when it is outside. A quotient of two `Integer`s is within 2^53, so no
+	## double is made, and a `%` of it after takes it as it is.
 	integer_division_instructions : Context,
 	{
 		low : Low,
@@ -468,6 +472,7 @@ LowerOperators :: [].{
 		floored : Bool,
 		trap : LoweringBasics.Trap,
 		quotient : Quotient,
+		kept : U64,
 	} -> List(Wasm.Instruction)
 	integer_division_instructions = |context, division| {
 		{
@@ -477,9 +482,8 @@ LowerOperators :: [].{
 			floored,
 			trap,
 			quotient,
+			kept,
 		} = division
-		value = low.frame
-		(lowest, highest) = LowerTraps.whole_range(trap.range)
 		divided = List.join([dividend_instructions, divisor_instructions, [I64DivS]])
 		quotient_made = match quotient {
 			Alone => divided
@@ -520,19 +524,16 @@ LowerOperators :: [].{
 			[End],
 			quotient_made,
 			floor_step,
-			[F64ConvertI64S, LocalSet(value)],
 			[
-				LocalGet(value),
-				F64Const(lowest),
-				F64Lt,
-				LocalGet(value),
-				F64Const(highest),
-				F64Gt,
-				I32Or,
+				LocalTee(kept),
+				I64Const(trap.range.low),
+				I64Sub,
+				I64Const(trap.range.high - trap.range.low),
+				I64GtU,
 				If(Empty),
 			],
 			LowerTraps.trap_call_instructions(context, { low, message: trap.overflow }),
-			[End, LocalGet(value)],
+			[End, LocalGet(kept)],
 		])
 	}
 }

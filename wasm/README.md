@@ -113,7 +113,14 @@ supervision.
   the same two integer locals take one `div_s`** (roc/LowerDivisions.roc):
   when one follows the other on every path, neither local written between,
   the first makes the truncated quotient into a local and the `%` is
-  `a - q * b`; each zero trap fires where it did.
+  `a - q * b`; each zero trap fires where it did. A `divTrunc` or
+  `divFloor` of two `Integer`s answers an `Integer`, its range tested in
+  `i64`, so a `%` of the quotient takes it with no double between.
+  **A conditional of two integer arms after a comparison is an `i64`
+  `select`** (roc/LowerSelects.roc; fib's carry, `s >= BASE ? 1 : 0`):
+  each arm a whole literal or a plain `Integer` local, no other jump
+  landing inside, arms 1 and 0 the comparison's answer widened. Its shape is
+  x86/roc/IntegerSelect.roc's, js-x86's `setcc` and `cmov` select's too.
   **The bitwise operators** of two integers (kava's types give them `i32`s
   alone) are the `i32` instruction on the two wrapped, the answer widened
   back, `>>>`'s unsigned. Of
@@ -630,6 +637,16 @@ back below the length by the next, so it keeps its trap. In squares this is
 `row * width + right`'s `+`. The deterministic count (cachegrind under
 node, 2 maps) went from 617.0M instructions and 64.6M branches to 592.4M and
 61.0M.
+
+**A product its operands bound has neither test** (LowerSelects.roc's
+`small_products`): a plain `Integer` local, no parameter, that only whole
+literals and integer selects of two literals write holds their range, and a
+`*` of such a local, a whole literal or a function's top-level constant
+written as one, by another, whose product's range lies within the trap's
+type, is a plain `i64.mul` with no size test and no range trap. Fib's
+`carry * BASE` is one, 0 or 1 times 10^7. One write of anything else (a
+parameter, a sum) leaves the local out, and arms whose range times the other
+operand can pass 2^53 keep the trap (wasm/tests/traps/select-product.kava).
 
 **A product the loop never changes is made before it** (LowerLoops.roc's
 `invariant_products`). The allow-list is a `*` in the

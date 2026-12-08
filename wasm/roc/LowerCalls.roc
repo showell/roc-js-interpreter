@@ -35,8 +35,10 @@ LowerCalls :: [].{
 	## no -0 (kava/LANGUAGE.md, "No -0"): `+ 0` makes -0 0 and leaves every
 	## other value as it is. Each
 	## failing test is checked mode's throw (the trap routine, a conversion's
-	## message with its value). The conversion's name under the arguments has
-	## no value, so it leaves the stack with them.
+	## message with its value). A division of two `Integer`s is `i64`'s, its
+	## quotient an `Integer` (`integer_division_instructions`). The
+	## conversion's name under the arguments has no value, so it leaves the
+	## stack with them.
 	conversion_called : Context,
 	{
 		low : Low,
@@ -77,11 +79,14 @@ LowerCalls :: [].{
 					floored: name == "divFloor",
 					trap,
 					quotient,
+					# The quotient's own depth, where the conversion's name, which
+					# has no value, stood.
+					kept: LowerStack.depth_local(ready, { depth: size - 3, kind: Integer }),
 				},
 			)
 			# The conversion's name under the arguments leaves with them.
 			rest = { ..ready, stack_entries: ready.stack_entries.take_first(size - 3) }
-			return Ok(LowerStack.push(rest, { kind: Number, instructions: code }))
+			return Ok(LowerStack.push(rest, { kind: Integer, instructions: code }))
 		}
 		# A whole dividend over a literal divisor of at least 1 (`is_safe_divisor`
 		# kept it whole) is divided in `i64` by the divisor's way
