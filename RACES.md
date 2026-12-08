@@ -37,19 +37,19 @@ Every verdict on this page was taken the same way (x86/LADDER.md, "Rung 3: verdi
 
 ## The verdict log
 
-Every verdict run adds its rows at the bottom, oldest first, each with the same columns. "Kava since" compares the Kava contestant's time with its own previous row for that race and target. That is where a gain shows, since Roc's time moves only with the box. "What changed" names the commits between the two rows that touched the compiler.
+The log races our compiler against itself. Every verdict run adds its rows at the bottom, oldest first, each with the same columns. "Speed change" compares the Kava contestant's time with its own previous row for that race and target, and "what changed" names the commits between the two rows that touched the compiler. Roc's time and the comparison with it come last: Roc is the target, not the measure of a change.
 
 The log starts on 2026-12-08, with the standings above as its baseline. Earlier verdicts, recorded less systematically, are in git: `git show 5a0dd86d:x86/RACES.md`.
 
-| date | race | target | master | Kava | Roc | against Roc | Kava since | what changed |
+| date | race | target | master | Kava | speed change | what changed | Roc | against Roc |
 |---|---|---|---|---|---|---|---|---|
-| 12-07 | city | x86 | 97d592cc | 27.06 s | 28.18 s | 4% faster | | baseline; lookups unequal (see Fairness) |
-| 12-08 | fib | x86 | 30a32955 | 37.78 s | 55.17 s | 32% faster | | baseline; load 1.2 to 2.0, another lane building |
-| 12-08 | squares | x86 | 037addf9 | 5.42 s | 5.33 s | even, 2% slower | | baseline |
-| 12-08 | nibble | x86 | 037addf9 | 22.13 s | 20.73 s | 7% slower | | baseline |
-| 12-08 | squares | wasm | 9ed39eff | 6.18 s | 11.39 s | 46% faster | | baseline |
-| 12-08 | nibble | wasm | 5f311f98 | 80.16 s | 27.67 s | 2.90x slower | | baseline |
-| 12-08 | fib | wasm | 5f311f98 | 134.78 s | 95.49 s | 1.41x slower | | baseline |
+| 12-07 | city | x86 | 97d592cc | 27.06 s | | baseline; lookups unequal (see Fairness) | 28.18 s | 4% faster |
+| 12-08 | fib | x86 | 30a32955 | 37.78 s | | baseline; load 1.2 to 2.0, another lane building | 55.17 s | 32% faster |
+| 12-08 | squares | x86 | 037addf9 | 5.42 s | | baseline | 5.33 s | even, 2% slower |
+| 12-08 | nibble | x86 | 037addf9 | 22.13 s | | baseline | 20.73 s | 7% slower |
+| 12-08 | squares | wasm | 9ed39eff | 6.18 s | | baseline | 11.39 s | 46% faster |
+| 12-08 | nibble | wasm | 5f311f98 | 80.16 s | | baseline | 27.67 s | 2.90x slower |
+| 12-08 | fib | wasm | 5f311f98 | 134.78 s | | baseline | 95.49 s | 1.41x slower |
 
 ## What is not here
 
