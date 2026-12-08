@@ -206,7 +206,11 @@ supervision.
   (`KavaProgram.read`), a program kava refuses is refused in kava's words
   (`js-to-wasm: kava: ...`), and a function whose parameters kava's types
   leave unknown, or a `let`, `const` or `for...of` name with no proved type,
-  is refused naming it and the fix (type it). kava's conversions
+  is refused naming it and the fix (type it). A pattern's names are each
+  checked at their own places (kava proves a typed Map's `[key, value]`),
+  and one with no type is refused with the typed read that replaces it; an
+  empty array literal with no type (`const a = []`) takes its items from
+  its pushes and stores, as a typed one does (below, "Values"). kava's conversions
   (`toNumber`, `toI32`, `toI64`, `divTrunc`) are lowered on doubles, the
   narrowing ones trapping (`unreachable`) off their range, and kava's traps
   reach js-x86's analysis (`Lowering.program_analysis_with`). Its `roc

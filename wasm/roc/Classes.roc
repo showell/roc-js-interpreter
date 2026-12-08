@@ -29,6 +29,7 @@
 ## static method, a constructor that does more than set its fields from its
 ## parameters and literals, and a field of a kind the lowering's objects
 ## don't hold.
+import js.Ast
 import js.Bytecode
 import Fields
 import Objects
@@ -68,13 +69,33 @@ Classes :: [].{
 						made = class_made(program, { main_ops: main.ops, maker: index, names })?
 						$classes = $classes.append(made)
 					}
-					Construct(_) => return Err("a `new` of a value that isn't a class")
+					Construct({ callee, at, .. }) => {
+						place = "line ${at.line.to_str()}, column ${at.column.to_str()}"
+						return Err("${construct_refusal(callee)} (${place})")
+					}
 					InstanceOf(_) => return Err("`instanceof`")
 					_ => {}
 				}
 			}
 		}
 		Ok($classes)
+	}
+
+	## Why a `new` of anything but a class the program declares is refused,
+	## by what it makes: a builtin's name, another name, or no name at all.
+	construct_refusal : Ast.Expression -> Str
+	construct_refusal = |callee| {
+		declared = "only `new C(...)` of a class the program declares is compiled"
+		match callee {
+			Name(name, _, _) if name == "Map" or name == "Set" => {
+				"`new ${name}`: a ${name} isn't compiled yet"
+			}
+			Name(name, _, _) => {
+				undeclared = "`${name}` is no class the program declares"
+				"`new ${name}`: ${undeclared}, and ${declared}"
+			}
+			_ => "a `new` of a value that is no class's name: ${declared}"
+		}
 	}
 
 	## The class whose instances an object of `shape` is, by its mark and its
