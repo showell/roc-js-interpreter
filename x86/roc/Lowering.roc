@@ -142,6 +142,7 @@ import IntegerSlots
 import OperatorLowering
 import OwnedLowering
 import TypedLowering
+import Unrolling
 import Registers
 import Remarks
 import Runtime
@@ -421,10 +422,11 @@ inlined_lowering = |threaded, { flip, limits, proved: as_given, recount }| {
 	)
 }
 
-## A program lowered by `rules_items` with its object literals scalar
-## replaced first (ScalarReplacement.roc, the sites ScalarSites.roc
-## decides), or as it is when no site is replaced or the replaced program is
-## refused, so replacement never refuses a program: the program lowered,
+## A program lowered by `rules_items` with its counted walks of a known
+## length unrolled first (Unrolling.roc), then its object literals scalar
+## replaced (ScalarReplacement.roc, the sites ScalarSites.roc decides), or
+## as it is when no walk or site is changed or the changed program is
+## refused, so neither rewrite ever refuses a program: the program lowered,
 ## its lowering, and `remarks` (made before the rewrite, Inlining's) each
 ## moved to its place in that program. The fallback is the whole
 ## program's: a refusal is a text, naming no code to take back alone.
@@ -441,6 +443,28 @@ replaced_rules : Bytecode.Program,
 	remarks : List(Remarks.Remark),
 } -> Try(ReplacedLowered, [Refused(Str), Uncountable])
 replaced_rules = |program, { limits, proved, remarks }| {
+	# The counted walks of a known length unrolled first (Unrolling.roc), and
+	# the program as it was when that one is refused.
+	unrolling = Unrolling.unrolled_program(program)
+	if unrolling.walks > 0 {
+		unrolled = unrolled_remarks(remarks, unrolling.unrolled)
+		match scalar_rules(unrolling.program, { limits, proved, remarks: unrolled }) {
+			Ok(replaced) => return Ok(replaced)
+			Err(_) => {}
+		}
+	}
+	scalar_rules(program, { limits, proved, remarks })
+}
+
+## A program lowered by `rules_items` with its object literals scalar
+## replaced first, or as it is (`replaced_rules`' second half).
+scalar_rules : Bytecode.Program,
+{
+	limits : LoweringBasics.Limits,
+	proved : LoweringBasics.Proved,
+	remarks : List(Remarks.Remark),
+} -> Try(ReplacedLowered, [Refused(Str), Uncountable])
+scalar_rules = |program, { limits, proved, remarks }| {
 	replacing = ScalarReplacement.replaced_program(program)
 	if replacing.sites > 0 {
 		match rules_items(replacing.program, { limits, proved }) {
@@ -570,6 +594,24 @@ counted_remarks = |remarks, steps|
 					counted = steps.get(function) ?? crash "Lowering.counted_remarks: no steps"
 					at = CountedWalks.counted_place(counted, old)
 					{ ..remark, place: { ..remark.place, at: Instruction(at) } }
+				}
+			},
+	)
+
+## Remarks made before walks were unrolled, each at its places once each
+## code's walks are (Unrolling's `placed`): a place in an unrolled body is in
+## every copy, so its remark is made once a copy; a step's place goes.
+unrolled_remarks : List(Remarks.Remark), List(List(Unrolling.Walk)) -> List(Remarks.Remark)
+unrolled_remarks = |remarks, unrolled|
+	remarks.join_map(
+		|remark|
+			match remark.place.at {
+				Function => [remark]
+				Instruction(old) => {
+					walks = unrolled.get(remark.place.function) ?? crash "Lowering.unrolled_remarks: no walks"
+					Unrolling.placed(walks, old).map(
+						|at| { ..remark, place: { ..remark.place, at: Instruction(at) } },
+					)
 				}
 			},
 	)
