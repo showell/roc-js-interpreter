@@ -47,6 +47,37 @@ ItemLayouts :: [].{
 			Boxed
 		}
 
+	## What every backend handles of an array laid out as a layout, past a
+	## move, an item read or write at an index, its `length` and a pass to a
+	## parameter typed so: the methods it takes, whether the global
+	## `console`'s `log` prints it, and whether `for ... of` walks it. It is
+	## the one home of those uses: LaidOut.roc's rule allows a layout's array
+	## these and no others, so a program keeps a layout only where js-x86
+	## (RawArrays.roc) and js-to-wasm (wasm/roc/Arrays.roc) both handle every
+	## use. A layout no type is laid out in takes none.
+	uses_of : ItemLayouts.ItemLayout -> ItemLayouts.LayoutUses
+	uses_of = |layout|
+		match layout {
+			Bytes => {
+				methods: ["push", "join"],
+				prints: True,
+				walks: True,
+			}
+			Words64 => {
+				methods: ["push"],
+				prints: False,
+				walks: True,
+			}
+			Words32 | Doubles | Boxed => { methods: [], prints: False, walks: False }
+		}
+
+	## A layout's uses past the moves and the item accesses (`uses_of`).
+	LayoutUses : {
+		methods : List(Str),
+		prints : Bool,
+		walks : Bool,
+	}
+
 	## The bytes one item takes.
 	stride : ItemLayouts.ItemLayout -> U64
 	stride = |layout|

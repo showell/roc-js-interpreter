@@ -21,10 +21,10 @@
 ##   an array was stored, which these slices don't allow;
 ## - **a value that may be a source is read only by an allowed instruction**
 ##   (`is_allowed`): moved (a slot, a drop, a return), read or written at an
-##   index, its `length`, the methods its layout takes (RawArrays'
+##   index, its `length`, the methods its layout takes (ItemLayouts'
 ##   `methods`), printed by the global `console`'s `log` where its layout
 ##   prints (`prints`), or passed to a code whose parameter there is typed
-##   so, or walked by `for ... of` where its layout walks (RawArrays'
+##   so, or walked by `for ... of` where its layout walks (ItemLayouts'
 ##   `walks`: bytes, slice W1b). Anything else, a store into
 ##   an object, an array or a cell, a spread, any other method, `===`, an
 ##   untyped parameter, is off the list;
@@ -47,7 +47,6 @@ import ItemLayouts
 import KnownFunctions
 import LoopInvariants
 import LoweringBasics
-import RawArrays
 import Remarks
 
 LaidOut :: [].{
@@ -525,7 +524,7 @@ is_held = |known, { index, instruction, callee }| {
 ## **THE ALLOW-LIST.** Whether the instruction at `at` in `walk`'s code may
 ## read an array laid out as `layout` at the place `down` from the stack's
 ## top (0 the top): the methods it takes, and `console.log` where it prints,
-## by its layout's lowering (RawArrays').
+## by its layout's uses (ItemLayouts' `uses_of`, which both backends handle).
 is_allowed : {
 	walk : WalkedCode,
 	at : U64,
@@ -545,8 +544,8 @@ is_allowed = |
 	},
 | {
 	instruction = walk.code.ops.get(at) ?? crash "LaidOut.is_allowed: a reached place"
-	lowering = RawArrays.lowering_of(layout)
-	takes = |name| lowering.methods.contains(name)
+	uses = ItemLayouts.uses_of(layout)
+	takes = |name| uses.methods.contains(name)
 	match instruction {
 		Pop | SetLocal(_) | Return => True
 		GetIndex(_) => down == 1
@@ -555,7 +554,7 @@ is_allowed = |
 		# A `for ... of` walks its array in place: its step reads the hidden
 		# slot alone, by the layout's lowering (IndexLowering's
 		# `walk_step_items`), or as the counted loop's item read.
-		IterStart(_) => lowering.walks and down == 0
+		IterStart(_) => uses.walks and down == 0
 		MethodLookup(name, _) if name == "push" or name == "join" => takes(name)
 		CallMethod({ name: "push", site }) => takes("push") and site.count == 1 and down == 2
 		CallMethod({ name: "join", site }) => takes("join") and down == site.count + 1
@@ -564,7 +563,7 @@ is_allowed = |
 		# the layout's boxed copy), found as the lowering finds it; any other
 		# `log` is a method of the program's own.
 		CallMethod({ name: _, site }) if down < site.count =>
-			lowering.prints
+			uses.prints
 				and LoopInvariants.is_builtin_call(
 					walk.code.ops,
 					{

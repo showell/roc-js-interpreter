@@ -48,9 +48,10 @@ RawArrays :: [].{
 	##   which kava's checks trap first. Each may collect but the stop;
 	## - `item_kind`, the kind of an item read (`valued`);
 	## - `refusal_name`, the array's words in a refusal's text;
-	## - `methods`, the methods the lowering takes on such an array;
-	## - `prints`, whether `console.log` writes one (its boxed copy);
-	## - `walks`, whether `for ... of` walks one laid out (both do: an
+	## - `methods`, `prints` and `walks`, its uses (ItemLayouts' `uses_of`,
+	##   their one home): the methods the lowering takes on such an array,
+	##   whether `console.log` writes one (its boxed copy), and whether
+	##   `for ... of` walks one laid out (both do: an
 	##   `i64[]`'s words keep the lowering's item range, `Integers`,
 	##   x86/ARRAY_LAYOUTS.md, §4a);
 	## - `prepared`: the statements that make the bits of a value of a kind,
@@ -89,6 +90,7 @@ RawArrays :: [].{
 		raw =
 			raw_layouts.find_first(|entry| entry.layout == layout)
 				?? crash "RawArrays: no raw layout's code for this layout yet"
+		uses = ItemLayouts.uses_of(layout)
 		{
 			layout,
 			made_label: routine_label(raw, Made),
@@ -98,9 +100,9 @@ RawArrays :: [].{
 			outside_stop_label: routine_label(raw, OutsideStop),
 			item_kind: raw.item_kind,
 			refusal_name: raw.refusal_name,
-			methods: raw.methods,
-			prints: raw.prints,
-			walks: raw.walks,
+			methods: uses.methods,
+			prints: uses.prints,
+			walks: uses.walks,
 			prepared: raw.prepared,
 			stored: raw.stored,
 			valued: raw.valued,
@@ -141,7 +143,8 @@ RawArrays :: [].{
 ## made: its layout, its words in labels (an item's, `one`; the items',
 ## `many`), the least room its record holds, in bytes (its record's kind
 ## is HeapKinds' `raw_records`'),
-## what the lowering knows (`RawLowering`'s fields of the same names), and
+## what the lowering knows (`RawLowering`'s fields of the same names, but
+## the uses, ItemLayouts'), and
 ## how the boxed copy makes an item's value (`copied_setup_items` once, then
 ## `copied` for each item into a register, from a place, reading what the
 ## setup left in `rdi`).
@@ -152,9 +155,6 @@ RawLayout : {
 	least_room : I64,
 	item_kind : LoweringBasics.Kind,
 	refusal_name : Str,
-	methods : List(Str),
-	prints : Bool,
-	walks : Bool,
 	prepared : { register : X86.Register, kind : LoweringBasics.Kind } -> List(Assembly.Statement),
 	stored : X86.Mem -> List(Assembly.Statement),
 	valued : X86.Mem -> List(Assembly.Statement),
@@ -174,9 +174,6 @@ raw_layouts = [
 		least_room: 8,
 		item_kind: Boolean,
 		refusal_name: "a boolean[] laid out as bytes",
-		methods: ["push", "join"],
-		prints: True,
-		walks: True,
 		prepared: |{ register, kind: _ }| [Emit.bit_and_imm(register, 1)],
 		stored: |place| [Emit.byte_store(place, Al)],
 		valued: |place| [
@@ -197,9 +194,6 @@ raw_layouts = [
 		least_room: 32,
 		item_kind: Integer(KavaTypes.integer_range(Whole64)),
 		refusal_name: "an i64[] laid out as words",
-		methods: ["push"],
-		prints: False,
-		walks: True,
 		prepared: |{ register, kind }|
 			if LoweringBasics.is_integer(kind) {
 				[]

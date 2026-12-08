@@ -5,7 +5,8 @@
 # layout (Boxing), the typed IR both backends write from (Intermediate), the
 # rule for which slots keep a typed integer (IntegerSlots), what a constant
 # divisor's division becomes (ConstantDivisor), how an
-# array's items are laid out by their type (ItemLayouts), and which object
+# array's items are laid out by their type (ItemLayouts) and which programs
+# keep a layout (LaidOut), and which object
 # literals are scalar replaced (ScalarSites). It reads kava's
 # package for the facts kava proves (KavaProved's kinds and item types,
 # KavaTypingProved's sites), so each has one home.
@@ -22,6 +23,7 @@ package
 		Intermediate,
 		ItemLayouts,
 		KnownFunctions,
+		LaidOut,
 		Lowering,
 		LoweringBasics,
 		ScalarSites,
