@@ -208,7 +208,7 @@ Following the maintainer's rule (one algorithmic module, one entry point; loweri
 
 **What every slice must hold:**
 
-- `shale check.shale` green at the end of the slice.
+- `shale quality_assurance/run_default_gates.shale` green at the end of the slice.
 - Each new program is a wasm/tests/<name>.js original with its typed port kava/tests/wasm/<name>.kava. wasm/programs.shale holds it to node under node and wasmtime, and kava/wasm_ports.shale holds the ports one for one.
 - A trap goes in wasm/tests/traps/ with `// trap:`; a refusal goes in wasm/tests/refused/ with `// refused:`.
 - Maps.roc gets `expect`s in JsToWasm.roc's `roc test`.

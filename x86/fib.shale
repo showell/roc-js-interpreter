@@ -8,7 +8,7 @@
 -- exactly. From the repository's root:
 --
 --   shale x86/fib.shale             the check, then the times
---   shale x86/fib.shale timing=0    the check alone, as check.shale runs it
+--   shale x86/fib.shale timing=0    the check alone, as the default gates run it
 --
 -- The times are each the best of RUNS runs, wall clock and CPU, of the
 -- executable, of node, and of js-vm's release build (the bytecode VM), each

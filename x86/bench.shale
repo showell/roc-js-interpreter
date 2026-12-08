@@ -1,6 +1,6 @@
 -- budget: steps=200000000
 -- x86/bench.shale: the compiled programs against node, once node has warmed.
--- check.shale does not run it: timing on the 2-core box is too noisy to gate.
+-- The default gates do not run it: timing on the 2-core box is too noisy to gate.
 -- From the repository's root:
 --
 --   shale x86/bench.shale

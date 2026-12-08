@@ -3,7 +3,17 @@
 -- (three x86/programs.shale runs at once pushed the load to 5 and made SAT
 -- compiles time out). x86/programs.shale, x86/buildtime.shale,
 -- x86/kernels.shale, x86/ladder.shale's rungs, x86/cost.shale's counted runs
--- and check.shale take it; x86/heavy_lock_test.shale holds it to its rules.
+-- and the quality_assurance/ gates take it; x86/heavy_lock_test.shale holds
+-- it to its rules.
+--
+-- **A script outside x86/ loads this file through the `repos:` mount**
+-- (`use("repos:roc-js-interpreter/x86/heavy_lock.shale")`): the
+-- quality_assurance/ gates, kava/compile_scaling.shale,
+-- wasm/lowering_scaling.shale, wasm/bench.shale and tools/profile.shale. A
+-- `use` path is beside the script or a mount's, and `repos:` is the main
+-- checkout, not a lane's, so a lane's run of those scripts takes master's
+-- copy of this file: a lane that changes the lock's rules sees them only in
+-- x86/'s own scripts until it merges.
 --
 --   local held = heavy_lock(WHO)     -- at the tier's start
 --   ...
@@ -15,7 +25,7 @@
 -- it), the time it took the lock and its script.
 --
 -- **A taker that finds it held** looks at the holder:
---   - **a run above this one** (check.shale running x86/programs.shale,
+--   - **a run above this one** (run_default_gates.shale running x86/programs.shale,
 --     x86/ladder.shale running x86/cost.shale): its process is alive but
 --     `procs()` does not list it, as `procs()` never lists this run or a
 --     process above it. The taker goes on under its lock, saying so, and
@@ -112,7 +122,7 @@ end
 function heavy_try(slot, where, me, who, whole)
   -- A holder `procs()` lists is another live run's: busy, told without
   -- starting a program, so a long wait stays inside a caller's budget of
-  -- programs (a 14-minute wait behind check.shale ran one out, 2026-12-08).
+  -- programs (a 14-minute wait behind the default gates ran one out, 2026-12-08).
   local seen = heavy_holder(slot)
   if seen ~= nil and not (seen.pid == me.pid and seen.start == me.start) and heavy_listed(seen) then
     return {state = "busy", holder = seen}
@@ -225,7 +235,7 @@ function heavy_lock(who, opts?)
     -- A look at a busy slot starts no program (heavy_try asks `procs()`
     -- first), but it lists every process, and a run's arena keeps all it ever made until it collects: a wait of
     -- a few minutes ran a caller out of its arena (16 MiB unset, 2026-11-29,
-    -- kava/compile_scaling.shale behind a check.shale). The loop's state is
+    -- kava/compile_scaling.shale behind the default gates). The loop's state is
     -- a few small values, so a collection here keeps a wait's memory flat
     -- however long it lasts.
     yield()

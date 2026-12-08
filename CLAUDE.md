@@ -9,14 +9,18 @@ The general habits are roc-apps' (its `CLAUDE.md`, `docs/roc-style.md` and
 `docs/roc-notes.md`): the Roc quality standard, the commit and gate rules,
 Shale for every shell step. This file adds only what is particular here.
 
-- **The gate** is `shale check.shale`, from the root. A change is done when
-  it prints `check: N of N passed`. `shale check.shale counts=1` is the
-  tier run after every merge, beside the default run on the merged tree:
-  every canvas demo's check (canvas/*/, each named in its README), which
-  only it runs. `shale check.shale js=1` is the allocation tier,
-  `shale check.shale scaling=1` is the compile-scaling tier, run before any
-  merge that touches kava/, and `js/build.shale` and `js-book/book.shale`
-  are the page's and the book's own gates. The benchmark ladder's rung 1
+- **The gates** start in `quality_assurance/` (its README lists them), one
+  zero-argument script a tier, run from the root. A change is done when
+  `shale quality_assurance/run_default_gates.shale` prints
+  `run_default_gates: N of N passed`.
+  `quality_assurance/run_canvas_demo_gates.shale` is run after every
+  merge, beside the default gates on the merged tree: every canvas demo's
+  check (canvas/*/, each named in its README), which only it runs.
+  `run_js_vm_allocation_gates.shale` is the allocation tier,
+  `run_compile_scaling_gates.shale` is the compile-scaling tier, run before
+  any merge that touches kava/, `run_playground_programs_on_x86_gates.shale`
+  holds the playground's programs on x86, and `js/build.shale` and
+  `js-book/book.shale` are the page's and the book's own gates. The benchmark ladder's rung 1
   (x86/LADDER.md) holds the kernels' optimization remarks to their goldens.
 - **Hold a count exactly only where it is a fact.** Each `roc test` holds
   all its expects passing, never their number. A count held at zero is

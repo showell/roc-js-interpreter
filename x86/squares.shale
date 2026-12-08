@@ -13,8 +13,8 @@
 -- race.program's KavaScript itself compiled by js-x86 (`js-x86 kava`, as
 -- x86/INTEGERS.md measures typed squares), which reads its types: the row
 -- the typed-array slices move. The race is the wall
--- time of each one's whole run. check.shale does not run it: its numbers
--- are timings. From the repository's root:
+-- time of each one's whole run. The default gates do not run it: its
+-- numbers are timings. From the repository's root:
 --
 --   shale x86/squares.shale                 # FULL_MAPS maps
 --   shale x86/squares.shale size=small      # SMALL_MAPS maps, for tuning

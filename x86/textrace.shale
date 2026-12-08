@@ -6,8 +6,8 @@
 -- release build (LLVM, --opt=speed, from the shared cache), as
 -- x86/nibble.shale runs the Nibble machine race. Each contestant wraps, measures
 -- and cuts the corpus at WIDTHS widths, ROUNDS times; the race is the wall
--- time of each one's whole run. check.shale does not run it: its numbers
--- are timings. From the repository's root:
+-- time of each one's whole run. The default gates do not run it: its
+-- numbers are timings. From the repository's root:
 --
 --   shale x86/textrace.shale                  # the file's own ROUNDS
 --   shale x86/textrace.shale size=small       # SMALL_ROUNDS, rung 1's size, for tuning

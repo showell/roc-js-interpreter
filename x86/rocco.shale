@@ -5,8 +5,8 @@
 -- Pose.roc in F64, built by Roc's release build (LLVM, --opt=speed, from the
 -- shared cache), as x86/nibble.shale runs the Nibble machine race. Each
 -- contestant runs ROUNDS frames of NODES poses and POINTS points; the race
--- is the wall time of each one's whole run. check.shale does not run it:
--- its numbers are timings. From the repository's root:
+-- is the wall time of each one's whole run. The default gates do not run
+-- it: its numbers are timings. From the repository's root:
 --
 --   shale x86/rocco.shale                     # the file's own ROUNDS
 --   shale x86/rocco.shale size=small          # SMALL_ROUNDS, rung 1's size, for tuning

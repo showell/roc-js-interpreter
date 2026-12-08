@@ -3,8 +3,8 @@
 -- typed KavaScript), compiled by js-x86's kava mode against benchmark_roc_programs/fibonacci_bignum.roc, its line-for-line Roc
 -- port, built by Roc's release build (LLVM, --opt=speed, from the shared
 -- cache). Each contestant computes the same F(N) and prints it; the
--- race is the wall time of each one's whole run. check.shale does not run
--- it: the full size takes minutes, and its numbers are timings. From the
+-- race is the wall time of each one's whole run. The default gates do not
+-- run it: the full size takes minutes, and its numbers are timings. From the
 -- repository's root:
 --
 --   shale x86/race.shale               # F(N) for the file's own N, about a minute compiled

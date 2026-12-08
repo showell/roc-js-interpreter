@@ -4,8 +4,8 @@
 -- Roc's release build (LLVM, --opt=speed, from the shared cache), as
 -- x86/race.shale runs the fib race. Each contestant makes
 -- the same TRANSFERS transfers; the race is the wall time of each one's
--- whole run. check.shale does not run it: the full size takes minutes, and
--- its numbers are timings. From the repository's root:
+-- whole run. The default gates do not run it: the full size takes minutes,
+-- and its numbers are timings. From the repository's root:
 --
 --   shale x86/bank.shale                        # the file's own TRANSFERS, about a minute compiled
 --   shale x86/bank.shale size=small             # SMALL_TRANSFERS, about a second compiled, for tuning

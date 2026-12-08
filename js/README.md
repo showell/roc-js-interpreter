@@ -541,7 +541,7 @@ stops being made in place turns a control red by name.
     shale js/probes.shale      # js-vm, then the copying probes at three sizes
     shale js/controls.shale    # js-vm --opt=speed, then count each control's allocations
     shale js/controls.shale opt=dev   # the same on the dev build, held to expected-dev.txt
-    shale check.shale js=1     # the controls in both builds, held to their expected counts
+    shale quality_assurance/run_js_vm_allocation_gates.shale   # the controls in both builds, held to their expected counts
     shale js/bench.shale       # both builds, then time js/bench/'s programs
     shale js/heaps.shale       # js-vm --opt=speed, then each program's cells, live cells, collections and peak memory
     shale js/canvas.shale      # js-canvas, then hold every canvas sample to its log
@@ -565,14 +565,14 @@ where the page shows only a line saying the program hasn't run: no canvas
 and no console until Run, and again after a pick or an edit. Stop leaves
 what was drawn in view.
 
-`js/oracle.shale` is a tier of `check.shale`. It builds `js-vm` on the dev
+`js/oracle.shale` is one of the default gates (`quality_assurance/run_default_gates.shale`). It builds `js-vm` on the dev
 backend and runs each program in `js/tests/` through node and through
 `js-vm`; the two transcripts, exit codes included, must match. Each
 program in `js/tests/refused/` names in its first line (`// refused:
 <text>`) what `js-vm`'s last line must say. Nothing is skipped: the run
 fails unless every program passes.
 
-`js/canvas.shale` is a tier of `check.shale` too.
+`js/canvas.shale` is one of the default gates too.
 
 `js/dump.shale` is one as well. `js-dump "<program>"` (`JsDump.roc`) prints
 the bytecode `Compile.program` makes for a program, an instruction a line,

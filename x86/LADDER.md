@@ -16,7 +16,7 @@ The compiled program against its past self: master's js-x86, built from the shar
 
 Each race's line also gives the executables' sizes in bytes, master's and the lane's, which are reported and not held, and the lane's js-x86 compiling the race once, timed. That compile's CPU time is held to the race's compile-time budget (below), so a compile-time jump shows at rung 1: a race over its budget fails the rung once every race's line is out.
 
-Then the rung runs `x86/remarks.shale` once: each kernel's optimization remarks and facts held to their goldens (x86/README.md, "Optimization remarks"). A kernel is smaller than a race, so an optimization a change lost shows there even when no race's count moved; a golden that differs fails the rung. These goldens are the ladder's, not check.shale's: a lost optimization is a race's finding, not a bug.
+Then the rung runs `x86/remarks.shale` once: each kernel's optimization remarks and facts held to their goldens (x86/README.md, "Optimization remarks"). A kernel is smaller than a race, so an optimization a change lost shows there even when no race's count moved; a golden that differs fails the rung. These goldens are the ladder's, not the default gates': a lost optimization is a race's finding, not a bug.
 
 A lane's report quotes that line. It is what "faster" means in a lane report until rung 2 has run. The counter models no cache and no branch predictor, so a change that trades instructions for memory traffic goes on to rung 2.
 

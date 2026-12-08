@@ -5,8 +5,8 @@
 -- benchmark_roc_programs/nibble_machine.roc, its Roc port, built by Roc's release build
 -- (LLVM, --opt=speed, from the shared cache), as x86/bank.shale runs the
 -- bank race. Each contestant runs f over all 16,384 points ROUNDS times;
--- the race is the wall time of each one's whole run. check.shale does not
--- run it: its numbers are timings. From the repository's root:
+-- the race is the wall time of each one's whole run. The default gates do
+-- not run it: its numbers are timings. From the repository's root:
 --
 --   shale x86/nibble.shale                  # the file's own ROUNDS, its full size
 --   shale x86/nibble.shale rounds=50        # any count of at least 1

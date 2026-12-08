@@ -2,7 +2,7 @@
 
 The code here was written by AI coding agents (Claude), with human supervision.
 
-Every slowdown found in this repository's own Roc code that grows faster than it should, with its class, where it was, and what became of it. The compile-scaling tier (`shale check.shale scaling=1`, described in kava/README.md, "The compiler's own cost") finds most of them, and `quality_assurance/check_roc_reads_no_record_after_a_call_took_it.shale` keeps one class at zero.
+Every slowdown found in this repository's own Roc code that grows faster than it should, with its class, where it was, and what became of it. The compile-scaling tier (`shale quality_assurance/run_compile_scaling_gates.shale`, described in kava/README.md, "The compiler's own cost") finds most of them, and `quality_assurance/check_roc_reads_no_record_after_a_call_took_it.shale` keeps one class at zero.
 
 The ledger is history, kept so that a pattern across findings stays visible. Line numbers and counts in it were true when each entry was written, and will drift.
 

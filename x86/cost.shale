@@ -72,7 +72,7 @@
 --     with `loop=1` its loop's row), for x86/ladder.shale to read; with
 --     `skip_same=1` a driver whose executable is the first's is not counted,
 --     and its file is `{"same":true}`.
---     `proof=1` is the counter's own check, in check.shale: a loop of 10,
+--     `proof=1` is the counter's own check, in the default gates: a loop of 10,
 --     20 and 30 trips, its head held to trips + 1 runs, its body to trips,
 --     and the program's code to one trip's static instructions more for
 --     each trip.

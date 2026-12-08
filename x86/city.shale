@@ -6,7 +6,8 @@
 -- as x86/nibble.shale runs the Nibble race. node is no contestant
 -- (RACES.md, 2026-12-06). Each contestant runs ROUNDS days of the
 -- little city (x86/city/README.md); the race is the wall time of each
--- one's whole run. check.shale does not run it: its numbers are timings.
+-- one's whole run. The default gates do not run it: its numbers are
+-- timings.
 -- From the repository's root:
 --
 --   shale x86/city.shale                  # the file's own ROUNDS, 15,000

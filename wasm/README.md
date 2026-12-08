@@ -662,7 +662,7 @@ made once before the side loop.
 ## How it is checked
 
 `roc test wasm/roc/JsToWasm.roc` runs every expect js-to-wasm reaches,
-Wasm.roc's among them, and check.shale holds their number exactly.
+Wasm.roc's among them, and quality_assurance/run_default_gates.shale holds their number exactly.
 Wasm.roc's hold LEB128 at the edges of each byte count and at the 64-bit
 limits, each instruction's bytes, and small modules byte for byte, section
 by section.
@@ -731,7 +731,7 @@ uncounted module prints the program's lines alone. The module prints by
 itself, so its printing's instructions count too; they are measured from
 `console.log(n);` and held beside the loop's hand count.
 
-`check.shale` runs wasm/programs.shale, wasm/counted.shale and
+`quality_assurance/run_default_gates.shale` runs wasm/programs.shale, wasm/counted.shale and
 wasm/pages.shale, builds JsToWasm.roc and runs its `roc test` (whose
 expects include all of WasmStructure.roc's), and runs `roc check` of
 WasmStructure.roc. quality_assurance/lint_roc_files.shale's SETTINGS gives the Roc lints

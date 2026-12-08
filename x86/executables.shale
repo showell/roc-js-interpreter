@@ -82,8 +82,8 @@ end
 -- ── Hang guards ────────────────────────────────────────────────────────────
 --
 -- A run's time limit is a hang guard only, never a speed check: a correct
--- program must pass on a loaded box, and check.shale runs beside lanes at
--- a load of 4 and more on the box's 2 cores, where a run takes two to
+-- program must pass on a loaded box, and the default gates run beside
+-- lanes at a load of 4 and more on the box's 2 cores, where a run takes two to
 -- three times its quiet time. So each kind of run's guard is about five
 -- times the slowest run of that kind on a quiet box, and never under a
 -- minute (a run of a fraction of a second gets the minute: a process's
@@ -117,7 +117,8 @@ end
 
 -- The last few lines of a run's output, for a failure's line: a program
 -- that printed a megabyte can't push the failure's own words out of a
--- tier's tail (check.shale keeps a tier's last lines).
+-- tier's tail (a gate keeps a tier's last lines: gate_lines.shale's
+-- script_check).
 function last_lines(out)
   local all = lines(trim(out))
   if #all <= 5 then return trim(out) end

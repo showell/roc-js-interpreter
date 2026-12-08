@@ -21,8 +21,8 @@
 -- `valgrind --tool=cachegrind` counts every instruction js-to-wasm runs,
 -- exactly, so a count is the same on a loaded box as on a quiet one and
 -- the hold doesn't flake as a CPU time's did. It runs niced under the
--- box's heavy lock (x86/heavy_lock.shale; under check.shale, which holds
--- it, it goes on under its holder's), its programs and valgrind's logs in
+-- box's heavy lock (x86/heavy_lock.shale; under
+-- run_compile_scaling_gates.shale, which holds it, it goes on under its holder's), its programs and valgrind's logs in
 -- a folder of its own under gen/wasm/<checkout>/lowering/, removed when
 -- the run passes and kept when it fails.
 --
@@ -35,7 +35,7 @@
 -- room for noise, only for a change's own cost: 0.10 above the worst now,
 -- 0.32 under the indexes' alone. What still grows is `slot_holds`' list
 -- compare at each place of a code whose frame grows with the program.
--- check.shale's `scaling=1` tier runs it.
+-- quality_assurance/run_compile_scaling_gates.shale runs it.
 
 use("repos:roc-js-interpreter/x86/heavy_lock.shale")
 

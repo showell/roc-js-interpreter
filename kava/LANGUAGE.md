@@ -21,7 +21,7 @@ Every claim here has a status. A claim that isn't plainly built carries a tag in
 
 A tag covers what follows it, to the next tag or the end of its paragraph, list item or table cell; a tag on a line of its own under a section 3 heading covers that item to its next tag.
 
-**Before relying on a claim, an agent checks it.** Anything not Built is checked against the code and QUEUE.md first: a decision may be unbuilt, built in part, or changed since it was written. A Built claim that cites no test is suspect: find its test, or treat it as Unverified. `shale quality_assurance/check_kava_language_md_claims.shale`, run by check.shale, holds every test path cited here to a file git tracks, every tag to its form, and every reference to a section to a heading that exists.
+**Before relying on a claim, an agent checks it.** Anything not Built is checked against the code and QUEUE.md first: a decision may be unbuilt, built in part, or changed since it was written. A Built claim that cites no test is suspect: find its test, or treat it as Unverified. `shale quality_assurance/check_kava_language_md_claims.shale`, run by the default gates, holds every test path cited here to a file git tracks, every tag to its form, and every reference to a section to a heading that exists.
 
 ## 1. What Kava is
 
