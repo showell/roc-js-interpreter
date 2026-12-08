@@ -42,7 +42,7 @@
 -- for any other N, it must be verify.js's output exactly. Each
 -- contestant's line says its wall time and whether its output matched;
 -- Roc's adds the ratio of the compiled time to Roc's. node is no contestant
--- (x86/RACES.md, 2026-12-06): it runs only verify.js, untimed, the oracle.
+-- (RACES.md, 2026-12-06): it runs only verify.js, untimed, the oracle.
 
 use("./executables.shale")
 use("./wasm_contestants.shale")

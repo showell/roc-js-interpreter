@@ -4,7 +4,7 @@ The code here was written by AI coding agents (Claude), with human supervision.
 
 `nibble.js` is the Nibble machine as one function, f : {0,1}^14 -> {0,1}, written line for line as cook-levin-riff's `roc/Fourteen.roc` is. The 14 bits are a number below 2^14: the top 2 bits are the input, where AX starts, and the low 12 the program, six lines of two bits (nada 00, zero 01, decr 10, mod2 11). `step(run, op)` runs one line, and `f` reads each line's op from the program with `Math.floor(program / place) % 4`, the places 4^5 down to 4^0 walked with `for ... of`. The program runs f over all 16,384 points `ROUNDS` times, 21,000 as written, chosen so that the compiled program takes about a minute on our box, as the other races' sizes are. Each round counts the points where f is 1, which is 5,596 (the C's cross-check, and Fourteen.roc's last expect); it prints that count once, the total over all the rounds, and PASS when every round counted 5,596.
 
-The race is between the program compiled by js-x86 and `nibble.roc`, its Roc port (below). node left the benchmarks on 2026-12-06 (x86/RACES.md): it is no contestant, and node rows and ratios below that date are history. From the repository's root:
+The race is between the program compiled by js-x86 and `nibble.roc`, its Roc port (below). node left the benchmarks on 2026-12-06 (RACES.md): it is no contestant, and node rows and ratios below that date are history. From the repository's root:
 
     shale x86/nibble.shale                  # 21,000 rounds, about a minute compiled
     shale x86/nibble.shale rounds=300       # about a second compiled, for tuning

@@ -2,24 +2,24 @@
 
 The code here was written by AI coding agents (Claude), with human supervision.
 
-This page is the one list of compiler work that is pending: what each item is, its state, and where its detail lives. It was written on 2026-12-07 and brought up to date after that night's batch merged (master c2d03af) and its verdict (x86/RACES.md, 2026-12-07). Done work belongs in `git log`, so an item leaves this page in the commit that finishes it. Like every doc here it orients and drifts: the code and the tiers are what is true.
+This page is the one list of compiler work that is pending: what each item is, its state, and where its detail lives. It was written on 2026-12-07 and brought up to date after that night's batch merged (master c2d03af) and its verdict (RACES.md, 2026-12-07). Done work belongs in `git log`, so an item leaves this page in the commit that finishes it. Like every doc here it orients and drifts: the code and the tiers are what is true.
 
 ## The goal
 
-**KavaScript contestants beat Roc on every x86 race, correctness is kept, and the wasm races don't regress.** Each race has a `.kava` contestant compiled by js-x86, racing a Roc release build, executable against executable, on a quiet box, and its verdict is recorded in x86/RACES.md the hour it is measured. A race is won when its KavaScript contestant beats Roc in such a verdict; it then stays on as a regression guard.
+**KavaScript contestants beat Roc on every x86 race, correctness is kept, and the wasm races don't regress.** Each race has a `.kava` contestant compiled by js-x86, racing a Roc release build, executable against executable, on a quiet box, and its verdict is recorded in RACES.md the hour it is measured. A race is won when its KavaScript contestant beats Roc in such a verdict; it then stays on as a regression guard.
 
 **An item is done** when all four hold:
 
 1. It is merged to master as part of a batch: the lanes that have reported are stacked, one gate set runs on the stack, and master fast-forwards.
 2. It is measured on the KavaScript contestant it serves: first by instructions (x86/LADDER.md, rung 1), then in the next timed verdict.
-3. The verdict is recorded in x86/RACES.md.
+3. The verdict is recorded in RACES.md.
 4. Whatever it designed or decided is in the repo's docs, in the place those docs already use.
 
 **States used below:** *not built*; *designed* (a design exists in a doc, nothing built); *on branch X* (built, not merged); *parked as X* (built in part and set aside, with the reason); *decision* (waits on the maintainer's call, options listed in the last section).
 
 ## Where the races stand
 
-From x86/RACES.md: squares, fib and nibble from the KavaScript verdict of 2026-12-07 (master c2d03af); the other four rows are plain-JavaScript contestants from 2026-12-06 (master d8b70e0), history until their ports exist.
+From RACES.md: squares, fib and nibble from the KavaScript verdict of 2026-12-07 (master c2d03af); the other four rows are plain-JavaScript contestants from 2026-12-06 (master d8b70e0), history until their ports exist.
 
 | race | KavaScript contestant | compiled/Roc at the last verdict | what the port needs |
 |---|---|---|---|
@@ -36,7 +36,7 @@ From x86/RACES.md: squares, fib and nibble from the KavaScript verdict of 2026-1
 - **rocco.** Needs item loans, `f(lent worlds[k])`. *Designed* in full (kava/LOANS.md). Part A, the new-value rule, is *on branch item-read* (f7cc741, 460d3cd, 55e5a81), with its two reviews' holes fixed; it was cut from 279a64f, so it needs a rebase over the kava reader's split (5601392 and after) and one more cold review before it merges. Part B (the loan itself) is *not built*; part C (no ownership words on numbers) is *not built*. Then the port: the types to use, its one disclosed risk and the frame's four steps are in x86/rocco/README.md, "A KavaScript port". A draft of the port is parked as `parked/rocco-kava-draft`.
 - **text.** Needs tagged unions (kava/LANGUAGE.md section 3, "Tagged unions": decided, not built in any backend) and an item read of an array of arrays for the kerning table (refused today; LANGUAGE.md section 3, "Index reads of arrays and records"; part B's loans cover an array of arrays only as a `lent` argument, not a number read out of one), and types on destructured parameters (refused until enforced, section 2.16). *Order decided* 2026-12-07: item loans part B (rocco) first, then tagged unions (text, and city's full port); the kerning read gets its design with the tagged-unions lane.
 - **bank.** Needs a typed class that js-x86 compiles (js-x86 refuses a class's declared field today: "a class's declared field isn't compiled yet") and `Map<string, Account>`. The port exists (kava/tests/bank/map.kava). *Decided* 2026-12-07: it races with the Map, the same shape as bank_race.roc's `Dict(Str, Account)`. js-x86's class fields and Map are *not built*.
-- **city** (big daddy until 2026-12-07). Fully typed: `city.kava` was ported by refusal (x86/city/README.md, "Porting by refusal") and is the contestant; the closures became records and named functions, the exceptions, the `null`s and the timers are gone, and the census's printed object is formatted by hand until typed Kava's `print_line(s: string)` lands (a lane of its own). Its first race against Roc, 2026-12-07, was the first Kava win (x86/RACES.md).
+- **city** (big daddy until 2026-12-07). Fully typed: `city.kava` was ported by refusal (x86/city/README.md, "Porting by refusal") and is the contestant; the closures became records and named functions, the exceptions, the `null`s and the timers are gone, and the census's printed object is formatted by hand until typed Kava's `print_line(s: string)` lands (a lane of its own). Its first race against Roc, 2026-12-07, was the first Kava win (RACES.md).
 
 ## Speed: making the contestants faster
 

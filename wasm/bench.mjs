@@ -2,7 +2,7 @@
 // benchmarks"; x86/LADDER.md): a program's WebAssembly module, from
 // js-to-wasm, timed warm in node, with the program's own JavaScript run
 // once, untimed, as the oracle its output is held to. node's JavaScript is
-// no contestant (x86/RACES.md, 2026-12-06): node is the module's host here,
+// no contestant (RACES.md, 2026-12-06): node is the module's host here,
 // not an opponent.
 //
 //   node [--liftoff-only | --no-liftoff] wasm/bench.mjs <file.wasm> <file.js> [runs] [warmups]

@@ -22,7 +22,7 @@
 --
 -- node runs the stripped examples.program once a set, with the same
 -- arguments, untimed and uncounted: the oracle both contestants' counts are
--- held to. node is no contestant (x86/RACES.md, 2026-12-06). For each set
+-- held to. node is no contestant (RACES.md, 2026-12-06). For each set
 -- it reports, a map:
 --
 -- - **steps**: the scans both inner loops make, one a cell to a tree's right
