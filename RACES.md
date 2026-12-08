@@ -35,29 +35,21 @@ Every verdict on this page was taken the same way (x86/LADDER.md, "Rung 3: verdi
 - Each run reads core 1's health before and after itself: the hypervisor's steal at most 3%, other processes' share of core 1 at most 5%, and a load average at most 3.00. A run past a bound is tried again up to twice, then the timing stops (`pinned_run` in x86/executables.shale).
 - The verdict is the median of the three rounds' wall times, and every run's output must match the oracle's. When the gap between the two medians is no wider than the runs' spread, the row says so (x86/timing_rules.shale).
 
-## How the standings moved
+## The verdict log
 
-One line a verdict, newest first. Each run's own section, with its box, its commit and what changed before it, is in this file as of commit 5a0dd86d (`git show 5a0dd86d:x86/RACES.md`).
+The log races our compiler against itself. Every verdict run adds its rows at the bottom, oldest first, each with the same columns. "Speed change" compares the Kava contestant's time with its own previous row for that race and target, and "what changed" names the commits between the two rows that touched the compiler. Roc's time and the comparison with it come last: Roc is the target, not the measure of a change.
 
-| date | race and target | against Roc | what changed before it |
-|---|---|---|---|
-| 12-08 | nibble on wasm | 2.90x slower | js-to-wasm: integer constant divisors and inlined integer parameters; `i64[]` stored as 64-bit words |
-| 12-08 | fib on wasm | 1.41x slower | the same |
-| 12-08 | squares on wasm | 46% faster | js-to-wasm: one division for `divTrunc` and `%` of the same operands |
-| 12-08 | fib on wasm | 1.58x slower | its first wasm race |
-| 12-08 | nibble on wasm | 4.30x slower | its first wasm race |
-| 12-08 | squares on x86 and wasm | even (2% slower); 41% faster | Webs: js-x86's register allocator rewritten as one algorithm (x86/roc/Webs.roc) |
-| 12-08 | nibble on x86 | 7% slower | Webs |
-| 12-08 | nibble on x86 | 12% slower | ranged words: an `i64[]` stored as 64-bit words that carry their range, so divides stay narrow (x86/ARRAY_LAYOUTS.md §4a) |
-| 12-08 | fib on x86 | **32% faster** | Words64: an `i64[]` stored as plain 64-bit words, not boxed doubles (x86/ARRAY_LAYOUTS.md) |
-| 12-07 | squares on x86 and wasm | 12% slower (noisy); 44% faster | no compiler change named; Roc's wasm platform became one shared by every race that day |
-| 12-07 | nibble on x86 | 14% slower | integer walks, integer slots through inlined callees |
-| 12-07 | city on x86 | **4% faster** | its first race, the first Kava win |
-| 12-07 | nibble on x86 | 71% slower | inlining past `divTrunc`, narrowed divides |
-| 12-07 | fib, nibble, squares on x86 | 1% slower, 2.89x slower, 11% slower | the branch-free integer select |
-| 12-07 | fib, nibble, squares on x86 | 2.55x, 2.94x, 11% slower | the first verdict with Kava contestants for fib and nibble |
+The log starts on 2026-12-08, with the standings above as its baseline. Earlier verdicts, recorded less systematically, are in git: `git show 5a0dd86d:x86/RACES.md`.
 
-Before 2026-12-07, every race but squares raced its plain JavaScript, compiled by js-x86, and node raced too. Those rows measured the back end, not the standings: on 2026-12-06 the compiled time over Roc's was fib 0.59, bank 0.67, nibble 1.23, rocco 23.45 and text 18.06, and squares' Kava contestant was 9% slower than Roc on x86 and 36% faster on wasm. They are in the same commit's sections, and the runs before 2026-11-28 in `git show 312a622:x86/RACES.md`. The SAT race was retired on 2026-11-28 (tag parked/sat-race).
+| date | race | target | master | Kava | speed change | what changed | Roc | against Roc |
+|---|---|---|---|---|---|---|---|---|
+| 12-07 | city | x86 | 97d592cc | 27.06 s | | baseline; lookups unequal (see Fairness) | 28.18 s | 4% faster |
+| 12-08 | fib | x86 | 30a32955 | 37.78 s | | baseline; load 1.2 to 2.0, another lane building | 55.17 s | 32% faster |
+| 12-08 | squares | x86 | 037addf9 | 5.42 s | | baseline | 5.33 s | even, 2% slower |
+| 12-08 | nibble | x86 | 037addf9 | 22.13 s | | baseline | 20.73 s | 7% slower |
+| 12-08 | squares | wasm | 9ed39eff | 6.18 s | | baseline | 11.39 s | 46% faster |
+| 12-08 | nibble | wasm | 5f311f98 | 80.16 s | | baseline | 27.67 s | 2.90x slower |
+| 12-08 | fib | wasm | 5f311f98 | 134.78 s | | baseline | 95.49 s | 1.41x slower |
 
 ## What is not here
 
