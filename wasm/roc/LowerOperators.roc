@@ -19,6 +19,8 @@ Kind : LowerTypes.Kind
 
 Low : LowerTypes.Low
 
+Quotient : LowerTypes.Quotient
+
 LowerOperators :: [].{
 
 	## The code that turns the value on top into an `i32`, 1 when it is truthy,
@@ -86,8 +88,13 @@ LowerOperators :: [].{
 	## two `Integer`s is `i64`'s, an i64's with its range checked
 	## (`checked_product_instructions`), and a `%` of two is
 	## `integer_remainder_instructions`'. Any other pair is numbers.
-	binary_lowered : Low, { operator : Ast.BinaryOperator, checked : Bool } -> Try(Low, Str)
-	binary_lowered = |given, { operator, checked }| {
+	binary_lowered : Low,
+	{
+		operator : Ast.BinaryOperator,
+		checked : Bool,
+		quotient : Quotient,
+	} -> Try(Low, Str)
+	binary_lowered = |given, { operator, checked, quotient }| {
 		# Read before `operands` takes the run, so the run is its alone
 		# (QUADRATIC.md, entry 15).
 		frame = given.frame
@@ -110,6 +117,7 @@ LowerOperators :: [].{
 				dividend_instructions: LowerStack.read_instructions(ready, size - 2),
 				divisor_instructions: LowerStack.read_instructions(ready, size - 1),
 				remainder: LowerTypes.printing_routine(routines, Printing.remainder_routine),
+				quotient,
 			})
 			rest = { ..ready, stack_entries: ready.stack_entries.take_first(size - 2) }
 			return Ok(LowerStack.push(rest, { kind: Number, instructions: code }))
@@ -381,8 +389,12 @@ LowerOperators :: [].{
 	## `divTrunc` or `divFloor` of two `Integer`s, each read by its code, as a
 	## double: the zero divisor trapped first, as the doubles' path traps it;
 	## then i64's `div_s` (never a trap: -1 can't meet -2^63 here), less one for
-	## `divFloor` where a remainder is left and the signs differ. Within 2^53 the
-	## doubles' `Math.trunc(a / b)` is this quotient exactly: a quotient short
+	## `divFloor` where a remainder is left and the signs differ. A division
+	## paired with a `%` (LowerDivisions.roc) makes its truncated quotient into
+	## the pair's local as it divides, or reads it there, after its own zero
+	## test, when the `%` came first; `divFloor`'s remainder is then
+	## `remainder_instructions_of_quotient`'s, with no second division.
+	## Within 2^53 the doubles' `Math.trunc(a / b)` is this quotient exactly: a quotient short
 	## of a whole n by 1/b or more can't round to n, since n · b < 2^53. A
 	## quotient of 0 is 0 whatever the signs: an integer holds no -0
 	## (kava/LANGUAGE.md, "No -0"). Then the quotient's range trapped by the
@@ -394,17 +406,38 @@ LowerOperators :: [].{
 		divisor_instructions : List(Wasm.Instruction),
 		floored : Bool,
 		trap : LoweringBasics.Trap,
+		quotient : Quotient,
 	} -> List(Wasm.Instruction)
 	integer_division_instructions = |context, division| {
-		{ low, dividend_instructions, divisor_instructions, floored, trap } = division
+		{
+			low,
+			dividend_instructions,
+			divisor_instructions,
+			floored,
+			trap,
+			quotient,
+		} = division
 		value = low.frame
 		(lowest, highest) = LowerTraps.whole_range(trap.range)
-		quotient = List.join([dividend_instructions, divisor_instructions, [I64DivS]])
+		divided = List.join([dividend_instructions, divisor_instructions, [I64DivS]])
+		quotient_made = match quotient {
+			Alone => divided
+			Makes(local) => divided.append(LocalTee(local))
+			Reads(local) => [LocalGet(local)]
+		}
+		remainder_left = match quotient {
+			Alone => List.join([dividend_instructions, divisor_instructions, [I64RemS]])
+			Makes(local) | Reads(local) =>
+				remainder_instructions_of_quotient({
+					dividend_instructions,
+					divisor_instructions,
+					quotient_instructions: [LocalGet(local)],
+				})
+		}
 		floor_step = if floored {
 			List.join([
-				dividend_instructions,
-				divisor_instructions,
-				[I64RemS, I64Const(0), I64Ne],
+				remainder_left,
+				[I64Const(0), I64Ne],
 				dividend_instructions,
 				divisor_instructions,
 				[
@@ -424,7 +457,7 @@ LowerOperators :: [].{
 			[I64Eqz, If(Empty)],
 			LowerTraps.trap_call_instructions(context, { low, message: trap.zero }),
 			[End],
-			quotient,
+			quotient_made,
 			floor_step,
 			[F64ConvertI64S, LocalSet(value)],
 			[
@@ -519,15 +552,39 @@ remainder_instructions = |frame, remainder| {
 ## divisor's alone. A divisor that isn't 0 is i64's `rem_s` (never a trap:
 ## -1 can't meet -2^63 here), its zero 0 after a negative dividend too: an
 ## integer holds no -0 (kava/LANGUAGE.md, "No -0"); a 0 divisor goes to the
-## runtime's `remainder`, NaN.
+## runtime's `remainder`, NaN. A `%` paired with a division
+## (LowerDivisions.roc) is `remainder_instructions_of_quotient`'s: after the
+## division it reads the quotient, its divisor not 0 (the division tested
+## it, and trapped on 0); before the division it makes the quotient, by
+## `div_s`, into the pair's local where its divisor isn't 0.
 integer_remainder_instructions :
 	{
 		dividend_instructions : List(Wasm.Instruction),
 		divisor_instructions : List(Wasm.Instruction),
 		remainder : U64,
+		quotient : Quotient,
 	} -> List(Wasm.Instruction)
 integer_remainder_instructions = |remainder_operands| {
-	{ dividend_instructions, divisor_instructions, remainder } = remainder_operands
+	{ dividend_instructions, divisor_instructions, remainder, quotient } = remainder_operands
+	left = match quotient {
+		Alone => List.join([dividend_instructions, divisor_instructions, [I64RemS]])
+		Makes(local) =>
+			remainder_instructions_of_quotient({
+				dividend_instructions,
+				divisor_instructions,
+				quotient_instructions: List.join([
+					dividend_instructions,
+					divisor_instructions,
+					[I64DivS, LocalTee(local)],
+				]),
+			})
+		Reads(local) =>
+			return remainder_instructions_of_quotient({
+				dividend_instructions,
+				divisor_instructions,
+				quotient_instructions: [LocalGet(local)],
+			}).append(F64ConvertI64S)
+	}
 	List.join([
 		divisor_instructions,
 		[I64Eqz, If(Value(F64))],
@@ -535,11 +592,23 @@ integer_remainder_instructions = |remainder_operands| {
 		[F64ConvertI64S],
 		divisor_instructions,
 		[F64ConvertI64S, Call(remainder), Else],
-		dividend_instructions,
-		divisor_instructions,
-		[I64RemS, F64ConvertI64S, End],
+		left,
+		[F64ConvertI64S, End],
 	])
 }
+
+## The remainder of a truncating division from its quotient, `a - q * b`,
+## in `i64`: the dividend's sign, as `rem_s` gives it, and exact, since
+## |q * b| is at most |a|.
+remainder_instructions_of_quotient :
+	{
+		dividend_instructions : List(Wasm.Instruction),
+		divisor_instructions : List(Wasm.Instruction),
+		quotient_instructions : List(Wasm.Instruction),
+	} -> List(Wasm.Instruction)
+remainder_instructions_of_quotient = |
+	{ dividend_instructions, divisor_instructions, quotient_instructions },
+| List.join([dividend_instructions, quotient_instructions, divisor_instructions, [I64Mul, I64Sub]])
 
 ## 2^26: two `Integer`s no larger make a product of at most 2^52.
 product_half_limit : I64
@@ -665,6 +734,7 @@ expect {
 		dividend_instructions: [LocalGet(1)],
 		divisor_instructions: [LocalGet(2)],
 		remainder: 9,
+		quotient: Alone,
 	})
 	found = code.keep_if(
 		|each|
@@ -681,4 +751,38 @@ expect {
 			},
 	)
 	found.len() == 2 and signed.is_empty()
+}
+
+## A `%` paired with a division divides by `div_s` at most once, and never
+## by `rem_s`: after the division it only reads the quotient (no zero test,
+## no call, no division), before it it makes the quotient into the pair's
+## local.
+expect {
+	code = |quotient|
+		integer_remainder_instructions({
+			dividend_instructions: [LocalGet(1)],
+			divisor_instructions: [LocalGet(2)],
+			remainder: 9,
+			quotient,
+		})
+	divisions = |instructions|
+		instructions.keep_if(
+			|each|
+				match each {
+					I64DivS | I64RemS | Call(9) | I64Eqz => True
+					_ => False
+				},
+		).len()
+	quotients = |instructions|
+		instructions.keep_if(
+			|each|
+				match each {
+					LocalGet(5) | LocalTee(5) => True
+					_ => False
+				},
+		).len()
+	after = code(Reads(5))
+	before = code(Makes(5))
+	read = divisions(after) == 0 and quotients(after) == 1
+	read and divisions(before) == 3 and quotients(before) == 1
 }

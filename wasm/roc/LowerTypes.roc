@@ -255,7 +255,17 @@ LowerTypes :: [].{
 		# The owned literals rule O2 frees when they run again, each by its
 		# place: empty but in the last lowering's body.
 		remade : Set(U64),
+		# The divisions paired with a remainder of the same two `Integer`s
+		# (LowerDivisions.roc), each end by its place, with its pair's quotient
+		# local: empty but in the last lowering's body.
+		quotients : Dict(U64, Quotient),
 	}
+
+	## How a division or a `%` paired with its other (LowerDivisions.roc's
+	## `paired_divisions`) takes the truncated quotient: the first end makes
+	## it into the pair's `i64` local, the second reads it there. An end of no
+	## pair is `Alone`.
+	Quotient : [Alone, Makes(U64), Reads(U64)]
 
 	## A loop-invariant `i64` product (`invariant_products`): the place of its
 	## `*`, the place of the instruction before its loop, and its two operands.

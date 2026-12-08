@@ -109,7 +109,11 @@ supervision.
   for now. **`Math.floor(a / b)`** is a double's `f64.div` and `f64.floor`,
   so `Infinity`, NaN and -0 are as JavaScript has them; kava's types make
   no integer `/` (an integer's is `divTrunc`). `%` of two `Integer`s is
-  `i64.rem_s`, its zero divisor trapped first.
+  `i64.rem_s`, its zero divisor trapped first. **A division and a `%` of
+  the same two integer locals take one `div_s`** (roc/LowerDivisions.roc):
+  when one follows the other on every path, neither local written between,
+  the first makes the truncated quotient into a local and the `%` is
+  `a - q * b`; each zero trap fires where it did.
   **The bitwise operators** of two integers (kava's types give them `i32`s
   alone) are the `i32` instruction on the two wrapped, the answer widened
   back, `>>>`'s unsigned. Of

@@ -85,6 +85,8 @@
 ## - LowerOwned: freeing what a code made (rules O1 and O2).
 ## - LowerHoisting: a loop's index tests hoisted before it.
 ## - LowerBranchFree: an `if` lowered as a `select`.
+## - LowerDivisions: a division and a `%` of the same two integers paired,
+##   one `div_s` between them.
 import js.Ast
 import js.Bytecode
 import js.Compile
@@ -112,6 +114,7 @@ import LowerOwned
 import LowerInstructions
 import LowerHoisting
 import LowerBranchFree
+import LowerDivisions
 import LowerWalk
 import LowerContext
 import LowerSignatures
@@ -985,6 +988,20 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 		$owned = $owned.insert(site, parameters + $locals.len())
 		$locals = $locals.append(I64)
 	}
+	# Each division paired with a remainder (LowerDivisions.roc), an `i64`
+	# local for its quotient, after the others; none with an end in a
+	# branch-free `if`, which `instruction_lowered` never sees.
+	var $quotients = Dict.empty()
+	for pair in LowerDivisions.paired_divisions(code.ops, context.integer_slots) {
+		if !in_free(pair.first) and !in_free(pair.second) {
+			local = parameters + $locals.len()
+			$locals = $locals.append(I64)
+			$quotients = $quotients.insert(pair.first, Makes(local)).insert(
+				pair.second,
+				Reads(local),
+			)
+		}
+	}
 	branch_free = LowerTypes.first_by_key(tests, { key: |test| test.first, value: |test| test })
 	lowering = {
 		..context,
@@ -994,6 +1011,7 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 		resets: $resets,
 		owned: $owned,
 		remade: owned.remade,
+		quotients: $quotients,
 	}
 	body = body_instructions(lowering, { states, items, layout }).map_err(refused)?
 	Ok({ type_index, locals: $locals, instructions: body })

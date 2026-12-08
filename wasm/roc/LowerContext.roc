@@ -253,6 +253,7 @@ LowerContext :: [].{
 			resets: Dict.empty(),
 			owned: Dict.empty(),
 			remade: Set.empty(),
+			quotients: Dict.empty(),
 		}
 		Ok({ context, parameters })
 	}

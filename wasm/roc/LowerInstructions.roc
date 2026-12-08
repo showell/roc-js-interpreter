@@ -146,13 +146,19 @@ LowerInstructions :: [].{
 			}
 		}
 		trap = LowerTraps.trap_of(context, instruction)
+		# A `%` that reads its pair's quotient (LowerDivisions.roc) has a divisor
+		# its division tested, and trapped on, when it was 0.
+		zero_trap = match context.quotients.get(at) {
+			Ok(Reads(_)) => Err(NoTrap)
+			_ => trap
+		}
 		guarded = LowerTraps.store_guarded(
 			context,
 			{
 				low: LowerTraps.item_guarded(
 					context,
 					{
-						low: LowerTraps.zero_guarded(context, { low: $low, trap }),
+						low: LowerTraps.zero_guarded(context, { low: $low, trap: zero_trap }),
 						step: at,
 						instruction,
 					},
@@ -679,7 +685,17 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 			}
 			_ => LowerOwned.string_kept(
 				context,
-				{ made: LowerOperators.binary_lowered(low, { operator, checked }), at },
+				{
+					made: LowerOperators.binary_lowered(
+						low,
+						{
+							operator,
+							checked,
+							quotient: context.quotients.get(at) ?? Alone,
+						},
+					),
+					at,
+				},
 			)
 		}
 	}
@@ -695,7 +711,13 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 		match low.stack_entries.get(low.stack_entries.len() - 1 - count) {
 			Ok({ kind: Conversion({ name, at: named }), .. }) => LowerCalls.conversion_called(
 				context,
-				{ low, name, count, at: named },
+				{
+					low,
+					name,
+					count,
+					at: named,
+					quotient: context.quotients.get(at) ?? Alone,
+				},
 			)
 			Ok({ kind: NumberFunction, .. }) => LowerCalls.number_called({ low, count })
 			_ => LowerCalls.call_declaration(context, { low, count })

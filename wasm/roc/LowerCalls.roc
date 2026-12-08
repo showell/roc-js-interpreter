@@ -43,8 +43,9 @@ LowerCalls :: [].{
 		name : Str,
 		count : U64,
 		at : Ast.Where,
+		quotient : LowerTypes.Quotient,
 	} -> Try(Low, Str)
-	conversion_called = |context, { low, name, count, at }| {
+	conversion_called = |context, { low, name, count, at, quotient }| {
 		divides = name == "divTrunc" or name == "divFloor"
 		wanted = if divides {
 			2
@@ -75,6 +76,7 @@ LowerCalls :: [].{
 					divisor_instructions: LowerStack.read_instructions(ready, size - 1),
 					floored: name == "divFloor",
 					trap,
+					quotient,
 				},
 			)
 			# The conversion's name under the arguments leaves with them.
