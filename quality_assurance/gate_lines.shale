@@ -41,12 +41,13 @@ function script_check(board, script, what, args?, limit_ms?, summary?)
     print(script .. ": stopped at its gate's limit of " .. (limit // 60000) .. " minutes, a hang guard")
   end
   if r.code ~= 0 then print(trim(r.out)) end
-  -- The script's last line of its own: Shale's reports come after it, and
-  -- a `── time:` line can quote an argument that holds line breaks.
+  -- The script's last line of its own: Shale's reports come after it
+  -- (all but the budgets line, which comes first), and a `── time:` line
+  -- can quote an argument that holds line breaks.
   local said = ""
   local reports = false
   for l in lines(trim(r.out)) do
-    if starts_with(l, "──") then reports = true end
+    if starts_with(l, "──") and not starts_with(l, "── budgets") then reports = true end
     if summary == nil and not reports and trim(l) ~= "" and not starts_with(l, "…") then said = ": " .. l end
     if summary ~= nil and starts_with(l, summary) then said = ": " .. l end
   end
