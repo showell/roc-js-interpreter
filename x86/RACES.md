@@ -18,7 +18,7 @@ The latest verdict for each race and target, taken by the method below. "Faster"
 | city, 15,000 days | **4% faster**: 27.06 s against 28.18 s (2026-12-07; to be rerun, see below) | not compiled yet (wasm/README.md, "City's road to wasm") | city.kava |
 | bank, rocco, text | no Kava contestant yet (QUEUE.md says what each port waits on) | | |
 
-**What is next.** QUEUE.md lists the work and its estimates. On wasm, nibble still makes two f64 round trips in integer code, its counted walk's index and its quotient; city needs Maps and Sets in js-to-wasm (designed in wasm/MAPS.md). On x86, nibble's remaining gap.
+**What is next.** QUEUE.md lists the work and its estimates. On wasm, js-to-wasm still makes f64 round trips in integer code: fib's carry select and multiply, and nibble's quotient (nibble's counted walk index became an integer on 2026-12-08, after its last timed verdict). City needs Maps and Sets in js-to-wasm, designed in wasm/MAPS.md. On x86, nibble's remaining gap.
 
 ## Fairness and noise
 
@@ -50,7 +50,7 @@ One line a verdict, newest first. Each run's own section, with its box, its comm
 | 12-08 | nibble on x86 | 7% slower | Webs |
 | 12-08 | nibble on x86 | 12% slower | ranged words: an `i64[]` stored as 64-bit words that carry their range, so divides stay narrow (x86/ARRAY_LAYOUTS.md §4a) |
 | 12-08 | fib on x86 | **32% faster** | Words64: an `i64[]` stored as plain 64-bit words, not boxed doubles (x86/ARRAY_LAYOUTS.md) |
-| 12-07 | squares on x86 and wasm | 12% slower (noisy); 44% faster | no compiler change named; the Roc wasm platform moved to x86/roc_wasm_race_platform/ that day |
+| 12-07 | squares on x86 and wasm | 12% slower (noisy); 44% faster | no compiler change named; Roc's wasm platform became one shared by every race that day |
 | 12-07 | nibble on x86 | 14% slower | integer walks, integer slots through inlined callees |
 | 12-07 | city on x86 | **4% faster** | its first race, the first Kava win |
 | 12-07 | nibble on x86 | 71% slower | inlining past `divTrunc`, narrowed divides |
