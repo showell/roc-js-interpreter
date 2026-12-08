@@ -50,32 +50,23 @@ BuiltinLowering :: [].{
 		# holds a directive stops (`Runtime.format_check`). The first
 		# argument's kind is read only when there is one: `console.log()`
 		# has none, and `count - 1` would be below zero.
-		format_checked = if count >= 2 and LoweringBasics.kind_below(state, count - 1) != Number {
-			first_place = LoweringBasics.stack_place(site.code, base)
-			[Instruction(MovRegMem({ to: Rdi, from: first_place })), CallTo(Runtime.format_check)]
-		} else {
-			[]
-		}
 		logged = |_| {
-			var $items = format_checked
-			for argument in 0..<count {
-				if argument > 0 {
-					$items = $items.concat(Runtime.text_items(Space))
-				}
-				place = LoweringBasics.stack_place(site.code, base + argument)
-				written = match LoweringBasics.kind_below(state, count - 1 - argument) {
-					Number => [
-						Instruction(MovRegMem({ to: Rax, from: place })),
-						CallTo(Runtime.print_number),
-					]
-					_ => [
-						Instruction(MovRegMem({ to: Rdi, from: place })),
-						CallTo(Runtime.write_value),
-					]
-				}
-				$items = $items.concat(written)
+			format = if count >= 2 and LoweringBasics.kind_below(state, count - 1) != Number {
+				Ok(LoweringBasics.stack_place(site.code, base))
+			} else {
+				Err(Unchecked)
 			}
-			$items.concat(Runtime.text_items(Newline))
+			var $written = []
+			for argument in 0..<count {
+				place = LoweringBasics.stack_place(site.code, base + argument)
+				$written = $written.append(
+					match LoweringBasics.kind_below(state, count - 1 - argument) {
+						Number => Printed(place)
+						_ => Written(place)
+					},
+				)
+			}
+			builtin_plan_items(site, Logged({ format, arguments: $written }))
 		}
 		Ok(
 			LoweringBasics.falling(
@@ -97,15 +88,25 @@ BuiltinLowering :: [].{
 			Ok("console") => Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Console)))
 			Ok("NaN") => Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(site, |_|
-						LoweringBasics.constant_items({ bits: 0x7FF8000000000000, to: top })),
+					LoweringBasics.site_items(
+						site,
+						|_| builtin_plan_items(
+							site,
+							ConstantStored({ bits: 0x7FF8000000000000, to: top }),
+						),
+					),
 					LoweringBasics.with_top(state, Number),
 				),
 			)
 			Ok("Infinity") => Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(site, |_|
-						LoweringBasics.constant_items({ bits: 0x7FF0000000000000, to: top })),
+					LoweringBasics.site_items(
+						site,
+						|_| builtin_plan_items(
+							site,
+							ConstantStored({ bits: 0x7FF0000000000000, to: top }),
+						),
+					),
 					LoweringBasics.with_top(state, Number),
 				),
 			)
@@ -135,12 +136,13 @@ BuiltinLowering :: [].{
 	constant_assigned_items = |site| {
 		statements: LoweringBasics.site_items(
 			site,
-			|_| [
-				Emit.address_of(Rsi, Runtime.constant_assigned_text),
-				Emit.address_of(Rdi, Runtime.error_name_label("TypeError")),
-				Emit.call(Runtime.new_error),
-				Emit.jmp(Runtime.throw),
-			],
+			|_| builtin_plan_items(
+				site,
+				ErrorThrown({
+					class_label: Runtime.error_name_label("TypeError"),
+					message_label: Runtime.constant_assigned_text,
+				}),
+			),
 		),
 		falls: Ends,
 		branch: NoBranch,
@@ -153,15 +155,16 @@ BuiltinLowering :: [].{
 	unready_items = |site, name| {
 		statements: LoweringBasics.site_items(
 			site,
-			|_| [
-				Emit.address_of(
-					Rsi,
-					LoweringBasics.text_label(site, ValueRules.unready_message(name)),
-				),
-				Emit.address_of(Rdi, Runtime.error_name_label("ReferenceError")),
-				Emit.call(Runtime.new_error),
-				Emit.jmp(Runtime.throw),
-			],
+			|_| builtin_plan_items(
+				site,
+				ErrorThrown({
+					class_label: Runtime.error_name_label("ReferenceError"),
+					message_label: LoweringBasics.text_label(
+						site,
+						ValueRules.unready_message(name),
+					),
+				}),
+			),
 		),
 		falls: Ends,
 		branch: NoBranch,
@@ -791,14 +794,7 @@ BuiltinLowering :: [].{
 			LoweringBasics.falling(
 				LoweringBasics.site_items(
 					site,
-					|_|
-						[
-							Emit.load(Rdi, LoweringBasics.slot_place(slot)),
-							Emit.load(Rsi, top),
-							Emit.call(Runtime.add),
-							Emit.store(LoweringBasics.slot_place(slot), Rax),
-							Emit.store(top, Rax),
-						],
+					|_| builtin_plan_items(site, SlotAdded({ slot, top })),
 				),
 				LoweringBasics.with_top(LoweringBasics.without_top({ ..state, slots }, 1), kind),
 			),
@@ -1747,3 +1743,68 @@ analysis_number = |site, name|
 		"atan2",
 		"exp",
 	].contains(name)
+
+## What this module's lowerings decided to emit for a builtin: a
+## `console.log`, a constant, a throw, or a builtin's method or function
+## called.
+BuiltinPlan : [
+	## `console.log` of `arguments`, a space between and a newline after:
+	## the first checked for a format directive at `format` when it may be
+	## a format string, each number printed and each other value written.
+	Logged(
+		{
+			format : Try(X86.Mem, [Unchecked]),
+			arguments : List([Printed(X86.Mem), Written(X86.Mem)]),
+		},
+	),
+
+	## A double's `bits` stored at `to`: `NaN`, `Infinity`, `Math.PI` and
+	## their kin.
+	ConstantStored({ bits : U64, to : X86.Mem }),
+
+	## A new error of the class at `class_label` with the message at
+	## `message_label`, thrown.
+	ErrorThrown({ class_label : Str, message_label : Str }),
+
+	## `s += e` by `runtime_add`, `e` at `top`: the sum stored in the slot
+	## and in `top`.
+	SlotAdded({ slot : U64, top : X86.Mem }),
+]
+
+## The statements that carry out a builtin plan at a site.
+builtin_plan_items : LoweringBasics.Site, BuiltinPlan -> List(Assembly.Statement)
+builtin_plan_items = |_site, plan|
+	match plan {
+		Logged({ format, arguments }) => {
+			checked = match format {
+				Ok(first) => [Emit.load(Rdi, first), Emit.call(Runtime.format_check)]
+				Err(Unchecked) => []
+			}
+			var $items = checked
+			for (argument, at) in arguments.map_with_index(|argument, at| (argument, at)) {
+				if at > 0 {
+					$items = $items.concat(Runtime.text_items(Space))
+				}
+				written = match argument {
+					Printed(place) => [Emit.load(Rax, place), Emit.call(Runtime.print_number)]
+					Written(place) => [Emit.load(Rdi, place), Emit.call(Runtime.write_value)]
+				}
+				$items = $items.concat(written)
+			}
+			$items.concat(Runtime.text_items(Newline))
+		}
+		ConstantStored(constant) => LoweringBasics.constant_items(constant)
+		ErrorThrown({ class_label, message_label }) => [
+			Emit.address_of(Rsi, message_label),
+			Emit.address_of(Rdi, class_label),
+			Emit.call(Runtime.new_error),
+			Emit.jmp(Runtime.throw),
+		]
+		SlotAdded({ slot, top }) => [
+			Emit.load(Rdi, LoweringBasics.slot_place(slot)),
+			Emit.load(Rsi, top),
+			Emit.call(Runtime.add),
+			Emit.store(LoweringBasics.slot_place(slot), Rax),
+			Emit.store(top, Rax),
+		]
+	}
