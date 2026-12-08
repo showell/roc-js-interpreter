@@ -704,7 +704,7 @@ BuiltinLowering :: [].{
 			LoweringBasics.falling(
 				LoweringBasics.site_items(
 					site,
-					|_| LoweringBasics.constant_items({ bits, to: top }),
+					|_| builtin_plan_items(site, ConstantStored({ bits, to: top })),
 				),
 				numbered,
 			),
@@ -720,7 +720,7 @@ BuiltinLowering :: [].{
 					LoweringBasics.falling(
 						LoweringBasics.site_items(
 							site,
-							|_| [Emit.call(Runtime.program_arguments), Emit.store(top, Rax)],
+							|_| builtin_plan_items(site, ArgumentsRead(top)),
 						),
 						LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Array(Boxed)),
 					),
@@ -781,17 +781,19 @@ BuiltinLowering :: [].{
 		receiver = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - count - 2)
 		base = state.stack_kinds.len() - count
 		after = |kind| LoweringBasics.with_top(LoweringBasics.without_top(state, count + 2), kind)
-		# Argument `at` checked a number, in `reg`.
-		number_in = |{ at, reg }| {
+		planned = |plan, kind|
+			Ok(
+				LoweringBasics.falling(
+					LoweringBasics.site_items(site, |_| builtin_plan_items(site, plan({}))),
+					after(kind),
+				),
+			)
+		argument = |at| LoweringBasics.stack_place(site.code, base + at)
+		# Argument `at`, to be checked a number: refused unless it may be one.
+		number_at = |at| {
 			kind = LoweringBasics.kind_below(state, count - 1 - at)
-			place = LoweringBasics.stack_place(site.code, base + at)
 			if LoweringBasics.is_value_kind(kind) {
-				Ok(
-					|_| LoweringBasics.number_check_items({
-						kind,
-						place,
-					}).append(Emit.load(reg, place)),
-				)
+				Ok({ kind, place: argument(at) })
 			} else {
 				LoweringBasics.refusal(
 					site,
@@ -799,179 +801,89 @@ BuiltinLowering :: [].{
 				)
 			}
 		}
+		not_a_number = |_| ConstantStored({ bits: 0x7FF8000000000000, to: receiver })
 		# `Math.floor` of an `Integer` and its kin are the argument, copied.
 		kept_integer =
 			count == 1
 				and BuiltinLowering.keeps_integer(StaticMethod({ owner, name }))
 				and LoweringBasics.is_integer(LoweringBasics.kind_below(state, 0))
 		match (owner, name) {
-			(_, _) if kept_integer => {
-				copied = |_|
-					LoweringBasics.copy_items({
-						from: LoweringBasics.stack_place(site.code, base),
-						to: receiver,
-					})
-				Ok(
-					LoweringBasics.falling(
-						LoweringBasics.site_items(site, copied),
-						after(LoweringBasics.kind_below(state, 0)),
-					),
+			(_, _) if kept_integer =>
+				planned(
+					|_| IntegerKept({ from: argument(0), to: receiver }),
+					LoweringBasics.kind_below(state, 0),
 				)
-			}
 			("Math", "max") | ("Math", "min") => {
-				start = if name == "max" {
-					0xFFF0000000000000
-				} else {
-					0x7FF0000000000000
-				}
-				var $loaders = []
+				var $numbers = []
 				for at in 0..<count {
-					$loaders = $loaders.append(number_in({ at, reg: Rsi })?)
+					$numbers = $numbers.append(number_at(at)?)
 				}
-				loaders = $loaders
-				extreme = |_| {
-					var $items = LoweringBasics.constant_items({ bits: start, to: receiver })
-					for loader in loaders {
-						$items = $items
-							.concat(loader({}))
-							.concat([
-								Emit.load(Rdi, receiver),
-								Emit.call(Runtime.math_routine(name)),
-								Emit.store(receiver, Rax),
-							])
-					}
-					$items
-				}
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, extreme), after(Number)))
+				numbers = $numbers
+				extreme = |_|
+					Extreme({
+						receiver,
+						start: if name == "max" {
+							0xFFF0000000000000
+						} else {
+							0x7FF0000000000000
+						},
+						numbers,
+						routine: Runtime.math_routine(name),
+					})
+				planned(extreme, Number)
 			}
 			("Math", "pow") if count >= 2 => {
-				base_loaded = number_in({ at: 0, reg: Rdi })?
-				power_loaded = number_in({ at: 1, reg: Rsi })?
-				called = |_| {
-					loaded = base_loaded({}).concat(power_loaded({}))
-					loaded.concat([Emit.call(Runtime.power), Emit.store(receiver, Rax)])
-				}
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(Number)))
+				base_number = number_at(0)?
+				power = number_at(1)?
+				planned(|_| Powered({ receiver, base: base_number, power }), Number)
 			}
 			# The nearest single, in line: no routine.
 			("Math", "fround") if count > 0 => {
-				loaded = number_in({ at: 0, reg: Rax })?
-				written = |_| {
-					checked = loaded({})
-					rounded = [Emit.to_xmm(Xmm0, Rax)].concat(Emit.single_rounded(Xmm0))
-					stored = [
-						Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })),
-						Emit.store(receiver, Rax),
-					]
-					checked.concat(rounded).concat(stored)
-				}
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, written), after(Number)))
+				number = number_at(0)?
+				planned(|_| Frounded({ receiver, number }), Number)
 			}
-			("Math", "fround") => Ok(
-				LoweringBasics.falling(
-					LoweringBasics.site_items(site, |_|
-						LoweringBasics.constant_items({ bits: 0x7FF8000000000000, to: receiver })),
-					after(Number),
-				),
-			)
+			("Math", "fround") => planned(not_a_number, Number)
 			("Math", _) if Runtime.math_functions.contains(name) =>
 				if count == 0 {
-					not_a_number = |_|
-						LoweringBasics.constant_items({ bits: 0x7FF8000000000000, to: receiver })
-					Ok(
-						LoweringBasics.falling(
-							LoweringBasics.site_items(site, not_a_number),
-							after(Number),
-						),
-					)
+					planned(not_a_number, Number)
 				} else {
-					loaded = number_in({ at: 0, reg: Rdi })?
-					called = |_|
-						loaded({}).concat([
-							Emit.call(Runtime.math_routine(name)),
-							Emit.store(receiver, Rax),
-						])
-					Ok(
-						LoweringBasics.falling(
-							LoweringBasics.site_items(site, called),
-							after(Number),
-						),
+					number = number_at(0)?
+					planned(
+						|_| MathCalled({ receiver, number, routine: Runtime.math_routine(name) }),
+						Number,
 					)
 				}
 			("Array", "isArray") => {
 				tested = |_|
-					if count == 0 {
-						[Emit.imm(Rax, Boxing.false_bits)]
-					} else {
-						[
-							Emit.load(Rax, LoweringBasics.stack_place(site.code, base)),
-							Emit.shr(Rax, Boxing.tag_shift),
-							# A tag no routine knows stops, never answers false.
-							Emit.cmp_imm(Rax, Boxing.last_tag),
-							Emit.jcc(A, Runtime.unknown_tag_stop),
-							Emit.cmp_imm(Rax, Boxing.array_tag),
-							Instruction(Setcc({ condition: E, to: Al })),
-						].concat(LoweringBasics.boolean_items)
-					}
-				Ok(
-					LoweringBasics.falling(
-						LoweringBasics.site_items(
-							site,
-							|_| tested({}).append(Emit.store(receiver, Rax)),
-						),
-						after(Boolean),
-					),
-				)
+					ArrayTested({
+						receiver,
+						tested: if count == 0 {
+							Err(NoArgument)
+						} else {
+							Ok(argument(0))
+						},
+					})
+				planned(tested, Boolean)
 			}
-			("Array", "of") => {
-				made = |_|
-					LoweringBasics.arguments_array_items(
-						site,
-						{ base, count },
-					).append(Emit.store(receiver, Rax))
-				Ok(
-					LoweringBasics.falling(
-						LoweringBasics.site_items(site, made),
-						after(Array(Boxed)),
-					),
-				)
-			}
+			("Array", "of") => planned(|_| ArrayMade({ receiver, base, count }), Array(Boxed))
 			("Array", "from") if count == 1 or count == 2 => {
-				mapper =
-					if count == 2 {
-						Emit.load(Rsi, LoweringBasics.stack_place(site.code, base + 1))
-					} else {
-						Emit.imm(Rsi, Boxing.undefined_bits)
-					}
-				called = |_| [
-					Emit.load(Rdi, LoweringBasics.stack_place(site.code, base)),
-					mapper,
-					Emit.call(Runtime.array_from),
-					Emit.store(receiver, Rax),
-				]
-				Ok(
-					LoweringBasics.falling(
-						LoweringBasics.site_items(site, called),
-						after(Array(Boxed)),
-					),
-				)
+				made = |_|
+					ArrayFrom({
+						receiver,
+						source: argument(0),
+						mapper: if count == 2 {
+							Given(argument(1))
+						} else {
+							Missing
+						},
+					})
+				planned(made, Array(Boxed))
 			}
 			# The milliseconds since the epoch, whole; any argument is unread,
 			# as in node.
-			("Date", "now") => {
-				called = |_| [Emit.call(Runtime.date_now), Emit.store(receiver, Rax)]
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(Number)))
-			}
-			("String", "fromCharCode") => {
-				called = |_|
-					LoweringBasics.arguments_array_items(site, { base, count })
-						.concat([
-							Emit.mov(Rdi, Rax),
-							Emit.call(Runtime.from_char_codes),
-							Emit.store(receiver, Rax),
-						])
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(String)))
-			}
+			("Date", "now") => planned(|_| DateNow(receiver), Number)
+			("String", "fromCharCode") =>
+				planned(|_| CharCodesMade({ receiver, base, count }), String)
 			# Refused by x86 alone (LoweringBasics.Limits): a number, whatever it
 			# is given, which the analysis types as one.
 			("Math", _) if analysis_number(site, name) =>
@@ -993,18 +905,7 @@ BuiltinLowering :: [].{
 					"values" => 1
 					_ => 2
 				}
-				called = |_| [
-					Emit.load(Rdi, LoweringBasics.stack_place(site.code, base)),
-					Emit.imm(Rsi, listed),
-					Emit.call(Runtime.object_listing),
-					Emit.store(receiver, Rax),
-				]
-				Ok(
-					LoweringBasics.falling(
-						LoweringBasics.site_items(site, called),
-						after(Array(Boxed)),
-					),
-				)
+				planned(|_| ObjectListed({ receiver, object: argument(0), listed }), Array(Boxed))
 			}
 			_ => {
 				given = LoweringBasics.count_text(count, "argument")
@@ -1770,7 +1671,97 @@ BuiltinPlan : [
 
 	## `lastIndexOf` of `item`.
 	LastIndexSought({ receiver : X86.Mem, item : X86.Mem }),
+
+	## The program's arguments, an array made once (Runtime's
+	## `program_arguments`), at a place.
+	ArgumentsRead(X86.Mem),
+
+	## `Math.floor` of an `Integer` and its kin: the argument copied.
+	IntegerKept({ from : X86.Mem, to : X86.Mem }),
+
+	## `Math.max` or `Math.min`: `start`, then each of `numbers` taken by
+	## `routine`.
+	Extreme(
+		{
+			receiver : X86.Mem,
+			start : U64,
+			numbers : List(CheckedNumber),
+			routine : Str,
+		},
+	),
+
+	## `Math.pow` of `base` and `power`, as `**`.
+	Powered(
+		{
+			receiver : X86.Mem,
+			base : CheckedNumber,
+			power : CheckedNumber,
+		},
+	),
+
+	## `Math.fround`: the number rounded to the nearest single, in line.
+	Frounded({ receiver : X86.Mem, number : CheckedNumber }),
+
+	## A `Math` function of one number by its `routine`.
+	MathCalled(
+		{
+			receiver : X86.Mem,
+			number : CheckedNumber,
+			routine : Str,
+		},
+	),
+
+	## `Array.isArray` of the value `tested`: `false` with no argument.
+	ArrayTested({ receiver : X86.Mem, tested : Try(X86.Mem, [NoArgument]) }),
+
+	## `Array.of` the `count` arguments from `base`.
+	ArrayMade(
+		{
+			receiver : X86.Mem,
+			base : U64,
+			count : U64,
+		},
+	),
+
+	## `Array.from` of `source`, mapped by `mapper`.
+	ArrayFrom(
+		{
+			receiver : X86.Mem,
+			source : X86.Mem,
+			mapper : Argument,
+		},
+	),
+
+	## `Date.now()`.
+	DateNow(X86.Mem),
+
+	## `String.fromCharCode` of the `count` arguments from `base`.
+	CharCodesMade(
+		{
+			receiver : X86.Mem,
+			base : U64,
+			count : U64,
+		},
+	),
+
+	## `Object.keys` (`listed` 0), `values` (1) or `entries` (2) of `object`.
+	ObjectListed(
+		{
+			receiver : X86.Mem,
+			object : X86.Mem,
+			listed : I64,
+		},
+	),
 ]
+
+## A static function's argument of `kind` at `place`, checked a number
+## (`number_items`).
+CheckedNumber : { kind : LoweringBasics.Kind, place : X86.Mem }
+
+## A checked number's statements: its check, then its load into `reg`.
+number_items : X86.Register, CheckedNumber -> List(Assembly.Statement)
+number_items = |reg, number|
+	LoweringBasics.number_check_items(number).append(Emit.load(reg, number.place))
 
 ## A collection method's fast way at a site: its path, the key and the
 ## value (`set`'s alone) it passes, and its slow way's labels.
@@ -1869,6 +1860,74 @@ builtin_plan_items = |site, plan|
 					Emit.call(StringMethods.listed_dispatch),
 					Emit.store(receiver, Rax),
 				])
+		ArgumentsRead(top) => [Emit.call(Runtime.program_arguments), Emit.store(top, Rax)]
+		IntegerKept(copied) => LoweringBasics.copy_items(copied)
+		Extreme({ receiver, start, numbers, routine }) =>
+			LoweringBasics.constant_items({ bits: start, to: receiver })
+				.concat(
+					numbers.join_map(
+						|number|
+							number_items(Rsi, number).concat([
+								Emit.load(Rdi, receiver),
+								Emit.call(routine),
+								Emit.store(receiver, Rax),
+							]),
+					),
+				)
+		Powered({ receiver, base, power }) =>
+			number_items(Rdi, base)
+				.concat(number_items(Rsi, power))
+				.concat([Emit.call(Runtime.power), Emit.store(receiver, Rax)])
+		Frounded({ receiver, number }) =>
+			[
+				number_items(Rax, number),
+				[Emit.to_xmm(Xmm0, Rax)],
+				Emit.single_rounded(Xmm0),
+				[Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })), Emit.store(receiver, Rax)],
+			].join()
+		MathCalled({ receiver, number, routine }) =>
+			number_items(Rdi, number).concat([Emit.call(routine), Emit.store(receiver, Rax)])
+		ArrayTested({ receiver, tested }) => {
+			answered = match tested {
+				Err(NoArgument) => [Emit.imm(Rax, Boxing.false_bits)]
+				Ok(place) =>
+					[
+						Emit.load(Rax, place),
+						Emit.shr(Rax, Boxing.tag_shift),
+						# A tag no routine knows stops, never answers false.
+						Emit.cmp_imm(Rax, Boxing.last_tag),
+						Emit.jcc(A, Runtime.unknown_tag_stop),
+						Emit.cmp_imm(Rax, Boxing.array_tag),
+						Instruction(Setcc({ condition: E, to: Al })),
+					].concat(LoweringBasics.boolean_items)
+			}
+			answered.append(Emit.store(receiver, Rax))
+		}
+		ArrayMade({ receiver, base, count }) =>
+			LoweringBasics.arguments_array_items(
+				site,
+				{ base, count },
+			).append(Emit.store(receiver, Rax))
+		ArrayFrom({ receiver, source, mapper }) => [
+			Emit.load(Rdi, source),
+			argument_item(Rsi, mapper),
+			Emit.call(Runtime.array_from),
+			Emit.store(receiver, Rax),
+		]
+		DateNow(receiver) => [Emit.call(Runtime.date_now), Emit.store(receiver, Rax)]
+		CharCodesMade({ receiver, base, count }) =>
+			LoweringBasics.arguments_array_items(site, { base, count })
+				.concat([
+					Emit.mov(Rdi, Rax),
+					Emit.call(Runtime.from_char_codes),
+					Emit.store(receiver, Rax),
+				])
+		ObjectListed({ receiver, object, listed }) => [
+			Emit.load(Rdi, object),
+			Emit.imm(Rsi, listed),
+			Emit.call(Runtime.object_listing),
+			Emit.store(receiver, Rax),
+		]
 		Took(took) => took_items(took)
 		RawPushed(raw) => raw_push_items(raw)
 		FastPushed(fast) => fast_push_items(site, fast)
