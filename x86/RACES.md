@@ -10,6 +10,18 @@ Each race has its own README, which says what it runs and how (x86/race for fib,
 
 **The method, for every row below:** the median of three runs, on a quiet box (a shared 2-core VM), each run timed from outside the program, from its start to its exit. Times are wall times. The box's load is its load average while the runs went.
 
+## 2026-12-08, 07:56 to 08:02, master 037addf9, load 0.9 to 1.3, a quiet box
+
+After Webs, the register allocation as one algorithm (x86/roc/Webs.roc: values split by their reaching stores, weighed, made to interfere, colored into the four spare registers and rsi and rdi where the lowering doesn't use them, every rule checked when the code is compiled), and FrameValues' value-numbering rules. Squares (`x86/squares.shale runs=3`, all five contestants) then nibble (`x86/nibble.shale runs=3`), every output matched. Same method: pinned, health bounds held, a warm-up discarded, the median of 3. Nothing else ran.
+
+| race | KavaScript | Roc | against Roc | the three rounds |
+|---|---|---|---|---|
+| squares on x86 (kava-x86, roc) | 5.42 s | 5.33 s | 2% slower | 0.98, 1.06, 0.97 |
+| squares on wasm (kava-wasm, roc-wasm) | 6.44 s | 10.91 s | 41% faster | 0.59, 0.56, 0.64 |
+| nibble, 21,000 rounds | 22.13 s | 20.73 s | 7% slower | 1.14, 1.10, 1.01 |
+
+Squares on x86 is even within the rounds' spread (two of three went to the KavaScript); its executable runs 3.4% fewer instructions than before Webs. Nibble is 7% slower, from 12% that morning (Roc's own median moved from 18.13 to 20.73 s between the two runs, so read the ratio, not the seconds). The `__multi3` disclosure of the 2026-12-07 squares row stands for the wasm pair.
+
 ## 2026-12-08, 04:03 to 04:06, master 30a32955, load 1.5 to 2.6
 
 Nibble alone, after ranged words (x86/ARRAY_LAYOUTS.md §4a: `places` walked as an `i64[]` of words carrying its 1 to 1024 range, so its divides stay narrow; −5.7% instructions at rung 1). Same method: pinned, health bounds held (others on core 1 at most 1.3%), a warm-up discarded, the median of 3. The squares lane was building on the other core.
