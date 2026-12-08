@@ -115,13 +115,26 @@ IndexLowering :: [].{
 
 	## A `for ... of` step over the known array in `slot` (the header's
 	## rule): the next item stored at `stored` and the place in `slot + 1`
-	## moved on, or a jump to `exit` past the last item.
+	## moved on, or a jump to `exit` past the last item. The item is read by
+	## its array's layout: a boxed value as it is (`Boxed`), or a raw item by
+	## its layout's lowering (`Raw`, RawArrays' `valued` at its place), the
+	## same read an item read in line makes.
 	walk_step_items : {
 		slot : U64,
 		stored : X86.Mem,
 		exit : Str,
+		items : [Boxed, Raw(RawArrays.RawLowering)],
 	} -> List(Assembly.Statement)
-	walk_step_items = |{ slot, stored, exit }| {
+	walk_step_items = |{ slot, stored, exit, items }| {
+		item_read =
+			match items {
+				Boxed => [
+					Emit.shl(Rcx, 3),
+					Emit.plus(R8, Rcx),
+					Emit.load(Rax, Emit.mem(R8, 0)),
+				]
+				Raw(lowering) => (lowering.valued)(RawArrays.indexed_place(lowering.layout))
+			}
 		place = LoweringBasics.slot_place(slot + 1)
 		[Emit.load(Rdi, LoweringBasics.slot_place(slot))]
 			.concat(RuntimeBuilders.unboxed_items(Rdi))
@@ -135,11 +148,9 @@ IndexLowering :: [].{
 				Instruction(Cvtsi2sd({ to: Xmm0, from: Rsi })),
 				Instruction(MovsdStore({ to: place, from: Xmm0 })),
 				Emit.load(R8, Emit.mem(Rdi, 16)),
-				Emit.shl(Rcx, 3),
-				Emit.plus(R8, Rcx),
-				Emit.load(Rax, Emit.mem(R8, 0)),
-				Emit.store(stored, Rax),
 			])
+			.concat(item_read)
+			.append(Emit.store(stored, Rax))
 	}
 
 	## Nothing proved, the stack `depth` places deep.

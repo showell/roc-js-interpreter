@@ -1,6 +1,7 @@
 // An `i64[]` walked by `for ... of`, which x86/roc/LaidOut.roc's allow-list
-// for words doesn't hold until slice W1b: js-x86 keeps the program's
-// `i64[]`s boxed (ReadOffList) and prints what node prints.
+// for words holds since slice W1b (x86/ARRAY_LAYOUTS.md): js-x86 keeps its
+// words, each item read as the `Integer` it is, and prints what node
+// prints.
 function main(): void {
   const items: i64[] = [2, 3, 5];
   let sum: i64 = 0;

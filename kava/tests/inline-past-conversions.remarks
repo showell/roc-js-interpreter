@@ -1,5 +1,4 @@
 division code_0_6 - direct narrow-divide missed:dividend-signed saved=0 budget=- count=-
-layout code_1_3 - direct i64-words missed:read-off-list saved=0 budget=- count=-
 bounds code_1_14 18:14 direct array-tag applied:by-kind saved=5 budget=- count=-
 bounds code_1_14 18:14 direct whole applied:by-kind saved=4 budget=- count=-
 bounds code_1_14 18:14 direct in-range applied:by-proof saved=3 budget=- count=-

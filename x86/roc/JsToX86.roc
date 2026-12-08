@@ -565,17 +565,18 @@ layout_program = |used|
 		"\n",
 	)
 
-## A `boolean[]` read, written, its length, joined, printed, and made and
-## pushed in a function that returns it, is laid out as bytes; each use off
-## the allow-list keeps the program's `boolean[]`s boxed, at the miss its
-## remark names: a `for ... of`, a `pop` and a `===` read one off the list,
+## A `boolean[]` read, written, its length, joined, printed, walked by
+## `for ... of` (slice W1b), and made and pushed in a function that returns
+## it, is laid out as bytes; each use off the allow-list keeps the program's
+## `boolean[]`s boxed, at the miss its remark names: a `pop` and a `===`
+## read one off the list,
 ## and a field read gives one no maker made. (Plants: an allow-list entry
 ## dropped fails the first; a field read let through fails the last.)
 expect {
 	laid = layout_program("  a[1] = a[0];\n  console.log(a.length, a.join(), a);")
 	stored = Str.concat("  const o: { f: boolean[] } = { f: a };\n", "  console.log(o.f.length);")
 	layout_miss(laid) == Err(LaidOut)
-		and layout_miss(layout_program("  for (const f of a) console.log(f);")) == Ok(ReadOffList)
+		and layout_miss(layout_program("  for (const f of a) console.log(f);")) == Err(LaidOut)
 		and layout_miss(layout_program("  a.pop();")) == Ok(ReadOffList)
 		and layout_miss(layout_program("  console.log(a === a);")) == Ok(ReadOffList)
 		and layout_miss(layout_program(stored)) == Ok(MadeElsewhere)

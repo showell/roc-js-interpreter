@@ -6170,7 +6170,7 @@ numbers_escaping = |site, { instruction, state }| {
 is_walked_array : LoweringBasics.State -> Bool
 is_walked_array = |state|
 	match LoweringBasics.kind_below(state, 0) {
-		Array(Boxed) | Numbers | Integers(_) | String => True
+		Array(_) | Numbers | Integers(_) | String => True
 		_ => False
 	}
 
@@ -7269,7 +7269,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			LoweringBasics.refusal(site, uncounted_walk_text)
 		IterStart(_) =>
 			match LoweringBasics.kind_below(state, 0) {
-				Array(Boxed) | Numbers | Integers(_) => Ok(LoweringBasics.falling([], state))
+				Array(_) | Numbers | Integers(_) => Ok(LoweringBasics.falling([], state))
 				String =>
 					Ok(
 						LoweringBasics.falling(
@@ -7426,22 +7426,37 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 							slot,
 							stored: next_place,
 							exit: exit_label,
+							items: Boxed,
 						}).concat(read.statements),
 						item: item_kind,
 					}
 				}
-				_ => {
-					called = [
-						Emit.load(Rdi, LoweringBasics.slot_place(slot)),
-						Emit.load(Rsi, LoweringBasics.slot_place(slot + 1)),
-						Emit.call(Runtime.next_item),
-						Emit.test(Rdx, Rdx),
-						Emit.jcc(E, exit_label),
-						Emit.store(next_place, Rax),
-						Emit.store(LoweringBasics.slot_place(slot + 1), Rcx),
-					]
-					{ stepped: called, item: Value }
-				}
+				_ =>
+					match RawArrays.of_kind(walked) {
+						# An array laid out raw: its item read by its layout's
+						# lowering, a value of its item's kind.
+						Ok(lowering) => {
+							stepped: IndexLowering.walk_step_items({
+								slot,
+								stored: next_place,
+								exit: exit_label,
+								items: Raw(lowering),
+							}),
+							item: lowering.item_kind,
+						}
+						Err(NotRaw) => {
+							called = [
+								Emit.load(Rdi, LoweringBasics.slot_place(slot)),
+								Emit.load(Rsi, LoweringBasics.slot_place(slot + 1)),
+								Emit.call(Runtime.next_item),
+								Emit.test(Rdx, Rdx),
+								Emit.jcc(E, exit_label),
+								Emit.store(next_place, Rax),
+								Emit.store(LoweringBasics.slot_place(slot + 1), Rcx),
+							]
+							{ stepped: called, item: Value }
+						}
+					}
 			}
 			Ok({
 				statements: LoweringBasics.site_items(site, |_| stepped),

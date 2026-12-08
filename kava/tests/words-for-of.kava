@@ -1,0 +1,32 @@
+// `for ... of` over arrays laid out raw (x86/ARRAY_LAYOUTS.md, slice W1b):
+// an `i64[]` walked while the walk pushes to it (node walks the pushed
+// items too, as the step reads the length anew), one walked while each item
+// passes the array on to a function, and a `boolean[]` walked beside them.
+// js-x86 keeps every layout, and prints what node prints.
+function count_below(items: i64[], limit: i64): i64 {
+  let n: i64 = 0;
+  for (const x of items) {
+    if (x < limit) n = n + 1;
+  }
+  return n;
+}
+function main(): void {
+  const grown: i64[] = [1, 2, 3];
+  let seen: i64 = 0;
+  for (const x of grown) {
+    seen = seen + x;
+    if (x < 3) grown.push(x + 10);
+  }
+  console.log(seen, grown.length, grown[3], grown[4]);
+  const values: i64[] = [5, -9007199254740991, 9007199254740991, 0];
+  let below: i64 = 0;
+  for (const x of values) below = below + count_below(values, x);
+  console.log(below, values.length);
+  const flags: boolean[] = [true, false, true, true];
+  let on: i64 = 0;
+  for (const f of flags) {
+    if (f) on = on + 1;
+  }
+  console.log(on, flags.length, flags[1]);
+}
+main();
