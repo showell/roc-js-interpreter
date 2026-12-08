@@ -5,6 +5,7 @@
 
 import js.Ast
 import x86.ConstantDivisor
+import x86.QuotientRange
 import Printing
 import Strings
 import Wasm
@@ -459,7 +460,8 @@ LowerOperators :: [].{
 	## of a whole n by 1/b or more can't round to n, since n · b < 2^53. A
 	## quotient of 0 is 0 whatever the signs: an integer holds no -0
 	## (kava/LANGUAGE.md, "No -0"). Then the quotient's range trapped by the
-	## trap's type (`-2^31 / -1` past `i32`'s), with the doubles' message, in
+	## trap's type where it can leave it (QuotientRange: an i32's `-2^31 / -1`;
+	## never an i64's), with the doubles' message, in
 	## `i64` as `range_guarded` tests a range: the quotient, waiting in the
 	## `i64` local `kept`, less the range's lowest is past its width unsigned
 	## when it is outside. A quotient of two `Integer`s is within 2^53, so no
@@ -517,6 +519,26 @@ LowerOperators :: [].{
 		} else {
 			[]
 		}
+		# The quotient's range is tested only where it can leave the trap's
+		# (QuotientRange, the decision's one home): an `Integer` dividend may be
+		# any, so an i32's quotient is tested (-2^31 / -1) and an i64's never.
+		ranged =
+			if QuotientRange.is_tested({ dividend: QuotientRange.any_integer, trap: trap.range }) {
+				List.join([
+					[
+						LocalTee(kept),
+						I64Const(trap.range.low),
+						I64Sub,
+						I64Const(trap.range.high - trap.range.low),
+						I64GtU,
+						If(Empty),
+					],
+					LowerTraps.trap_call_instructions(context, { low, message: trap.overflow }),
+					[End, LocalGet(kept)],
+				])
+			} else {
+				[]
+			}
 		List.join([
 			divisor_instructions,
 			[I64Eqz, If(Empty)],
@@ -524,16 +546,7 @@ LowerOperators :: [].{
 			[End],
 			quotient_made,
 			floor_step,
-			[
-				LocalTee(kept),
-				I64Const(trap.range.low),
-				I64Sub,
-				I64Const(trap.range.high - trap.range.low),
-				I64GtU,
-				If(Empty),
-			],
-			LowerTraps.trap_call_instructions(context, { low, message: trap.overflow }),
-			[End, LocalGet(kept)],
+			ranged,
 		])
 	}
 }
