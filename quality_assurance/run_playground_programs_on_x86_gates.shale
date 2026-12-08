@@ -1,0 +1,20 @@
+-- quality_assurance/run_playground_programs_on_x86_gates.shale: every
+-- playground program (the ones a user can pick on the page) compiled by
+-- js-x86 and held to node, each one the gate doesn't run named with its
+-- reason. From the repository's root:
+--
+--   shale quality_assurance/run_playground_programs_on_x86_gates.shale
+--
+-- The check is x86/check_playground_programs_against_node.shale, beside the
+-- x86 library it loads, run here by path; its header says how it holds the
+-- folder, the page's list and its own list to the same programs. It takes
+-- no lock.
+
+use("./gate_lines.shale")
+
+const board = {lines = {}, failed = 0}
+
+-- 30 minutes is a hang guard: each program runs plain, under gcalways and
+-- in guardsflip mode.
+script_check(board, "x86/check_playground_programs_against_node.shale", "every playground program on x86, held to node, the rest exempt by name", nil, 1800000, "x86/check_playground_programs_against_node.shale: x86: ")
+gates_summary(board, "run_playground_programs_on_x86_gates")

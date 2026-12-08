@@ -1,15 +1,21 @@
 -- budget: steps=400000000
--- run_playground_gates.shale: every playground program (the ones a user can
--- pick on the page) run on a compiled target and held to node, quickly. From
--- the repository's root:
+-- x86/check_playground_programs_against_node.shale: every playground
+-- program (the ones a user can pick on the page) compiled by js-x86 and held
+-- to node, quickly. Its gate is
+-- quality_assurance/run_playground_programs_on_x86_gates.shale, which runs
+-- it by path; on its own, from the repository's root:
 --
---   shale run_playground_gates.shale              # x86, the default
---   shale run_playground_gates.shale target=x86
---   shale run_playground_gates.shale target=wasm  # not built yet: says so
+--   shale x86/check_playground_programs_against_node.shale
+--
+-- It sits beside x86/executables.shale, the library it loads, and reads the
+-- page's list by running js/playground_list.shale, since a library's `use`
+-- reaches only beside the script or through a mount. A wasm twin comes when
+-- wasm runs the playground's programs; the `wasm` fields below say which it
+-- will run.
 --
 -- **THREE THINGS, CROSS-CHECKED.** The playground's programs are the files of
 -- playground_kava_programs/; the page's order is js/playground.shale's, the
--- one place it is set; PROGRAMS below is this gate's own list, in the order
+-- one place it is set (js/playground_list.shale prints it); PROGRAMS below is this gate's own list, in the order
 -- it runs them, written by hand: one record a program, saying whether each
 -- target runs it, why not when it doesn't, and the refusal a program written
 -- to be refused must give. Before anything runs, `reconcile_programs` holds
@@ -25,10 +31,12 @@
 -- text. Nothing is ever allowed to fail by count: a program a target doesn't
 -- run is named here, with the reason.
 
-use("./x86/executables.shale")
-use("./js/playground.shale")
+use("./executables.shale")
 
-const WHO = "run_playground_gates.shale"
+const WHO = "x86/check_playground_programs_against_node.shale"
+-- The folder js/playground.shale's PLAYGROUND_DIR names, held to it by
+-- reconcile_programs.
+const PLAYGROUND_DIR = "playground_kava_programs"
 const NO_CANVAS = "a canvas sample: the compiled targets have no canvas library until a Kava stub module exists (queue)"
 
 -- Every playground program, by hand. `x86` and `wasm`: whether that target
@@ -58,10 +66,24 @@ const PROGRAMS = {
 }
 local program_paths = {} for p in PROGRAMS do push(program_paths, p.program) end named_files(WHO, "PROGRAMS", program_paths)
 
+-- The page's list, from js/playground.shale through js/playground_list.shale:
+-- `{kind, file}` a program, in the page's order.
+function page_programs()
+  local r = must(run({"shale", "--root", ".", "js/playground_list.shale"}, {timeout_ms = 60000, whole = 100000}))
+  local out = {}
+  for l in lines(trim(r.out)) do
+    if l == "" or starts_with(l, "──") then continue end
+    local w = words(l)
+    if #w ~= 2 then fail(WHO .. ": js/playground_list.shale printed a line that is not `<kind> <file>`: " .. l) end
+    push(out, {kind = w[1], file = w[2]})
+  end
+  return out
+end
+
 -- The page's list and PROGRAMS hold the same programs, or the run stops.
-function reconcile_programs()
+function reconcile_programs(page_list)
   local page = {}
-  for p in playground_programs(WHO) do page[p.file] = true end
+  for p in page_list do page[p.file] = true end
   local folder = {}
   for f in glob(PLAYGROUND_DIR .. "/*") do folder[f] = true end
   local mine = {}
@@ -115,13 +137,11 @@ function on_x86(exe, p, kind)
 end
 
 function main()
-  local target = arg("target", "x86")
-  if target ~= "x86" and target ~= "wasm" then fail(WHO .. ": target=" .. target .. ": x86 or wasm") end
-  reconcile_programs()
-  if target == "wasm" then fail(WHO .. ": target=wasm isn't built yet (queue): x86 is the axis done first") end
+  local page_list = page_programs()
+  reconcile_programs(page_list)
   local exe = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
   local kinds = {}
-  for q in playground_programs(WHO) do kinds[q.file] = q.kind end
+  for q in page_list do kinds[q.file] = q.kind end
   local passed = 0
   local exempt = 0
   local failed = 0
