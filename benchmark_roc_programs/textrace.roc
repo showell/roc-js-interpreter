@@ -44,9 +44,7 @@ text_sums = |sums, { case, width }| {
 	var $byte_sum = sums.byte_sum
 	for line in lines {
 		# Truncated toward zero, as the JS's Math.trunc: far below 2^53 here.
-		$width_sum = $width_sum + (
-			TextraceLayout.measure(line, case.size).width * 1000.0
-		).to_i64_wrap()
+		$width_sum = $width_sum + (TextraceLayout.measure(line, case.size).width * 1000.0).to_i64_wrap()
 		cut = TextraceLayout.fit(line, { size: case.size, width })
 		$byte_sum = hash_text($byte_sum, cut)
 	}
