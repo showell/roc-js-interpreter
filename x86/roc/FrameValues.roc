@@ -100,7 +100,7 @@ FrameValues :: [].{
 		if !plain_frame(statements) {
 			return { statements, live_sets: Err(NotPlain) }
 		}
-		dropped = drop_dead_stores(forward_frame_loads(statements, outside), stops)
+		dropped = drop_dead_stores(forward_frame_loads(statements, outside).statements, stops)
 		{ statements: dropped.kept, live_sets: Ok(dropped.live_sets) }
 	}
 
@@ -153,6 +153,18 @@ FrameValues :: [].{
 		}
 		items_in_running_order($backward)
 	}
+
+	## The place of each load of a place that `forward_frame_loads` makes a
+	## move, an immediate, nothing or a load of another place (the number's
+	## home): a load the frame serves with no load of its own place, which
+	## Webs weighs as no work. None when the frame rule refuses the statements.
+	forwarded_loads : List(Assembly.Statement), (Str -> Bool) -> Set(U64)
+	forwarded_loads = |statements, outside|
+		if plain_frame(statements) {
+			forward_frame_loads(statements, outside).forwarded
+		} else {
+			Set.empty()
+		}
 
 	## Whether the function's frame follows FrameValues' frame rule, its
 	## places at `rbp` named as memory operands' bases (Registers bars any
@@ -1042,8 +1054,13 @@ instruction_step = |numbering, { instruction, next }| {
 
 ## The statements with each load of a place whose value a register holds
 ## made a move from it (or nothing, when the load's own register holds it),
-## or the immediate it is.
-forward_frame_loads : List(Assembly.Statement), (Str -> Bool) -> List(Assembly.Statement)
+## or the immediate it is, or a load of the number's home; and the place in
+## `statements` of each load so made other than it was (`forwarded`).
+forward_frame_loads : List(Assembly.Statement),
+(Str -> Bool) -> {
+	statements : List(Assembly.Statement),
+	forwarded : Set(U64),
+}
 forward_frame_loads = |statements, outside| {
 	named = Assembly.named_labels(statements)
 	metable = forward_only(statements, outside)
@@ -1052,7 +1069,11 @@ forward_frame_loads = |statements, outside| {
 	var $next = 1
 	var $falls = True
 	var $waiting = Dict.empty()
+	var $forwarded = Set.empty()
+	var $at = 0
 	for statement in statements {
+		at = $at
+		$at = $at + 1
 		match statement {
 			Mark(label) | SlowMark({ label, done: _ }) => {
 				$out = $out.append(statement)
@@ -1095,6 +1116,20 @@ forward_frame_loads = |statements, outside| {
 			}
 			Instruction(instruction) => {
 				step = instruction_step($numbering, { instruction, next: $next })
+				# A load made anything but a load of its own place: a move, an
+				# immediate, nothing, or a load of the number's home.
+				forwarded = match place_move(instruction) {
+					Ok({ offset, stores: False }) =>
+						match step.made {
+							[MovRegMem({ to: _, from })] | [MovsdLoad({ to: _, from })] =>
+								frame_offset(from) != Ok(offset)
+							_ => True
+						}
+					_ => False
+				}
+				if forwarded {
+					$forwarded = $forwarded.insert(at)
+				}
 				$out = $out.concat(step.made.map(|made| Instruction(made)))
 				$numbering = step.numbering
 				$next = step.next
@@ -1117,7 +1152,7 @@ forward_frame_loads = |statements, outside| {
 			}
 		}
 	}
-	$out
+	{ statements: $out, forwarded: $forwarded }
 }
 
 ## The numbering at a label: what every way to it knew, met, for one whose
