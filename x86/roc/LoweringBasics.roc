@@ -892,16 +892,68 @@ LoweringBasics :: [].{
 		kept : LoweringBasics.Kept,
 	}
 
-	## An emitter's code at a site, asked only by a walk that writes code
-	## (the context's `emitting`); an analysis walk runs the state transfer
-	## beside it alone, and gets none.
-	site_items : LoweringBasics.Site, ({} -> List(Assembly.Statement)) -> List(Assembly.Statement)
-	site_items = |site, items|
-		if site.context.emitting {
+	## A plan at a site, carried by every walk, and its emitter's code, asked
+	## only by a walk that writes code (the context's `emitting`); an analysis
+	## walk runs the state transfer beside it, and gets no code.
+	site_items : LoweringBasics.Site, planned, ({} -> List(Assembly.Statement)) -> LoweringBasics.Emitted(planned)
+	site_items = |site, plan, items| {
+		plans: [plan],
+		statements: if site.context.emitting {
 			items({})
 		} else {
 			[]
-		}
+		},
+	}
+
+	## The plans an instruction's code is emitted from, in the order their
+	## statements are, and those statements (empty in an analysis walk).
+	Emitted(planned) : { plans : List(planned), statements : List(Assembly.Statement) }
+
+	## No plan and no code.
+	nothing_planned : {} -> LoweringBasics.Emitted(planned)
+	nothing_planned = |{}| { plans: [], statements: [] }
+
+	## Two runs of plans and their code, one after the other.
+	then_planned : LoweringBasics.Emitted(planned), LoweringBasics.Emitted(planned) -> LoweringBasics.Emitted(planned)
+	then_planned = |first, second| {
+		plans: first.plans.concat(second.plans),
+		statements: first.statements.concat(second.statements),
+	}
+
+	## An instruction's plans and code, with where it goes after it.
+	with_ways : LoweringBasics.Emitted(planned),
+	{
+		falls : [Falls(LoweringBasics.State), Ends],
+		branch : [Branch({ target : U64, state : LoweringBasics.State }), NoBranch],
+		result : [Gives(LoweringBasics.Kind), GivesNothing],
+	} -> LoweringBasics.Lowered(planned)
+	with_ways = |emitted, { falls, branch, result }| {
+		plans: emitted.plans,
+		statements: emitted.statements,
+		falls,
+		branch,
+		result,
+	}
+
+	## An instruction's lowering with plans and their code before its own.
+	preceded : LoweringBasics.Emitted(planned), LoweringBasics.Lowered(planned) -> LoweringBasics.Lowered(planned)
+	preceded = |before, lowered| {
+		..lowered,
+		plans: before.plans.concat(lowered.plans),
+		statements: before.statements.concat(lowered.statements),
+	}
+
+	## An instruction's lowering with more plans and their code after its own.
+	followed : LoweringBasics.Lowered(planned), LoweringBasics.Emitted(planned) -> LoweringBasics.Lowered(planned)
+	followed = |lowered, after| {
+		..lowered,
+		plans: lowered.plans.concat(after.plans),
+		statements: lowered.statements.concat(after.statements),
+	}
+
+	## A step plan at a site (`site_items`).
+	step_at : LoweringBasics.Site, LoweringBasics.StepPlan -> LoweringBasics.Emitted([Step(LoweringBasics.StepPlan), ..others])
+	step_at = |site, plan| LoweringBasics.site_items(site, Step(plan), |_| LoweringBasics.step_items(plan))
 
 	## Where a stack place's value came from: a slot, by `LoadLocal`, or not
 	## known.
@@ -996,9 +1048,12 @@ LoweringBasics :: [].{
 		}
 	}
 
-	## What an instruction lowers to: its machine code, the state after it when
-	## the next instruction follows, and the state at a jump's target.
-	Lowered : {
+	## What an instruction lowers to: the plans its machine code is emitted
+	## from (in every walk) and that code (in the walk that writes it), the
+	## state after it when the next instruction follows, and the state at a
+	## jump's target.
+	Lowered(planned) : {
+		plans : List(planned),
 		statements : List(Assembly.Statement),
 		falls : [Falls(LoweringBasics.State), Ends],
 		branch : [Branch({ target : U64, state : LoweringBasics.State }), NoBranch],
@@ -1065,9 +1120,10 @@ LoweringBasics :: [].{
 	}
 
 	## An instruction that falls through to the next with `state`.
-	falling : List(Assembly.Statement), LoweringBasics.State -> LoweringBasics.Lowered
-	falling = |items, state| {
-		statements: items,
+	falling : LoweringBasics.Emitted(planned), LoweringBasics.State -> LoweringBasics.Lowered(planned)
+	falling = |emitted, state| {
+		plans: emitted.plans,
+		statements: emitted.statements,
 		falls: Falls(state),
 		branch: NoBranch,
 		result: GivesNothing,
@@ -1238,7 +1294,7 @@ LoweringBasics :: [].{
 		state : LoweringBasics.State,
 		slot : U64,
 		step : Bytecode.Update,
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(LoweringBasics.Lowered([Step(LoweringBasics.StepPlan), ..others]), [Refused(Str)])
 	update_items = |site, { state, slot, step }| {
 		kind = LoweringBasics.slot_kind(site, { state, slot, name: "a variable" })?
 		if !LoweringBasics.is_numeric(kind) {
@@ -1254,10 +1310,7 @@ LoweringBasics :: [].{
 		}
 		Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_items(
-					site,
-					|_| LoweringBasics.step_items(SlotStepped({ kind, slot, step, pushed })),
-				),
+				LoweringBasics.step_at(site, SlotStepped({ kind, slot, step, pushed })),
 				LoweringBasics.with_top(numbered, Number),
 			),
 		)
@@ -1272,7 +1325,7 @@ LoweringBasics :: [].{
 		state : LoweringBasics.State,
 		key : Str,
 		step : Bytecode.Update,
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(LoweringBasics.Lowered([Step(LoweringBasics.StepPlan), ..others]), [Refused(Str)])
 	property_update_items = |site, { state, key, step }| {
 		kind = LoweringBasics.kind_below(state, 0)
 		match kind {
@@ -1289,17 +1342,15 @@ LoweringBasics :: [].{
 		}
 		Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_items(
+				LoweringBasics.step_at(
 					site,
-					|_| LoweringBasics.step_items(
-						PropertyStepped({
-							receiver,
-							key_label: LoweringBasics.text_label(site, key),
-							hash: ObjectTable.key_hash(key),
-							delta: step.delta,
-							fixity,
-						}),
-					),
+					PropertyStepped({
+						receiver,
+						key_label: LoweringBasics.text_label(site, key),
+						hash: ObjectTable.key_hash(key),
+						delta: step.delta,
+						fixity,
+					}),
 				),
 				LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Number),
 			),

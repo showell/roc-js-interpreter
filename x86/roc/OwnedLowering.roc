@@ -107,9 +107,9 @@ OwnedLowering :: [].{
 	## How an instruction touching an owned slot is lowered: whole here
 	## (`Lowered`), as the lowering lowers it with statements of its own
 	## before (`Before`), or as the lowering lowers it (`Plain`).
-	Treatment : [
-		Lowered(LoweringBasics.Lowered),
-		Before(List(Assembly.Statement)),
+	Treatment(others) : [
+		Lowered(OwnedLowering.Lowered(others)),
+		Before(LoweringBasics.Emitted([Owned(OwnedLowering.OwnedPlan), Step(LoweringBasics.StepPlan), ..others])),
 		Plain,
 	]
 
@@ -118,7 +118,7 @@ OwnedLowering :: [].{
 	{
 		instruction : Bytecode.Op,
 		state : LoweringBasics.State,
-	} -> Try(OwnedLowering.Treatment, [Refused(Str)])
+	} -> Try(OwnedLowering.Treatment(others), [Refused(Str)])
 	lowering_way = |site, { instruction, state }| {
 		owned = site.context.owned
 		if owned.slots.is_empty() and owned.appends.is_empty() {
@@ -153,11 +153,9 @@ OwnedLowering :: [].{
 						Ok(
 							Lowered(
 								LoweringBasics.falling(
-									LoweringBasics.site_items(
+									OwnedLowering.owned_at(
 										site,
-										|_| OwnedLowering.owned_items(
-											AppendedOnStack({ string, piece }),
-										),
+										AppendedOnStack({ string, piece }),
 									),
 									after,
 								),
@@ -183,11 +181,9 @@ OwnedLowering :: [].{
 						Ok(
 							Lowered(
 								LoweringBasics.falling(
-									LoweringBasics.site_items(
+									OwnedLowering.owned_at(
 										site,
-										|_| OwnedLowering.owned_items(
-											AppendedToSlot({ slot, piece }),
-										),
+										AppendedToSlot({ slot, piece }),
 									),
 									after,
 								),
@@ -207,11 +203,9 @@ OwnedLowering :: [].{
 				} else {
 					Ok(
 						Before(
-							LoweringBasics.site_items(
+							OwnedLowering.owned_at(
 								site,
-								|_| OwnedLowering.owned_items(
-									Taken(LoweringBasics.stack_place(site.code, depth - 1)),
-								),
+								Taken(LoweringBasics.stack_place(site.code, depth - 1)),
 							),
 						),
 					)
@@ -220,22 +214,18 @@ OwnedLowering :: [].{
 			SetIndex(_) if depth >= 3 and is_owned_origin(site, { owned, place: depth - 2 }) =>
 				Ok(
 					Before(
-						LoweringBasics.site_items(
+						OwnedLowering.owned_at(
 							site,
-							|_| OwnedLowering.owned_items(
-								Taken(LoweringBasics.stack_place(site.code, depth - 2)),
-							),
+							Taken(LoweringBasics.stack_place(site.code, depth - 2)),
 						),
 					),
 				)
 			UpdateIndex(_) if depth >= 2 and is_owned_origin(site, { owned, place: depth - 1 }) =>
 				Ok(
 					Before(
-						LoweringBasics.site_items(
+						OwnedLowering.owned_at(
 							site,
-							|_| OwnedLowering.owned_items(
-								Taken(LoweringBasics.stack_place(site.code, depth - 1)),
-							),
+							Taken(LoweringBasics.stack_place(site.code, depth - 1)),
 						),
 					),
 				)
@@ -258,6 +248,13 @@ OwnedLowering :: [].{
 		## stored to an owned slot or kept as an index write's key.
 		Taken(X86.Mem),
 	]
+
+	## What this module's lowerings give: its plans, and the step plans of the lowerings it asks.
+	Lowered(others) : LoweringBasics.Lowered([Owned(OwnedLowering.OwnedPlan), Step(LoweringBasics.StepPlan), ..others])
+
+	## An owned plan at a site (`LoweringBasics.site_items`).
+	owned_at : LoweringBasics.Site, OwnedLowering.OwnedPlan -> LoweringBasics.Emitted([Owned(OwnedLowering.OwnedPlan), ..others])
+	owned_at = |site, plan| LoweringBasics.site_items(site, Owned(plan), |_| OwnedLowering.owned_items(plan))
 
 	## The statements that carry out an owned plan.
 	owned_items : OwnedLowering.OwnedPlan -> List(Assembly.Statement)

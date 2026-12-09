@@ -62,6 +62,16 @@ import X86
 
 TypedLowering :: [].{
 
+	## What this module's lowerings decided to emit (`TypedPlan`).
+	Plan : TypedPlan
+
+	## The statements that carry out a typed plan (`typed_items`).
+	plan_items : TypedLowering.Plan -> List(Assembly.Statement)
+	plan_items = |plan| typed_items(plan)
+
+	## What this module's lowerings give: its plans, and the step plans of the lowerings it asks.
+	Lowered(others) : LoweringBasics.Lowered([Typed(TypedPlan), Step(LoweringBasics.StepPlan), ..others])
+
 	## `runtime_kava_trap`: the message at `rsi` and a newline written to
 	## stderr, and the exit 1 (RuntimeBuilders' `kava_trap`, a declared stop).
 	trap_routine : Str
@@ -152,7 +162,7 @@ TypedLowering :: [].{
 	{
 		instruction : Bytecode.Op,
 		state : LoweringBasics.State,
-	} -> Try([Lowered(LoweringBasics.Lowered), Plain], [Refused(Str)])
+	} -> Try([Lowered(TypedLowering.Lowered(others)), Plain], [Refused(Str)])
 	conversion_way = |site, { instruction, state }| {
 		if site.context.traps.is_empty() {
 			return Ok(Plain)
@@ -160,7 +170,7 @@ TypedLowering :: [].{
 		match instruction {
 			MissingName({ name, at }) if TypedLowering.conversion_names.contains(name) => {
 				named = LoweringBasics.with_top(state, Conversion({ name, at }))
-				Ok(Lowered(LoweringBasics.falling([], named)))
+				Ok(Lowered(LoweringBasics.falling(LoweringBasics.nothing_planned({}), named)))
 			}
 			Call({ count, written: _, at: _ }) =>
 				match LoweringBasics.kind_below(state, count) {
@@ -187,8 +197,8 @@ TypedLowering :: [].{
 	{
 		instruction : Bytecode.Op,
 		state : LoweringBasics.State,
-		lowered : LoweringBasics.Lowered,
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+		lowered : TypedLowering.Lowered(others),
+	} -> Try(TypedLowering.Lowered(others), [Refused(Str)])
 	trap_lowering = |site, { instruction, state, lowered }| {
 		if site.context.traps.is_empty() {
 			return Ok(lowered)
@@ -231,27 +241,23 @@ TypedLowering :: [].{
 				shape = answer_shape(site, { kind, signed: True })
 				zeroed =
 					if shares.is_ok() {
-						[]
+						LoweringBasics.nothing_planned({})
 					} else {
-						LoweringBasics.site_items(
+						typed_at(
 							site,
-							|_| typed_items(
-								ZeroTested({
-									place: divisor,
-									kind: right,
-									text: LoweringBasics.text_label(site, trap.zero),
-									label: ok_label(site, "zero"),
-								}),
-							),
+							ZeroTested({
+								place: divisor,
+								kind: right,
+								text: LoweringBasics.text_label(site, trap.zero),
+								label: ok_label(site, "zero"),
+							}),
 						)
 					}
-				answered = LoweringBasics.site_items(
-					site,
-					|_| typed_items(RemainderAnswered({ answer, shape })),
-				)
+				answered = typed_at(site, RemainderAnswered({ answer, shape }))
 				Ok({
 					..lowered,
-					statements: [zeroed, lowered.statements, answered].join(),
+					plans: [zeroed.plans, lowered.plans, answered.plans].join(),
+					statements: [zeroed.statements, lowered.statements, answered.statements].join(),
 					falls: Falls(answered_state(after, { shape, kind, range: trap.range })),
 				})
 			}
@@ -260,11 +266,10 @@ TypedLowering :: [].{
 			# read's own tests throw it (`read_throw`), the one test of both.
 			(GetIndex(_), Indexed) if read_throws => Ok(lowered)
 			(GetIndex(_), Indexed) => {
-				Ok({
-					..lowered,
-					statements: LoweringBasics.site_items(
-						site,
-						|_| typed_items(
+				Ok(
+					LoweringBasics.preceded(
+						typed_at(
+							site,
 							BoundsTested({
 								receiver: LoweringBasics.stack_place(site.code, depth - 2),
 								index: LoweringBasics.stack_place(site.code, depth - 1),
@@ -274,8 +279,9 @@ TypedLowering :: [].{
 								reach: Below,
 							}),
 						),
-					).concat(lowered.statements),
-				})
+						lowered,
+					),
+				)
 			}
 			# An item store's trap (R1), its message in `overflow`: the value on
 			# top, so the receiver and the index one deeper than a read's, and
@@ -285,11 +291,10 @@ TypedLowering :: [].{
 			# the one test of both.
 			(SetIndex(_), Stored) if store_throws => Ok(lowered)
 			(SetIndex(_), Stored) => {
-				Ok({
-					..lowered,
-					statements: LoweringBasics.site_items(
-						site,
-						|_| typed_items(
+				Ok(
+					LoweringBasics.preceded(
+						typed_at(
+							site,
 							BoundsTested({
 								receiver: LoweringBasics.stack_place(site.code, depth - 3),
 								index: LoweringBasics.stack_place(site.code, depth - 2),
@@ -299,8 +304,9 @@ TypedLowering :: [].{
 								reach: AtMost,
 							}),
 						),
-					).concat(lowered.statements),
-				})
+						lowered,
+					),
+				)
 			}
 			# A Map's `get`, its message in `overflow`: a typed Map holds no
 			# `undefined`, so the answer is one exactly when the key is missing.
@@ -309,21 +315,19 @@ TypedLowering :: [].{
 				label = ok_label(site, "held")
 				match LoweringBasics.kind_below(after, 0) {
 					Value => {
-						Ok({
-							..lowered,
-							statements: lowered.statements.concat(
-								LoweringBasics.site_items(
+						Ok(
+							LoweringBasics.followed(
+								lowered,
+								typed_at(
 									site,
-									|_| typed_items(
-										MissingTested({
-											answer,
-											label,
-											text: LoweringBasics.text_label(site, trap.overflow),
-										}),
-									),
+									MissingTested({
+										answer,
+										label,
+										text: LoweringBasics.text_label(site, trap.overflow),
+									}),
 								),
 							),
-						})
+						)
 					}
 					kind => {
 						phrase = LoweringBasics.kind_phrase(kind)
@@ -356,28 +360,26 @@ TypedLowering :: [].{
 				}
 				shape = answer_shape(site, { kind, signed })
 				Ok({
-					..lowered,
-					statements: lowered.statements.concat(
-						LoweringBasics.site_items(
+					..LoweringBasics.followed(
+						lowered,
+						typed_at(
 							site,
-							|_| typed_items(
-								ArithmeticTested({
-									test: if moved {
-										Moved
-									} else {
-										Tested({
-											place: answer,
-											kind,
-											scalar: trap.scalar,
-											range: trap.range,
-											text: LoweringBasics.text_label(site, trap.overflow),
-											label: ok_label(site, "range"),
-										})
-									},
-									answer,
-									shape,
-								}),
-							),
+							ArithmeticTested({
+								test: if moved {
+									Moved
+								} else {
+									Tested({
+										place: answer,
+										kind,
+										scalar: trap.scalar,
+										range: trap.range,
+										text: LoweringBasics.text_label(site, trap.overflow),
+										label: ok_label(site, "range"),
+									})
+								},
+								answer,
+								shape,
+							}),
 						),
 					),
 					falls: Falls(answered_state(after, { shape, kind, range: trap.range })),
@@ -419,23 +421,21 @@ TypedLowering :: [].{
 					_ => { ..after, slots }
 				}
 				Ok({
-					..lowered,
-					statements: lowered.statements.concat(
-						LoweringBasics.site_items(
+					..LoweringBasics.followed(
+						lowered,
+						typed_at(
 							site,
-							|_| typed_items(
-								SlotTested({
-									test: {
-										place: LoweringBasics.slot_place(slot),
-										kind,
-										scalar: trap.scalar,
-										range: trap.range,
-										text: LoweringBasics.text_label(site, trap.overflow),
-										label: ok_label(site, "range"),
-									},
-									restored,
-								}),
-							),
+							SlotTested({
+								test: {
+									place: LoweringBasics.slot_place(slot),
+									kind,
+									scalar: trap.scalar,
+									range: trap.range,
+									text: LoweringBasics.text_label(site, trap.overflow),
+									label: ok_label(site, "range"),
+								},
+								restored,
+							}),
 						),
 					),
 					falls: Falls(narrowed),
@@ -470,23 +470,21 @@ TypedLowering :: [].{
 					_ => after.slots
 				}
 				Ok({
-					..lowered,
-					statements: lowered.statements.concat(
-						LoweringBasics.site_items(
+					..LoweringBasics.followed(
+						lowered,
+						typed_at(
 							site,
-							|_| typed_items(
-								StepTested({
-									place: LoweringBasics.stack_place(
-										site.code,
-										after.stack_kinds.len() - 1,
-									),
-									kind: LoweringBasics.kind_below(after, 0),
-									low: range.low - shift,
-									high: range.high - shift,
-									text: LoweringBasics.text_label(site, trap.overflow),
-									label: ok_label(site, "range"),
-								}),
-							),
+							StepTested({
+								place: LoweringBasics.stack_place(
+									site.code,
+									after.stack_kinds.len() - 1,
+								),
+								kind: LoweringBasics.kind_below(after, 0),
+								low: range.low - shift,
+								high: range.high - shift,
+								text: LoweringBasics.text_label(site, trap.overflow),
+								label: ok_label(site, "range"),
+							}),
 						),
 					),
 					falls: Falls({ ..after, slots }),
@@ -1149,7 +1147,7 @@ TypedLowering :: [].{
 		state : LoweringBasics.State,
 		operator : Ast.BinaryOperator,
 		answer : TypedLowering.TrappedInteger,
-	} -> LoweringBasics.Lowered
+	} -> TypedLowering.Lowered(others)
 	trapped_integer_items = |site, { state, operator, answer }| {
 		depth = state.stack_kinds.len()
 		left = LoweringBasics.stack_place(site.code, depth - 2)
@@ -1195,23 +1193,21 @@ TypedLowering :: [].{
 			Err(NotKept) => Err(NotKept)
 		}
 		LoweringBasics.falling(
-			LoweringBasics.site_items(
+			typed_at(
 				site,
-				|_| typed_items(
-					IntegerOperated({
-						kept: kept_place,
-						left,
-						right,
-						operator,
-						constant_divisor: constant_by(divisor_kind),
-						dividend_signed,
-						narrow,
-						test: test({}),
-						trap: answer.trap,
-						label,
-						fail,
-					}),
-				),
+				IntegerOperated({
+					kept: kept_place,
+					left,
+					right,
+					operator,
+					constant_divisor: constant_by(divisor_kind),
+					dividend_signed,
+					narrow,
+					test: test({}),
+					trap: answer.trap,
+					label,
+					fail,
+				}),
 			),
 			LoweringBasics.with_top(LoweringBasics.without_top(state, 2), answer.kind),
 		)
@@ -1229,7 +1225,7 @@ TypedLowering :: [].{
 		state : LoweringBasics.State,
 		slot : U64,
 		answer : TypedLowering.TrappedInteger,
-	} -> LoweringBasics.Lowered
+	} -> TypedLowering.Lowered(others)
 	appended_integer_items = |site, { state, slot, answer }| {
 		top = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)
 		place = LoweringBasics.slot_place(slot)
@@ -1237,21 +1233,19 @@ TypedLowering :: [].{
 		slots = state.slots.set(slot, Ready(answer.kind))
 			?? crash "TypedLowering.appended_integer_items: a slot"
 		LoweringBasics.falling(
-			LoweringBasics.site_items(
+			typed_at(
 				site,
-				|_| typed_items(
-					IntegerAppended({
-						place,
-						top,
-						test: if answer.tested {
-							RangeTested(LoweringBasics.text_label(site, answer.trap.overflow))
-						} else {
-							Untested
-						},
-						trap: answer.trap,
-						label,
-					}),
-				),
+				IntegerAppended({
+					place,
+					top,
+					test: if answer.tested {
+						RangeTested(LoweringBasics.text_label(site, answer.trap.overflow))
+					} else {
+						Untested
+					},
+					trap: answer.trap,
+					label,
+				}),
 			),
 			LoweringBasics.with_top(LoweringBasics.without_top({ ..state, slots }, 1), answer.kind),
 		)
@@ -1973,7 +1967,7 @@ integer_quotient_items : LoweringBasics.Site,
 	trap : LoweringBasics.Trap,
 	shared : Bool,
 	divisor_kind : LoweringBasics.Kind,
-} -> LoweringBasics.Lowered
+} -> TypedLowering.Lowered(others)
 integer_quotient_items = |
 	site,
 	{
@@ -2017,27 +2011,25 @@ integer_quotient_items = |
 		_ => 0 - bound
 	}
 	LoweringBasics.falling(
-		LoweringBasics.site_items(
+		typed_at(
 			site,
-			|_| typed_items(
-				IntegerDivided({
-					zero: zero_thrown(site, trap),
-					dividend,
-					divisor,
-					divisor_kind,
-					callee,
-					way,
-					shared,
-					rounding,
-					tested: if 0 - bound < trap.range.low or bound > trap.range.high {
-						Tested(LoweringBasics.text_label(site, trap.overflow))
-					} else {
-						Untested
-					},
-					trap,
-					label: ok_label(site, "range"),
-				}),
-			),
+			IntegerDivided({
+				zero: zero_thrown(site, trap),
+				dividend,
+				divisor,
+				divisor_kind,
+				callee,
+				way,
+				shared,
+				rounding,
+				tested: if 0 - bound < trap.range.low or bound > trap.range.high {
+					Tested(LoweringBasics.text_label(site, trap.overflow))
+				} else {
+					Untested
+				},
+				trap,
+				label: ok_label(site, "range"),
+			}),
 		),
 		LoweringBasics.with_top(
 			gone,
@@ -2168,7 +2160,7 @@ conversion_items : LoweringBasics.Site,
 	count : U64,
 	name : Str,
 	trap : LoweringBasics.Trap,
-} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+} -> Try(TypedLowering.Lowered(others), [Refused(Str)])
 conversion_items = |site, { state, count, name, trap }| {
 	depth = state.stack_kinds.len()
 	callee = LoweringBasics.stack_place(site.code, depth - count - 1)
@@ -2226,32 +2218,30 @@ conversion_items = |site, { state, count, name, trap }| {
 			}
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(
+					typed_at(
 						site,
-						|_| typed_items(
-							DoublesDivided({
-								zero: zero_thrown(site, trap),
-								dividend: argument(1),
-								divisor: argument(0),
-								left,
-								right,
-								callee,
-								test: {
-									place: callee,
-									kind: Number,
-									scalar: trap.scalar,
-									range: trap.range,
-									text: LoweringBasics.text_label(site, trap.overflow),
-									label: ok_label(site, "range"),
-								},
-								rounding: if name == "divFloor" {
-									Floored(ok_label(site, "floored"))
-								} else {
-									Truncated
-								},
-								shape,
-							}),
-						),
+						DoublesDivided({
+							zero: zero_thrown(site, trap),
+							dividend: argument(1),
+							divisor: argument(0),
+							left,
+							right,
+							callee,
+							test: {
+								place: callee,
+								kind: Number,
+								scalar: trap.scalar,
+								range: trap.range,
+								text: LoweringBasics.text_label(site, trap.overflow),
+								label: ok_label(site, "range"),
+							},
+							rounding: if name == "divFloor" {
+								Floored(ok_label(site, "floored"))
+							} else {
+								Truncated
+							},
+							shape,
+						}),
 					),
 					LoweringBasics.with_top(gone, answered),
 				),
@@ -2265,16 +2255,14 @@ conversion_items = |site, { state, count, name, trap }| {
 			kind = LoweringBasics.kind_below(state, 0)
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(
+					typed_at(
 						site,
-						|_| typed_items(
-							Wrapped({
-								argument: argument(0),
-								kind,
-								callee,
-								label: ok_label(site, "wrapped"),
-							}),
-						),
+						Wrapped({
+							argument: argument(0),
+							kind,
+							callee,
+							label: ok_label(site, "wrapped"),
+						}),
 					),
 					LoweringBasics.with_top(gone, Integer(trap.range)),
 				),
@@ -2284,10 +2272,7 @@ conversion_items = |site, { state, count, name, trap }| {
 			kind = LoweringBasics.kind_below(state, 0)
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(
-						site,
-						|_| typed_items(Copied({ argument: argument(0), callee })),
-					),
+					typed_at(site, Copied({ argument: argument(0), callee })),
 					LoweringBasics.with_top(gone, kind),
 				),
 			)
@@ -2299,19 +2284,17 @@ conversion_items = |site, { state, count, name, trap }| {
 			# `rax`: `toI64(-0)` is 0, as an integer holds no -0.
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(
+					typed_at(
 						site,
-						|_| typed_items(
-							Converted({
-								argument: argument(0),
-								kind,
-								trap,
-								before: LoweringBasics.text_label(site, trap.before),
-								after: LoweringBasics.text_label(site, trap.after),
-								label,
-								callee,
-							}),
-						),
+						Converted({
+							argument: argument(0),
+							kind,
+							trap,
+							before: LoweringBasics.text_label(site, trap.before),
+							after: LoweringBasics.text_label(site, trap.after),
+							label,
+							callee,
+						}),
 					),
 					LoweringBasics.with_top(gone, narrowed_kind(kind, trap.range)),
 				),
@@ -2519,6 +2502,10 @@ QuotientWay : [
 
 ## Whether a quotient is floored, its done label given, or left truncated.
 Rounding : [Floored(Str), Truncated]
+
+## A typed plan at a site (`LoweringBasics.site_items`).
+typed_at : LoweringBasics.Site, TypedPlan -> LoweringBasics.Emitted([Typed(TypedPlan), ..others])
+typed_at = |site, plan| LoweringBasics.site_items(site, Typed(plan), |_| typed_items(plan))
 
 ## The statements that carry out a typed plan.
 typed_items : TypedPlan -> List(Assembly.Statement)

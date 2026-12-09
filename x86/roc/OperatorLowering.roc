@@ -68,7 +68,7 @@ OperatorLowering :: [].{
 		state : LoweringBasics.State,
 		operator : Ast.BinaryOperator,
 		checked : IndexLowering.Checked,
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(OperatorLowering.Lowered(others), [Refused(Str)])
 	binary_items = |site, { state, operator, checked }| {
 		left = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 2)
 		right = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)
@@ -78,7 +78,7 @@ OperatorLowering :: [].{
 		lowered = |planned, kind|
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(site, |_| operator_items(planned({}))),
+					OperatorLowering.operator_at(site, planned({})),
 					LoweringBasics.with_top(LoweringBasics.without_top(state, 2), kind),
 				),
 			)
@@ -210,7 +210,7 @@ OperatorLowering :: [].{
 		state : LoweringBasics.State,
 		operator : Ast.BinaryOperator,
 		checked : IndexLowering.Checked,
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(OperatorLowering.Lowered(others), [Refused(Str)])
 	bitwise_items = |site, { state, operator, checked }| {
 		depth = state.stack_kinds.len()
 		left = LoweringBasics.stack_place(site.code, depth - 2)
@@ -268,7 +268,7 @@ OperatorLowering :: [].{
 		after = LoweringBasics.with_top(LoweringBasics.without_top(state, 2), word_kind(site, kind))
 		Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_items(site, |_| operator_items(planned({}))),
+				OperatorLowering.operator_at(site, planned({})),
 				after,
 			),
 		)
@@ -280,7 +280,7 @@ OperatorLowering :: [].{
 	## `LoweringBasics.bitwise_not_kind`'s range (a double where a `try` is).
 	bitwise_not_items : LoweringBasics.Site,
 	LoweringBasics.State -> Try(
-		LoweringBasics.Lowered,
+		OperatorLowering.Lowered(others),
 		[Refused(Str)],
 	)
 	bitwise_not_items = |site, state| {
@@ -308,7 +308,7 @@ OperatorLowering :: [].{
 		after = LoweringBasics.with_top(LoweringBasics.without_top(state, 1), answer)
 		Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_items(site, |_| operator_items(planned({}))),
+				OperatorLowering.operator_at(site, planned({})),
 				after,
 			),
 		)
@@ -326,7 +326,7 @@ OperatorLowering :: [].{
 		state : LoweringBasics.State,
 		operator : Ast.BinaryOperator,
 		skip : U64,
-	} -> LoweringBasics.Lowered
+	} -> OperatorLowering.Lowered(others)
 	ordered_jump_items = |site, { state, operator, skip }| {
 		left = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 2)
 		right = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)
@@ -343,12 +343,7 @@ OperatorLowering :: [].{
 				dispatch: jump_dispatch(site, { kinds, left, right }),
 			})
 		after = LoweringBasics.without_top(state, 2)
-		{
-			statements: LoweringBasics.site_items(site, |_| operator_items(planned({}))),
-			falls: Falls(after),
-			branch: Branch({ target, state: after }),
-			result: GivesNothing,
-		}
+		LoweringBasics.with_ways(OperatorLowering.operator_at(site, planned({})), { falls: Falls(after), branch: Branch({ target, state: after }), result: GivesNothing })
 	}
 
 	## `+`, `-`, `*` or `%` of the two `Integer`s on top, which give `kind`
@@ -363,7 +358,7 @@ OperatorLowering :: [].{
 		operator : Ast.BinaryOperator,
 		kind : LoweringBasics.Kind,
 		checked : IndexLowering.Checked,
-	} -> LoweringBasics.Lowered
+	} -> OperatorLowering.Lowered(others)
 	integer_arithmetic_items = |site, { state, operator, kind, checked }| {
 		depth = state.stack_kinds.len()
 		left = LoweringBasics.stack_place(site.code, depth - 2)
@@ -384,7 +379,7 @@ OperatorLowering :: [].{
 			})
 		}
 		LoweringBasics.falling(
-			LoweringBasics.site_items(site, |_| operator_items(planned({}))),
+			OperatorLowering.operator_at(site, planned({})),
 			LoweringBasics.with_top(LoweringBasics.without_top(state, 2), kind),
 		)
 	}
@@ -402,7 +397,7 @@ OperatorLowering :: [].{
 	{
 		state : LoweringBasics.State,
 		kind : LoweringBasics.Kind,
-	} -> LoweringBasics.Lowered
+	} -> OperatorLowering.Lowered(others)
 	integer_floor_items = |site, { state, kind }| {
 		depth = state.stack_kinds.len()
 		receiver = LoweringBasics.stack_place(site.code, depth - 4)
@@ -425,7 +420,7 @@ OperatorLowering :: [].{
 			IntegerFloored({ left, right, receiver, way })
 		}
 		LoweringBasics.falling(
-			LoweringBasics.site_items(site, |_| operator_items(planned({}))),
+			OperatorLowering.operator_at(site, planned({})),
 			LoweringBasics.with_top(LoweringBasics.without_top(state, 4), kind),
 		)
 	}
@@ -439,7 +434,7 @@ OperatorLowering :: [].{
 	{
 		state : LoweringBasics.State,
 		operator : Ast.BinaryOperator,
-	} -> LoweringBasics.Lowered
+	} -> OperatorLowering.Lowered(others)
 	integer_compared_items = |site, { state, operator }| {
 		depth = state.stack_kinds.len()
 		left = LoweringBasics.stack_place(site.code, depth - 2)
@@ -450,7 +445,7 @@ OperatorLowering :: [].{
 			condition: integer_conditions(operator).holds,
 		})
 		LoweringBasics.falling(
-			LoweringBasics.site_items(site, |_| operator_items(planned({}))),
+			OperatorLowering.operator_at(site, planned({})),
 			LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Boolean),
 		)
 	}
@@ -474,7 +469,7 @@ OperatorLowering :: [].{
 		operator : Ast.BinaryOperator,
 		skip : U64,
 		origins : List(IndexLowering.Origin),
-	} -> LoweringBasics.Lowered
+	} -> OperatorLowering.Lowered(others)
 	integer_jump_items = |site, { state, operator, skip, origins }| {
 		depth = state.stack_kinds.len()
 		left = LoweringBasics.stack_place(site.code, depth - 2)
@@ -560,23 +555,19 @@ OperatorLowering :: [].{
 				}
 			_ => Unchained
 		}
-		{
-			statements: LoweringBasics.site_items(
+		LoweringBasics.with_ways(
+			OperatorLowering.operator_at(
 				site,
-				|_| operator_items(
-					IntegerJumped({
-						left,
-						right,
-						falsy,
-						label,
-						chain: chained({}),
-					}),
-				),
+				IntegerJumped({
+					left,
+					right,
+					falsy,
+					label,
+					chain: chained({}),
+				}),
 			),
-			falls: Falls(narrowed),
-			branch: Branch({ target, state: failed }),
-			result: GivesNothing,
-		}
+			{ falls: Falls(narrowed), branch: Branch({ target, state: failed }), result: GivesNothing },
+		)
 	}
 
 	## `++` or `--` of a slot that holds an `Integer` and then holds
@@ -588,7 +579,7 @@ OperatorLowering :: [].{
 		slot : U64,
 		step : Bytecode.Update,
 		stepped : LoweringBasics.Kind,
-	} -> LoweringBasics.Lowered
+	} -> OperatorLowering.Lowered(others)
 	integer_update_items = |site, { state, slot, step, stepped }| {
 		top = LoweringBasics.stack_place(site.code, state.stack_kinds.len())
 		place = LoweringBasics.slot_place(slot)
@@ -612,7 +603,7 @@ OperatorLowering :: [].{
 			Ready(stepped),
 		) ?? crash "OperatorLowering.integer_update_items: a slot"
 		LoweringBasics.falling(
-			LoweringBasics.site_items(site, |_| operator_items(planned({}))),
+			OperatorLowering.operator_at(site, planned({})),
 			LoweringBasics.with_top({ ..state, slots }, pushed),
 		)
 	}
@@ -630,7 +621,7 @@ OperatorLowering :: [].{
 		state : LoweringBasics.State,
 		operator : Ast.BinaryOperator,
 		skip : U64,
-	} -> LoweringBasics.Lowered
+	} -> OperatorLowering.Lowered(others)
 	equal_jump_items = |site, { state, operator, skip }| {
 		left = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 2)
 		right = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)
@@ -651,12 +642,7 @@ OperatorLowering :: [].{
 			})
 		}
 		after = LoweringBasics.without_top(state, 2)
-		{
-			statements: LoweringBasics.site_items(site, |_| operator_items(planned({}))),
-			falls: Falls(after),
-			branch: Branch({ target, state: after }),
-			result: GivesNothing,
-		}
+		LoweringBasics.with_ways(OperatorLowering.operator_at(site, planned({})), { falls: Falls(after), branch: Branch({ target, state: after }), result: GivesNothing })
 	}
 
 	## Where a select's arm finds its known number: a literal's bits, or a
@@ -678,7 +664,7 @@ OperatorLowering :: [].{
 		operator : Ast.BinaryOperator,
 		held : OperatorLowering.Arm,
 		otherwise : OperatorLowering.Arm,
-	} -> LoweringBasics.Lowered
+	} -> OperatorLowering.Lowered(others)
 	selected_items = |site, { state, operator, held, otherwise }| {
 		left = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 2)
 		right = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)
@@ -689,7 +675,7 @@ OperatorLowering :: [].{
 			answer: left,
 		})
 		LoweringBasics.falling(
-			LoweringBasics.site_items(site, |_| operator_items(planned({}))),
+			OperatorLowering.operator_at(site, planned({})),
 			LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Number),
 		)
 	}
@@ -721,7 +707,7 @@ OperatorLowering :: [].{
 		held : OperatorLowering.Arm,
 		otherwise : OperatorLowering.Arm,
 		kind : LoweringBasics.Kind,
-	} -> LoweringBasics.Lowered
+	} -> OperatorLowering.Lowered(others)
 	integer_selected_items = |site, { state, operator, held, otherwise, kind }| {
 		depth = state.stack_kinds.len()
 		left = LoweringBasics.stack_place(site.code, depth - 2)
@@ -737,7 +723,7 @@ OperatorLowering :: [].{
 			IntegerSelected({ left, right, choice })
 		}
 		LoweringBasics.falling(
-			LoweringBasics.site_items(site, |_| operator_items(planned({}))),
+			OperatorLowering.operator_at(site, planned({})),
 			LoweringBasics.with_top(LoweringBasics.without_top(state, 2), kind),
 		)
 	}
@@ -747,19 +733,19 @@ OperatorLowering :: [].{
 	{
 		state : LoweringBasics.State,
 		operator : Ast.UnaryOperator,
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(OperatorLowering.Lowered(others), [Refused(Str)])
 	unary_items = |site, { state, operator }| {
 		top = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)
 		lowered = |planned, after|
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(site, |_| operator_items(planned({}))),
+					OperatorLowering.operator_at(site, planned({})),
 					after,
 				),
 			)
 		match (operator, LoweringBasics.kind_below(state, 0)) {
 			(Negate, Number) => lowered(|_| NumberNegated(top), state)
-			(Plus, Number) => Ok(LoweringBasics.falling([], state))
+			(Plus, Number) => Ok(LoweringBasics.falling(LoweringBasics.nothing_planned({}), state))
 			(Not, Boolean) => lowered(|_| BooleanNot(top), state)
 			(Not, Number) => {
 				truth = truth_test(site, state)?
@@ -824,7 +810,7 @@ OperatorLowering :: [].{
 		state : LoweringBasics.State,
 		skip : U64,
 		settles : [Defined, NotUndefined],
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(OperatorLowering.Lowered(others), [Refused(Str)])
 	defined_jump_items = |site, { state, skip, settles }| {
 		kind = LoweringBasics.kind_below(state, 0)
 		if !LoweringBasics.is_value_kind(kind) {
@@ -841,12 +827,7 @@ OperatorLowering :: [].{
 				settles,
 				label: LoweringBasics.place_label(site.context, target),
 			})
-		Ok({
-			statements: LoweringBasics.site_items(site, |_| operator_items(planned({}))),
-			falls: Falls(LoweringBasics.without_top(state, 1)),
-			branch: Branch({ target, state }),
-			result: GivesNothing,
-		})
+		Ok(LoweringBasics.with_ways(OperatorLowering.operator_at(site, planned({})), { falls: Falls(LoweringBasics.without_top(state, 1)), branch: Branch({ target, state }), result: GivesNothing }))
 	}
 
 	## A `switch`'s case: the two values on top compared by `===`, both
@@ -855,7 +836,7 @@ OperatorLowering :: [].{
 	{
 		state : LoweringBasics.State,
 		skip : U64,
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(OperatorLowering.Lowered(others), [Refused(Str)])
 	same_jump_items = |site, { state, skip }| {
 		kinds = (LoweringBasics.kind_below(state, 1), LoweringBasics.kind_below(state, 0))
 		equality_checked(site, kinds)?
@@ -864,16 +845,12 @@ OperatorLowering :: [].{
 		after = LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Boolean)
 		target = LoweringBasics.forward(site, skip)
 		dropped = LoweringBasics.without_top(after, 1)
-		planned = |_| [
-			equality_plan({ operator: StrictEqual, kinds, left, right }),
+		compared = OperatorLowering.operator_at(site, equality_plan({ operator: StrictEqual, kinds, left, right }))
+		jumped = OperatorLowering.operator_at(
+			site,
 			SameJumped({ answer: left, label: LoweringBasics.place_label(site.context, target) }),
-		]
-		Ok({
-			statements: LoweringBasics.site_items(site, |_| planned({}).join_map(operator_items)),
-			falls: Falls(dropped),
-			branch: Branch({ target, state: dropped }),
-			result: GivesNothing,
-		})
+		)
+		Ok(LoweringBasics.with_ways(LoweringBasics.then_planned(compared, jumped), { falls: Falls(dropped), branch: Branch({ target, state: dropped }), result: GivesNothing }))
 	}
 
 	## An optional link: `undefined` or `null` on top ends the chain, its
@@ -883,7 +860,7 @@ OperatorLowering :: [].{
 	{
 		state : LoweringBasics.State,
 		skip : U64,
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(OperatorLowering.Lowered(others), [Refused(Str)])
 	nullish_jump_items = |site, { state, skip }| {
 		target = LoweringBasics.forward(site, skip)
 		top = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)
@@ -891,15 +868,7 @@ OperatorLowering :: [].{
 		label = |_| LoweringBasics.place_label(site.context, target)
 		match LoweringBasics.kind_below(state, 0) {
 			Undefined | Null =>
-				Ok({
-					statements: LoweringBasics.site_items(
-						site,
-						|_| operator_items(NullishShorted({ top, label: label({}) })),
-					),
-					falls: Ends,
-					branch: Branch({ target, state: shorted }),
-					result: GivesNothing,
-				})
+				Ok(LoweringBasics.with_ways(OperatorLowering.operator_at(site, NullishShorted({ top, label: label({}) })), { falls: Ends, branch: Branch({ target, state: shorted }), result: GivesNothing }))
 			Value => {
 				planned = |_| {
 					here = LoweringBasics.place_label(site.context, site.at)
@@ -910,14 +879,9 @@ OperatorLowering :: [].{
 						label: label({}),
 					})
 				}
-				Ok({
-					statements: LoweringBasics.site_items(site, |_| operator_items(planned({}))),
-					falls: Falls(state),
-					branch: Branch({ target, state: shorted }),
-					result: GivesNothing,
-				})
+				Ok(LoweringBasics.with_ways(OperatorLowering.operator_at(site, planned({})), { falls: Falls(state), branch: Branch({ target, state: shorted }), result: GivesNothing }))
 			}
-			kind if LoweringBasics.is_value_kind(kind) => Ok(LoweringBasics.falling([], state))
+			kind if LoweringBasics.is_value_kind(kind) => Ok(LoweringBasics.falling(LoweringBasics.nothing_planned({}), state))
 			kind => LoweringBasics.refusal(
 				site,
 				"an optional link of ${LoweringBasics.kind_phrase(kind)}",
@@ -934,7 +898,7 @@ OperatorLowering :: [].{
 		skip : U64,
 		condition : X86.Condition,
 		kept : [Kept, Dropped],
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(OperatorLowering.Lowered(others), [Refused(Str)])
 	test_jump_items = |site, { state, skip, condition, kept }| {
 		truth = truth_test(site, state)?
 		target = LoweringBasics.forward(site, skip)
@@ -942,21 +906,19 @@ OperatorLowering :: [].{
 			Kept => state
 			Dropped => LoweringBasics.without_top(state, 1)
 		}
-		Ok({
-			statements: LoweringBasics.site_items(
-				site,
-				|_| operator_items(
+		Ok(
+			LoweringBasics.with_ways(
+				OperatorLowering.operator_at(
+					site,
 					TruthJumped({
 						truth,
 						condition,
 						label: LoweringBasics.place_label(site.context, target),
 					}),
 				),
+				{ falls: Falls(LoweringBasics.without_top(state, 1)), branch: Branch({ target, state: sent }), result: GivesNothing },
 			),
-			falls: Falls(LoweringBasics.without_top(state, 1)),
-			branch: Branch({ target, state: sent }),
-			result: GivesNothing,
-		})
+		)
 	}
 
 	## How a truth test reads the value at its place (`truth_test`), the
@@ -1429,6 +1391,13 @@ OperatorLowering :: [].{
 			},
 		),
 	]
+
+	## An operator plan at a site (`LoweringBasics.site_items`).
+	operator_at : LoweringBasics.Site, OperatorLowering.OperatorPlan -> LoweringBasics.Emitted([Operator(OperatorLowering.OperatorPlan), ..others])
+	operator_at = |site, plan| LoweringBasics.site_items(site, Operator(plan), |_| operator_items(plan))
+
+	## What this module's lowerings give: its plans, and the typed and step plans of the lowerings it asks.
+	Lowered(others) : LoweringBasics.Lowered([Operator(OperatorLowering.OperatorPlan), Typed(TypedLowering.Plan), Step(LoweringBasics.StepPlan), ..others])
 
 	## The statements that carry out an operator plan.
 	operator_items : OperatorLowering.OperatorPlan -> List(Assembly.Statement)

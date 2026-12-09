@@ -29,13 +29,23 @@ import X86
 
 BuiltinLowering :: [].{
 
+	## What this module's lowerings decided to emit (`BuiltinPlan`).
+	Plan : BuiltinPlan
+
+	## The statements that carry out a builtin plan (`builtin_plan_items`).
+	plan_items : BuiltinLowering.Plan -> List(Assembly.Statement)
+	plan_items = |plan| builtin_plan_items(plan)
+
+	## What this module's lowerings give: its plans, and the step plans of the lowerings it asks.
+	Lowered(others) : LoweringBasics.Lowered([Builtin(BuiltinPlan), Step(LoweringBasics.StepPlan), ..others])
+
 	## `console.log` of the values on top of the stack: each written as node
 	## writes it, a space between, then a newline.
 	log_items : LoweringBasics.Site,
 	{
 		state : LoweringBasics.State,
 		count : U64,
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(BuiltinLowering.Lowered(others), [Refused(Str)])
 	log_items = |site, { state, count }| {
 		base = state.stack_kinds.len() - count
 		for argument in 0..<count {
@@ -51,7 +61,7 @@ BuiltinLowering :: [].{
 		# holds a directive stops (`Runtime.format_check`). The first
 		# argument's kind is read only when there is one: `console.log()`
 		# has none, and `count - 1` would be below zero.
-		logged = |_| {
+		logged = {
 			format = if count >= 2 and LoweringBasics.kind_below(state, count - 1) != Number {
 				Ok(LoweringBasics.stack_place(site.code, base))
 			} else {
@@ -67,11 +77,11 @@ BuiltinLowering :: [].{
 					},
 				)
 			}
-			builtin_plan_items(Logged({ format, arguments: $written }))
+			Logged({ format, arguments: $written })
 		}
 		Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_items(site, logged),
+				builtin_at(site, logged),
 				LoweringBasics.with_top(LoweringBasics.without_top(state, count + 2), Undefined),
 			),
 		)
@@ -82,48 +92,44 @@ BuiltinLowering :: [].{
 	{
 		state : LoweringBasics.State,
 		place : U64,
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(BuiltinLowering.Lowered(others), [Refused(Str)])
 	builtin_items = |site, { state, place }| {
 		top = LoweringBasics.stack_place(site.code, state.stack_kinds.len())
 		match Ast.global_names_of(Core).get(place) {
-			Ok("console") => Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Console)))
+			Ok("console") => Ok(LoweringBasics.falling(LoweringBasics.nothing_planned({}), LoweringBasics.with_top(state, Console)))
 			Ok("NaN") => Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(
+					builtin_at(
 						site,
-						|_| builtin_plan_items(
-							ConstantStored({ bits: 0x7FF8000000000000, to: top }),
-						),
+						ConstantStored({ bits: 0x7FF8000000000000, to: top }),
 					),
 					LoweringBasics.with_top(state, Number),
 				),
 			)
 			Ok("Infinity") => Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(
+					builtin_at(
 						site,
-						|_| builtin_plan_items(
-							ConstantStored({ bits: 0x7FF0000000000000, to: top }),
-						),
+						ConstantStored({ bits: 0x7FF0000000000000, to: top }),
 					),
 					LoweringBasics.with_top(state, Number),
 				),
 			)
 			Ok(name) if error_names.contains(name) => Ok(
-				LoweringBasics.falling([], LoweringBasics.with_top(state, ErrorClass(name))),
+				LoweringBasics.falling(LoweringBasics.nothing_planned({}), LoweringBasics.with_top(state, ErrorClass(name))),
 			)
 			Ok(name) if name == "Map" or name == "Set" =>
 				Ok(
 					LoweringBasics.falling(
-						[],
+						LoweringBasics.nothing_planned({}),
 						LoweringBasics.with_top(state, CollectionClass(name)),
 					),
 				)
 			Ok(name) if timer_names.contains(name) => Ok(
-				LoweringBasics.falling([], LoweringBasics.with_top(state, TimerFunction(name))),
+				LoweringBasics.falling(LoweringBasics.nothing_planned({}), LoweringBasics.with_top(state, TimerFunction(name))),
 			)
 			Ok(name) if static_names.contains(name) => Ok(
-				LoweringBasics.falling([], LoweringBasics.with_top(state, Static(name))),
+				LoweringBasics.falling(LoweringBasics.nothing_planned({}), LoweringBasics.with_top(state, Static(name))),
 			)
 			Ok(name) => LoweringBasics.refusal(site, "the builtin `${name}` is not compiled yet")
 			Err(_) => crash "BuiltinLowering.builtin_items: a builtin's place"
@@ -131,42 +137,34 @@ BuiltinLowering :: [].{
 	}
 
 	## node's TypeError for a constant assigned or stepped, thrown.
-	constant_assigned_items : LoweringBasics.Site -> LoweringBasics.Lowered
-	constant_assigned_items = |site| {
-		statements: LoweringBasics.site_items(
+	constant_assigned_items : LoweringBasics.Site -> BuiltinLowering.Lowered(others)
+	constant_assigned_items = |site| LoweringBasics.with_ways(
+		builtin_at(
 			site,
-			|_| builtin_plan_items(
-				ErrorThrown({
-					class_label: Runtime.error_name_label("TypeError"),
-					message_label: Runtime.constant_assigned_text,
-				}),
-			),
+			ErrorThrown({
+				class_label: Runtime.error_name_label("TypeError"),
+				message_label: Runtime.constant_assigned_text,
+			}),
 		),
-		falls: Ends,
-		branch: NoBranch,
-		result: GivesNothing,
-	}
+		{ falls: Ends, branch: NoBranch, result: GivesNothing },
+	)
 
 	## node's ReferenceError for a variable read or written before its
 	## declaration has run, thrown.
-	unready_items : LoweringBasics.Site, Str -> LoweringBasics.Lowered
-	unready_items = |site, name| {
-		statements: LoweringBasics.site_items(
+	unready_items : LoweringBasics.Site, Str -> BuiltinLowering.Lowered(others)
+	unready_items = |site, name| LoweringBasics.with_ways(
+		builtin_at(
 			site,
-			|_| builtin_plan_items(
-				ErrorThrown({
-					class_label: Runtime.error_name_label("ReferenceError"),
-					message_label: LoweringBasics.text_label(
-						site,
-						ValueRules.unready_message(name),
-					),
-				}),
-			),
+			ErrorThrown({
+				class_label: Runtime.error_name_label("ReferenceError"),
+				message_label: LoweringBasics.text_label(
+					site,
+					ValueRules.unready_message(name),
+				),
+			}),
 		),
-		falls: Ends,
-		branch: NoBranch,
-		result: GivesNothing,
-	}
+		{ falls: Ends, branch: NoBranch, result: GivesNothing },
+	)
 
 	## The methods of an array compiled here.
 	array_methods : List(Str)
@@ -203,7 +201,7 @@ BuiltinLowering :: [].{
 		state : LoweringBasics.State,
 		receiver : X86.Mem,
 		argument : X86.Mem,
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(BuiltinLowering.Lowered(others), [Refused(Str)])
 	take_items = |site, { state, receiver, argument }| {
 		receiver_kind = LoweringBasics.kind_below(state, 2)
 		match receiver_kind {
@@ -212,26 +210,24 @@ BuiltinLowering :: [].{
 			}
 			_ => {}
 		}
-		taken = |_|
-			builtin_plan_items(
-				Took({
-					receiver,
-					argument,
-					# What `get` gave, held while `delete` runs: the lookup's place.
-					held: LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 2),
-					key: if LoweringBasics.is_integer(LoweringBasics.kind_below(state, 0)) {
-						IntegerKey
-					} else {
-						ValueKey
-					},
-					array_label: LoweringBasics.inner_label(site, "take_array"),
-					map_label: LoweringBasics.inner_label(site, "take_map"),
-					other_label: LoweringBasics.inner_label(site, "take_other"),
-					done_label: LoweringBasics.inner_label(site, "take_done"),
-				}),
-			)
+		taken =
+			Took({
+				receiver,
+				argument,
+				# What `get` gave, held while `delete` runs: the lookup's place.
+				held: LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 2),
+				key: if LoweringBasics.is_integer(LoweringBasics.kind_below(state, 0)) {
+					IntegerKey
+				} else {
+					ValueKey
+				},
+				array_label: LoweringBasics.inner_label(site, "take_array"),
+				map_label: LoweringBasics.inner_label(site, "take_map"),
+				other_label: LoweringBasics.inner_label(site, "take_other"),
+				done_label: LoweringBasics.inner_label(site, "take_done"),
+			})
 		after = LoweringBasics.with_top(LoweringBasics.without_top(state, 3), Value)
-		Ok(LoweringBasics.falling(LoweringBasics.site_items(site, taken), after))
+		Ok(LoweringBasics.falling(builtin_at(site, taken), after))
 	}
 
 	## The methods of a Map or a Set compiled here, by their numbers in
@@ -260,7 +256,7 @@ BuiltinLowering :: [].{
 		state : LoweringBasics.State,
 		name : Str,
 		count : U64,
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(BuiltinLowering.Lowered(others), [Refused(Str)])
 	string_method_items = |site, { state, name, count }| {
 		receiver = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - count - 2)
 		base = state.stack_kinds.len() - count
@@ -284,35 +280,31 @@ BuiltinLowering :: [].{
 				way,
 			})
 		if LoweringBasics.kind_below(state, count + 1) == String {
-			called_directly = |_| builtin_plan_items(called(Direct(method.routine)))
+			called_directly = called(Direct(method.routine))
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(site, called_directly),
+					builtin_at(site, called_directly),
 					after(string_method_kind(name)),
 				),
 			)
 		} else if count <= 2 {
-			dispatched = |_|
-				builtin_plan_items(
-					called(
-						Dispatched({
-							name_label: LoweringBasics.text_label(site, name),
-							number: number.to_i64_wrap(),
-						}),
-					),
-				)
-			Ok(LoweringBasics.falling(LoweringBasics.site_items(site, dispatched), after(Value)))
-		} else {
-			listed = |_|
-				builtin_plan_items(
-					StringMethodListed({
-						arguments: LoweringBasics.stack_places(site, { base, count }),
-						receiver,
+			dispatched =
+				called(
+					Dispatched({
 						name_label: LoweringBasics.text_label(site, name),
 						number: number.to_i64_wrap(),
 					}),
 				)
-			Ok(LoweringBasics.falling(LoweringBasics.site_items(site, listed), after(Value)))
+			Ok(LoweringBasics.falling(builtin_at(site, dispatched), after(Value)))
+		} else {
+			listed =
+				StringMethodListed({
+					arguments: LoweringBasics.stack_places(site, { base, count }),
+					receiver,
+					name_label: LoweringBasics.text_label(site, name),
+					number: number.to_i64_wrap(),
+				})
+			Ok(LoweringBasics.falling(builtin_at(site, listed), after(Value)))
 		}
 	}
 
@@ -322,19 +314,17 @@ BuiltinLowering :: [].{
 	{
 		state : LoweringBasics.State,
 		count : U64,
-	} -> LoweringBasics.Lowered
+	} -> BuiltinLowering.Lowered(others)
 	string_concat_items = |site, { state, count }| {
 		receiver = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - count - 2)
 		base = state.stack_kinds.len() - count
-		added = |_|
-			builtin_plan_items(
-				StringConcatenated({
-					receiver,
-					pieces: LoweringBasics.stack_places(site, { base, count }),
-				}),
-			)
+		added =
+			StringConcatenated({
+				receiver,
+				pieces: LoweringBasics.stack_places(site, { base, count }),
+			})
 		after = LoweringBasics.with_top(LoweringBasics.without_top(state, count + 2), String)
-		LoweringBasics.falling(LoweringBasics.site_items(site, added), after)
+		LoweringBasics.falling(builtin_at(site, added), after)
 	}
 
 	## An array's `push` of each argument in turn, its answer the length
@@ -347,7 +337,7 @@ BuiltinLowering :: [].{
 		state : LoweringBasics.State,
 		name : Str,
 		count : U64,
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(BuiltinLowering.Lowered(others), [Refused(Str)])
 	array_method_items = |site, { state, name, count }| {
 		receiver = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - count - 2)
 		base = state.stack_kinds.len() - count
@@ -359,7 +349,7 @@ BuiltinLowering :: [].{
 		planned = |plan, kind|
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(site, |_| builtin_plan_items(plan({}))),
+					builtin_at(site, plan({})),
 					after(kind),
 				),
 			)
@@ -593,7 +583,7 @@ BuiltinLowering :: [].{
 		state : LoweringBasics.State,
 		slot : U64,
 		held : LoweringBasics.Kind,
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(BuiltinLowering.Lowered(others), [Refused(Str)])
 	appended_items = |site, { state, slot, held }| {
 		top = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)
 		kind = match LoweringBasics.added_kind((held, LoweringBasics.kind_below(state, 0))) {
@@ -610,7 +600,7 @@ BuiltinLowering :: [].{
 		) ?? crash "BuiltinLowering.appended_items: a slot of the frame"
 		Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_items(site, |_| builtin_plan_items(SlotAdded({ slot, top }))),
+				builtin_at(site, SlotAdded({ slot, top })),
 				LoweringBasics.with_top(LoweringBasics.without_top({ ..state, slots }, 1), kind),
 			),
 		)
@@ -633,9 +623,9 @@ BuiltinLowering :: [].{
 	{
 		state : LoweringBasics.State,
 		name : Str,
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(BuiltinLowering.Lowered(others), [Refused(Str)])
 	undeclared_items = |site, { state, name }| {
-		named = LoweringBasics.falling([], LoweringBasics.with_top(state, Static(name)))
+		named = LoweringBasics.falling(LoweringBasics.nothing_planned({}), LoweringBasics.with_top(state, Static(name)))
 		match (name, site.code.ops.get(site.at + 1)) {
 			("Date", Ok(MethodLookup(_, _))) | ("Date", Ok(GetProperty(_, _))) => Ok(named)
 			("Date", _) => LoweringBasics.refusal(site, "`Date` is compiled only as `Date.now()`")
@@ -696,16 +686,13 @@ BuiltinLowering :: [].{
 		state : LoweringBasics.State,
 		owner : Str,
 		key : Str,
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(BuiltinLowering.Lowered(others), [Refused(Str)])
 	static_property_items = |site, { state, owner, key }| {
 		top = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)
 		numbered = LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Number)
 		constant = |bits| Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_items(
-					site,
-					|_| builtin_plan_items(ConstantStored({ bits, to: top })),
-				),
+				builtin_at(site, ConstantStored({ bits, to: top })),
 				numbered,
 			),
 		)
@@ -718,14 +705,14 @@ BuiltinLowering :: [].{
 			("process", "argv") =>
 				Ok(
 					LoweringBasics.falling(
-						LoweringBasics.site_items(site, |_| builtin_plan_items(ArgumentsRead(top))),
+						builtin_at(site, ArgumentsRead(top)),
 						LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Array(Boxed)),
 					),
 				)
 			_ if BuiltinLowering.analysis_member(site, { owner, name: key }) =>
 				Ok(
 					LoweringBasics.falling(
-						[],
+						LoweringBasics.nothing_planned({}),
 						LoweringBasics.with_top(
 							LoweringBasics.without_top(state, 1),
 							StaticMethod({ owner, name: key }),
@@ -739,7 +726,7 @@ BuiltinLowering :: [].{
 			_ if static_members(owner).contains(key) =>
 				Ok(
 					LoweringBasics.falling(
-						[],
+						LoweringBasics.nothing_planned({}),
 						LoweringBasics.with_top(
 							LoweringBasics.without_top(state, 1),
 							StaticMethod({ owner, name: key }),
@@ -773,7 +760,7 @@ BuiltinLowering :: [].{
 		count : U64,
 		owner : Str,
 		name : Str,
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(BuiltinLowering.Lowered(others), [Refused(Str)])
 	static_call_items = |site, { state, count, owner, name }| {
 		receiver = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - count - 2)
 		base = state.stack_kinds.len() - count
@@ -781,7 +768,7 @@ BuiltinLowering :: [].{
 		planned = |plan, kind|
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(site, |_| builtin_plan_items(plan({}))),
+					builtin_at(site, plan({})),
 					after(kind),
 				),
 			)
@@ -897,7 +884,7 @@ BuiltinLowering :: [].{
 			# Refused by x86 alone (LoweringBasics.Limits): a number, whatever it
 			# is given, which the analysis types as one.
 			("Math", _) if analysis_number(site, name) =>
-				Ok(LoweringBasics.falling([], after(Number)))
+				Ok(LoweringBasics.falling(LoweringBasics.nothing_planned({}), after(Number)))
 			("Math", "sin")
 			| ("Math", "cos")
 			| ("Math", "tan")
@@ -936,7 +923,7 @@ BuiltinLowering :: [].{
 		state : LoweringBasics.State,
 		count : U64,
 		name : Str,
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(BuiltinLowering.Lowered(others), [Refused(Str)])
 	timer_items = |site, { state, count, name }| {
 		base = state.stack_kinds.len() - count
 		callee = LoweringBasics.stack_place(site.code, base - 1)
@@ -946,26 +933,24 @@ BuiltinLowering :: [].{
 		}
 		match (name, count) {
 			("setTimeout", 1) | ("setTimeout", 2) | ("setInterval", 1) | ("setInterval", 2) => {
-				called = |_|
-					builtin_plan_items(
-						TimerSet({
-							callee,
-							function: argument(0),
-							delay: if count == 2 {
-								Given(argument(1))
-							} else {
-								Missing
-							},
-							repeated: if name == "setInterval" {
-								1
-							} else {
-								0
-							},
-						}),
-					)
+				called =
+					TimerSet({
+						callee,
+						function: argument(0),
+						delay: if count == 2 {
+							Given(argument(1))
+						} else {
+							Missing
+						},
+						repeated: if name == "setInterval" {
+							1
+						} else {
+							0
+						},
+					})
 				Ok(
 					LoweringBasics.falling(
-						LoweringBasics.site_items(site, called),
+						builtin_at(site, called),
 						LoweringBasics.with_top(
 							LoweringBasics.without_top(state, count + 1),
 							Value,
@@ -974,20 +959,18 @@ BuiltinLowering :: [].{
 				)
 			}
 			("clearTimeout", _) | ("clearInterval", _) => {
-				cleared = |_|
-					builtin_plan_items(
-						TimerCleared({
-							callee,
-							timer: if count == 0 {
-								Err(NoTimer)
-							} else {
-								Ok(argument(0))
-							},
-						}),
-					)
+				cleared =
+					TimerCleared({
+						callee,
+						timer: if count == 0 {
+							Err(NoTimer)
+						} else {
+							Ok(argument(0))
+						},
+					})
 				Ok(
 					LoweringBasics.falling(
-						LoweringBasics.site_items(site, cleared),
+						builtin_at(site, cleared),
 						LoweringBasics.with_top(
 							LoweringBasics.without_top(state, count + 1),
 							Undefined,
@@ -1017,7 +1000,7 @@ BuiltinLowering :: [].{
 		state : LoweringBasics.State,
 		count : U64,
 		name : Str,
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(BuiltinLowering.Lowered(others), [Refused(Str)])
 	conversion_call_items = |site, { state, count, name }| {
 		depth = state.stack_kinds.len()
 		callee = LoweringBasics.stack_place(site.code, depth - count - 1)
@@ -1027,10 +1010,7 @@ BuiltinLowering :: [].{
 		answered = |conversion, kind|
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(
-						site,
-						|_| builtin_plan_items(Converted({ callee, conversion })),
-					),
+					builtin_at(site, Converted({ callee, conversion })),
 					LoweringBasics.with_top(gone, kind),
 				),
 			)
@@ -1109,7 +1089,7 @@ BuiltinLowering :: [].{
 		state : LoweringBasics.State,
 		count : U64,
 		name : Str,
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(BuiltinLowering.Lowered(others), [Refused(Str)])
 	error_items = |site, { state, count, name }| {
 		depth = state.stack_kinds.len()
 		message =
@@ -1126,17 +1106,15 @@ BuiltinLowering :: [].{
 					)
 				}
 			}
-		made = |_|
-			builtin_plan_items(
-				ErrorMade({
-					message,
-					class_label: Runtime.error_name_label(name),
-					made: LoweringBasics.stack_place(site.code, depth - count - 1),
-				}),
-			)
+		made =
+			ErrorMade({
+				message,
+				class_label: Runtime.error_name_label(name),
+				made: LoweringBasics.stack_place(site.code, depth - count - 1),
+			})
 		Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_items(site, made),
+				builtin_at(site, made),
 				LoweringBasics.with_top(LoweringBasics.without_top(state, count + 1), Object),
 			),
 		)
@@ -1825,7 +1803,11 @@ argument_item = |register, argument|
 		Missing => Emit.imm(register, Boxing.undefined_bits)
 	}
 
-## The statements that carry out a builtin plan at a site.
+## A builtin plan at a site (`LoweringBasics.site_items`).
+builtin_at : LoweringBasics.Site, BuiltinPlan -> LoweringBasics.Emitted([Builtin(BuiltinPlan), ..others])
+builtin_at = |site, plan| LoweringBasics.site_items(site, Builtin(plan), |_| builtin_plan_items(plan))
+
+## The statements that carry out a builtin plan.
 builtin_plan_items : BuiltinPlan -> List(Assembly.Statement)
 builtin_plan_items = |plan|
 	match plan {

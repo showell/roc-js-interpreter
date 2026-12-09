@@ -33,7 +33,7 @@ CallLowering :: [].{
 	{
 		state : LoweringBasics.State,
 		count : U64,
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(CallLowering.Lowered(others), [Refused(Str)])
 	call_items = |site, { state, count }| {
 		callee_place = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - count - 1)
 		match LoweringBasics.kind_below(state, count) {
@@ -71,17 +71,15 @@ CallLowering :: [].{
 			TimerFunction(name) => BuiltinLowering.timer_items(site, { state, count, name })
 			# node's TypeError for `Map()` or `Set()` without `new`.
 			CollectionClass(name) => {
-				Ok({
-					statements: LoweringBasics.site_items(
-						site,
-						|_| CallLowering.call_plan_items(
+				Ok(
+					LoweringBasics.with_ways(
+						CallLowering.call_at(
+							site,
 							ConstructorRequired(Runtime.new_required_text(name)),
 						),
+						{ falls: Ends, branch: NoBranch, result: GivesNothing },
 					),
-					falls: Ends,
-					branch: NoBranch,
-					result: GivesNothing,
-				})
+				)
 			}
 			Static("String") => {
 				made =
@@ -102,7 +100,7 @@ CallLowering :: [].{
 					}
 				Ok(
 					LoweringBasics.falling(
-						LoweringBasics.site_items(site, |_| CallLowering.call_plan_items(made)),
+						CallLowering.call_at(site, made),
 						LoweringBasics.with_top(
 							LoweringBasics.without_top(state, count + 1),
 							String,
@@ -125,7 +123,7 @@ CallLowering :: [].{
 		count : U64,
 		made : U64,
 		record : Try(X86.Mem, [NoRecord]),
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(CallLowering.Lowered(others), [Refused(Str)])
 	direct_call_items = |site, { state, count, made, record }| {
 		callee = match site.context.program.codes.get(made) {
 			Ok(code) => code
@@ -145,20 +143,18 @@ CallLowering :: [].{
 		base = state.stack_kinds.len() - count - 1
 		arguments_checked(site, { state, count })?
 		result = site.context.returns.get(made) ?? crash "CallLowering.direct_call_items: a result"
-		called = |_|
-			CallLowering.call_plan_items(
-				DirectCalled({
-					record,
-					arguments: argument_places(site, { state, count }),
-					counted,
-					code: LoweringBasics.code_label(made),
-					popped: pushed_bytes(count),
-					result: LoweringBasics.stack_place(site.code, base),
-				}),
-			)
+		called =
+			DirectCalled({
+				record,
+				arguments: argument_places(site, { state, count }),
+				counted,
+				code: LoweringBasics.code_label(made),
+				popped: pushed_bytes(count),
+				result: LoweringBasics.stack_place(site.code, base),
+			})
 		Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_items(site, called),
+				CallLowering.call_at(site, called),
 				LoweringBasics.with_top(LoweringBasics.without_top(state, count + 1), result),
 			),
 		)
@@ -266,7 +262,7 @@ CallLowering :: [].{
 		state : LoweringBasics.State,
 		count : U64,
 		taken : U64,
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(CallLowering.Lowered(others), [Refused(Str)])
 	value_call_items = |site, { state, count, taken }| {
 		arguments_checked(site, { state, count })?
 		Ok(value_lowered(site, { state, count, taken }))
@@ -279,14 +275,12 @@ CallLowering :: [].{
 		state : LoweringBasics.State,
 		count : U64,
 		taken : U64,
-	} -> LoweringBasics.Lowered
+	} -> CallLowering.Lowered(others)
 	value_lowered = |site, { state, count, taken }|
 		LoweringBasics.falling(
-			LoweringBasics.site_items(
+			CallLowering.call_at(
 				site,
-				|_| CallLowering.call_plan_items(
-					ValueCalled(value_call(site, { state, count, taken })),
-				),
+				ValueCalled(value_call(site, { state, count, taken })),
 			),
 			LoweringBasics.with_top(LoweringBasics.without_top(state, taken), Value),
 		)
@@ -305,7 +299,7 @@ CallLowering :: [].{
 		state : LoweringBasics.State,
 		count : U64,
 		key : Str,
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(CallLowering.Lowered(others), [Refused(Str)])
 	method_call_items = |site, { state, count, key }| {
 		arguments_checked(site, { state, count })?
 		context = site.context
@@ -330,20 +324,18 @@ CallLowering :: [].{
 			code: LoweringBasics.code_label(made),
 		}
 		# The guesses' tests and direct calls, then the call through a value.
-		guessing = |_|
-			CallLowering.call_plan_items(
-				MethodGuessed({
-					receiver: receiver_place(site, { state, count }),
-					first: guess(first),
-					others: others.map(guess),
-					popped: pushed_bytes(count + 1),
-					way: LoweringBasics.slow_way(site, "method_call"),
-					slow: value_call(site, { state, count, taken: count + 2 }),
-				}),
-			)
+		guessing =
+			MethodGuessed({
+				receiver: receiver_place(site, { state, count }),
+				first: guess(first),
+				others: others.map(guess),
+				popped: pushed_bytes(count + 1),
+				way: LoweringBasics.slow_way(site, "method_call"),
+				slow: value_call(site, { state, count, taken: count + 2 }),
+			})
 		Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_items(site, guessing),
+				CallLowering.call_at(site, guessing),
 				LoweringBasics.with_top(LoweringBasics.without_top(state, count + 2), Value),
 			),
 		)
@@ -395,24 +387,22 @@ CallLowering :: [].{
 		state : LoweringBasics.State,
 		slot : U64,
 		step : Bytecode.Update,
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(CallLowering.Lowered(others), [Refused(Str)])
 	cell_update_items = |site, { state, slot, step }| {
 		_ = LoweringBasics.slot_kind(site, { state, slot, name: "a variable" })?
-		stepped = |_|
-			CallLowering.call_plan_items(
-				CellStepped({
-					cell: LoweringBasics.slot_place(slot),
-					delta: step.delta.to_bits().to_i64_wrap(),
-					top: LoweringBasics.stack_place(site.code, state.stack_kinds.len()),
-					pushed: match step.fixity {
-						Postfix => Old
-						Prefix => New
-					},
-				}),
-			)
+		stepped =
+			CellStepped({
+				cell: LoweringBasics.slot_place(slot),
+				delta: step.delta.to_bits().to_i64_wrap(),
+				top: LoweringBasics.stack_place(site.code, state.stack_kinds.len()),
+				pushed: match step.fixity {
+					Postfix => Old
+					Prefix => New
+				},
+			})
 		Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_items(site, stepped),
+				CallLowering.call_at(site, stepped),
 				LoweringBasics.with_top(state, Number),
 			),
 		)
@@ -426,7 +416,7 @@ CallLowering :: [].{
 	{
 		state : LoweringBasics.State,
 		instruction : Bytecode.Op,
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(CallLowering.Lowered(others), [Refused(Str)])
 	spread_items = |site, { state, instruction }| {
 		depth = state.stack_kinds.len()
 		top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
@@ -441,7 +431,7 @@ CallLowering :: [].{
 		lowered = |planned, after|
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(site, |_| CallLowering.call_plan_items(planned({}))),
+					CallLowering.call_at(site, planned({})),
 					after,
 				),
 			)
@@ -538,7 +528,7 @@ CallLowering :: [].{
 		state : LoweringBasics.State,
 		skip : U64,
 		handling : Bytecode.Handling,
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	} -> Try(CallLowering.Lowered(others), [Refused(Str)])
 	try_items = |site, { state, skip, handling }| {
 		target = LoweringBasics.forward(site, skip)
 		depth = state.stack_kinds.len()
@@ -569,21 +559,14 @@ CallLowering :: [].{
 				),
 			)
 		}
-		entered = |_|
-			CallLowering.call_plan_items(
-				TryEntered({
-					landing: "${LoweringBasics.place_label(site.context, site.at)}_thrown",
-					after: "${LoweringBasics.place_label(site.context, site.at)}_tried",
-					thrown,
-					handler: LoweringBasics.place_label(site.context, target),
-				}),
-			)
-		Ok({
-			statements: LoweringBasics.site_items(site, entered),
-			falls: Falls(state),
-			branch: Branch({ target, state: sent }),
-			result: GivesNothing,
-		})
+		entered =
+			TryEntered({
+				landing: "${LoweringBasics.place_label(site.context, site.at)}_thrown",
+				after: "${LoweringBasics.place_label(site.context, site.at)}_tried",
+				thrown,
+				handler: LoweringBasics.place_label(site.context, target),
+			})
+		Ok(LoweringBasics.with_ways(CallLowering.call_at(site, entered), { falls: Falls(state), branch: Branch({ target, state: sent }), result: GivesNothing }))
 	}
 
 	## What this module's lowerings decided to emit for a call, a cell's
@@ -720,6 +703,13 @@ CallLowering :: [].{
 		direct : Str,
 		code : Str,
 	}
+
+	## A call plan at a site (`LoweringBasics.site_items`).
+	call_at : LoweringBasics.Site, CallLowering.CallPlan -> LoweringBasics.Emitted([Call(CallLowering.CallPlan), ..others])
+	call_at = |site, plan| LoweringBasics.site_items(site, Call(plan), |_| CallLowering.call_plan_items(plan))
+
+	## What this module's lowerings give: its plans, and the builtin and step plans of the lowerings it asks.
+	Lowered(others) : LoweringBasics.Lowered([Call(CallLowering.CallPlan), Builtin(BuiltinLowering.Plan), Step(LoweringBasics.StepPlan), ..others])
 
 	## The statements that carry out a call plan.
 	call_plan_items : CallLowering.CallPlan -> List(Assembly.Statement)
