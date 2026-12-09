@@ -125,6 +125,7 @@ import LowerDivisions
 import LowerWalk
 import LowerContext
 import LowerSignatures
+import HeaderLocals
 
 ## The lowering's types, each in its one home, LowerTypes.roc.
 
@@ -1131,7 +1132,19 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 		quotients: $quotients,
 	}
 	body = body_instructions(lowering, { states, items, layout }).map_err(refused)?
-	Ok({ type_index, locals: $locals, instructions: body })
+	# A steady body reads each parameter array's header once, at entry
+	# (HeaderLocals.roc), its locals after the others.
+	once = HeaderLocals.read_once({
+		instructions: body,
+		parameters,
+		first: parameters + $locals.len(),
+		trap: LowerTypes.printing_routine(shared.routines, Printing.trap_routine),
+	})
+	Ok({
+		type_index,
+		locals: $locals.concat(once.locals),
+		instructions: once.instructions,
+	})
 }
 
 ## A code as the heap's hand back reads it (wasm/roc/PassReset.roc): each
