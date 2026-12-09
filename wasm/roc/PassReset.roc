@@ -981,16 +981,14 @@ expect {
 			PushNumber(1.0),
 			PushNumber(2.0),
 			PushNumber(3.0),
-			CallMethod(
-				{
-					name: "set",
-					site: {
-						count: 1,
-						written: "m.set(k)",
-						at: { line: 0, column: 0 },
-					},
+			CallMethod({
+				name: "set",
+				site: {
+					count: 1,
+					written: "m.set(k)",
+					at: { line: 0, column: 0 },
 				},
-			),
+			}),
 			Pop,
 			Finish,
 		],

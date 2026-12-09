@@ -217,7 +217,11 @@ LowerInstructions :: [].{
 			Takes(count) => count
 			All => 1
 		}
-		taken = if wanted < size { wanted } else { size }
+		taken = if wanted < size {
+			wanted
+		} else {
+			size
+		}
 		taken_entries = low.stack_entries.drop_first(size - taken)
 		found = taken_entries.find_first(|entry| LowerTypes.is_collection(entry.kind))
 		match found {
@@ -1030,8 +1034,8 @@ expect {
 	on_array = LowerInstructions.map_refusal(low_of([array]), MethodLookup("get", place))
 	under = LowerInstructions.map_refusal(low_of([map]), PushNumber(1.0))
 	looked == Refused("the method `get` of a Map isn't compiled yet")
-	and sized == Refused("`.size` of a Map isn't compiled yet")
-	and walked == Refused("a function returning a Set isn't compiled yet")
-	and on_array == NoCollection
-	and under == NoCollection
+		and sized == Refused("`.size` of a Map isn't compiled yet")
+		and walked == Refused("a function returning a Set isn't compiled yet")
+		and on_array == NoCollection
+		and under == NoCollection
 }
