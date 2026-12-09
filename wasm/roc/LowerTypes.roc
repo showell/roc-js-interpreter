@@ -81,7 +81,13 @@ LowerTypes :: [].{
 		MapMethod(Str),
 		# A Map's `keys()`, `values()` or `entries()`, which only a
 		# `for ... of` takes, by the Map's key and value fields.
-		MapWalk({ key : Fields.Key, value : Fields.Field, part : [Keys, Values, Entries] }),
+		MapWalk(
+			{
+				keyed_by : Fields.Key,
+				holding : Fields.Field,
+				part : [Keys, Values, Entries],
+			},
+		),
 		# The entry a walk of a Map is at, by its key and value fields, which
 		# only a `[key, value]` pattern takes apart.
 		MapEntry(Fields.Key, Fields.Field),
@@ -494,7 +500,7 @@ LowerTypes :: [].{
 		Array(items) => Fields.is_item_pending(items)
 		Object(shape) => Fields.is_pending(Object(shape))
 		Map(_, value) | MapEntry(_, value) => Fields.is_pending(value)
-		MapWalk(walk) => Fields.is_pending(walk.value)
+		MapWalk(walk) => Fields.is_pending(walk.holding)
 		Number | Integer | Text | Boolean | ArrayPush | ArrayJoin | TextSlice | Scalar(_) => False
 		Function(_) | Console | Log | Undefined | MathObject | MathMethod(_) => False
 		ClassTable(_) | MethodOf(_) | Conversion(_) | Process | NumberFunction => False
@@ -606,8 +612,9 @@ LowerTypes :: [].{
 	is_collection = |kind| match kind {
 		Map(_, _) | Set(_) | MapMethod(_) | MapWalk(_) | MapEntry(_, _) => True
 		Number | Integer | Text | Boolean | Array(_) | ArrayPush | ArrayJoin | TextSlice => False
-		Object(_) | Scalar(_) | Function(_) | Console | Log | Undefined | MathObject | MathMethod(_) => False
-		ClassTable(_) | MethodOf(_) | Conversion(_) | Process | NumberFunction => False
+		Object(_) | Scalar(_) | Function(_) | Console | Log | Undefined => False
+		MathObject | MathMethod(_) | ClassTable(_) | MethodOf(_) => False
+		Conversion(_) | Process | NumberFunction => False
 	}
 
 	## Whether a kind is a value wasm holds: a number, a string or a boolean.

@@ -399,7 +399,8 @@ key_field : KavaTypes.Shape -> Try(Fields.Key, [Untyped])
 key_field = |shape| match shape {
 	Text => Ok(Text)
 	Whole32 | Whole64 => Ok(Whole)
-	Number | Boolean | Big | Items(_) | Record(_) | Instance(_) | Keyed(_, _) | Members(_) => Err(Untyped)
+	Number | Boolean | Big | Items(_) | Record(_) => Err(Untyped)
+	Instance(_) | Keyed(_, _) | Members(_) => Err(Untyped)
 }
 
 ## The hints an empty literal's site takes from the typed place its value

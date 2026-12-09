@@ -971,3 +971,52 @@ expect {
 		(Return, Ok([])),
 	].all(|(instruction, ways)| ways_of(instruction, 10) == ways)
 }
+
+## A Map's or a Set's method (`Collector`) may grow its blocks in the pass's
+## heap: a code calling one walks to no proof and allocates. Its near miss,
+## the same call of an `Inert` method, walks and doesn't.
+expect {
+	code_of = |method| {
+		ops: [
+			PushNumber(1.0),
+			PushNumber(2.0),
+			PushNumber(3.0),
+			CallMethod(
+				{
+					name: "set",
+					site: {
+						count: 1,
+						written: "m.set(k)",
+						at: { line: 0, column: 0 },
+					},
+				},
+			),
+			Pop,
+			Finish,
+		],
+		places: [
+			Reached([]),
+			Reached([Pointer]),
+			Reached([Pointer, method]),
+			Reached([Pointer, method, Value]),
+			Reached([Pointer]),
+			Reached([]),
+		],
+		pointer_slots: Set.empty(),
+		global_slots: Set.empty(),
+		presized: [],
+		frame_size: 0,
+	}
+	collecting = code_of(Collector)
+	inert = code_of(Inert)
+	only_call = {
+		first: 3,
+		last: 4,
+		allocating: Set.empty(),
+	}
+	pushes = { ..only_call, first: 0, last: 3 }
+	refused = PassReset.whole_walk(collecting) == Err(Refused)
+	walked = PassReset.whole_walk(inert).is_ok()
+	allocates = range_allocates(collecting, only_call) and !range_allocates(collecting, pushes)
+	refused and walked and allocates
+}

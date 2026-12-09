@@ -1186,6 +1186,26 @@ reset_view = |kind| match kind {
 	MapMethod(_) => Collector
 }
 
+## A Map, a Set, a walk of one and its entry are pointers to the proof, and
+## their methods collectors; a number beside them is a value.
+expect {
+	walk = MapWalk(
+		{
+			keyed_by: Text,
+			holding: Number,
+			part: Entries,
+		},
+	)
+	pointers = [
+		Map(Text, Number),
+		Set(Whole),
+		walk,
+		MapEntry(Whole, Text),
+	]
+	pointed = pointers.all(|kind| reset_view(kind) == Pointer)
+	pointed and reset_view(MapMethod("set")) == Collector and reset_view(Integer) == Value
+}
+
 ## What the body's lowering adds at a planned item for the heap's hand back
 ## (wasm/roc/PassReset.roc), by the item's index: the mark saved before a
 ## proved loop's head's first code, set back before a `br` to that loop, and

@@ -60,7 +60,7 @@ LowerInstructions :: [].{
 	instruction_lowered = |context, { at, instruction, low }| {
 		match map_refusal(low, instruction) {
 			Refused(why) => return Err(why)
-			None => {}
+			NoCollection => {}
 		}
 		size = low.stack_entries.len()
 		var $low = low
@@ -209,14 +209,16 @@ LowerInstructions :: [].{
 	## its methods, walks or entries, refuses here, naming what it does, before
 	## any arm can treat it as another kind. An instruction this lowering
 	## doesn't count the operands of (`All`) is judged by the top of the stack.
-	map_refusal : Low, Bytecode.Op -> [Refused(Str), None]
+	map_refusal : Low, Bytecode.Op -> [Refused(Str), NoCollection]
 	map_refusal = |low, instruction| {
 		size = low.stack_entries.len()
-		taken = match operand_count(instruction) {
-			Takes(count) => Num.min(count, size)
-			All => Num.min(1, size)
+		wanted = match operand_count(instruction) {
+			Takes(count) => count
+			All => 1
 		}
-		found = low.stack_entries.drop_first(size - taken).find_first(|entry| LowerTypes.is_collection(entry.kind))
+		taken = if wanted < size { wanted } else { size }
+		taken_entries = low.stack_entries.drop_first(size - taken)
+		found = taken_entries.find_first(|entry| LowerTypes.is_collection(entry.kind))
 		match found {
 			Ok({ kind, .. }) => {
 				said = LowerTypes.kind_said(kind)
@@ -224,14 +226,15 @@ LowerInstructions :: [].{
 					GetProperty(name, _) => "`.${name}` of ${said}"
 					MethodLookup(name, _) => "the method `${name}` of ${said}"
 					IterStart(_) => "a `for ... of` of ${said}"
-					StoreLocal(_) | SetLocal(_) | StoreBoxed(_) | SetBoxed(_) => "a variable holding ${said}"
+					StoreLocal(_) | SetLocal(_) => "a variable holding ${said}"
+					StoreBoxed(_) | SetBoxed(_) => "a variable holding ${said}"
 					Call(_) => "a call given ${said}"
 					Return => "a function returning ${said}"
 					_ => "${said} used here"
 				}
 				Refused("${what} isn't compiled yet")
 			}
-			Err(_) => None
+			Err(_) => NoCollection
 		}
 	}
 
@@ -924,4 +927,33 @@ is_numbers_array = |entry| entry.kind == Array(Settled(Number))
 expect {
 	numbers = is_numbers_array({ kind: Array(Settled(Number)), held: OnStack })
 	numbers and !is_numbers_array({ kind: Array(Settled(Text)), held: OnStack })
+}
+
+## An instruction that takes a Map refuses by name; the same instruction on
+## an array, and one that takes nothing with a Map under it, go on.
+expect {
+	low_of = |kinds| {
+		frame: 0,
+		texts: 0,
+		routines: 0,
+		integers: 0,
+		scalars: Unplaced,
+		stack_entries: kinds.map(|kind| { kind, held: OnStack }),
+		assigned: [],
+		holds: [],
+		out: [],
+	}
+	place = { line: 2, column: 3 }
+	map = Map(Text, Number)
+	looked = LowerInstructions.map_refusal(low_of([map]), MethodLookup("get", place))
+	sized = LowerInstructions.map_refusal(low_of([map]), GetProperty("size", place))
+	walked = LowerInstructions.map_refusal(low_of([Set(Whole)]), Return)
+	array = Array(Settled(Number))
+	on_array = LowerInstructions.map_refusal(low_of([array]), MethodLookup("get", place))
+	under = LowerInstructions.map_refusal(low_of([map]), PushNumber(1.0))
+	looked == Refused("the method `get` of a Map isn't compiled yet")
+	and sized == Refused("`.size` of a Map isn't compiled yet")
+	and walked == Refused("a function returning a Set isn't compiled yet")
+	and on_array == NoCollection
+	and under == NoCollection
 }

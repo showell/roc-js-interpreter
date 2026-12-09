@@ -87,7 +87,7 @@ A probe compares the fingerprint first and reads the key only when it matches. F
 ### Hashing
 
 - **An integer key:** multiply by 2^64/φ (x86's constant in Collections.roc) and take the top bits by `shift`. This is js-x86's mix, not Roc's: Roc hashes an `I64` with wyhash (section 7).
-- **A string key:** hashed from its bytes on every operation, since wasm's string has no hash word (StringLayout.roc: two words, then UTF-8). The function is D3. It masks the last word by the byte count rather than trusting the padding, since I didn't verify that `concat`'s reused blocks keep StringLayout's zero padding.
+- **A string key:** hashed from its bytes on every operation, since wasm's string has no hash word (StringLayout.roc: two words, then UTF-8). The function is D3's: wyhash with Roc's framing (section 7). It reads the tail by the byte count rather than trusting the padding, since I didn't verify that `concat`'s reused blocks keep StringLayout's zero padding.
 
 ### Growth and compaction
 
@@ -270,14 +270,14 @@ After slice 3, no Map or Set use in city refuses. The remaining blockers are oth
 - It did not say that growth and remove each hash a key a second time, or that the first insert grows from no buckets.
 - It called the hash "the host's seeded `hasher_finish`"; it is a builtin (hash.zig), not the host's, and the seed is fixed per build on wasm.
 
-**What D1 and D3 become.** D1 (the robin-hood index) holds as written: the layout, the constants and the probe are Roc's. D3's "word-at-a-time multiply-and-fold" describes wyhash itself; matching Roc exactly means wyhash with its two passes, and a single pass of the same rounds would hash cheaper than Roc does.
+**What D1 and D3 become.** D1 (the robin-hood index) holds as written: the layout, the constants and the probe are Roc's. D3 is decided as Roc's hash exactly: wyhash with its framing and both passes, since a single pass of the same rounds would hash cheaper than Roc does.
 
 **What fairness requires:**
 
 1. **The same layout and probe sequence** (D1). The tombstone on delete is the one forced difference, since JavaScript keeps the order. City deletes once, from a Set it never walks.
 2. **The same number of lookups** (D5).
 3. **Values.** Roc keeps a `DistrictCount` by value and builds a new one per update; kava keeps a reference updated in place. The JS's meaning forces this, and the README already lists it.
-4. **Hash cost per operation.** Neither side caches a string's hash (D3 picks the function).
+4. **Hash cost per operation.** Neither side caches a string's hash, and both run Roc's two-pass wyhash (D3).
 5. **The same run.** `node wasm/host.mjs <module> ROUNDS SIZE` for both (benchmark_races/city/README.md, "The wasm contestants").
 
 ## 8. What is shared with js-x86, and what can't be
@@ -320,9 +320,9 @@ After slice 3, no Map or Set use in city refuses. The remaining blockers are oth
 
 **D3. The string hash.**
 - (a) FNV-1a a byte at a time, js-x86's `runtime_text_hash`.
-- (b) Word-at-a-time multiply-and-fold, the last word masked: about 8 times fewer steps on city's keys.
+- (b) Roc's own: wyhash with Roc's framing (section 7). The first pass, seeded, hashes the domain byte `0x10`, the byte count as a little-endian `u64`, then the UTF-8 bytes; the finish pass hashes `0xff` and a zero `u64`, seeded with the first's result.
 
-*Lean (b)*, with (a) kept behind one constant so city measures both, or the pin's own hash if section 7 finds it portable.
+**Decided 2026-12-09: (b).** It is the hash both backends share, so each side pays what Roc pays per key. It lives in one module that wasm and x86 both import (lane M2), and x86 moves off FNV-1a in its own measured lane.
 
 **D4. City's untyped `const done = new Set()`.**
 - (a) Type it in the port (`Set<string>`). One line, the JS unchanged, and js-to-wasm's rule that an unproved name is refused with "type it" stays.
