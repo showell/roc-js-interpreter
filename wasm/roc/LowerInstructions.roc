@@ -212,6 +212,11 @@ LowerInstructions :: [].{
 	operand_count = |instruction| match instruction {
 		PushNumber(_) | PushText(_) | PushBoolean(_) | PushUndefined | PushNull => Takes(0)
 		LoadLocal(_) | LoadBoxed(_) | PeekBoxed(_) | LoadBuiltin(_) => Takes(0)
+		# A name with no declaration: a kava conversion's (`divTrunc`) or
+		# `process`, pushed with no value; it takes none, so the `Integer`s
+		# under it stay `Integer`s (an inlined call's first argument under a
+		# `divTrunc` in its second, Nibble's `step(run, divTrunc(...) % 4)`).
+		MissingName(_) => Takes(0)
 		UpdateLocal(_) | UpdateBoxed(_) | NewBox(_) | CopyBox(_) => Takes(0)
 		MakeClosure(_) | NewObject => Takes(0)
 		GetProperty(_, _) | MethodLookup(_, _) | Unary(_, _) | IterStart(_) => Takes(1)

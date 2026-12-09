@@ -1,0 +1,6 @@
+// trap: kava: i32 overflow: `divFloor`
+// `divFloor` of two i32s past i32's range traps: -2^31 / -1, the floor's own
+// way (an i64's never does: quotient-edges.kava).
+function d(a: i32, b: i32): i32 { return divFloor(a, b); }
+console.log(d(-2147483647, -1), d(-2147483648, 2));
+console.log(d(-2147483648, -1));

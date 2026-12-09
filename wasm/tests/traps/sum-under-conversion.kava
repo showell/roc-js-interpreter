@@ -1,0 +1,7 @@
+// trap: kava: i64 overflow: `+`
+// An i64 under a `divTrunc` stays an i64 (LowerInstructions' `operand_count`),
+// and its sum with the quotient still traps past 2^53 - 1: the trap is the
+// `+`'s, not lost with a double.
+function f(a: i64, b: i64): i64 { return a + divTrunc(b, 2); }
+console.log(f(9007199254740989, 2));
+console.log(f(9007199254740990, 4));

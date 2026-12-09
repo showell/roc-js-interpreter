@@ -56,6 +56,7 @@ import Boxing
 import Emit
 import LoweringBasics
 import MagicDivision
+import QuotientRange
 import Runtime
 import RuntimeBuilders
 import X86
@@ -1959,7 +1960,8 @@ is_number_kind = |kind| LoweringBasics.holds_double_bits(kind) or LoweringBasics
 ## floor is the truncation less 1 where the remainder isn't 0 and its sign
 ## differs from the divisor's. A quotient's size is at most the dividend's,
 ## the floor's too, as the divisor's is at least 1; only where that passes
-## the type's range (an i32's -2^31 by -1) is it tested. An integer's
+## the type's range (an i32's -2^31 by -1) is it tested (QuotientRange, the
+## decision's one home, js-to-wasm's too). An integer's
 ## quotient is never -0. With `shared`, the remainder is kept in the
 ## divisor's place for the `%` after (`shared_remainder`).
 integer_quotient_items : LoweringBasics.Site,
@@ -1988,7 +1990,7 @@ integer_quotient_items = |
 		divisor_kind,
 	},
 | {
-	bound = nearest_64_bit_value(largest_size(wide_bounds(range)))
+	bound = QuotientRange.size_bound(range)
 	# A constant divisor's truncated quotient by the magic multiply
 	# (MagicDivision), negated for a negative divisor; the dividend itself
 	# for a divisor of size 1. A floor or a shared remainder takes the `idiv`.
@@ -2029,7 +2031,7 @@ integer_quotient_items = |
 					way,
 					shared,
 					rounding,
-					tested: if 0 - bound < trap.range.low or bound > trap.range.high {
+					tested: if QuotientRange.is_tested({ dividend: range, trap: trap.range }) {
 						Tested(LoweringBasics.text_label(site, trap.overflow))
 					} else {
 						Untested

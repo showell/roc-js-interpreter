@@ -114,8 +114,11 @@ supervision.
   when one follows the other on every path, neither local written between,
   the first makes the truncated quotient into a local and the `%` is
   `a - q * b`; each zero trap fires where it did. A `divTrunc` or
-  `divFloor` of two `Integer`s answers an `Integer`, its range tested in
-  `i64`, so a `%` of the quotient takes it with no double between.
+  `divFloor` of two `Integer`s answers an `Integer`, so a `%` of the
+  quotient takes it with no double between. Its range is tested in `i64`
+  only where it can leave the trap's (x86/roc/QuotientRange.roc, the
+  decision js-x86 reads too): an i32's `-2^31 / -1`; an i64's quotient is
+  at most its dividend's size, so never.
   **A conditional of two integer arms after a comparison is an `i64`
   `select`** (roc/LowerSelects.roc; fib's carry, `s >= BASE ? 1 : 0`):
   each arm a whole literal or a plain `Integer` local, no other jump

@@ -1,0 +1,33 @@
+// An integer on the stack under a conversion's call stays an integer: the
+// conversion's name (`divTrunc`, `divFloor`, `toI32`) takes no value, so the
+// value under it isn't made a double (wasm/roc/LowerInstructions.roc,
+// `operand_count`). Nibble's `step(run, divTrunc(program, place) % 4)`,
+// inlined, has `run` there. Beside them, a fraction under a conversion,
+// which stays a double, and `process` under an integer's sum.
+function step(run: i64, op: i64): i64 {
+  if (op === 1 && run === 0) return 4;
+  if (op === 2) return run - 1;
+  return run + op;
+}
+function walked(n: i64, places: i64[]): i64 {
+  let run: i64 = n;
+  for (const place of places) run = step(run, divTrunc(n, place) % 4);
+  return run;
+}
+function summed(a: i64, b: i64, c: i64): i64 {
+  return a + divTrunc(b, c) - divFloor(b, c) * 2 + toI64(toI32(a));
+}
+function edges(big: i64): i64[] {
+  return [big - divTrunc(big, 2), -big + divFloor(big, 3), big - divTrunc(-big, -1)];
+}
+function fractions(d: number, n: i64): number {
+  return d + toNumber(divTrunc(n, 3));
+}
+console.log(walked(2023, [1024, 256, 64, 16, 4, 1]), walked(5, [4, 1]), walked(0, [1]));
+console.log(summed(10, 17, 4), summed(-10, -17, 4), summed(7, 9007199254740991, 9007199254740991));
+const e: i64[] = edges(9007199254740991);
+const o: i64[] = edges(1);
+console.log(e[0], e[1], e[2], o[0], o[1], o[2]);
+console.log(fractions(0.25, 10), fractions(-1.5, -10));
+const seven: i64 = 7;
+console.log(process.argv.length > 99 ? 1 : 3 + divTrunc(seven, 2));
