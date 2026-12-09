@@ -912,6 +912,7 @@ KavaBindings :: [].{
 		# on, so its tables have one owner and grow in place.
 		outer = walk.scopes
 		surroundings = walk.surroundings
+		outer_pattern_at = walk.pattern_at
 		(entered, serial) = KavaBindings.enter_scope(walk)
 		inside = KavaBindings.surround(entered, Body(serial))
 		# The facts and the functions are taken out of the walk before they
@@ -965,15 +966,16 @@ KavaBindings :: [].{
 				$walk = { ..$walk, pattern_at: definition.at }
 				for item in items {
 					$walk = KavaBindings.pattern($walk, { pattern: item.pattern, write: Bare })
+					# Only recorded: the defaults rule refuses it before any rule
+					# reads its value's names.
 					$walk = KavaBindings.parameter_default($walk, { definition, parameter: item })
-					$walk = KavaBindings.walk_default($walk, item.default)
 				}
 				KavaBindings.rest($walk, { rest: rest_of, write: Bare })
 			}
 		}
 		body = KavaBindings.statements(bound, definition.statements)
 		restored = KavaBindings.restore_surroundings(KavaBindings.left(body, outer), surroundings)
-		{ ..restored, pattern_at: walk.pattern_at }
+		{ ..restored, pattern_at: outer_pattern_at }
 	}
 
 	## The walk with a parameter's default value recorded: every one is

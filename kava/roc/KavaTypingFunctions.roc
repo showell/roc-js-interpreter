@@ -1,7 +1,6 @@
 ## This module holds the type rules' (KavaTyping.roc) walk of the whole
 ## program and of each function body, walked where its writer's body ends.
 import KavaTypes
-import KavaTypingDeclarations
 import KavaTypingShapes
 import KavaTypingStatements
 import KavaTypingSweep
@@ -163,7 +162,6 @@ KavaTypingFunctions :: [].{
 			}
 			$walk = KavaTypingSweep.bound($walk, { variable, name: parameter_name, binding })
 		}
-		$walk = KavaTypingDeclarations.parameter_patterns_held($walk, definition.binding)
 		judged = {
 			name: definition.name,
 			parameters: $proofs,

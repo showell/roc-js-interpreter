@@ -161,8 +161,8 @@ KavaTypingDeclarations :: [].{
 						}
 				}
 			}
-			pattern => {
-				named = match declarator.init {
+			pattern =>
+				match declarator.init {
 					Initialized(value) => {
 						(after, known) = KavaTypingExpressions.free_type(here, value)
 						match known {
@@ -186,8 +186,6 @@ KavaTypingDeclarations :: [].{
 						{ pattern: pattern, why: BoundByPattern },
 					)
 				}
-				KavaTypingExpressions.pattern_defaults_held(named, pattern)
-			}
 		}
 	}
 
@@ -222,24 +220,6 @@ KavaTypingDeclarations :: [].{
 				at: KavaTypingSyntax.place_of(thrown, at),
 			},
 		)
-	}
-
-	## F8's defaults inside each parameter's pattern, held as a
-	## declaration's are. A parameter's own default is refused before the
-	## type rules run (KavaRules.defaults_held).
-	parameter_patterns_held : KavaTypingSweep.Sweep, Ast.ParameterBinding -> KavaTypingSweep.Sweep
-	parameter_patterns_held = |walk, binding| match binding {
-		Plain => walk
-		Patterned({ items, rest }) => {
-			var $walk = walk
-			for item in items {
-				$walk = KavaTypingExpressions.pattern_defaults_held($walk, item.pattern)
-			}
-			match rest {
-				RestOf(inner) => KavaTypingExpressions.pattern_defaults_held($walk, inner)
-				NoRest => $walk
-			}
-		}
 	}
 
 	check_return : KavaTypingSweep.Sweep, Ast.Expression -> KavaTypingSweep.Sweep
