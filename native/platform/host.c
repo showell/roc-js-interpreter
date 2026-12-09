@@ -130,8 +130,8 @@ void *roc_alloc(size_t length, size_t alignment) {
     return host_malloc(length);
 }
 
-/* A new block, the old one's bytes copied by the archive's own memcpy, the
- * old one freed. Not glibc's realloc: its copy picks a variant by the CPU
+/* A new block, the old one's bytes copied by the platform's own memcpy (the
+ * archive's, or string_routines.c's in a release build), the old one freed. Not glibc's realloc: its copy picks a variant by the CPU
  * (IFUNC), and a count must not follow the CPU (native/README.md, "Counted
  * runs"). Roc tells no old length; malloc_usable_size is at least it. */
 void *roc_realloc(void *old, size_t length, size_t alignment) {
