@@ -21,7 +21,21 @@
 ##    an unknown web stays in the frame.
 ## 2. **Weights.** Each store, and each load whose register is read before
 ##    it is written (a load Moves would drop as dead weighs nothing),
-##    weighs 8 to the power of its loop depth, and a web whose store is read
+##    weighs 8 to the power of its loop depth. A dead copy weighs nothing
+##    too: a load read only by the store right after it, a store to a place
+##    no way loads back (FrameValues' live sets), which FrameValues'
+##    `drop_dead_stores` takes out after Registers, and Moves the load with
+##    it (squares' inner loop has four such copies of its array, and they
+##    won the array `rbx` over values every step reads). So does a dead
+##    store, and a web no load of which does work weighs nothing, its stores
+##    included. **A KNOWN COST, A TARGET:** a copy temporary whose loads
+##    FrameValues' `forward_frame_loads` serves from the source's place
+##    still weighs its moves, so it may take a register the frame would
+##    serve for free: dot's inner loop copies its length to a stack place
+##    that, in `rbx`, keeps the loop's compare from reading the length's
+##    place itself, one instruction a trip (900.7M to 950.7M instructions).
+##    Weighing forwarded loads as nothing fixed dot but cost nibble 3.5%
+##    and squares' time, so it waits for a better rule. A web whose store is read
 ##    on one way of the first branch after it, and by no deeper loop,
 ##    weighs nothing (in the frame,
 ##    Sinking computes it on that way alone). A web an innermost loop
@@ -309,19 +323,52 @@ Webs :: [].{
 		}
 		place_moves_of = $place_moves
 		depth_at = |at| depths.get(at) ?? crash "Webs.coloring: a statement's depth"
+		# A dead store: one to a place no way loads back before storing it
+		# again (FrameValues' live sets, whose `drop_dead_stores` takes it out
+		# after Registers). A dead copy: a load whose register goes only to a
+		# dead store right after it (`mov rax, [a]`, `mov [b], rax`, `b` never
+		# loaded back, `rax` written before it is read again), which does no
+		# work a register would save.
+		dead_store = |at, displacement|
+			match live.get(at) {
+				Ok(set) => !FrameValues.may_be_live(set, displacement)
+				Err(_) => False
+			}
+		var $stored_at = Dict.empty()
+		for one in moves {
+			if one.stores {
+				$stored_at = $stored_at.insert(one.at, one)
+			}
+		}
+		stored_at = $stored_at
+		dead_copy = |load|
+			match stored_at.get(load.at + 1) {
+				Ok(store) =>
+					same_unit(store.moved, load.moved)
+						and dead_store(store.at, store.displacement)
+						and !load_read(statements, store)
+				Err(_) => False
+			}
 		weighed =
 			webs
 				.to_list()
 				.map(
 					|(web, one)| {
+						# A dead store weighs nothing.
 						store_weight = one.stores.fold(
 							0,
-							|sum, at| sum + depth_weight(depth_at(at)),
+							|sum, at|
+								if dead_store(at, one.displacement) {
+									sum
+								} else {
+									sum + depth_weight(depth_at(at))
+								},
 						)
+						works = |load| load_read(statements, load) and !dead_copy(load)
 						load_weight = one.loads.fold(
 							0,
 							|sum, load|
-								if load_read(statements, load) {
+								if works(load) {
 									sum + depth_weight(depth_at(load.at))
 								} else {
 									sum
@@ -381,7 +428,9 @@ Webs :: [].{
 							0,
 							|most, at| U64.max(most, depth_at(at)),
 						)
-						weight = if sunk {
+						# A web no load of which does work holds nothing a register
+						# would save: its stores weigh nothing either.
+						weight = if sunk or load_weight == 0 {
 							0
 						} else {
 							store_weight + load_weight
@@ -899,7 +948,9 @@ root_of = |parents, node| {
 
 ## Whether a load's register is read before it is written again, along
 ## the straight run after it: any statement but an instruction or a label
-## (a jump, a call) may read it.
+## (a jump, a call) may read it, and so may any instruction Moves takes to
+## read every register (`Moves.accesses`' `Opaque`: a `ret`, a raw jump or
+## call, a `syscall`, a 64-bit divide).
 load_read : List(Assembly.Statement), PlaceMove -> Bool
 load_read = |statements, load| {
 	var $at = load.at + 1
@@ -907,6 +958,10 @@ load_read = |statements, load| {
 	var $answer = True
 	while !$settled {
 		match statements.get($at) {
+			Ok(Instruction(instruction)) if Moves.accesses(instruction) == Err(Opaque) => {
+				$answer = True
+				$settled = True
+			}
 			Ok(Instruction(instruction)) => {
 				operands = InstructionTable.operands_of(instruction)
 				implicit = InstructionTable.form_of(instruction).implicit
@@ -1446,6 +1501,167 @@ expect {
 	)
 	moved = [-8, -16, -24, -32].map(|displacement| frame_moves(promoted, displacement))
 	moved.fold(0, |sum, moves| sum + moves) == 2
+}
+
+# The places `body` in a frame keeps in registers when Webs has `r9` alone
+## to give, in the order it colors them, with `barred` barred.
+colored_with_one : List(Assembly.Statement), Set(I32) -> List(I32)
+colored_with_one = |body_statements, barred| {
+	framed = [
+		[Assembly.Statement.Instruction(Push(Rbp)), Instruction(MovRegReg({ to: Rbp, from: Rsp }))],
+		body_statements,
+		[
+			Instruction(MovRegReg({ to: Rsp, from: Rbp })),
+			Instruction(Pop(Rbp)),
+			Instruction(Ret),
+		],
+	].join()
+	loops = loops_of(framed)
+	answer = Webs.coloring({
+		statements: framed,
+		live_sets: FrameValues.live_sets_after(framed, |_| False),
+		reaching_sets: FrameValues.reaching_sets_before(framed),
+		depths: framed.map_with_index(
+			|_, at| loops.keep_if(|loop| loop.head <= at and at <= loop.back).len(),
+		),
+		innermost_loops: loops,
+		free_registers: [R9],
+		extra_registers: [],
+		busy_sets: List.repeat({ read_after: 0, written: 0 }, framed.len()),
+		barred,
+		spoils: framed.map(|_| []),
+	})
+	answer.colored_webs.map(|web| web.displacement)
+}
+
+## The frame's place at `displacement`, for the expects.
+frame_place : I32 -> X86.Mem
+frame_place = |displacement| Based({ base: Rbp, index: NoIndex, displacement })
+
+## A loop that copies an array (-8) to a stack place (-24) three times a
+## trip, each copy followed by `copy_reads` and then `rcx` written, and
+## reads a width (-16) once; `closing_statements` follow the loop, and
+## `barred` is barred. Copies no way reads are dead, so they weigh nothing
+## and the width takes the one register; copies that do work give it to
+## the array.
+colored_of_array_and_width : {
+	copy_reads : List(Assembly.Statement),
+	closing_statements : List(Assembly.Statement),
+	barred : Set(I32),
+} -> List(I32)
+colored_of_array_and_width = |{ copy_reads, closing_statements, barred }| {
+	copied = [
+		[
+			Assembly.Statement.Instruction(MovRegMem({ to: Rcx, from: frame_place(-8) })),
+			Instruction(MovMemReg({ to: frame_place(-24), from: Rcx })),
+		],
+		copy_reads,
+		[Instruction(MovRegImm({ to: Rcx, value: 0 }))],
+	].join()
+	colored_with_one(
+		[
+			[
+				Assembly.Statement.Instruction(MovMemReg({ to: frame_place(-8), from: Rax })),
+				Instruction(MovMemReg({ to: frame_place(-16), from: Rdx })),
+				Mark("head"),
+			],
+			copied,
+			copied,
+			copied,
+			[
+				Instruction(MovRegMem({ to: Rcx, from: frame_place(-16) })),
+				Instruction(
+					Alu({
+						operation: Add,
+						to: Rax,
+						from: Rcx,
+					}),
+				),
+				Instruction(
+					AluImm({
+						operation: Cmp,
+						to: Rax,
+						value: 9,
+					}),
+				),
+				JccTo({ condition: L, label: "head" }),
+			],
+			closing_statements,
+		].join(),
+		barred,
+	)
+}
+
+## Dead copies of the array: the width, read every trip, gets `r9`.
+expect colored_of_array_and_width({
+	copy_reads: [],
+	closing_statements: [],
+	barred: Set.empty(),
+}) == [-16]
+
+## Near miss: each copy is loaded back and read, so the array's loads work
+## and it gets `r9`.
+expect {
+	read_copies = [
+		Assembly.Statement.Instruction(MovRegMem({ to: Rdx, from: frame_place(-24) })),
+		Instruction(
+			Alu({
+				operation: Add,
+				to: Rax,
+				from: Rdx,
+			}),
+		),
+	]
+	colored_of_array_and_width({
+		copy_reads: read_copies,
+		closing_statements: [],
+		barred: Set.empty(),
+	}) == [-8]
+}
+
+## Near miss: the copy's register is read after its store, so the load
+## works though the store is dead, and the array gets `r9`.
+expect {
+	register_read = [
+		Assembly.Statement.Instruction(
+			Alu({
+				operation: Add,
+				to: Rax,
+				from: Rcx,
+			}),
+		),
+	]
+	colored_of_array_and_width({
+		copy_reads: register_read,
+		closing_statements: [],
+		barred: Set.empty(),
+	}) == [-8]
+}
+
+## Near miss: -24 is loaded back into a register written before it is read,
+## so its store is live, FrameValues keeps it, and the array gets `r9`.
+expect {
+	loaded_unread = [
+		Assembly.Statement.Instruction(MovRegMem({ to: Rdx, from: frame_place(-24) })),
+		Instruction(MovRegReg({ to: Rdx, from: Rax })),
+	]
+	colored_of_array_and_width({
+		copy_reads: loaded_unread,
+		closing_statements: [],
+		barred: Set.empty(),
+	}) == [-8]
+}
+
+## Near miss: -24 is barred (its address taken after the loop), so the
+## frame isn't plain, every place is live, no copy is dead, and the array
+## gets `r9`.
+expect {
+	address_taken = [Assembly.Statement.Instruction(Lea({ to: Rdi, from: frame_place(-24) }))]
+	colored_of_array_and_width({
+		copy_reads: [],
+		closing_statements: address_taken,
+		barred: Set.single(-24),
+	}) == [-8]
 }
 
 ## Whether two general registers are one.
