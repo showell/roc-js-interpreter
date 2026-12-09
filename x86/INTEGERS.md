@@ -74,7 +74,7 @@ Slice 5 is under way. Its first step: an item read of an array kava
 traps the bounds of tests them once. Where the receiver is known an array
 (`Array(Boxed)`) and the index an `Integer` or a double, the in-line
 read's own tests are the trap's, so its slow way is the trap's throw
-(TypedLowering's `indexed_throw_items`) and kava's `bounds_items` is left
+(TypedLowering's `read_throw`) and kava's `bounds_items` is left
 out; the length it tests is the one the read loads, a loop's kept length
 included (LoopInvariants). And Versioning no longer guards an array whose
 item reads kava proves no numbers (`is_unnumbered`: a `boolean[]` never
@@ -85,7 +85,7 @@ edges (0, the last, a push, a pop, a call's index, -1, the length).
 An array of numbers (`Numbers`, `Integers`) is read the same way, and a
 store into a known array runs kava's test (at most the length) on its
 cold way, ahead of the append, with none in front
-(`stored_throw_items`); kava/tests/trap-index-numbers-* and
+(`store_test`); kava/tests/trap-index-numbers-* and
 trap-store-numbers-* hold those edges. A `Value` receiver and a versioned
 loop's `Int32Items` copy keep kava's test in front.
 Squares: 787,937,383 to 487,564,462 instructions, 99.5 to 61.6 a step.

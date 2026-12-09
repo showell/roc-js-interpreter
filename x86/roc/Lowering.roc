@@ -313,15 +313,15 @@ Lowering :: [].{
 		LoopExited({ copies : List(ExitCopy), target : Str }),
 
 		## A `boolean[]`'s byte at `index` of `receiver` tested where it lies,
-		## a zero jumping to `target`; its slow way kava's trap at `trapped`,
-		## or the layout's stop.
+		## a zero jumping to `target`; its slow way kava's `trap` throw
+		## (TypedLowering's `read_throw`), or the layout's stop.
 		ByteTested(
 			{
 				access : IndexLowering.ItemAccess,
 				receiver : X86.Mem,
 				index : X86.Mem,
 				hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
-				trapped : Trapped,
+				trap : Try(TypedLowering.ReadThrow, [NoTrap]),
 				target : Str,
 			},
 		),
@@ -449,36 +449,35 @@ Lowering :: [].{
 		),
 
 		## An item read of an array of numbers, its double `made` the
-		## `Integer` it is from an array of whole numbers (`item_made`); the slow way kava's trap at
-		## `trapped`, or the runtime's stop.
+		## `Integer` it is from an array of whole numbers (`item_made`); the
+		## slow way kava's `trap` throw, or the runtime's stop.
 		NumbersItemRead(
 			{
 				access : IndexLowering.ItemAccess,
 				receiver : X86.Mem,
 				index : X86.Mem,
 				hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
-				trapped : Trapped,
+				trap : Try(TypedLowering.ReadThrow, [NoTrap]),
 				made : [MadeInteger, KeptDouble],
 			},
 		),
 
-		## An item read of any other value, its slow way kava's trap at
-		## `trapped`, or the runtime's `get_index` after the index's
-		## `conversion`.
+		## An item read of any other value, its slow way kava's `trap` throw,
+		## or the runtime's `get_index` after the index's `conversion`.
 		ItemRead(
 			{
 				access : IndexLowering.ItemAccess,
 				receiver : X86.Mem,
 				index : X86.Mem,
 				hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
-				trapped : Trapped,
+				trap : Try(TypedLowering.ReadThrow, [NoTrap]),
 				conversion : IndexConversion,
 			},
 		),
 
 		## An item write, the value then in the receiver's place; its slow
-		## way kava's store test at `trapped`, the index's `conversion` and
-		## the runtime's `set_index`.
+		## way kava's store test (`trap`, TypedLowering's `store_test`), the
+		## index's `conversion` and the runtime's `set_index`.
 		ItemWritten(
 			{
 				access : IndexLowering.ItemAccess,
@@ -488,7 +487,7 @@ Lowering :: [].{
 				value_kind : LoweringBasics.Kind,
 				stored : HeapElementKinds.ItemStored,
 				hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
-				trapped : Trapped,
+				trap : Try(TypedLowering.BoundsTest, [NoTrap]),
 				conversion : IndexConversion,
 			},
 		),
@@ -657,7 +656,7 @@ Lowering :: [].{
 		),
 
 		## An item of an array laid out as `layout` read in line, its slow
-		## way kava's trap at `trapped`, or the layout's stop.
+		## way kava's `trap` throw, or the layout's stop.
 		RawRead(
 			{
 				layout : ItemLayouts.ItemLayout,
@@ -665,13 +664,13 @@ Lowering :: [].{
 				receiver : X86.Mem,
 				index : X86.Mem,
 				hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
-				trapped : Trapped,
+				trap : Try(TypedLowering.ReadThrow, [NoTrap]),
 			},
 		),
 
 		## An item of an array laid out as `layout` written in line, the
 		## value then in the receiver's place; its slow way kava's store test
-		## at `trapped`, the index's `conversion` and the layout's append.
+		## (`trap`), the index's `conversion` and the layout's append.
 		RawWritten(
 			{
 				layout : ItemLayouts.ItemLayout,
@@ -681,7 +680,7 @@ Lowering :: [].{
 				value_place : X86.Mem,
 				value_kind : LoweringBasics.Kind,
 				hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
-				trapped : Trapped,
+				trap : Try(TypedLowering.BoundsTest, [NoTrap]),
 				conversion : IndexConversion,
 			},
 		),
@@ -737,14 +736,14 @@ Lowering :: [].{
 					receiver,
 					index,
 					hoisted,
-					trapped,
+					trap,
 					target,
 				},
 			) => {
 				lowering = RawArrays.lowering_of(Bytes)
 				slow_items =
-					match TypedLowering.indexed_throw_items(site, trapped) {
-						Ok(thrown) => thrown
+					match trap {
+						Ok(thrown) => TypedLowering.read_throw_items(thrown)
 						Err(NoTrap) => [Emit.jmp(lowering.outside_stop_label)]
 					}
 				IndexLowering.raw_read_items(
@@ -973,13 +972,13 @@ Lowering :: [].{
 					receiver,
 					index,
 					hoisted,
-					trapped,
+					trap,
 					made: item,
 				},
 			) => {
 				missed =
-					match TypedLowering.indexed_throw_items(site, trapped) {
-						Ok(thrown) => thrown
+					match trap {
+						Ok(thrown) => TypedLowering.read_throw_items(thrown)
 						Err(NoTrap) => [Emit.jmp(Runtime.numbers_read_not_compiled)]
 					}
 				read = IndexLowering.item_read_items(
@@ -1005,13 +1004,13 @@ Lowering :: [].{
 					receiver,
 					index,
 					hoisted,
-					trapped,
+					trap,
 					conversion,
 				},
 			) => {
 				called =
-					match TypedLowering.indexed_throw_items(site, trapped) {
-						Ok(thrown) => thrown
+					match trap {
+						Ok(thrown) => TypedLowering.read_throw_items(thrown)
 						Err(NoTrap) =>
 							index_conversion_items(conversion).concat([
 								Emit.load(Rdi, receiver),
@@ -1041,12 +1040,12 @@ Lowering :: [].{
 					value_kind,
 					stored,
 					hoisted,
-					trapped,
+					trap,
 					conversion,
 				},
 			) => {
 				called =
-					kava_store_items(site, trapped)
+					kava_store_items(trap)
 						.concat(index_conversion_items(conversion))
 						.concat([
 							Emit.load(Rdi, receiver),
@@ -1292,13 +1291,13 @@ Lowering :: [].{
 					receiver,
 					index,
 					hoisted,
-					trapped,
+					trap,
 				},
 			) => {
 				lowering = RawArrays.lowering_of(layout)
 				called =
-					match TypedLowering.indexed_throw_items(site, trapped) {
-						Ok(thrown) => thrown
+					match trap {
+						Ok(thrown) => TypedLowering.read_throw_items(thrown)
 						Err(NoTrap) => [Emit.jmp(lowering.outside_stop_label)]
 					}
 				IndexLowering.raw_read_items(
@@ -1324,7 +1323,7 @@ Lowering :: [].{
 					value_place: value,
 					value_kind,
 					hoisted,
-					trapped,
+					trap,
 					conversion,
 				},
 			) => {
@@ -1335,9 +1334,9 @@ Lowering :: [].{
 					[Emit.load(Rdx, index), Emit.call(lowering.stored_at_end_label)],
 				].join()
 				# Where kava traps the store, its test runs first on the slow way
-				# (TypedLowering's `stored_throw_items`).
+				# (TypedLowering's `store_test`).
 				called = [
-					kava_store_items(site, trapped),
+					kava_store_items(trap),
 					index_conversion_items(conversion),
 					stored_at_end,
 					LoopInvariants.refresh_items(site),
@@ -5562,7 +5561,7 @@ fused_jump = |site, { instruction, joined, joined_at, state, checked }| {
 						receiver: LoweringBasics.stack_place(site.code, depth - 2),
 						index: LoweringBasics.stack_place(site.code, depth - 1),
 						hoisted: hoisted_receiver(site, { state, down: 1 }),
-						trapped: { instruction, state },
+						trap: TypedLowering.read_throw(site, { instruction, state }),
 						target: LoweringBasics.place_label(site.context, target),
 					}),
 				),
@@ -7538,7 +7537,7 @@ raw_read = |site, { lowering, instruction, state, checked }| {
 					receiver: top_place(1),
 					index: top_place(0),
 					hoisted: hoisted_receiver(site, { state, down: 1 }),
-					trapped: { instruction, state },
+					trap: TypedLowering.read_throw(site, { instruction, state }),
 				}),
 			),
 		),
@@ -7578,7 +7577,7 @@ raw_written = |site, { lowering, instruction, state, checked }| {
 					value_place: top_place(0),
 					value_kind: value,
 					hoisted: hoisted_receiver(site, { state, down: 2 }),
-					trapped: { instruction, state },
+					trap: TypedLowering.store_test(site, { instruction, state }),
 					conversion: index_conversion(site, { state, down: 1 }),
 				}),
 			),
@@ -7632,18 +7631,13 @@ has_integer_items = |program|
 is_whole_literal : F64 -> Bool
 is_whole_literal = |number| LoweringBasics.integer_of_literal(number).is_ok()
 
-## What kava's trap at an item read or store is found by (TypedLowering's
-## `indexed_throw_items` and `stored_throw_items`, which decide it): the
-## instruction and the kinds before it.
-Trapped : { instruction : Bytecode.Op, state : LoweringBasics.State }
-
 ## kava's test of an item store, for the store's slow way, where its fast way
-## leaves the test there (TypedLowering's `stored_throw_items`); none for any
-## other store, whose test `trap_lowering` puts in front.
-kava_store_items : LoweringBasics.Site, Trapped -> List(Assembly.Statement)
-kava_store_items = |site, trapped|
-	match TypedLowering.stored_throw_items(site, trapped) {
-		Ok(tested) => tested
+## leaves the test there (TypedLowering's `store_test`); none for any other
+## store, whose test `trap_lowering` puts in front.
+kava_store_items : Try(TypedLowering.BoundsTest, [NoTrap]) -> List(Assembly.Statement)
+kava_store_items = |trap|
+	match trap {
+		Ok(tested) => TypedLowering.bounds_items(tested)
 		Err(NoTrap) => []
 	}
 
@@ -8296,7 +8290,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 		}
 		GetIndex(_) if LoweringBasics.holds_numbers(LoweringBasics.kind_below(state, 1)) => {
 			# Where kava traps the read and its tests are the trap's, its slow
-			# way is the trap's throw (TypedLowering's `indexed_throw_items`).
+			# way is the trap's throw (TypedLowering's `read_throw`).
 			access = item_access(state, { checked, instruction })
 			item = item_number_kind(LoweringBasics.kind_below(state, 1))
 			Ok(
@@ -8310,7 +8304,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 								receiver: top_place(1),
 								index: top_place(0),
 								hoisted: hoisted_receiver(site, { state, down: 1 }),
-								trapped: { instruction, state },
+								trap: TypedLowering.read_throw(site, { instruction, state }),
 								made: item_made(LoweringBasics.kind_below(state, 1)),
 							}),
 						),
@@ -8323,7 +8317,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			match LoweringBasics.kind_below(state, 1) {
 				Array(Boxed) | String | Object | Value | Null | Undefined => {
 					# Where kava traps the read and its tests are the trap's, its
-					# slow way is the trap's throw (TypedLowering's `indexed_throw_items`).
+					# slow way is the trap's throw (TypedLowering's `read_throw`).
 					access = item_access(state, { checked, instruction })
 					Ok(
 						LoweringBasics.falling(
@@ -8336,7 +8330,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 										receiver: top_place(1),
 										index: top_place(0),
 										hoisted: hoisted_receiver(site, { state, down: 1 }),
-										trapped: { instruction, state },
+										trap: TypedLowering.read_throw(
+											site,
+											{ instruction, state },
+										),
 										conversion: index_conversion(site, { state, down: 0 }),
 									}),
 								),
@@ -8358,7 +8355,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					# The runtime's write may append or add a key, so a loop's kept
 					# facts are loaded again after it (LoopInvariants). Where kava
 					# traps the store, its test runs first (TypedLowering's
-					# `stored_throw_items`).
+					# `store_test`).
 					access = item_access(state, { checked, instruction })
 					Ok(
 						LoweringBasics.falling(
@@ -8374,7 +8371,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 										value_kind: value,
 										stored: item_stored({ array: written, stored: value }),
 										hoisted: hoisted_receiver(site, { state, down: 2 }),
-										trapped: { instruction, state },
+										trap: TypedLowering.store_test(
+											site,
+											{ instruction, state },
+										),
 										conversion: index_conversion(site, { state, down: 1 }),
 									}),
 								),

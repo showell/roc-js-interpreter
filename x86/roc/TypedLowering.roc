@@ -202,8 +202,8 @@ TypedLowering :: [].{
 			Err(NoPlace) => return Ok(lowered)
 		}
 		depth = state.stack_kinds.len()
-		read_throws = TypedLowering.indexed_throw_items(site, { instruction, state }).is_ok()
-		store_throws = TypedLowering.stored_throw_items(site, { instruction, state }).is_ok()
+		read_throws = TypedLowering.read_throw(site, { instruction, state }).is_ok()
+		store_throws = TypedLowering.store_test(site, { instruction, state }).is_ok()
 		after = match lowered.falls {
 			Falls(after_state) => after_state
 			Ends => return Ok(lowered)
@@ -256,7 +256,7 @@ TypedLowering :: [].{
 			}
 			# An item read's trap, its message in `overflow`: the index tested
 			# whole and below the array's length before the read, unless the
-			# read's own tests throw it (`indexed_throw_items`), the one test of both.
+			# read's own tests throw it (`read_throw`), the one test of both.
 			(GetIndex(_), Indexed) if read_throws => Ok(lowered)
 			(GetIndex(_), Indexed) => {
 				Ok({
@@ -269,7 +269,7 @@ TypedLowering :: [].{
 								receiver: LoweringBasics.stack_place(site.code, depth - 2),
 								index: LoweringBasics.stack_place(site.code, depth - 1),
 								index_kind: LoweringBasics.kind_below(state, 0),
-								message: trap.overflow,
+								text: LoweringBasics.text_label(site, trap.overflow),
 								label: ok_label(site, "item"),
 								reach: Below,
 							}),
@@ -281,7 +281,7 @@ TypedLowering :: [].{
 			# top, so the receiver and the index one deeper than a read's, and
 			# the index tested whole and at most the length (the length
 			# appends), unsigned, so a negative one traps too.
-			# Unless the store's cold way runs this test (`stored_throw_items`),
+			# Unless the store's cold way runs this test (`store_test`),
 			# the one test of both.
 			(SetIndex(_), Stored) if store_throws => Ok(lowered)
 			(SetIndex(_), Stored) => {
@@ -295,7 +295,7 @@ TypedLowering :: [].{
 								receiver: LoweringBasics.stack_place(site.code, depth - 3),
 								index: LoweringBasics.stack_place(site.code, depth - 2),
 								index_kind: LoweringBasics.kind_below(state, 1),
-								message: trap.overflow,
+								text: LoweringBasics.text_label(site, trap.overflow),
 								label: ok_label(site, "store"),
 								reach: AtMost,
 							}),
@@ -514,12 +514,12 @@ TypedLowering :: [].{
 	## is the record's, or the one a loop keeps (LoopInvariants), which every
 	## change to the length refreshes, as the read's load already needs. Any
 	## other read, or one with no trap, keeps `bounds_items`: `NoTrap`.
-	indexed_throw_items : LoweringBasics.Site,
+	read_throw : LoweringBasics.Site,
 	{
 		instruction : Bytecode.Op,
 		state : LoweringBasics.State,
-	} -> Try(List(Assembly.Statement), [NoTrap])
-	indexed_throw_items = |site, { instruction, state }| {
+	} -> Try(TypedLowering.ReadThrow, [NoTrap])
+	read_throw = |site, { instruction, state }| {
 		at = match instruction {
 			GetIndex(read_at) => read_at
 			_ => return Err(NoTrap)
@@ -531,20 +531,46 @@ TypedLowering :: [].{
 			return Err(NoTrap)
 		}
 		match trap_at(site, at) {
-			Ok(trap) if trap.kind == Indexed => Ok(
-				moved_tests_items(site, state).concat([
-					Emit.address_of(Rsi, LoweringBasics.text_label(site, trap.overflow)),
-					Emit.jmp(TypedLowering.trap_routine),
-				]),
-			)
+			Ok(trap) if trap.kind == Indexed =>
+				Ok({
+					moved: moved_tests(site, state),
+					text: LoweringBasics.text_label(site, trap.overflow),
+				})
 			_ => Err(NoTrap)
 		}
 	}
 
+	## kava's throw at an item read whose own tests are the trap's
+	## (`read_throw`): the range tests the read's cold way takes over
+	## (`moved`, in the order checked mode traps in), then the throw of the
+	## message whose text is at `text`.
+	ReadThrow : { moved : List(TypedLowering.MovedTest), text : Str }
+
+	## A range test moved to an item read's cold way (`moved_tests`): the
+	## whole number at `place` tested against `scalar`'s `range`, a jump to
+	## `label` when it is in, else the throw of the message whose text is at
+	## `text`.
+	MovedTest : {
+		place : X86.Mem,
+		scalar : [Whole32, Whole64],
+		range : { low : I64, high : I64 },
+		label : Str,
+		text : Str,
+	}
+
+	## The statements of an item read's throw (`read_throw`), its cold way:
+	## each moved test, then the trap routine's throw.
+	read_throw_items : TypedLowering.ReadThrow -> List(Assembly.Statement)
+	read_throw_items = |{ moved, text }|
+		moved.map(moved_test_items).join().concat([
+			Emit.address_of(Rsi, text),
+			Emit.jmp(TypedLowering.trap_routine),
+		])
+
 	## kava's trap at an item store, for the cold way of a store whose in-line
 	## write (IndexLowering's `item_write_items`) has a fast way: the receiver
-	## known an array, as `indexed_throw_items` takes a read's, and the index
-	## an `Integer` or a double. The fast way writes only an index that is a
+	## known an array, as `read_throw` takes a read's, and the index an
+	## `Integer` or a double. The fast way writes only an index that is a
 	## whole number below the length, which kava's test (`bounds_items`, at
 	## most the length) always passes; every other index leaves for the cold
 	## way, which runs kava's test unchanged, its throw included, before the
@@ -554,12 +580,12 @@ TypedLowering :: [].{
 	## value walked, the receiver and the index where the fast way read them.
 	## Any other store, or one with no trap, keeps `bounds_items` in front:
 	## `NoTrap`.
-	stored_throw_items : LoweringBasics.Site,
+	store_test : LoweringBasics.Site,
 	{
 		instruction : Bytecode.Op,
 		state : LoweringBasics.State,
-	} -> Try(List(Assembly.Statement), [NoTrap])
-	stored_throw_items = |site, { instruction, state }| {
+	} -> Try(TypedLowering.BoundsTest, [NoTrap])
+	store_test = |site, { instruction, state }| {
 		at = match instruction {
 			SetIndex(stored_at) => stored_at
 			_ => return Err(NoTrap)
@@ -573,21 +599,77 @@ TypedLowering :: [].{
 		}
 		depth = state.stack_kinds.len()
 		match trap_at(site, at) {
-			Ok(trap) if trap.kind == Stored => Ok(
-				bounds_items(
-					site,
-					{
-						receiver: LoweringBasics.stack_place(site.code, depth - 3),
-						index: LoweringBasics.stack_place(site.code, depth - 2),
-						index_kind,
-						message: trap.overflow,
-						label: ok_label(site, "store"),
-						reach: AtMost,
-					},
-				),
-			)
+			Ok(trap) if trap.kind == Stored =>
+				Ok({
+					receiver: LoweringBasics.stack_place(site.code, depth - 3),
+					index: LoweringBasics.stack_place(site.code, depth - 2),
+					index_kind,
+					text: LoweringBasics.text_label(site, trap.overflow),
+					label: ok_label(site, "store"),
+					reach: AtMost,
+				})
 			_ => Err(NoTrap)
 		}
+	}
+
+	## The statements that throw the message whose text is at `text` unless
+	## the index at `index`, of `index_kind`, is a whole number below (or at
+	## most, as `reach` says) the length of the array at `receiver` (kava's
+	## types prove it an array; its record's first 8 bytes are its length). A
+	## negative index is a huge unsigned, past every length.
+	bounds_items : TypedLowering.BoundsTest -> List(Assembly.Statement)
+	bounds_items = |
+		{
+			receiver,
+			index,
+			index_kind,
+			text,
+			label,
+			reach,
+		},
+	| {
+		inside = match reach {
+			Below => B
+			AtMost => Be
+		}
+		fail = "${label}_fail"
+		loaded =
+			if LoweringBasics.is_integer(index_kind) {
+				[Emit.load(Rcx, index)]
+			} else {
+				[
+					Instruction(MovsdLoad({ to: Xmm0, from: index })),
+					Instruction(Cvttsd2si({ to: Rcx, from: Xmm0 })),
+					Instruction(Cvtsi2sd({ to: Xmm1, from: Rcx })),
+					Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
+					Emit.jcc(P, fail),
+					Emit.jcc(Ne, fail),
+				]
+			}
+		[
+			loaded,
+			[Emit.load(Rdi, receiver)],
+			RuntimeBuilders.unboxed_items(Rdi),
+			[
+				Emit.load(Rdx, Emit.mem(Rdi, 0)),
+				Emit.cmp(Rcx, Rdx),
+				Emit.jcc(inside, label),
+				Emit.mark(fail),
+			],
+			throw_items({ text, label }),
+		].join()
+	}
+
+	## An index tested whole and inside the array at `receiver` before an
+	## item's read (`Below` its length) or store (`AtMost` it), throwing the
+	## message whose text is at `text` (`bounds_items`).
+	BoundsTest : {
+		receiver : X86.Mem,
+		index : X86.Mem,
+		index_kind : LoweringBasics.Kind,
+		text : Str,
+		label : Str,
+		reach : [Below, AtMost],
 	}
 
 	## The index sums and products whose range tests move into an item
@@ -602,7 +684,7 @@ TypedLowering :: [].{
 	##   int64 sum is exact; a sum the read finds below its length is below
 	##   2^32, so the range test could not have fired. Where the read leaves
 	##   for its cold way, the sum's range is tested there first, with its own
-	##   message (`moved_tests_items`): the order checked mode traps in.
+	##   message (`moved_tests`): the order checked mode traps in.
 	## - **`hoistable`**, by the `*`'s place: two `LoadLocal`s, then `*` (kava's
 	##   i64 trap there), no jump landing past the first load.
 	## - **`products`**, by the `*`'s place: a hoistable product, then a
@@ -1380,9 +1462,9 @@ kept_product = |site, { state, operator, answer }| {
 
 ## Whether the range test of the operation at the site moves to the item
 ## read its answer indexes (`index_sums_of`), whose cold way tests it
-## (`moved_tests_items`):
+## (`moved_tests`):
 ## - a sum among `sums`, the array known (`is_known_array`, any layout, so
-##   the read's cold way is the trap's throw, `indexed_throw_items`);
+##   the read's cold way is the trap's throw, `read_throw`);
 ## - a kept product among `products`, the array known, and the value added
 ##   to it an `Integer` no less than 2^32 + 1 - 2^53: a product past 2^53
 ##   makes the sum at least 2^32 + 1, or (the other way, the value below
@@ -1443,7 +1525,7 @@ is_moved = |site, { state, operator, answer, kept }| {
 ## Whether the range test of the `+` or `-` at the site, of two `Integer`s
 ## (`state` before it), moves to the item read its answer indexes: a sum
 ## among `sums`, of an i64, the array known (`is_known_array`, any layout,
-## so the read's cold way is the trap's throw, `indexed_throw_items`).
+## so the read's cold way is the trap's throw, `read_throw`).
 is_sum_moved : LoweringBasics.Site,
 {
 	state : LoweringBasics.State,
@@ -1462,22 +1544,23 @@ is_sum_moved = |site, { state, trap }|
 ## the sum's, each throwing its own message. A test whose operation tested
 ## itself where it ran passes here, so each is made wherever its shape is;
 ## none for any other read.
-moved_tests_items : LoweringBasics.Site, LoweringBasics.State -> List(Assembly.Statement)
-moved_tests_items = |site, state| {
+moved_tests : LoweringBasics.Site, LoweringBasics.State -> List(TypedLowering.MovedTest)
+moved_tests = |site, state| {
 	at = site.at
 	depth = state.stack_kinds.len()
 	summed = at >= 1 and site.context.index_sums.contains(at - 1)
 	if !summed or depth < 2 or !LoweringBasics.is_integer(LoweringBasics.kind_below(state, 0)) {
 		return []
 	}
-	tested = |{ place, trap, what }| {
-		label = ok_label(site, what)
-		[
-			[Emit.load(Rax, place)],
-			range_tested_items({ scalar: trap.scalar, range: trap.range, label }),
-			thrown_items(site, { message: trap.overflow, label }),
-		].join()
-	}
+	tested = |{ place, trap, what }| [
+		{
+			place,
+			scalar: trap.scalar,
+			range: trap.range,
+			label: ok_label(site, what),
+			text: LoweringBasics.text_label(site, trap.overflow),
+		},
+	]
 	trap_of = |back_by|
 		match site.code.ops.get(at - back_by) {
 			Ok(Binary(_, place)) => trap_at(site, place)
@@ -1508,6 +1591,16 @@ moved_tests_items = |site, state| {
 	}
 	product.concat(sum)
 }
+
+## The statements of a range test moved to a read's cold way
+## (`moved_tests`).
+moved_test_items : TypedLowering.MovedTest -> List(Assembly.Statement)
+moved_test_items = |{ place, scalar, range, label, text }|
+	[
+		[Emit.load(Rax, place)],
+		range_tested_items({ scalar, range, label }),
+		throw_items({ text, label }),
+	].join()
 
 ## The trap kava found at `at`, if any.
 trap_at : LoweringBasics.Site, Ast.Where -> Try(LoweringBasics.Trap, [NoTrap])
@@ -1732,62 +1825,6 @@ zero_items = |site, { place, kind, message, label }| {
 		]
 	}
 	tested.concat(thrown_items(site, { message, label }))
-}
-
-## The statements that throw `message` unless the index at `place`, of
-## `index_kind`, is a whole number below the length of the array at
-## `receiver` (kava's types prove it an array; its record's first 8 bytes
-## are its length). A negative index is a huge unsigned, past every length.
-bounds_items : LoweringBasics.Site,
-{
-	receiver : X86.Mem,
-	index : X86.Mem,
-	index_kind : LoweringBasics.Kind,
-	message : Str,
-	label : Str,
-	reach : [Below, AtMost],
-} -> List(Assembly.Statement)
-bounds_items = |
-	site,
-	{
-		receiver,
-		index,
-		index_kind,
-		message,
-		label,
-		reach,
-	},
-| {
-	inside = match reach {
-		Below => B
-		AtMost => Be
-	}
-	fail = "${label}_fail"
-	loaded =
-		if LoweringBasics.is_integer(index_kind) {
-			[Emit.load(Rcx, index)]
-		} else {
-			[
-				Instruction(MovsdLoad({ to: Xmm0, from: index })),
-				Instruction(Cvttsd2si({ to: Rcx, from: Xmm0 })),
-				Instruction(Cvtsi2sd({ to: Xmm1, from: Rcx })),
-				Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
-				Emit.jcc(P, fail),
-				Emit.jcc(Ne, fail),
-			]
-		}
-	[
-		loaded,
-		[Emit.load(Rdi, receiver)],
-		RuntimeBuilders.unboxed_items(Rdi),
-		[
-			Emit.load(Rdx, Emit.mem(Rdi, 0)),
-			Emit.cmp(Rcx, Rdx),
-			Emit.jcc(inside, label),
-			Emit.mark(fail),
-		],
-		thrown_items(site, { message, label }),
-	].join()
 }
 
 ## How a trapped operation's answer is left once its test has passed
@@ -2294,18 +2331,8 @@ TypedPlan : [
 	RemainderAnswered({ answer : X86.Mem, shape : AnswerShape }),
 
 	## An index tested whole and inside the array before an item's read
-	## (`Below` its length) or store (`AtMost` it), throwing `message`
-	## (`bounds_items`).
-	BoundsTested(
-		{
-			receiver : X86.Mem,
-			index : X86.Mem,
-			index_kind : LoweringBasics.Kind,
-			message : Str,
-			label : Str,
-			reach : [Below, AtMost],
-		},
-	),
+	## (`Below` its length) or store (`AtMost` it) (`bounds_items`).
+	BoundsTested(TypedLowering.BoundsTest),
 
 	## A Map's `get` answer at `answer` tested for `undefined` after the call,
 	## a missing key throwing `message`.
@@ -2499,7 +2526,7 @@ typed_items = |site, plan|
 			}
 			List.concat(truncated, answer_items(shape, answer))
 		}
-		BoundsTested(bounds) => bounds_items(site, bounds)
+		BoundsTested(bounds) => TypedLowering.bounds_items(bounds)
 		MissingTested({ answer, label, message }) =>
 			[
 				Emit.load(Rax, answer),
