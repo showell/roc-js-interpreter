@@ -10,6 +10,7 @@
 ## A NUL byte is refused before lexing starts, so `byte_at` can answer 0 past
 ## the end of the text and mean only that.
 Lexer :: [].{
+
 	## How a number literal is spelled, decided here alone: `Integer` with
 	## digits only (or hexadecimal), `Decimal` with a decimal point or an
 	## exponent (`2.0`, `2.`, `.5`, `2e0`). It is the token's, read where a
