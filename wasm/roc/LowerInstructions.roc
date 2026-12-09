@@ -58,6 +58,10 @@ LowerInstructions :: [].{
 		low : Low,
 	} -> Try(Low, Str)
 	instruction_lowered = |context, { at, instruction, low }| {
+		match map_refusal(low, instruction) {
+			Refused(why) => return Err(why)
+			None => {}
+		}
 		size = low.stack_entries.len()
 		var $low = low
 		match instruction {
@@ -196,6 +200,38 @@ LowerInstructions :: [].{
 			Ok(made)
 		} else {
 			Ok(LowerTraps.range_guarded(context, { low: made, trap, instruction }))
+		}
+	}
+
+	## **PARTIAL WORK REFUSES BY NAME.** A Map or a Set has a kind (a typed
+	## local, parameter or result, LowerSignatures.roc's `proof_kind`) but no
+	## lowering yet (wasm/MAPS.md): any instruction that takes one, or one of
+	## its methods, walks or entries, refuses here, naming what it does, before
+	## any arm can treat it as another kind. An instruction this lowering
+	## doesn't count the operands of (`All`) is judged by the top of the stack.
+	map_refusal : Low, Bytecode.Op -> [Refused(Str), None]
+	map_refusal = |low, instruction| {
+		size = low.stack_entries.len()
+		taken = match operand_count(instruction) {
+			Takes(count) => Num.min(count, size)
+			All => Num.min(1, size)
+		}
+		found = low.stack_entries.drop_first(size - taken).find_first(|entry| LowerTypes.is_collection(entry.kind))
+		match found {
+			Ok({ kind, .. }) => {
+				said = LowerTypes.kind_said(kind)
+				what = match instruction {
+					GetProperty(name, _) => "`.${name}` of ${said}"
+					MethodLookup(name, _) => "the method `${name}` of ${said}"
+					IterStart(_) => "a `for ... of` of ${said}"
+					StoreLocal(_) | SetLocal(_) | StoreBoxed(_) | SetBoxed(_) => "a variable holding ${said}"
+					Call(_) => "a call given ${said}"
+					Return => "a function returning ${said}"
+					_ => "${said} used here"
+				}
+				Refused("${what} isn't compiled yet")
+			}
+			Err(_) => None
 		}
 	}
 
