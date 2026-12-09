@@ -70,10 +70,9 @@ Registers :: [].{
 		frame_bytes : U64,
 		worth_renaming : Bool,
 		stops : Str -> Bool,
-		outside : Str -> Bool,
 	} -> List(Assembly.Statement)
-	promote_statements = |{ statements, frame_bytes, worth_renaming, stops, outside }| {
-		choice = Registers.choice_of({ statements, worth_renaming, stops, outside })
+	promote_statements = |{ statements, frame_bytes, worth_renaming, stops }| {
+		choice = Registers.choice_of({ statements, worth_renaming, stops })
 		Registers.promoted_with(statements, { frame_bytes, answer: choice.answer })
 	}
 
@@ -91,16 +90,14 @@ Registers :: [].{
 	## The facts Webs reads, prepared from one function's statements (the
 	## spare registers it doesn't name itself, the places an access other
 	## than a plain move names, the live sets, the reaching stores, the loop
-	## depths, the innermost loops, what each statement spoils, and the loads
-	## FrameValues forwards, whose labels `outside` says another way may
-	## reach), and Webs' answer for them.
+	## depths, the innermost loops and what each statement spoils), and
+	## Webs' answer for them.
 	choice_of : {
 		statements : List(Assembly.Statement),
 		worth_renaming : Bool,
 		stops : Str -> Bool,
-		outside : Str -> Bool,
 	} -> Registers.Choice
-	choice_of = |{ statements, worth_renaming, stops, outside }| {
+	choice_of = |{ statements, worth_renaming, stops }| {
 		nothing = {
 			moves: Dict.empty(),
 			reloads: Dict.empty(),
@@ -177,7 +174,6 @@ Registers :: [].{
 			busy_sets: Moves.busy_sets(statements),
 			barred: $barred,
 			spoils,
-			forwarded: FrameValues.forwarded_loads(statements, outside),
 		})
 		{ outcome: Weighed, named_spares, answer }
 	}
@@ -422,7 +418,6 @@ promotes_to = |statements, expected| {
 		frame_bytes: 16,
 		worth_renaming: True,
 		stops: is_declared_stop,
-		outside: |_| False,
 	})
 	made = Assembly.assemble(promoted.concat(routine))
 	made.is_ok() and made == Assembly.assemble(expected.concat(routine))
@@ -535,7 +530,6 @@ expect {
 			frame_bytes: 16,
 			worth_renaming: False,
 			stops: is_declared_stop,
-			outside: |_| False,
 		}),
 	)
 	promotes_to(body, body) and kept == Assembly.assemble(unlooped)

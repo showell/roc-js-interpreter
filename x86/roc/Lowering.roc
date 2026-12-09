@@ -1948,35 +1948,9 @@ finished_code = |{ functions, trying, main_label, tail_statements }| {
 	# A jump to one of the runtime's stops reads none of the frame.
 	stops = |label| RuntimeCode.stop_labels.contains(label)
 	start_items = Runtime.start_items(main_label)
-	walked = program.codes.map(written_function)
-	# Promotion renames moves and saves registers, and names no label, so
-	# the labels named outside each function are those of its walk.
-	named = named_outside({
-		functions: walked.map(|{ index, statements, promotion: _ }| { index, statements }),
-		others: start_items.concat(tail_statements),
-	})
-	# Each function's registers promoted (`Registers.promote_statements`),
-	# or none in a program with a `try`; `named` says which of its labels
-	# another way may reach.
-	written_with = walked.map(
-		|{ index, statements, promotion }|
-			match promotion {
-				Kept => { index, statements, choice: Trying }
-				Promote({ frame_bytes, worth_renaming }) => {
-					outside = |label| is_outside(named, { index, label })
-					choice = Registers.choice_of({ statements, worth_renaming, stops, outside })
-					{
-						index,
-						statements: Registers.promoted_with(
-							statements,
-							{ frame_bytes, answer: choice.answer },
-						),
-						choice: Chosen(choice),
-					}
-				}
-			},
-	)
+	written_with = program.codes.map(|code| written_function(code, stops))
 	written = written_with.map(|{ index, statements, choice: _ }| { index, statements })
+	named = named_outside({ functions: written, others: start_items.concat(tail_statements) })
 	trimmed = functions_trimmed({
 		functions: written,
 		trying: program.trying,
@@ -2492,18 +2466,19 @@ items_passes = |setup, { arrays, seed, trail }| {
 ## or none, in a program with a `try`.
 Promotion : [Kept, Promote({ frame_bytes : U64, worth_renaming : Bool })]
 
-## A settled code's statements, written once, on the lowering a program
-## keeps (`finished_code`), never in a pass whose walks are relearned or
-## replaced, with how its registers are promoted (`finished_code`).
-## They are written by a walk from the code's start over its IR
-## (Intermediate.roc), which carries the kinds its walks settled at by
-## place, so it goes as its last walk went (`code_items`: a walk restarted
-## at a head goes as one from the start), writing each instruction's
-## statements as it goes. The analysis's walks write none.
-written_function : Intermediate.Code(WrittenWith) -> {
+## A settled code's statements, written once and with their registers
+## promoted, on the lowering a program keeps (`finished_code`), never in a
+## pass whose walks are relearned or replaced. They are written by a walk
+## from the code's start over its IR (Intermediate.roc), which carries the kinds its
+## walks settled at by place, so it goes as its last walk went
+## (`code_items`: a walk restarted at a head goes as one from the start),
+## writing each instruction's statements as it goes. The analysis's walks
+## write none. `stops` are the runtime's stops, which read no frame.
+written_function : Intermediate.Code(WrittenWith),
+(Str -> Bool) -> {
 	index : U64,
 	statements : List(Assembly.Statement),
-	promotion : Promotion,
+	choice : Lowering.RegistersChosen,
 }
 written_function = |
 	{
@@ -2514,6 +2489,7 @@ written_function = |
 		thresholds,
 		backend,
 	},
+	stops,
 | {
 	{ context, frames, setup, promotion } = backend
 	walked = code_walk(
@@ -2538,7 +2514,20 @@ written_function = |
 		) => written
 		_ => crash "Lowering.written_function: a settled code walks as its last walk did"
 	}
-	{ index, statements, promotion }
+	match promotion {
+		Kept => { index, statements, choice: Trying }
+		Promote({ frame_bytes, worth_renaming }) => {
+			choice = Registers.choice_of({ statements, worth_renaming, stops })
+			{
+				index,
+				statements: Registers.promoted_with(
+					statements,
+					{ frame_bytes, answer: choice.answer },
+				),
+				choice: Chosen(choice),
+			}
+		}
+	}
 }
 
 ## The codes a kind names as a function's: `Function`'s and `Closure`'s.
