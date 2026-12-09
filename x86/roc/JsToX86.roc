@@ -20,6 +20,7 @@ app [main!] {
 #   js-x86 "<program>" remarks    # what the passes did and didn't do (Remarks)
 #   js-x86 "<program>" facts      # what the lowering proved, place by place (Facts)
 #   js-x86 "<program>" registers  # what Registers weighed and chose, function by function
+#   js-x86 "<program>" work       # each lowering tried, kept or refused (LoweringWork)
 #   js-x86 "<program>" views      # every view above but guardsflip and registers, from one lowering
 #
 # `views` prints each mode's text from the one lowering the others each make
@@ -74,6 +75,7 @@ import Jumps
 import LaidOut
 import Lowering
 import LoweringBasics
+import LoweringWork
 import Moves
 import Registers
 import Remarks
@@ -118,7 +120,7 @@ main! = |arguments| {
 write_usage! : () => Try({}, [Exit(I8)])
 write_usage! = || {
 	lowerings = "inlined | versioned | guardsflip | labels | posts | remarks | registers | facts"
-	modes = "${lowerings} | counted | countmap | views | stop=<phase>"
+	modes = "${lowerings} | work | counted | countmap | views | stop=<phase>"
 	Echo.write!("usage: js-x86 [kava [file=<name>]] \"<program>\" [${modes}]\n")
 	Err(Exit(2))
 }
@@ -303,6 +305,7 @@ view_named = |mode| {
 		"labels" => Ok(|lowered| labels_text(laid_of(lowered.statements)))
 		"remarks" => Ok(|lowered| Ok(Remarks.text_of(lowered.remarks)))
 		"registers" => Ok(|lowered| Ok(registers_text(lowered)))
+		"work" => Ok(|lowered| Ok(LoweringWork.text_of(lowered.work, lowered.posts)))
 		"facts" => Ok(|lowered| Ok(Facts.text_of(lowered.analysis)))
 		"counted" => Ok(|lowered| counted_text(Counter.plan(lowered.statements)))
 		"countmap" => Ok(|lowered| Counter.map_text(Counter.plan(lowered.statements)))

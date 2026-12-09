@@ -86,6 +86,9 @@ Versioning :: [].{
 		loops : U64,
 		instructions : U64,
 		placed : List(List(U64)),
+		# Whether each code was left as it was: no loop of it versioned, so
+		# its instructions, frame and versions are the program's own.
+		unchanged : List(Bool),
 	}
 
 	## The program with each loop the rules and the budget allow versioned,
@@ -107,6 +110,7 @@ Versioning :: [].{
 			loops: 0,
 			instructions: 0,
 			placed: program.codes.map(|_| []),
+			unchanged: program.codes.map(|_| True),
 		}
 		if program.codes.any(has_try) {
 			return unversioned
@@ -116,6 +120,7 @@ Versioning :: [].{
 		var $loops = 0
 		var $instructions = 0
 		var $placed = []
+		var $unchanged = []
 		for (code, index) in program.codes.map_with_index(|code, index| (code, index)) {
 			done = code_versioned(
 				code,
@@ -131,6 +136,7 @@ Versioning :: [].{
 			$loops = $loops + done.loops
 			$instructions = $instructions + done.instructions
 			$placed = $placed.append(done.placed)
+			$unchanged = $unchanged.append(done.unchanged)
 		}
 		if $loops == 0 {
 			return unversioned
@@ -141,6 +147,7 @@ Versioning :: [].{
 			loops: $loops,
 			instructions: $instructions,
 			placed: $placed,
+			unchanged: $unchanged,
 		}
 	}
 
@@ -318,6 +325,7 @@ code_versioned : Bytecode.Code,
 	loops : U64,
 	instructions : U64,
 	placed : List(U64),
+	unchanged : Bool,
 }
 code_versioned = |code, { heads, cells, proved, left }| {
 	budget = U64.min(Versioning.most_function_instructions, left)
@@ -365,6 +373,7 @@ code_versioned = |code, { heads, cells, proved, left }| {
 			loops: 0,
 			instructions: 0,
 			placed: [],
+			unchanged: True,
 		}
 	}
 	placed = placed_code(code, $chosen.sort_with(|a, b| place_order(a.head, b.head)))
@@ -374,6 +383,7 @@ code_versioned = |code, { heads, cells, proved, left }| {
 		loops: $chosen.len(),
 		instructions: $used,
 		placed: placed.placed_at,
+		unchanged: False,
 	}
 }
 

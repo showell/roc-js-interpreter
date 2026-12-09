@@ -1,0 +1,5 @@
+lowering plain: rule number-items kept: 1 passes, 2 walks (2 walked, 0 kept, 0 trailed, 0 carried)
+versioning: no loops
+total: 1 setups, 1 runs, 1 passes, 2 walks (2 walked, 0 kept, 0 trailed, 0 carried)
+refused: 0 runs, 0 passes, 0 walks (0 walked, 0 kept, 0 trailed, 0 carried)
+posts: beside (1 tries, 63 units passed with the program, 63 from the start)

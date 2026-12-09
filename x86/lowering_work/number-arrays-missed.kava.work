@@ -1,0 +1,7 @@
+lowering replaced: rule integer-items refused (the function `main`, instruction 7: an array of numbers may escape here): 2 passes, 4 walks (4 walked, 0 kept, 0 trailed, 0 carried)
+lowering replaced: rule number-items refused (the function `main`, instruction 7: an array of numbers may escape here): 2 passes, 4 walks (2 walked, 0 kept, 2 trailed, 0 carried)
+lowering replaced: rule any-items kept: 2 passes, 4 walks (2 walked, 1 kept, 1 trailed, 0 carried)
+versioning: no loops
+total: 1 setups, 3 runs, 6 passes, 12 walks (8 walked, 1 kept, 3 trailed, 0 carried)
+refused: 2 runs, 4 passes, 8 walks (6 walked, 0 kept, 2 trailed, 0 carried)
+posts: beside (2 tries, 70 units passed with the program, 63 from the start)
