@@ -131,7 +131,12 @@ archive, and checks the result:
 - no linker warning;
 - an RW stack (`-z noexecstack`);
 - static, with no interpreter;
-- `memcpy`, `memmove`, `memset` and `strlen` the archive's own;
+- `memcpy`, `memmove`, `memset`, `memcmp`, `bcmp` and `strlen` the
+  platform's own, weak, never glibc's. A dev build's archive exports Roc's
+  copies, and they win, since the archive comes first in the link. A
+  release build's archive (`--opt=speed`) keeps its copies local to itself,
+  so `platform/string_routines.c`, linked after the archive, gives the
+  copies that host.c's calls and glibc's own take;
 - host.o's calls an allow-list (`native_host_needs`), so no `calloc` and
   no `realloc`.
 

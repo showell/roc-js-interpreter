@@ -37,7 +37,7 @@
 -- **AN APP ON A PLATFORM WITH A C HOST** (its header's platform folder holds
 -- host.c, as native/platform/ does) is built in two steps by the prelude's
 -- native_link: `roc build --target=x64musl` to an archive, then clang's
--- static link with the host, checked. Its key adds NATIVE_FORM and the
+-- static link with the host and its string_routines.c, checked. Its key adds NATIVE_FORM and the
 -- link's own inputs (native_link_text: clang's and ld's versions, the
 -- flags, the hash of every file the link opens); host.c is in the platform
 -- folder, so the walk holds it. Any other app builds as before, under the
@@ -71,8 +71,9 @@ const WANT_ROC = "roc-pin: roc-js-interpreter's pinned nightly, and the app it b
 -- executable and should rebuild nothing.
 const BUILD_FORM = 1
 -- How this script builds an app on a C host's platform (the archive, then
--- the prelude's native_link): in such an app's key alone.
-const NATIVE_FORM = 1
+-- the prelude's native_link): in such an app's key alone. 2: the link adds
+-- string_routines.c, after the archive.
+const NATIVE_FORM = 2
 
 const APP = arg("app", "")
 const NAME = arg("name", "")
@@ -231,6 +232,7 @@ function main()
     link_ms = native_link(WHO, host, made, part .. "/" .. NAME).ms
     remove(made)
     remove(part .. "/host.o")
+    remove(part .. "/string_routines.o")
   end
   replace(part .. "/built_for", built_for(flags))
   replace(part .. "/used", tostring(now()) .. "\n")
