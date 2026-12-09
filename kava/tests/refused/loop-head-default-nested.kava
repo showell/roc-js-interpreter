@@ -1,4 +1,4 @@
-// refused: type: `t += a` has no known type (`a` is a part of a typed value, taken apart), and `t` is i64: a pattern's names have no type: read the part from the typed value itself, a field `<value>.a` or an item `<array>[i]` (line 6, column 35)
+// refused: defaults: this default value is no literal, and a pattern's default is a literal (a number, a string, a boolean, `null` or `undefined`) or nothing: read the item, then test it: `const v = a === undefined ? d : a` (line 6, column 16)
 // The item stays unknown, a nested pattern: a near miss of
 // loop-head-default.kava.
 function firsts(grid: i64[][]): i64 {

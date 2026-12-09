@@ -1,4 +1,4 @@
-// refused: `q`'s `requires 0 <= x` isn't proved at this call (it passes `n` for `x`): here `x` is known only as any integer: add an `if` before the call, a `requires` to `m`, or an `ensures` to what the value comes from (line 6, column 11)
+// refused: defaults: `m`'s parameter `g` has a default value, but a function takes exactly the parameters it declares: drop the default and pass the value at the call (line 5, column 20)
 function q(x: i64): i64 requires 0 <= x {
   return x % 4;
 }

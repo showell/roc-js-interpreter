@@ -1,7 +1,7 @@
 // A typed rest parameter, `...xs: T[]`, is the array of every argument from
 // its place on: each argument is held to its item's type, the body reads the
 // array (KavaTyping's `filled_parameter`). Its near misses: no argument
-// beside one or three, a defaulted parameter before it, i64 and number
+// beside one or three, a typed parameter before it, i64 and number
 // items, an override whose rest keeps its parent's type, and an untyped
 // caller, whose checked build guards the arguments from the rest's place on.
 function doubled(...xs: i32[]): i32 {
@@ -14,7 +14,7 @@ function counted(...xs: i32[]): i32 {
 }
 console.log(counted(), counted(7));
 
-function after(n: i32 = 1, ...xs: i32[]): i32 {
+function after(n: i32, ...xs: i32[]): i32 {
   return n + toI32(xs.length);
 }
 console.log(after(2), after(2, 3, 4));

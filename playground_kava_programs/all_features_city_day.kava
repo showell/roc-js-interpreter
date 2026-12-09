@@ -22,8 +22,9 @@ function makeRandom(seed) {
 }
 
 // A running hash of everything a stage adds to it, kept in a closure.
-// SUPPORTS default parameters
-function makeChecksum(seed = 7) {
+// Its caller passes the seed: kava takes no default parameter values, so
+// every call passes each parameter.
+function makeChecksum(seed) {
   let sum = seed;
   // SUPPORTS object literals, with methods
   return {
@@ -40,7 +41,7 @@ function makeChecksum(seed = 7) {
 }
 
 const random = makeRandom(2026);
-const checksum = makeChecksum();
+const checksum = makeChecksum(7);
 
 // ── Stage 1: the census, written as text and read back ──
 

@@ -158,10 +158,12 @@ KavaBindings :: [].{
 		declarations : Dict(KavaBindings.Variable, Str),
 		# Each scope's enclosing scope, by number; the program's is 0.
 		parents : Dict(U64, U64),
-		# Each parameter that is no plain name, each rest, and each default
-		# value in a pattern that isn't a literal, in the order the walk
-		# meets them (KavaCostCheck.shapes_held judges them).
+		# Each parameter that is no plain name and each rest, in the order
+		# the walk meets them (KavaCostCheck.shapes_held judges them).
 		shapes : List(KavaBindings.ParameterForm),
+		# Each default value kava refuses, in the order the walk meets them
+		# (KavaRules.defaults_held refuses the first).
+		defaults : List(KavaBindings.Defaulted),
 		# Each counting `for` whose test is `i < b.length` (or `b.length >
 		# i`): the places of its `i` and its `b` there.
 		strict_bounds : List({ counter : Ast.Where, bound : Ast.Where }),
@@ -170,9 +172,8 @@ KavaBindings :: [].{
 		counted_tests : Dict(Ast.Where, Ast.Expression),
 	}
 
-	## A parameter that is no plain name, a rest `...r` in a pattern, or a
-	## default value in a pattern that isn't a literal (`PatternDefault`):
-	## the scope it is written in (a parameter's, its function's), its place,
+	## A parameter that is no plain name, or a rest `...r` in a pattern: the
+	## scope it is written in (a parameter's, its function's), its place,
 	## the function's name for a parameter, and what it is. A rest says where
 	## it stands: at the top of an array pattern or an object pattern, or
 	## inside another pattern; and in what: `const [...] = name`
@@ -187,9 +188,7 @@ KavaBindings :: [].{
 		function : Str,
 		kind : [
 			PatternParameter,
-			DefaultParameter,
 			RestParameter,
-			PatternDefault,
 			Rest(
 				{
 					depth : [TopOfArray, TopOfObject, Nested],
@@ -200,6 +199,18 @@ KavaBindings :: [].{
 	}
 
 	Placed : [AtName, AtFunction]
+
+	## A default value kava refuses: any parameter's (`function f(a = 1)`),
+	## by its function's name and the parameter's first name, if it has one;
+	## or a pattern's that is no literal (`is_literal_default`). Its place is
+	## its first name's, else its pattern's (`Gather.pattern_at`).
+	Defaulted : {
+		at : Ast.Where,
+		kind : [
+			ParameterDefault({ function : Str, parameter : Try(Str, [NoName]) }),
+			PatternDefault,
+		],
+	}
 
 	Gather : {
 		bindings : KavaBindings.Bindings,
@@ -216,6 +227,10 @@ KavaBindings :: [].{
 		# one of `scopes`, the walk's own chain, where one is inside another
 		# exactly when it is as deep or deeper (KavaBindings.is_within).
 		depths : List(U64),
+		# The place of the pattern the walk is in: its declarator's, its
+		# assignment's, its loop's, its `catch`'s or its function's, where a
+		# refused default with no name of its own is placed.
+		pattern_at : Ast.Where,
 	}
 
 	## The walk before it meets a program's first statement.
@@ -228,6 +243,7 @@ KavaBindings :: [].{
 			declarations: Dict.empty(),
 			parents: Dict.empty(),
 			shapes: [],
+			defaults: [],
 			strict_bounds: [],
 			counted_tests: Dict.empty(),
 		},
@@ -237,6 +253,7 @@ KavaBindings :: [].{
 		looped: 0,
 		openings: Set.empty(),
 		depths: [0],
+		pattern_at: { line: 1, column: 1 },
 	}
 
 	## The bindings of a program's tree, Resolve's slots read once.
@@ -940,19 +957,43 @@ KavaBindings :: [].{
 						rest: rest_of,
 					},
 				)
+				$walk = { ..$walk, pattern_at: definition.at }
 				for item in items {
 					$walk = KavaBindings.pattern($walk, { pattern: item.pattern, write: Bare })
+					$walk = KavaBindings.parameter_default($walk, { definition, parameter: item })
 					$walk = KavaBindings.walk_default($walk, item.default)
 				}
 				KavaBindings.rest($walk, { rest: rest_of, write: Bare })
 			}
 		}
 		body = KavaBindings.statements(bound, definition.statements)
-		KavaBindings.restore_surroundings(KavaBindings.left(body, outer), surroundings)
+		restored = KavaBindings.restore_surroundings(KavaBindings.left(body, outer), surroundings)
+		{ ..restored, pattern_at: walk.pattern_at }
+	}
+
+	## The walk with a parameter's default value recorded: every one is
+	## refused, since a function takes exactly the parameters it declares.
+	parameter_default : KavaBindings.Gather,
+	{
+		definition : Ast.FunctionDefinition,
+		parameter : Ast.Parameter,
+	} -> KavaBindings.Gather
+	parameter_default = |walk, { definition, parameter: item }| match item.default {
+		Defaulted(_) => {
+			at = KavaBindings.first_place(item.pattern) ?? definition.at
+			named = match item.pattern {
+				Leaf(ToName(name, _, _)) => Ok(name)
+				_ => Err(NoName)
+			}
+			kind = ParameterDefault({ function: definition.name, parameter: named })
+			defaults = walk.bindings.defaults.append({ at, kind })
+			{ ..walk, bindings: { ..walk.bindings, defaults } }
+		}
+		NoDefault => walk
 	}
 
 	## The walk with each parameter that is no plain name recorded: a
-	## pattern, a default value, a rest.
+	## pattern, a rest.
 	parameter_shapes : KavaBindings.Gather,
 	{
 		serial : U64,
@@ -983,12 +1024,6 @@ KavaBindings :: [].{
 				_ => {
 					$shapes = $shapes.append(shape(PatternParameter, item.pattern))
 				}
-			}
-			match item.default {
-				Defaulted(_) => {
-					$shapes = $shapes.append(shape(DefaultParameter, item.pattern))
-				}
-				NoDefault => {}
 			}
 		}
 		match rest_of {
@@ -1112,45 +1147,40 @@ KavaBindings :: [].{
 	}
 
 	## The walk with a pattern's default value recorded, unless it is a
-	## literal (`PatternDefault`): a default runs each time its pattern is
-	## given `undefined`, on every trip of a loop whose head holds it, so
-	## only a value of fixed cost may stand there. A parameter's own default
-	## is recorded apart (`parameter_shapes`), never through here.
+	## literal (`is_literal_default`): kava refuses it, wherever its pattern
+	## stands (KavaRules.defaults_held). A default runs each time its
+	## pattern is given `undefined`, on every trip of a loop whose head holds
+	## it, so only a value of fixed cost, that calls nothing, may stand
+	## there. A parameter's own default is recorded apart
+	## (`parameter_default`), never through here.
 	default_shapes : KavaBindings.Gather,
 	{
 		pattern : Ast.Pattern,
 		default : Ast.Default,
 	} -> KavaBindings.Gather
 	default_shapes = |walk, { pattern: given, default }| {
-		is_literal = match default {
-			NoDefault => True
-			Defaulted(Number(_)) => True
-			Defaulted(Text(_)) => True
-			Defaulted(Boolean(_)) => True
-			Defaulted(Null) => True
-			Defaulted(Undefined) => True
-			Defaulted(Unary(Negate, Number(_), _)) => True
-			Defaulted(_) => False
+		if KavaBindings.is_literal_default(default) {
+			walk
+		} else {
+			at = KavaBindings.first_place(given) ?? walk.pattern_at
+			defaults = walk.bindings.defaults.append({ at, kind: PatternDefault })
+			{ ..walk, bindings: { ..walk.bindings, defaults } }
 		}
-		match KavaBindings.shape_place(walk, KavaBindings.first_place(given)) {
-			Ok((at, placed)) if !is_literal => {
-				why = "KavaBindings.default_shapes: the walk is in a scope"
-				scope = walk.scopes.last() ?? crash why
-				shape = {
-					scope,
-					at,
-					placed,
-					function: "",
-					kind: PatternDefault,
-				}
-				shapes = walk.bindings.shapes.append(shape)
-				{ ..walk, bindings: { ..walk.bindings, shapes } }
-			}
-			# A literal default prices nothing. One with no name to place it
-			# at, outside every function, is never judged: the cost check
-			# reads functions alone.
-			_ => walk
-		}
+	}
+
+	## Whether a pattern's default is one kava takes: nothing, or a literal
+	## (a number, a string, a boolean, `null` or `undefined`). The one home of
+	## that rule.
+	is_literal_default : Ast.Default -> Bool
+	is_literal_default = |default| match default {
+		NoDefault => True
+		Defaulted(Number(_)) => True
+		Defaulted(Text(_)) => True
+		Defaulted(Boolean(_)) => True
+		Defaulted(Null) => True
+		Defaulted(Undefined) => True
+		Defaulted(Unary(Negate, Number(_), _)) => True
+		Defaulted(_) => False
 	}
 
 	## A shape's place: its first name's, else its function's.
@@ -1265,6 +1295,7 @@ KavaBindings :: [].{
 		Declare(binding, declarators) => {
 			var $walk = walk
 			for declarator in declarators {
+				$walk = { ..$walk, pattern_at: declarator.at }
 				site = match (binding, declarator.init) {
 					(Const, Initialized(Name(_, _, _))) => ConstOfName
 					_ => Elsewhere
@@ -1422,7 +1453,10 @@ KavaBindings :: [].{
 				(Const, Name(_, _, _)) => ForConstOfName
 				_ => Elsewhere
 			}
-			shaped = KavaBindings.rest_shapes(inside, { pattern: loop.pattern, site })
+			shaped = KavaBindings.rest_shapes(
+				{ ..inside, pattern_at: loop.at },
+				{ pattern: loop.pattern, site },
+			)
 			bound = KavaBindings.pattern(shaped, { pattern: loop.pattern, write: item })
 			# Its item is bound again each pass, so a variable lives across the
 			# passes only from the scope the loop is written in.
@@ -1458,7 +1492,7 @@ KavaBindings :: [].{
 					inside = match clause.parameter {
 						Bound(bound) => KavaBindings.pattern(
 							KavaBindings.rest_shapes(
-								KavaBindings.enter_scope(after_try).0,
+								{ ..KavaBindings.enter_scope(after_try).0, pattern_at: clause.at },
 								{ pattern: bound, site: Elsewhere },
 							),
 							{ pattern: bound, write: Bare },
@@ -1712,7 +1746,10 @@ KavaBindings :: [].{
 		Chain(chain) => KavaBindings.expression(walk, chain)
 		Function(definition) => KavaBindings.function(walk, definition.unbox())
 		Destructure(assigned, value, at) => KavaBindings.take_apart(
-			KavaBindings.rest_shapes(walk, { pattern: assigned, site: Elsewhere }),
+			KavaBindings.rest_shapes(
+				{ ..walk, pattern_at: at },
+				{ pattern: assigned, site: Elsewhere },
+			),
 			{
 				pattern: assigned,
 				taken_from: value,

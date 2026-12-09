@@ -1,4 +1,4 @@
-// refused: type: `R?.xs` is i64[], and it is a default in a pattern, whose names have no type, so untyped code could change it: type that value as the type it holds, or keep `R?.xs` from it (line 4, column 7)
+// refused: defaults: this default value is no literal, and a pattern's default is a literal (a number, a string, a boolean, `null` or `undefined`) or nothing: read the item, then test it: `const v = a === undefined ? d : a` (line 5, column 4)
 const R: { xs: i64[] } = { xs: [] };
 function w() {
   let a;

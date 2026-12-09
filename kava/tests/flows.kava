@@ -3,13 +3,12 @@
 // untyped one (LANGUAGE.md 2.6).
 const XS: i64[] = [1, 2, 3];
 
-// F6: a typed parameter's default is held to its type (a call still
-// gives every typed parameter its value); an untyped parameter's default
-// is a scalar.
-function first(xs: i64[] = XS): i64 {
+// F6: a parameter takes no default value (refused/holes-b07_*.kava and
+// the others are refused so now): each call passes it.
+function first(xs: i64[]): i64 {
   return xs[0];
 }
-function scaled(k = 2) {
+function scaled(k) {
   return k * 10;
 }
 
@@ -68,5 +67,5 @@ function joined(): i64 {
   return a.length;
 }
 
-console.log(first([9]), scaled(), unpacked(), walked(), summed());
+console.log(first([9]), scaled(2), unpacked(), walked(), summed());
 console.log(thrown(), chained([1, 2]), joined());

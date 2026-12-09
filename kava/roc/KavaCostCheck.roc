@@ -184,10 +184,10 @@ claimed_span = |reader, costed| match costed.body {
 ## allow-list:** a parameter there is a plain name (with its type) and
 ## nothing else, and a rest `...r` stands only at the top of `const [a,
 ## ...r] = name` or `for (const [a, ...r] of name)`, where the check
-## prices its copy, and a default value in a pattern, anywhere (a `const`,
-## a `let`, a loop's head, a `catch`, nested), is a literal. Every other
-## shape is refused, so no cost hides where the check doesn't look (a
-## pattern's copy, a default's walk, run on every trip of a loop).
+## prices its copy. Every other shape is refused, so no cost hides where
+## the check doesn't look (a pattern's copy). A default value is no shape
+## here: KavaRules.defaults_held refuses every parameter's, and every
+## pattern's that is no literal, in every function, before this check.
 shapes_held : KavaCostTypes.Judging -> Try({}, Lexer.Fault)
 shapes_held = |judging| {
 	reader = judging.reader
@@ -268,26 +268,9 @@ shape_fault = |shape| {
 			fix = "take it by name and destructure it in the body, `const [a, ...r] = xs`"
 			"${parameter} is a pattern, but ${read} ${plain}: ${fix}"
 		}
-		DefaultParameter => {
-			fix = "drop the default and pass the value at every call"
-			"${parameter} has a default value, but ${read} ${plain}: ${fix}"
-		}
 		RestParameter => {
 			taken = "${named} at line ${line} takes a rest parameter `...`"
 			"${taken}, but ${read} ${plain}: take an array by name"
-		}
-		PatternDefault => {
-			default = match shape.placed {
-				AtName => "the default value at line ${line} is no literal"
-				AtFunction => "a default value in the function at line ${line} is no literal"
-			}
-			given = "it runs each time its pattern is given `undefined`"
-			unpriced = "where the check doesn't price it"
-			runs = "${given}, on every trip of a loop whose head holds it, ${unpriced}"
-			only = "in ${read}, a pattern's default is a literal or nothing"
-			tested = "`const [a] = r; const v = a === undefined ? d : a`"
-			fix = "read the item, then test it in the body: ${tested}"
-			"${default}, and ${runs}: ${only}: ${fix}"
 		}
 		Rest(_) => {
 			rest = match shape.placed {

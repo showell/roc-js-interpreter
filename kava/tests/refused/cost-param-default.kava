@@ -1,4 +1,4 @@
-// refused: cost: a parameter of `h` at line 4 has a default value, but a function the cost check reads (a claimed one, one its calls reach, or one written inside either) takes each parameter as a plain name, with its type, and nothing else: drop the default and pass the value at every call (line 4, column 15)
+// refused: defaults: `h`'s parameter `c` has a default value, but a function takes exactly the parameters it declares: drop the default and pass the value at the call (line 4, column 15)
 // Adversarial pass 13: an unclaimed helper's default value `c = [...a]`
 // copies its first parameter, a cost the check never read.
 function h(a, c = [...a]) {
