@@ -13,7 +13,7 @@
 ## The host hands each argument over as its bytes, already valid UTF-8: it
 ## replaces each byte that starts no valid sequence with U+FFFD, as the
 ## default platform does (not `Str.from_utf8_lossy`, which replaces a bad
-## sequence's maximal part once: tools/native_parity.shale's `args` case
+## sequence's maximal part once: quality_assurance/check_native_platform_parity.shale's `args` case
 ## tells the two apart), and this platform makes each a Str.
 platform ""
 	requires {

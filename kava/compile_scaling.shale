@@ -61,13 +61,11 @@
 --
 -- kava is built on the dev backend by tools/roc_build.shale (the prelude's
 -- built_roc), as kava/kava.shale builds it, and valgrind runs it niced
--- under the box's heavy lock (x86/heavy_lock.shale, one slot; under
--- check.shale, which holds it, it goes on under its holder's). A run writes
+-- under the box's heavy lock (the prelude's `heavy_lock`, one slot; under
+-- run_compile_scaling_gates.shale, which holds it, it goes on under its holder's). A run writes
 -- its programs and valgrind's logs to a folder of its own under
 -- gen/kava/<checkout>/compile/, run-<pid>-<start>, so two runs from one
 -- checkout never share one; a passing run removes it, a failing one keeps it.
-
-use("repos:roc-js-interpreter/x86/heavy_lock.shale")
 
 const WHO = "kava/compile_scaling.shale"
 const KERNELS = "kava/tests/compile"

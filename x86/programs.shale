@@ -71,11 +71,10 @@
 -- prints each corpus program's verdict and the reasons the rest fail,
 -- grouped, and holds nothing.
 --
--- It takes the box's heavy lock (x86/heavy_lock.shale) for its whole run,
+-- It takes the box's heavy lock (the prelude's `heavy_lock`) for its whole run,
 -- so a second heavy tier waits for it rather than competing for the cores.
 
 use("./executables.shale")
-use("./heavy_lock.shale")
 
 const WHO = "x86/programs.shale"
 const CORPUS = "x86/corpus.txt"
@@ -101,7 +100,7 @@ const SAMPLED = "gcsample"
 -- with HEAP_WALK; `flipped.count` counts those whose bytes differ.
 const FLIP = "guardsflip"
 const flipped = {count = 0}
-const TORTURE_SAMPLED = {"x86/tests/join.js", "x86/tests/lazy-sweep-churn.js", "x86/city/city.js"}
+const TORTURE_SAMPLED = {"x86/tests/join.js", "x86/tests/lazy-sweep-churn.js", "benchmark_races/city/city.js"}
 named_files(WHO, "TORTURE_SAMPLED", TORTURE_SAMPLED)
 -- The heapstat lines of three corpus programs that make garbage, and of one
 -- of x86/tests/ (by its name in its folder), held
@@ -121,12 +120,12 @@ local heap_paths = {} for n in keys(HEAP_HELD) do push(heap_paths, exists("js/te
 -- the copy sets. Each runs in well under a second compiled, all four tiers
 -- together, so they cost programs.shale little but their compiles (big
 -- daddy's, about 8 s, is most of it). Bank's is its least, CHECK_AT; big
--- daddy's is x86/city.shale's SMALL_ROUNDS.
+-- daddy's is benchmark_races/run_city_race.shale's SMALL_ROUNDS.
 const RACES = {
-  {path = "x86/race/fib_race.js", name = "N", value = "10000"},
-  {path = "x86/bank/bank_race.js", name = "TRANSFERS", value = "100000"},
-  {path = "x86/nibble/nibble.js", name = "ROUNDS", value = "20"},
-  {path = "x86/city/city.js", name = "ROUNDS", value = "30"},
+  {path = "benchmark_races/fib/fib_race.js", name = "N", value = "10000"},
+  {path = "benchmark_races/bank/bank_race.js", name = "TRANSFERS", value = "100000"},
+  {path = "benchmark_races/nibble/nibble.js", name = "ROUNDS", value = "20"},
+  {path = "benchmark_races/city/city.js", name = "ROUNDS", value = "30"},
 }
 local race_paths = {} for r in RACES do push(race_paths, r.path) end named_files(WHO, "RACES", race_paths)
 function js_files(dir)

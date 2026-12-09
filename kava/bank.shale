@@ -1,5 +1,5 @@
 -- budget: steps=100000000 arena_bytes=1000000000
--- kava/bank.shale: the bank race, x86/bank/bank_race.js, ported to typed
+-- kava/bank.shale: the bank race, benchmark_races/bank/bank_race.js, ported to typed
 -- KavaScript, held to node running the original. From the repository's
 -- root:
 --
@@ -41,7 +41,7 @@
 const WHO = "kava/bank.shale"
 const WANT_KAVA = "kava: the KavaScript front end, built here"
 const WANT_NODE = "kava: node is KavaScript's oracle"
-const ORIGINAL = "x86/bank/bank_race.js"
+const ORIGINAL = "benchmark_races/bank/bank_race.js"
 const PORTS = "kava/tests/bank"
 const FULL = "110000000;"
 const TRANSFERS = arg("transfers", 100000)

@@ -1,6 +1,7 @@
 -- js/playground_list.shale: prints js/playground.shale's list, one program
 -- a line in the page's order, `<kind> <file>`, for a script that can't name
--- the list's library itself (js-book/book.shale, outside js/, which `use`
+-- the list's library itself (js-book/book.shale and
+-- x86/check_playground_programs_against_node.shale, outside js/, which `use`
 -- reaches only through a literal mount path, and so only one checkout's).
 --
 --   cd <roc-js-interpreter checkout> && shale js/playground_list.shale

@@ -510,16 +510,9 @@ point_walks : KavaCostTypes.Judging,
 )
 point_walks = |judging, { point, owner }| {
 	reader = judging.reader
-	whole = |walks| walks.map(
-		|walk| {
-			range: walk.range,
-			is_array: walk.is_array,
-			each: False,
-		},
-	)
 	match point.kind {
 		Trips => match KavaCostParameterWalks.loop_walks(judging, { keyword: point.index, owner }) {
-			Ok(walked) => whole(walked.walks)
+			Ok(walked) => whole_walks(walked.walks)
 			Err(_) => []
 		}
 		Walked(method) => {
@@ -535,13 +528,13 @@ point_walks = |judging, { point, owner }| {
 				]
 			}
 			arguments = if KavaCostPoints.walks_arguments(method) {
-				whole(KavaCostPoints.arguments_at(reader, point.index + 1))
+				whole_walks(KavaCostPoints.arguments_at(reader, point.index + 1))
 			} else {
 				[]
 			}
 			receiver.concat(arguments)
 		}
-		Built(_) => whole(KavaCostPoints.arguments_at(reader, point.index + 1))
+		Built(_) => whole_walks(KavaCostPoints.arguments_at(reader, point.index + 1))
 		Spread => match KavaCostSyntax.rest_source(reader, point.index) {
 			Ok({ span, each }) => [{ range: span, is_array: True, each }]
 			Err(NotRest) => {
@@ -558,3 +551,23 @@ point_walks = |judging, { point, owner }| {
 		_ => []
 	}
 }
+
+## Walks of a whole array each (`each` False), for `point_walks`. A
+## function of its own, not a closure there: the pinned Roc's release build
+## (`--opt=speed`) segfaults in its monotype step on a local closure whose
+## body holds a lambda, beside a match that destructures a record inside a
+## tag (`Ok({ span, each })`) in the same function.
+whole_walks : List({ range : KavaCostTypes.Span, is_array : Bool }) -> List(
+	{
+		range : KavaCostTypes.Span,
+		is_array : Bool,
+		each : Bool,
+	},
+)
+whole_walks = |walks| walks.map(
+	|walk| {
+		range: walk.range,
+		is_array: walk.is_array,
+		each: False,
+	},
+)

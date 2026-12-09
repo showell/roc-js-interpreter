@@ -69,10 +69,10 @@
 --     one memory increment a block.
 --     Each counted executable's numbers are also written beside it as
 --     `<race>-<n>.count.json` (its row, every function's instructions, and
---     with `loop=1` its loop's row), for x86/ladder.shale to read; with
+--     with `loop=1` its loop's row), for benchmark_races/run_benchmark_ladder.shale to read; with
 --     `skip_same=1` a driver whose executable is the first's is not counted,
 --     and its file is `{"same":true}`.
---     `proof=1` is the counter's own check, in check.shale: a loop of 10,
+--     `proof=1` is the counter's own check, in the default gates: a loop of 10,
 --     20 and 30 trips, its head held to trips + 1 runs, its body to trips,
 --     and the program's code to one trip's static instructions more for
 --     each trip.
@@ -80,11 +80,10 @@
 -- compiler.
 --
 -- A counted run (`counted=1`) of any race, not of x86/kernels/ alone, takes the box's heavy lock
--- (x86/heavy_lock.shale) for its whole run, so a second heavy tier waits for
+-- (the prelude's `heavy_lock`) for its whole run, so a second heavy tier waits for
 -- it rather than competing for the cores.
 
 use("./executables.shale")
-use("./heavy_lock.shale")
 
 const WHO = "x86/cost.shale"
 const CODE_START = 4194424
@@ -98,7 +97,7 @@ const REMARKS = arg("remarks", false)
 -- (x86/roc/Escapes.roc) joined with how many times it ran.
 const ALLOCS = arg("allocs", false)
 -- `skip_same=1`, beside `counted=1`: a driver whose executable is the first
--- driver's, byte for byte, is not counted again (x86/ladder.shale's rung 1).
+-- driver's, byte for byte, is not counted again (benchmark_races/run_benchmark_ladder.shale's rung 1).
 const SKIP_SAME = arg("skip_same", false)
 -- The labels that start a function: `code_<n>`, the entry of a direct call,
 -- and `code_<n>_value`, the entry of a call through a value, which comes
@@ -123,11 +122,11 @@ end
 function races(names)
   local fixed = {
     fib = {path = "benchmark_kava_programs/fibonacci_bignum.kava", line = "N", value = "100000"},
-    bank = {path = "x86/bank/bank_race.js", line = "TRANSFERS", value = "2000000"},
+    bank = {path = "benchmark_races/bank/bank_race.js", line = "TRANSFERS", value = "2000000"},
     nibble = {path = "benchmark_kava_programs/nibble_machine.kava", line = "ROUNDS", value = "300"},
     city = {path = "benchmark_kava_programs/city.kava", line = "ROUNDS", value = "300"},
-    rocco = {path = "x86/rocco/rocco.js", line = "ROUNDS", value = "40"},
-    textrace = {path = "x86/textrace/textrace.js", line = "ROUNDS", value = "20"},
+    rocco = {path = "benchmark_races/rocco/rocco.js", line = "ROUNDS", value = "40"},
+    textrace = {path = "benchmark_races/text/textrace.js", line = "ROUNDS", value = "20"},
   }
   local out = {}
   for name in split(names, ",") do
@@ -421,8 +420,8 @@ function counted_run(race, made, path, n)
   hex_written(WHO, made.out, exe)
   local file = folder .. "/x86.counts"
   if exists(file) then remove(file) end
-  local r = run({real(exe)}, {cwd = folder, timeout_ms = 600000, whole = 4000000, want = WANT_BINARY, nice = 19})
-  local plain = run({real(path)}, {timeout_ms = 600000, whole = 4000000, want = WANT_BINARY, nice = 19})
+  local r = run({real(exe)}, {cwd = folder, timeout_ms = 600000, whole = 4000000, want = want_x86_binary(), nice = 19})
+  local plain = run({real(path)}, {timeout_ms = 600000, whole = 4000000, want = want_x86_binary(), nice = 19})
   if r.code ~= plain.code or r.out ~= plain.out then fail(WHO .. ": " .. race.name .. ": the counted executable printed or exited otherwise than the race's (exit " .. r.code .. " against " .. plain.code .. ")") end
   return {counts = counts_of(file, n), raw = read(file)}
 end

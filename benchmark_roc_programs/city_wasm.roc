@@ -4,7 +4,7 @@ app [race_bytes] { pf: platform "wasm_platform/main.roc" }
 # shares), on the Roc wasm races' platform. Its host reads ROUNDS and SIZE
 # from the module's WASI arguments, so nothing of the race is known when Roc
 # compiles it, and writes the bytes this answers to stdout: the lines
-# city.roc prints, the same, as x86/city.shale holds both to node's.
+# city.roc prints, the same, as benchmark_races/run_city_race.shale holds both to node's.
 import CityRace
 
 ## The race's lines, each ending in a newline, as the bytes the host writes.

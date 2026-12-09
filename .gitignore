@@ -3,7 +3,7 @@
 
 # js/build.shale compiles js/wasm/platform/host.c here, where Roc's link finds it.
 /js/wasm/platform/targets/
-# The races' scripts (x86/squares.shale, ...) compile benchmark_roc_programs/wasm_platform/host.c here.
+# The races' scripts (benchmark_races/run_squares_race.shale, ...) compile benchmark_roc_programs/wasm_platform/host.c here.
 /benchmark_roc_programs/wasm_platform/targets/
 
 # Editor swap files.

@@ -1,6 +1,6 @@
 ## This module is js-to-wasm's `counted` mode, an exact dynamic count of
 ## the WebAssembly instructions a compiled program runs: wasm's rung 1 of
-## the ladder (x86/LADDER.md, wasm/SPLIT.md's "The benchmarks"), as
+## the ladder (benchmark_races/LADDER.md, wasm/SPLIT.md's "The benchmarks"), as
 ## x86/roc/Counter.roc is js-x86's. It takes a module and gives it one more
 ## global, a mutable `i64` from 0 exported as `counted`, and at the start of
 ## each block of each function the four instructions
@@ -113,20 +113,20 @@ counter_instructions = |global, count| [
 	GlobalSet(global),
 ]
 
-# A count down of local 0 from N, its loop worked out by hand. The body is
-# Wasm.roc's own example's loop:
-#
-#     block, loop, local.get 0, i32.eqz, br_if 1,
-#     local.get 0, i32.const 1, i32.sub, local.set 0, br 0, end, end
-#
-# Its blocks start at the entry (`block`, `loop`: 2), after the `loop` (the
-# test, `local.get`, `i32.eqz`, `BrIf`: 3), after the `BrIf` (the step to
-# its `br`: 5), after the `br` (the loop's `end`: 1) and after that `end`
-# (the block's `end`: 1). Nothing reaches the last two: the loop is left
-# only by the `BrIf`, whose label is the `block`'s, so it lands past both
-# `end`s. So N trips run 2 at the entry, 3 at the test N + 1 times and 5 at
-# the step N times: 5 + 8N. wasm/counted.shale holds the same arithmetic at
-# the host, for a loop js-to-wasm makes.
+## A count down of local 0 from N, its loop worked out by hand. The body is
+## Wasm.roc's own example's loop:
+##
+##     block, loop, local.get 0, i32.eqz, br_if 1,
+##     local.get 0, i32.const 1, i32.sub, local.set 0, br 0, end, end
+##
+## Its blocks start at the entry (`block`, `loop`: 2), after the `loop` (the
+## test, `local.get`, `i32.eqz`, `BrIf`: 3), after the `BrIf` (the step to
+## its `br`: 5), after the `br` (the loop's `end`: 1) and after that `end`
+## (the block's `end`: 1). Nothing reaches the last two: the loop is left
+## only by the `BrIf`, whose label is the `block`'s, so it lands past both
+## `end`s. So N trips run 2 at the entry, 3 at the test N + 1 times and 5 at
+## the step N times: 5 + 8N. wasm/counted.shale holds the same arithmetic at
+## the host, for a loop js-to-wasm makes.
 expect {
 	body = [
 		Block(Empty),
@@ -145,7 +145,7 @@ expect {
 	Counter.blocks_of(body).map(|block| block.len()) == [2, 3, 5, 1, 1]
 }
 
-# The counted body: each block's counter before it, into global 4.
+## The counted body: each block's counter before it, into global 4.
 expect {
 	body = [
 		I32Const(1),
@@ -184,15 +184,15 @@ expect {
 	body_bytes(Counter.counted_body(body, 4)) == body_bytes(wanted)
 }
 
-# An empty body has no counter, and a body ending in a block's start has
-# none after it.
+## An empty body has no counter, and a body ending in a block's start has
+## none after it.
 expect {
 	sizes = Counter.blocks_of([Nop, Return]).map(|block| block.len())
 	Counter.counted_body([], 0).is_empty() and sizes == [2]
 }
 
-# The counted module has one global more, a mutable i64 from 0, exported as
-# `counted` by its index.
+## The counted module has one global more, a mutable i64 from 0, exported as
+## `counted` by its index.
 expect {
 	bytes = Wasm.module_bytes(Counter.counted_module(empty_module))
 	global_section = "06 06 01 7e 01 42 00 0b"

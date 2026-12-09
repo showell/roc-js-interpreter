@@ -1,27 +1,15 @@
--- This library carries the x86-64 backend's executables from the Roc that
--- writes them to the disk, for x86/'s scripts: hello.shale, fib.shale and
--- programs.shale. Roc's default platform writes only text to stdout, so a
--- driver prints an executable's bytes as hex (X86.hex_text's two lowercase
--- digits a byte, a space between), and `bytes_of_hex` turns each pair back
--- into its byte, by a map from each of the 256 pairs to its byte of BYTES,
--- a string holding every byte from 0 to 255 in order. It decides none of
--- them: every byte of the file is the Roc's.
+-- x86/executables.shale: the x86-64 backend's executables read back and
+-- run, for x86/'s scripts: hello.shale, fib.shale, programs.shale and the
+-- tiers beside them. The part the races against Roc share with them (the
+-- driver's run, `written_executable`, `kava_text`, `executables_dir` and
+-- the runs' `want`s) is the repository's prelude's, .shale/prelude.shale.
+-- `bytes_of_hex` turns a driver's hex back into its bytes, by a map from
+-- each of the 256 pairs to its byte of BYTES, a string holding every byte
+-- from 0 to 255 in order.
 --
 -- Each script names it as `use("./executables.shale")`.
 
 const BYTES = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x20\x21\x22\x23\x24\x25\x26\x27\x28\x29\x2a\x2b\x2c\x2d\x2e\x2f\x30\x31\x32\x33\x34\x35\x36\x37\x38\x39\x3a\x3b\x3c\x3d\x3e\x3f\x40\x41\x42\x43\x44\x45\x46\x47\x48\x49\x4a\x4b\x4c\x4d\x4e\x4f\x50\x51\x52\x53\x54\x55\x56\x57\x58\x59\x5a\x5b\x5c\x5d\x5e\x5f\x60\x61\x62\x63\x64\x65\x66\x67\x68\x69\x6a\x6b\x6c\x6d\x6e\x6f\x70\x71\x72\x73\x74\x75\x76\x77\x78\x79\x7a\x7b\x7c\x7d\x7e\x7f\x80\x81\x82\x83\x84\x85\x86\x87\x88\x89\x8a\x8b\x8c\x8d\x8e\x8f\x90\x91\x92\x93\x94\x95\x96\x97\x98\x99\x9a\x9b\x9c\x9d\x9e\x9f\xa0\xa1\xa2\xa3\xa4\xa5\xa6\xa7\xa8\xa9\xaa\xab\xac\xad\xae\xaf\xb0\xb1\xb2\xb3\xb4\xb5\xb6\xb7\xb8\xb9\xba\xbb\xbc\xbd\xbe\xbf\xc0\xc1\xc2\xc3\xc4\xc5\xc6\xc7\xc8\xc9\xca\xcb\xcc\xcd\xce\xcf\xd0\xd1\xd2\xd3\xd4\xd5\xd6\xd7\xd8\xd9\xda\xdb\xdc\xdd\xde\xdf\xe0\xe1\xe2\xe3\xe4\xe5\xe6\xe7\xe8\xe9\xea\xeb\xec\xed\xee\xef\xf0\xf1\xf2\xf3\xf4\xf5\xf6\xf7\xf8\xf9\xfa\xfb\xfc\xfd\xfe\xff"
-const HEX_DIGITS = "0123456789abcdef"
-const WANT_ROC = "roc-pin: the repository's pinned nightly"
-const WANT_DRIVER = "x86: the backend's driver, built here"
-const WANT_BINARY = "x86: an executable the Roc wrote, run to check it"
-const WANT_NODE = "node: the oracle the compiled programs are held to"
--- A program text that starts with KAVA_MARK is KavaScript (`kava_text`):
--- `driver_run` hands the driver the rest after `kava` (`js-x86 kava
--- "<program>"`), or, when a file's name and a second NUL follow the mark,
--- after `kava file=<name>`, the name its traps' messages give. The mark
--- holds a NUL byte, which no program handed to a driver can hold (an
--- argument ends at one), so no JavaScript is mistaken for it.
-const KAVA_MARK = "kava\x00"
 
 -- Each of the 256 pairs of lowercase hex digits, mapped to its byte.
 function byte_of_pair()
@@ -30,7 +18,7 @@ function byte_of_pair()
   for high = 1, 16 do
     for low = 1, 16 do
       local n = (high - 1) * 16 + low
-      out[sub(HEX_DIGITS, high, high) .. sub(HEX_DIGITS, low, low)] = sub(BYTES, n, n)
+      out[sub(hex_digits(), high, high) .. sub(hex_digits(), low, low)] = sub(BYTES, n, n)
     end
   end
   return out
@@ -53,50 +41,30 @@ function bytes_of_hex(who, spaced)
   return join(parts, "")
 end
 
--- The folder this checkout's executables are written to, under the build
--- mount.
-function executables_dir()
-  local dir = "build:roc-js-interpreter/x86/" .. basename(real("."))
-  mkdir(dir)
-  return dir
-end
-
 -- The number of expects `roc test` ran from `root`, a file of x86/roc, all
 -- of them passing and at least one, or a stop.
 function expects_passed(who, root)
   local roc = pinned_roc(who)
-  local r = run({roc, "test", root}, {cwd = "x86/roc", timeout_ms = 300000, tail = 40, want = WANT_ROC, nice = 19})
+  local r = run({roc, "test", root}, {cwd = "x86/roc", timeout_ms = 300000, tail = 40, want = want_roc_pin(), nice = 19})
   local m = re_find(r.out, "All \\(([0-9]+)\\) tests passed")
   if r.code ~= 0 or m == nil then fail(who .. ": roc test x86/roc/" .. root .. " failed:\n" .. trim(r.out)) end
   if tonumber(m.group) == 0 then fail(who .. ": roc test x86/roc/" .. root .. " ran no expects") end
   return tonumber(m.group)
 end
 
--- A KavaScript program's text, marked for `driver_run`, with the name of
--- its file when given (`basename` of its path), for its traps' messages.
-function kava_text(text, file?)
-  if file == nil then return KAVA_MARK .. text end
-  return KAVA_MARK .. file .. "\x00" .. text
-end
-
 -- ── Hang guards ────────────────────────────────────────────────────────────
 --
 -- A run's time limit is a hang guard only, never a speed check: a correct
--- program must pass on a loaded box, and check.shale runs beside lanes at
--- a load of 4 and more on the box's 2 cores, where a run takes two to
+-- program must pass on a loaded box, and the default gates run beside
+-- lanes at a load of 4 and more on the box's 2 cores, where a run takes two to
 -- three times its quiet time. So each kind of run's guard is about five
 -- times the slowest run of that kind on a quiet box, and never under a
 -- minute (a run of a fraction of a second gets the minute: a process's
 -- start alone can take seconds under load). A run past its guard ends
 -- "timeout", and the failure says so in words (`hung`, below).
 --
--- A driver's compile: 120 s, about five times the slowest compile measured
--- under it, the dev js-x86 lowering the SAT race (retired since, tag
--- parked/sat-race) in 25 s of wall time and 22 s of CPU at a load of 2.3
--- (2026-11-28; 36 to 40 s at a load of 3 to 4). The slowest since was the
--- program now playground_kava_programs/all_features_city_day.kava, 2.95 s
--- quiet (2026-12-05).
-const DRIVER_GUARD_MS = 120000
+-- A driver's compile: the prelude's `driver_guard_ms()`, 120 s, chosen
+-- as these are.
 -- An executable's run: 160 s, five times the slowest quiet run, 31.8 s
 -- (js/tests/57-map-set-churn.js under gcalways, 2026-12-05); others under
 -- gcalways take about 30 s. It was 60 s, which a loaded box passed.
@@ -117,32 +85,12 @@ end
 
 -- The last few lines of a run's output, for a failure's line: a program
 -- that printed a megabyte can't push the failure's own words out of a
--- tier's tail (check.shale keeps a tier's last lines).
+-- tier's tail (a gate keeps a tier's last lines: gate_lines.shale's
+-- script_check).
 function last_lines(out)
   local all = lines(trim(out))
   if #all <= 5 then return trim(out) end
   return "(" .. (#all - 5) .. " lines before) " .. join(last(all, 5), "\n")
-end
-
--- What a driver run printed and how it ended, and what it took: `{ended,
--- code, out, ms, cpu_ms, guard_ms}`, the code -1 when it didn't exit
--- (x86/ladder.shale's rung 1 holds `cpu_ms` to each race's compile
--- budget). `mode`, when given, is the driver's second argument (js-x86's
--- `inlined`). Its limit is DRIVER_GUARD_MS, a hang guard.
-function driver_run(exe, argument, mode?)
-  local argv = {exe, argument}
-  if starts_with(argument, KAVA_MARK) then
-    local rest = sub(argument, #KAVA_MARK + 1)
-    local nul = find(rest, "\x00")
-    if nul == nil then
-      argv = {exe, "kava", rest}
-    else
-      argv = {exe, "kava", "file=" .. sub(rest, 1, nul - 1), sub(rest, nul + 1)}
-    end
-  end
-  if mode ~= nil then push(argv, mode) end
-  local r = run(argv, {timeout_ms = DRIVER_GUARD_MS, whole = 4000000, want = WANT_DRIVER})
-  return {ended = r.ended, code = get(r, "code", -1), out = r.out, ms = r.ms, cpu_ms = r.cpu_ms, guard_ms = DRIVER_GUARD_MS}
 end
 
 -- The views js-x86's `views` mode prints, in its order (x86/roc/JsToX86.roc's
@@ -188,299 +136,6 @@ function driver_views(who, exe, argument)
   return views_split(who, made.out)
 end
 
--- ── Timed runs, pinned (x86/LADDER.md, rungs 2 and 3) ─────────────────────
-
-const WANT_PINNED = "x86: /usr/bin/time reads a timed contestant's peak memory"
-
--- ── The box's health over a timed run ─────────────────────────────────────
---
--- `run`'s `cpus = {1}` keeps our contestant on core 1, but nothing keeps the
--- box's other processes off it (that takes root: isolcpus or a cpuset), and
--- the hypervisor may take core 1's time for another guest (steal). So each
--- pinned run reads /proc/stat and /proc/loadavg just before and just after
--- itself, and says what core 1 did meanwhile:
---   - **steal**: core 1's steal ticks over all its ticks in the run;
---   - **others on core 1**: core 1's busy ticks (user, nice, system, irq,
---     softirq) less the contestant's own CPU time, over all its ticks. The
---     contestant is pinned, so all of its CPU time is core 1's; what is left
---     is every other process's and the kernel's. The ticks are 10 ms
---     (CLK_TCK) and sampled, while the contestant's CPU time is its rusage,
---     so a few ticks either way are noise: HEALTH_GRACE_TICKS of it are
---     forgiven before the share is held. Shale's own dd reads at either end
---     are inside the window and count as others' (a few ms).
---   - **load**: the 1-minute load average before and after, the box's.
---     It lags by its nature and counts our own contestant, so it is the
---     loosest of the three.
--- A guarded run (`guard = true`, a timing: rungs 2 and 3) past any bound
--- stops with the numbers: a refused run beats a doubtful row.
---
--- The bounds come from readings of 2026-11-29, 01:34 to 01:36, a pinned
--- `dd` of about 2 s of CPU (x86/LADDER.md, "The box's health", has them):
---   - under the whole lock, five runs: others on core 1 0 to 6 ticks (0.0%
---     to 1.1%) in four, and 26 of 226 ticks (10.2%) in one, whose wall time
---     rose 11% over its CPU time; steal 0.0% in four, 1.8% (5 ticks) in one;
---   - under one slot, beside another lane's work, four runs: others 0 to 4
---     ticks; steal at most 0.5%;
---   - beside two unpinned busy `dd`s (nice 0): others 93.2%, the run's wall
---     time 29.8 s for its 2.0 s of CPU (niced to 19, it waited);
---   - core 1 idle (no contestant) beside the other lanes: others 10% to 95%,
---     so the scheduler moves the others to core 0 once our contestant runs,
---     but not always, and nothing makes it.
--- So the bounds: others on core 1 5.0%, between the quiet runs' 1.1% and
--- the disturbed one's 10.2%; steal 3.0%, over the highest seen (1.8%; the
--- box's steal since boot is 0.15% of its time), where it moves a timing as
--- much as 5% of others would; the load 3.00, a backstop only (it lags a
--- minute and counts our contestant; readings 1.03 to 2.18, two busy `dd`s
--- included). HEALTH_GRACE_TICKS is the tick noise of the quiet runs.
-const CLK_TCK = 100
-const HEALTH_GRACE_TICKS = 3
-const HEALTH_STEAL_PM = 30
-const HEALTH_OTHERS_PM = 50
-const HEALTH_LOAD_CENTI = 300
-
--- A /proc file's text (Shale's `read` reaches no absolute path, so dd reads
--- it, as x86/heavy_lock.shale reads /proc/<pid>/stat).
-function proc_text(path)
-  local r = run({"dd", "if=" .. path, "status=none"}, {timeout_ms = 10000, whole = 65536})
-  if r.code ~= 0 then fail("x86/executables.shale: dd of " .. path .. " exited " .. get(r, "code", -1) .. ": " .. r.out) end
-  return r.out
-end
-
--- One cpu line of /proc/stat's text, as ticks: `{total, busy, steal}`.
--- The fields are user, nice, system, idle, iowait, irq, softirq, steal (and
--- guest, guest_nice, already inside user and nice).
-function cpu_ticks(stat, name)
-  for l in lines(stat) do
-    local w = words(l)
-    if #w >= 9 and w[1] == name then
-      local f = {}
-      for i = 2, 9 do push(f, tonumber(w[i])) end
-      local busy = f[1] + f[2] + f[3] + f[6] + f[7]
-      return {total = busy + f[4] + f[5] + f[8], busy = busy, steal = f[8]}
-    end
-  end
-  fail("x86/executables.shale: /proc/stat has no `" .. name .. "` line")
-  return nil
-end
-
--- A load average's text, "2.04", in hundredths: 204.
-function load_centi(s)
-  local m = re_find(s, "^([0-9]+)\\.([0-9][0-9])$")
-  if m == nil then fail("x86/executables.shale: a load average of " .. json_write(s) .. " is not d.dd") end
-  return tonumber(m.groups[1]) * 100 + tonumber(m.groups[2])
-end
-
--- The box now: core 1's ticks and the 1-minute load, in hundredths.
-function box_sample()
-  local core = cpu_ticks(proc_text("/proc/stat"), "cpu1")
-  local load = words(proc_text("/proc/loadavg"))[1]
-  return {total = core.total, busy = core.busy, steal = core.steal, load = load_centi(load)}
-end
-
--- What core 1 did between two samples while a contestant pinned there took
--- `cpu_ms` of CPU: `{ticks, steal, others, steal_pm, others_pm,
--- load_before, load_after}`, the shares in thousandths of core 1's ticks.
-function box_health(before, after, cpu_ms)
-  local ticks = after.total - before.total
-  local steal = after.steal - before.steal
-  local ours = (cpu_ms * CLK_TCK + 500) // 1000
-  local others = after.busy - before.busy - ours
-  if others < 0 then others = 0 end
-  local held = others - HEALTH_GRACE_TICKS
-  if held < 0 then held = 0 end
-  local steal_pm = 0
-  local others_pm = 0
-  if ticks > 0 then
-    steal_pm = (steal * 1000 + ticks // 2) // ticks
-    others_pm = (held * 1000 + ticks // 2) // ticks
-  end
-  return {ticks = ticks, steal = steal, others = others, steal_pm = steal_pm, others_pm = others_pm, load_before = before.load, load_after = after.load}
-end
-
--- Thousandths as a percent to the tenth: 23 is "2.3%".
-function permille_text(pm)
-  return (pm // 10) .. "." .. (pm % 10) .. "%"
-end
-
--- Hundredths as the load average writes them: 204 is "2.04".
-function centi_text(c)
-  local frac = "" .. c % 100
-  if #frac < 2 then frac = "0" .. frac end
-  return (c // 100) .. "." .. frac
-end
-
--- Milliseconds as seconds to the hundredth, for this file's own messages
--- (the scripts have their `secs`).
-function secs_of(ms)
-  return centi_text((ms + 5) // 10) .. " s"
-end
-
--- A run's health as a row gives it.
-function health_text(h)
-  return "steal " .. permille_text(h.steal_pm) .. ", others on core 1 " .. permille_text(h.others_pm) .. " (" .. h.others .. " of " .. h.ticks .. " ticks), load " .. centi_text(h.load_before) .. " to " .. centi_text(h.load_after)
-end
-
--- The bounds a run's health is past, as a sentence, or "" for none.
-function health_breaches(h)
-  local out = {}
-  if h.steal_pm > HEALTH_STEAL_PM then push(out, "steal " .. permille_text(h.steal_pm) .. " is over " .. permille_text(HEALTH_STEAL_PM)) end
-  if h.others_pm > HEALTH_OTHERS_PM then push(out, "others on core 1 " .. permille_text(h.others_pm) .. " is over " .. permille_text(HEALTH_OTHERS_PM)) end
-  local load = h.load_before
-  if h.load_after > load then load = h.load_after end
-  if load > HEALTH_LOAD_CENTI then push(out, "load " .. centi_text(load) .. " is over " .. centi_text(HEALTH_LOAD_CENTI)) end
-  return join(out, "; ")
-end
-
--- **A refused run is tried again**, at most HEALTH_RETRIES times, each
--- after HEALTH_RETRY_WAIT_MS: a disturbance on core 1 is often a moment's
--- (x86/LADDER.md, "The box's health"), and a timing of half an hour should
--- not die of one. Each refused try prints a `box refused` line (never a
--- `box:` line, which rung 3 counts one a kept run), and the run that is
--- kept says how many tries were refused before it. A run refused on its
--- last try stops, as before.
-const HEALTH_RETRIES = 2
-const HEALTH_RETRY_WAIT_MS = 10000
-
--- What a guarded run does with one try's health, `retries` tries refused
--- before it: `{action, line, why}`, `action` "keep" (its `box:` line),
--- "retry" (a `box refused` line, wait and run again) or "refuse" (`why`,
--- the stop's text, the line its last refusal).
-function guard_verdict(label, h, retries, ms, cpu_ms)
-  local past = health_breaches(h)
-  if past == "" then
-    local line = "box: " .. label .. ": " .. health_text(h)
-    if retries > 0 then line = line .. "; kept after " .. retries .. " refused" end
-    return {action = "keep", line = line, why = ""}
-  end
-  local line = "box refused, try " .. (retries + 1) .. " of " .. (HEALTH_RETRIES + 1) .. ": " .. label .. ": " .. past .. " (" .. health_text(h) .. ")"
-  if retries < HEALTH_RETRIES then return {action = "retry", line = line .. "; again in " .. secs_of(HEALTH_RETRY_WAIT_MS), why = ""} end
-  return {action = "refuse", line = line, why = "the box was not quiet in " .. (HEALTH_RETRIES + 1) .. " tries, the last: " .. past .. " (" .. health_text(h) .. "; " .. secs_of(ms) .. " wall, " .. secs_of(cpu_ms) .. " CPU)"}
-end
-
--- The refused tries a timing's output tells of: its `box refused` lines.
-function refused_tries(out)
-  local n = 0
-  for l in lines(out) do
-    if starts_with(l, "box refused, ") then n = n + 1 end
-  end
-  return n
-end
-
--- A contestant's timed run, pinned to core 1: `{ended, code, out, ms,
--- cpu_ms, rss_kb, health, retries}`. `run`'s `cpus = {1}` sets the affinity before the program
--- starts, and every thread it starts inherits it, so a host engine's compiler and
--- collector threads (V8's, where node hosts a wasm contestant) share the
--- program's one core, as everything in our executable already does. `ms` is the wall time from outside, start to
--- exit; `cpu_ms` is the kernel's user and system time for the whole run
--- (run's own `cpu_ms`, from the child's rusage: `run` starts
--- /usr/bin/time, which waits for the program, so the program and every
--- thread of it are in it; taskset and /usr/bin/time together added about 3 ms
--- of CPU and 7 ms of wall, measured 2026-11-28, before `cpus` took
--- taskset's place on 2026-11-29). `rss_kb` is the program's peak resident set in
--- KiB, /usr/bin/time's `%M` (its rusage's ru_maxrss), written to a file of
--- its own so it never mixes with the program's output. `health` is the
--- box's over the run (`box_health`, above). `opts` are `timeout_ms`,
--- `whole` and `want` (the contestant's own, kept in the log beside the
--- pin's), and `guard`: true for a timing, which stops on a run past the
--- health bounds, naming them, once its retries are spent (`guard_verdict`,
--- above); `retries` is how many tries were refused before the one kept.
--- Every run is at nice 0, the box's default, so the contestant waits on no
--- process whatever its niceness: its core is shared only by what the
--- heavy lock and the health guard let run. (At nice 19 a contestant
--- waited on any process at nice 0 that came to core 1, and gave its time
--- away to it, as the readings above show.) What a script runs that is no
--- contestant, a build or a strip, runs niced, so it yields to the races.
--- A `shale` started niced runs its programs at its own niceness, never
--- below it, so a timed race is started at nice 0 itself.
-function pinned_run(argv, opts)
-  local file = executables_dir() .. "/pinned.time"
-  local full = {"/usr/bin/time", "-f", "%M", "-o", real(dirname(file)) .. "/" .. basename(file)}
-  for a in argv do push(full, a) end
-  local retries = 0
-  local r = nil
-  local health = nil
-  while true do
-    if exists(file) then remove(file) end
-    local before = box_sample()
-    r = run(full, {timeout_ms = opts.timeout_ms, whole = opts.whole, want = WANT_PINNED .. "; " .. opts.want, nice = 0, cpus = {1}})
-    health = box_health(before, box_sample(), r.cpu_ms)
-    if not get(opts, "guard", false) then break end
-    -- One `box:` line a kept run, which x86/ladder.shale's rung 3 reads
-    -- back, and a `box refused` line a refused try.
-    local v = guard_verdict(basename(argv[1]), health, retries, r.ms, r.cpu_ms)
-    print(v.line)
-    if v.action == "keep" then break end
-    if v.action == "refuse" then fail("x86/executables.shale: a timed run of " .. join(argv, " ") .. " is refused: " .. v.why) end
-    retries = retries + 1
-    sleep(HEALTH_RETRY_WAIT_MS)
-  end
-  local rss = -1
-  if exists(file) then
-    local ls = lines(trim(read(file)))
-    local m = re_find(ls[#ls], "^([0-9]+)$")
-    if m ~= nil then rss = tonumber(m.group) end
-  end
-  if r.ended == "exit" and r.code == 0 and rss < 0 then fail("x86/executables.shale: /usr/bin/time wrote no peak memory for " .. join(argv, " ")) end
-  return {ended = r.ended, code = get(r, "code", -1), out = r.out, ms = r.ms, cpu_ms = r.cpu_ms, rss_kb = rss, health = health, retries = retries}
-end
-
--- A run's CPU time and peak memory as the races print them beside its wall
--- time: `(cpu 30.80 s, peak 5.2 MiB)`, seconds to the hundredth and MiB
--- to the tenth. x86/ladder.shale reads it back from the medians line.
-function usage_text(cpu_ms, rss_kb)
-  local hundredths = (cpu_ms + 5) // 10
-  local frac = "" .. hundredths % 100
-  if #frac < 2 then frac = "0" .. frac end
-  local tenths = (rss_kb * 10 + 512) // 1024
-  return "(cpu " .. (hundredths // 100) .. "." .. frac .. " s, peak " .. (tenths // 10) .. "." .. (tenths % 10) .. " MiB)"
-end
-
--- **A timing's first round is a warm-up, discarded** (x86/LADDER.md,
--- "Repeats and spread"): the ladder-clean lane saw a first, cold round
--- (the files and the caches cold) inflate a contestant's spread to 36.9%.
--- Each contestant runs once before the measured runs, unguarded, and its
--- line says it was discarded: `warm-up, discarded: compiled 1.23 s (cpu
--- 1.20 s, peak 8.5 MiB)`. Its words come before the contestant's name, so
--- no reading of a race's per-run lines (`compiled: ...`) takes it for a run.
-function warm_up_text(who, ms, cpu_ms, rss_kb)
-  return "warm-up, discarded: " .. who .. " " .. secs_of(ms) .. " " .. usage_text(cpu_ms, rss_kb)
-end
-
--- The bytes the hex text `spaced` spells (as `bytes_of_hex` reads it)
--- written to `path` and made executable; their count. xxd turns the pairs
--- into bytes, about seven times faster than `bytes_of_hex` (3 ms against 20
--- for the fib race's 30 KB). xxd passes over what
--- isn't a hex digit, so the file is held to the text's shape by its size:
--- n bytes are 3n - 1 characters, and a stray character or a lone digit
--- breaks the count. xxd patches a file rather than replacing it, so the old
--- one goes first.
-function hex_written(who, spaced, path)
-  local wanted = (#spaced + 1) // 3
-  if spaced == "" or #spaced % 3 ~= 2 then fail(who .. ": the driver printed " .. #spaced .. " characters, which no spaced hex of whole bytes is: " .. sub(spaced, 1, 200)) end
-  if exists(path) then remove(path) end
-  local file = real(dirname(path)) .. "/" .. basename(path)
-  must(run({"xxd", "-r", "-p", "-", file}, {stdin = spaced, timeout_ms = 60000, whole = 4000}))
-  local size = stat(path).size
-  if size ~= wanted then fail(who .. ": the driver's hex made " .. size .. " bytes, not the " .. wanted .. " its " .. #spaced .. " characters spell: " .. sub(spaced, 1, 200)) end
-  must(run({"chmod", "755", file}, {timeout_ms = 10000, whole = 4000}))
-  return size
-end
-
--- The executable of the driver's run `made` (`{code, out}`, a run's or a
--- view's), written to `path` and made executable; its size in bytes. A
--- driver that failed stops the run with what it printed.
-function made_executable(who, made, path)
-  if made.code ~= 0 then fail(who .. ": the driver exited " .. made.code .. ": " .. trim(made.out)) end
-  return hex_written(who, made.out, path)
-end
-
--- The executable the driver at `exe` writes for `argument`, written to
--- `path` and made executable; its size in bytes. A driver that fails stops
--- the run with what it printed.
-function written_executable(who, exe, argument, path)
-  return made_executable(who, driver_run(exe, argument), path)
-end
-
 -- An executable's run: `{ended, code, out, ms, cpu_ms, guard_ms}`, stdout
 -- and stderr together, the code -1 when it didn't exit, its limit
 -- EXECUTABLE_GUARD_MS, a hang guard. `argument`, when given, is the
@@ -496,7 +151,7 @@ function executable_run(path, argument?, given?)
   if given ~= nil then
     for a in given do push(argv, a) end
   end
-  local r = run(argv, {timeout_ms = EXECUTABLE_GUARD_MS, whole = 1000000, want = WANT_BINARY})
+  local r = run(argv, {timeout_ms = EXECUTABLE_GUARD_MS, whole = 1000000, want = want_x86_binary()})
   return {ended = r.ended, code = get(r, "code", -1), out = r.out, ms = r.ms, cpu_ms = r.cpu_ms, guard_ms = EXECUTABLE_GUARD_MS}
 end
 
@@ -510,6 +165,6 @@ function node_run(path, given?)
   if given ~= nil then
     for a in given do push(argv, a) end
   end
-  local r = run(argv, {timeout_ms = NODE_GUARD_MS, whole = 1000000, want = WANT_NODE})
+  local r = run(argv, {timeout_ms = NODE_GUARD_MS, whole = 1000000, want = want_node_oracle()})
   return {ended = r.ended, code = get(r, "code", -1), out = r.out, ms = r.ms, cpu_ms = r.cpu_ms, guard_ms = NODE_GUARD_MS}
 end

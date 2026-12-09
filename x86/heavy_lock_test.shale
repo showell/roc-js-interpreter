@@ -1,4 +1,5 @@
--- x86/heavy_lock_test.shale: x86/heavy_lock.shale held to its rules, on a
+-- x86/heavy_lock_test.shale: the heavy lock (the prelude's `heavy_lock`,
+-- .shale/prelude.shale) held to its rules, on a
 -- lock of its own under build:scratch (never the box's). From the
 -- repository's root:
 --
@@ -13,8 +14,6 @@
 --   - a run under the holder (its child) goes on without waiting;
 --   - a taker that waits past its `wait_s` stops, never running unlocked.
 -- It takes about 25 seconds, most of it the holders' sleeps.
-
-use("./heavy_lock.shale")
 
 const WHO = "x86/heavy_lock_test.shale"
 

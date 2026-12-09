@@ -98,60 +98,70 @@ FieldSlots :: [].{
 		$slots
 	}
 
+	## How a key is read or written in line at the places an instance is
+	## expected to hold it (Lowering's `field_access`): the receiver's test
+	## (`ObjectTested`, a `Value`'s tag, which takes the slow way when it is
+	## no object; `ObjectKnown`, an `Object`'s), each expected place with
+	## the label its miss goes to (`guesses`), the key's literal at
+	## `key_label`, and the slow way's two labels (`way`).
+	FieldGuard : {
+		object : [ObjectTested, ObjectKnown],
+		guesses : List(FieldSlots.ExpectedPlace),
+		key_label : Str,
+		way : { slow : Str, done : Str },
+	}
+
+	## An expected place of an object's entries, and the label a miss there
+	## goes to.
+	ExpectedPlace : { slot : U64, missed : Str }
+
+	## The expected places `slots`, each with its miss's label at the site.
+	guesses_of : LoweringBasics.Site, List(U64) -> List(FieldSlots.ExpectedPlace)
+	guesses_of = |site, slots|
+		slots.map(
+			|slot| {
+				slot,
+				missed: LoweringBasics.inner_label(site, "entry_miss_${slot.to_str()}"),
+			},
+		)
+
 	## `receiver.key` read into the receiver's place: the value at an
 	## expected place when the entry there holds the key, else `slow_items`,
-	## the runtime's call. `receiver_kind` is `Object` or `Value`; a `Value`
-	## that isn't an object takes the slow way.
-	slot_read_items : LoweringBasics.Site,
+	## the runtime's call (`guard`).
+	slot_read_items : FieldSlots.FieldGuard,
 	{
-		slots : List(U64),
 		receiver : X86.Mem,
-		receiver_kind : LoweringBasics.Kind,
-		key : Str,
 		slow_items : List(Assembly.Statement),
 	} -> List(Assembly.Statement)
-	slot_read_items = |site, { slots, receiver, receiver_kind, key, slow_items }| {
-		done_label = LoweringBasics.slow_way(site, "field").done
+	slot_read_items = |guard, { receiver, slow_items }| {
+		done_label = guard.way.done
 		hit_items = |slot| [
 			Emit.load(Rax, entry_value_place(slot)),
 			Emit.store(receiver, Rax),
 			Emit.jmp(done_label),
 		]
-		guarded_items(site, { slots, receiver, receiver_kind, key, hit_items })
+		guarded_items(guard, { receiver, hit_items })
 			.concat(slow_items)
 			.append(Emit.mark(done_label))
 	}
 
 	## `receiver.key = ` the value at `value_place`, written at an expected
 	## place when the entry there holds the key, else `slow_items`, the
-	## runtime's call.
-	slot_write_items : LoweringBasics.Site,
+	## runtime's call (`guard`).
+	slot_write_items : FieldSlots.FieldGuard,
 	{
-		slots : List(U64),
 		receiver : X86.Mem,
-		receiver_kind : LoweringBasics.Kind,
-		key : Str,
 		value_place : X86.Mem,
 		slow_items : List(Assembly.Statement),
 	} -> List(Assembly.Statement)
-	slot_write_items = |
-		site,
-		{
-			slots,
-			receiver,
-			receiver_kind,
-			key,
-			value_place,
-			slow_items,
-		},
-	| {
-		done_label = LoweringBasics.slow_way(site, "field").done
+	slot_write_items = |guard, { receiver, value_place, slow_items }| {
+		done_label = guard.way.done
 		hit_items = |slot| [
 			Emit.load(Rax, value_place),
 			Emit.store(entry_value_place(slot), Rax),
 			Emit.jmp(done_label),
 		]
-		guarded_items(site, { slots, receiver, receiver_kind, key, hit_items })
+		guarded_items(guard, { receiver, hit_items })
 			.concat(slow_items)
 			.append(Emit.mark(done_label))
 	}
@@ -161,16 +171,14 @@ FieldSlots :: [].{
 	## more than the place and the entry's key the literal, then `hit_items`
 	## of the place; past every place, the statements after them. They
 	## change `rax`.
-	entry_tests_items : LoweringBasics.Site,
-	{
-		slots : List(U64),
+	entry_tests_items : {
+		guesses : List(FieldSlots.ExpectedPlace),
 		hit_items : U64 -> List(Assembly.Statement),
 	} -> List(Assembly.Statement)
-	entry_tests_items = |site, { slots, hit_items }|
-		slots
+	entry_tests_items = |{ guesses, hit_items }|
+		guesses
 			.map(
-				|slot| {
-					missed = LoweringBasics.inner_label(site, "entry_miss_${slot.to_str()}")
+				|{ slot, missed }| {
 					[
 						Emit.cmp_imm(Rcx, slot.to_i64_wrap()),
 						Emit.jcc(Be, missed),
@@ -265,19 +273,15 @@ entry_value_place : U64 -> X86.Mem
 entry_value_place = |slot| Emit.mem(Rdi, 16 * slot.to_i64_wrap() + 8)
 
 ## The tests in line, falling to the statements after them when every
-## guess misses: the receiver an object (when its kind is `Value`), its
+## guess misses: the receiver an object (when it is `ObjectTested`), its
 ## entries more than the place, and the entry's key the key's literal; on a
 ## hit_items, `hit_items` of the place. They change `rax`, `rcx`, `rdx` and `rdi`.
-guarded_items : LoweringBasics.Site,
+guarded_items : FieldSlots.FieldGuard,
 {
-	slots : List(U64),
 	receiver : X86.Mem,
-	receiver_kind : LoweringBasics.Kind,
-	key : Str,
 	hit_items : U64 -> List(Assembly.Statement),
 } -> List(Assembly.Statement)
-guarded_items = |site, { slots, receiver, receiver_kind, key, hit_items }| {
-	way = LoweringBasics.slow_way(site, "field")
+guarded_items = |{ object, guesses, key_label, way }, { receiver, hit_items }| {
 	slow_label = way.slow
 	# A value that may be no object has the object's tag taken off its top
 	# bits by an `xor`, which leaves them 0 exactly when it was an object, and
@@ -285,7 +289,7 @@ guarded_items = |site, { slots, receiver, receiver_kind, key, hit_items }| {
 	# compared, and cleared by two shifts. Every way to `slow_label` loads the
 	# receiver again.
 	tag_test =
-		if receiver_kind == Value {
+		if object == ObjectTested {
 			[
 				Emit.imm(Rcx, Boxing.tag_bits(Boxing.object_tag)),
 				Instruction(
@@ -307,9 +311,9 @@ guarded_items = |site, { slots, receiver, receiver_kind, key, hit_items }| {
 			.concat([
 				Emit.load(Rcx, Emit.mem(Rdi, 0)),
 				Emit.load(Rdi, Emit.mem(Rdi, 16)),
-				Emit.address_of(Rdx, LoweringBasics.text_label(site, key)),
+				Emit.address_of(Rdx, key_label),
 			])
-	tests = FieldSlots.entry_tests_items(site, { slots, hit_items })
+	tests = FieldSlots.entry_tests_items({ guesses, hit_items })
 	opened.concat(tests).append(Emit.slow_mark(way))
 }
 

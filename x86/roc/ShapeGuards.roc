@@ -25,7 +25,7 @@
 ## frame's, for its entries' address and their count when guarded, and each
 ## field one, for its value's address there.
 ##
-## **THE GUARD** (`guard_items`): the slot holds an object, its entries are
+## **THE GUARD** (`shape_guards_items`): the slot holds an object, its entries are
 ## more than an expected place of each key, and the entry there holds the
 ## key's literal; then every field's value address, the entries' address
 ## and their count are stored. If any key misses, every address and the
@@ -41,7 +41,7 @@
 ## is in place. So while the entries' address and count are those the guard
 ## saw, every address it stored still holds its key's value. After an
 ## instruction that may add a key (a call, a slow property or index write's
-## runtime call), `check_items` compares the two and, when either changed,
+## runtime call), `shape_checks` compares the two and, when either changed,
 ## gives the shape up for the rest of the call (every address 0, so each
 ## read takes FieldSlots' guarded way: a shape that changes mid-call is
 ## rare, and a test kept small at every call is worth more); a call to a
@@ -161,42 +161,124 @@ ShapeGuards :: [].{
 	## The function's entry: each shape of a slot no instruction writes
 	## guarded when its kind there may be an object, and every other one's
 	## addresses 0. `kind_of` gives a slot's kind at the entry.
-	entry_items : LoweringBasics.Site,
+	entry_guards : LoweringBasics.Site,
 	{
 		planned : ShapeGuards.ShapePlan,
 		kind_of : U64 -> LoweringBasics.Kind,
-	} -> List(Assembly.Statement)
-	entry_items = |site, { planned, kind_of }|
-		planned.shapes.map_with_index(|shape, at| (shape, at)).join_map(
-			|(shape, at)| {
+	} -> List(ShapeGuards.ShapeGuard)
+	entry_guards = |site, { planned, kind_of }|
+		planned.shapes.map_with_index(
+			|shape, at| {
 				once = planned.written_once_slots.contains(shape.slot)
-				guarded = !once and may_be_object(kind_of(shape.slot))
-				if guarded {
-					ShapeGuards.guard_items(site, { shape, label: "shape_in_${at.to_str()}" })
+				if !once and may_be_object(kind_of(shape.slot)) {
+					Guarded(guard_of(site, { shape, label: "shape_in_${at.to_str()}" }))
 				} else {
-					zero_items(shape)
+					Zeroed(shape)
 				}
 			},
 		)
 
 	## After the one write of a slot written once: its shape guarded when the
-	## kind written may be an object, else its addresses 0.
-	written_items : LoweringBasics.Site,
+	## kind written may be an object, else its addresses 0; nothing for any
+	## other slot.
+	written_guards : LoweringBasics.Site,
 	{
 		planned : ShapeGuards.ShapePlan,
 		slot : U64,
 		kind : LoweringBasics.Kind,
-	} -> List(Assembly.Statement)
-	written_items = |site, { planned, slot, kind }|
+	} -> List(ShapeGuards.ShapeGuard)
+	written_guards = |site, { planned, slot, kind }|
 		match planned.shapes.find_first(|shape| shape.slot == slot) {
 			Ok(shape) if planned.written_once_slots.contains(slot) =>
 				if may_be_object(kind) {
-					ShapeGuards.guard_items(site, { shape, label: "shape_set" })
+					[Guarded(guard_of(site, { shape, label: "shape_set" }))]
 				} else {
-					zero_items(shape)
+					[Zeroed(shape)]
 				}
 			_ => []
 		}
+
+	## How a shape is set where it is guarded (`entry_guards`,
+	## `written_guards`): by its guard's tests (`Guarded`), or its addresses
+	## 0 (`Zeroed`), where the slot may hold no object or is written later.
+	ShapeGuard : [Guarded(ShapeGuards.ShapeTest), Zeroed(LoweringBasics.KeptShape)]
+
+	## A shape's guard (the header's), with its labels: where a miss goes
+	## (`missed`), where the guard ends (`done`), and each field's test.
+	ShapeTest : {
+		shape : LoweringBasics.KeptShape,
+		fields : List(ShapeGuards.FieldTest),
+		missed : Str,
+		done : Str,
+	}
+
+	## A field's test in a shape's guard: its key's literal at `key_label`,
+	## the label each guess's miss goes to (`guesses`), and `found`, where a
+	## hit stores the address of its value at `value_address`.
+	FieldTest : {
+		value_address : U64,
+		key_label : Str,
+		guesses : List({ guess : U64, next : Str }),
+		found : Str,
+	}
+
+	## The statements of the guards (`ShapeGuard`): each guard checks the
+	## slot holds an object, then every field's value address, the entries'
+	## address and count, or 0 in each address when the slot holds no object
+	## or any key misses. They change `rax`, `rcx`, `rdx` and `rdi`.
+	shape_guards_items : List(ShapeGuards.ShapeGuard) -> List(Assembly.Statement)
+	shape_guards_items = |guards|
+		guards.join_map(
+			|guarded|
+				match guarded {
+					Guarded({ shape, fields, missed, done }) => {
+						tests = fields.join_map(
+							|{ value_address, key_label, guesses, found }| {
+								guessed = guesses.join_map(
+									|{ guess, next }| {
+										entry = 16 * guess.to_i64_wrap()
+										[
+											Emit.cmp_imm(Rcx, guess.to_i64_wrap()),
+											Emit.jcc(Be, next),
+											Emit.load(Rax, Emit.mem(Rdi, entry)),
+											Emit.cmp(Rax, Rdx),
+											Emit.jcc(Ne, next),
+											Emit.lea(Rax, Emit.mem(Rdi, entry + 8)),
+											Emit.jmp(found),
+											Emit.mark(next),
+										]
+									},
+								)
+								[Emit.address_of(Rdx, key_label)]
+									.concat(guessed)
+									.concat([
+										Emit.jmp(missed),
+										Emit.mark(found),
+										Emit.store(LoweringBasics.slot_place(value_address), Rax),
+									])
+							},
+						)
+						[Emit.load(Rdi, LoweringBasics.slot_place(shape.slot))]
+							.concat(RuntimeBuilders.tag_load_items(Rdi))
+							.concat([Emit.cmp_imm(Rcx, Boxing.object_tag), Emit.jcc(Ne, missed)])
+							.concat(RuntimeBuilders.unboxed_items(Rdi))
+							.concat([
+								Emit.load(Rcx, Emit.mem(Rdi, 0)),
+								Emit.load(Rdi, Emit.mem(Rdi, 16)),
+							])
+							.concat(tests)
+							.concat([
+								Emit.store(LoweringBasics.slot_place(shape.entries_seen), Rdi),
+								Emit.store(LoweringBasics.slot_place(shape.count_seen), Rcx),
+								Emit.jmp(done),
+								Emit.mark(missed),
+							])
+							.concat(zero_items(shape))
+							.append(Emit.mark(done))
+					}
+					Zeroed(shape) => zero_items(shape)
+				},
+		)
 
 	## The slot an instruction writes plainly (`StoreLocal`, `SetLocal`).
 	plain_write : Bytecode.Op -> Try(U64, [NoWrite])
@@ -206,80 +288,43 @@ ShapeGuards :: [].{
 			_ => Err(NoWrite)
 		}
 
-	## The guard of a shape (the header's): every field's value address, the
-	## entries' address and count, or 0 in each address when the slot holds
-	## no object or any key misses. It changes `rax`, `rcx`, `rdx` and `rdi`.
-	guard_items : LoweringBasics.Site,
-	{
-		shape : LoweringBasics.KeptShape,
-		label : Str,
-	} -> List(Assembly.Statement)
-	guard_items = |site, { shape, label }| {
-		missed = LoweringBasics.inner_label(site, "${label}_missed")
-		done = LoweringBasics.inner_label(site, "${label}_done")
-		tests = shape.fields.map_with_index(|field, at| (field, at)).join_map(
-			|(field, at)| {
-				found = LoweringBasics.inner_label(site, "${label}_found_${at.to_str()}")
-				guesses = field.guesses.join_map(
-					|guess| {
-						next = LoweringBasics.inner_label(
-							site,
-							"${label}_next_${at.to_str()}_${guess.to_str()}",
-						)
-						entry = 16 * guess.to_i64_wrap()
-						[
-							Emit.cmp_imm(Rcx, guess.to_i64_wrap()),
-							Emit.jcc(Be, next),
-							Emit.load(Rax, Emit.mem(Rdi, entry)),
-							Emit.cmp(Rax, Rdx),
-							Emit.jcc(Ne, next),
-							Emit.lea(Rax, Emit.mem(Rdi, entry + 8)),
-							Emit.jmp(found),
-							Emit.mark(next),
-						]
-					},
-				)
-				[Emit.address_of(Rdx, LoweringBasics.text_label(site, field.key))]
-					.concat(guesses)
-					.concat([
-						Emit.jmp(missed),
-						Emit.mark(found),
-						Emit.store(LoweringBasics.slot_place(field.value_address), Rax),
-					])
-			},
-		)
-		[Emit.load(Rdi, LoweringBasics.slot_place(shape.slot))]
-			.concat(RuntimeBuilders.tag_load_items(Rdi))
-			.concat([Emit.cmp_imm(Rcx, Boxing.object_tag), Emit.jcc(Ne, missed)])
-			.concat(RuntimeBuilders.unboxed_items(Rdi))
-			.concat([Emit.load(Rcx, Emit.mem(Rdi, 0)), Emit.load(Rdi, Emit.mem(Rdi, 16))])
-			.concat(tests)
-			.concat([
-				Emit.store(LoweringBasics.slot_place(shape.entries_seen), Rdi),
-				Emit.store(LoweringBasics.slot_place(shape.count_seen), Rcx),
-				Emit.jmp(done),
-				Emit.mark(missed),
-			])
-			.concat(zero_items(shape))
-			.append(Emit.mark(done))
-	}
-
 	## After an instruction that may add a key: each shape whose guard held
 	## (its entries' address not 0) and whose entries' address or count
 	## changed since is given up, its addresses 0, for the rest of the call
-	## (the header's rule). `piece` names its labels. It changes `rax`, `rcx`
-	## and `rdi`.
-	check_items : LoweringBasics.Site,
+	## (the header's rule): each shape's `ShapeCheck` at the site, `piece`
+	## naming its labels.
+	shape_checks : LoweringBasics.Site,
 	{
 		shapes : List(LoweringBasics.KeptShape),
 		piece : Str,
-	} -> List(Assembly.Statement)
-	check_items = |site, { shapes, piece }|
-		shapes.map_with_index(|shape, at| (shape, at)).join_map(
-			|(shape, at)| {
+	} -> List(ShapeGuards.ShapeCheck)
+	shape_checks = |site, { shapes, piece }|
+		shapes.map_with_index(
+			|shape, at| {
 				label = "shape_${piece}_${at.to_str()}"
-				same = LoweringBasics.inner_label(site, "${label}_same")
-				again = LoweringBasics.inner_label(site, "${label}_again")
+				{
+					shape,
+					same: LoweringBasics.inner_label(site, "${label}_same"),
+					again: LoweringBasics.inner_label(site, "${label}_again"),
+				}
+			},
+		)
+
+	## The check of a kept `shape` after an instruction that may add a key
+	## (`shape_checks`): its labels where it stays the `same` and where it
+	## changed and is given up (`again`).
+	ShapeCheck : {
+		shape : LoweringBasics.KeptShape,
+		same : Str,
+		again : Str,
+	}
+
+	## The statements of the checks (`shape_checks`). They change `rax`,
+	## `rcx` and `rdi`.
+	shape_checks_items : List(ShapeGuards.ShapeCheck) -> List(Assembly.Statement)
+	shape_checks_items = |checks|
+		checks.join_map(
+			|{ shape, same, again }| {
 				[
 					Emit.load(Rax, LoweringBasics.slot_place(shape.entries_seen)),
 					Emit.test(Rax, Rax),
@@ -301,6 +346,31 @@ ShapeGuards :: [].{
 					.append(Emit.mark(same))
 			},
 		)
+}
+
+## The `ShapeTest` of `shape` at the site, `label` starting its labels.
+guard_of : LoweringBasics.Site,
+{
+	shape : LoweringBasics.KeptShape,
+	label : Str,
+} -> ShapeGuards.ShapeTest
+guard_of = |site, { shape, label }| {
+	field_test = |field, at| {
+		next_of = |guess|
+			LoweringBasics.inner_label(site, "${label}_next_${at.to_str()}_${guess.to_str()}")
+		{
+			value_address: field.value_address,
+			key_label: LoweringBasics.text_label(site, field.key),
+			guesses: field.guesses.map(|guess| { guess, next: next_of(guess) }),
+			found: LoweringBasics.inner_label(site, "${label}_found_${at.to_str()}"),
+		}
+	}
+	{
+		shape,
+		fields: shape.fields.map_with_index(field_test),
+		missed: LoweringBasics.inner_label(site, "${label}_missed"),
+		done: LoweringBasics.inner_label(site, "${label}_done"),
+	}
 }
 
 ## Every address of a shape 0, its entries' address among them.

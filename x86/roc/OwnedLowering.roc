@@ -125,7 +125,6 @@ OwnedLowering :: [].{
 			return Ok(Plain)
 		}
 		depth = state.stack_kinds.len()
-		top = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
 		match instruction {
 			Binary(Add, plus_at) if owned.appends.contains(plus_at) => {
 				left = LoweringBasics.kind_below(state, 1)
@@ -149,16 +148,17 @@ OwnedLowering :: [].{
 				match LoweringBasics.added_kind((left, LoweringBasics.kind_below(state, 0))) {
 					Ok(kind) => {
 						after = LoweringBasics.with_top(LoweringBasics.without_top(state, 2), kind)
-						items = |_| [
-							Emit.load(Rdi, top(1)),
-							Emit.load(Rsi, top(0)),
-							Emit.call(OwnedLowering.append_routine),
-							Emit.store(top(1), Rax),
-						]
+						string = LoweringBasics.stack_place(site.code, depth - 2)
+						piece = LoweringBasics.stack_place(site.code, depth - 1)
 						Ok(
 							Lowered(
 								LoweringBasics.falling(
-									LoweringBasics.site_items(site, items),
+									LoweringBasics.site_items(
+										site,
+										|_| OwnedLowering.owned_items(
+											AppendedOnStack({ string, piece }),
+										),
+									),
 									after,
 								),
 							),
@@ -179,17 +179,16 @@ OwnedLowering :: [].{
 							LoweringBasics.without_top({ ..state, slots }, 1),
 							kind,
 						)
-						items = |_| [
-							Emit.load(Rdi, LoweringBasics.slot_place(slot)),
-							Emit.load(Rsi, top(0)),
-							Emit.call(OwnedLowering.append_routine),
-							Emit.store(LoweringBasics.slot_place(slot), Rax),
-							Emit.store(top(0), Rax),
-						]
+						piece = LoweringBasics.stack_place(site.code, depth - 1)
 						Ok(
 							Lowered(
 								LoweringBasics.falling(
-									LoweringBasics.site_items(site, items),
+									LoweringBasics.site_items(
+										site,
+										|_| OwnedLowering.owned_items(
+											AppendedToSlot({ slot, piece }),
+										),
+									),
 									after,
 								),
 							),
@@ -206,16 +205,79 @@ OwnedLowering :: [].{
 				if appended or is_unowned_kind(LoweringBasics.kind_below(state, 0)) {
 					Ok(Plain)
 				} else {
-					Ok(Before(LoweringBasics.site_items(site, |_| taken_items(top(0)))))
+					Ok(
+						Before(
+							LoweringBasics.site_items(
+								site,
+								|_| OwnedLowering.owned_items(
+									Taken(LoweringBasics.stack_place(site.code, depth - 1)),
+								),
+							),
+						),
+					)
 				}
 			}
 			SetIndex(_) if depth >= 3 and is_owned_origin(site, { owned, place: depth - 2 }) =>
-				Ok(Before(LoweringBasics.site_items(site, |_| taken_items(top(1)))))
+				Ok(
+					Before(
+						LoweringBasics.site_items(
+							site,
+							|_| OwnedLowering.owned_items(
+								Taken(LoweringBasics.stack_place(site.code, depth - 2)),
+							),
+						),
+					),
+				)
 			UpdateIndex(_) if depth >= 2 and is_owned_origin(site, { owned, place: depth - 1 }) =>
-				Ok(Before(LoweringBasics.site_items(site, |_| taken_items(top(0)))))
+				Ok(
+					Before(
+						LoweringBasics.site_items(
+							site,
+							|_| OwnedLowering.owned_items(
+								Taken(LoweringBasics.stack_place(site.code, depth - 1)),
+							),
+						),
+					),
+				)
 			_ => Ok(Plain)
 		}
 	}
+
+	## What `lowering_way` decided to emit for an owned string: an append
+	## in place, or a copy into a buffer of its own.
+	OwnedPlan : [
+		## `string + piece`, both on the stack, appended in place, the sum
+		## replacing the string.
+		AppendedOnStack({ string : X86.Mem, piece : X86.Mem }),
+
+		## `s += piece`, the piece on top, appended in place to the slot `s`
+		## holds, the sum in the slot and in the piece's place.
+		AppendedToSlot({ slot : U64, piece : X86.Mem }),
+
+		## The value at a place copied into a buffer of its own, before it is
+		## stored to an owned slot or kept as an index write's key.
+		Taken(X86.Mem),
+	]
+
+	## The statements that carry out an owned plan.
+	owned_items : OwnedLowering.OwnedPlan -> List(Assembly.Statement)
+	owned_items = |plan|
+		match plan {
+			AppendedOnStack({ string, piece }) => [
+				Emit.load(Rdi, string),
+				Emit.load(Rsi, piece),
+				Emit.call(OwnedLowering.append_routine),
+				Emit.store(string, Rax),
+			]
+			AppendedToSlot({ slot, piece }) => [
+				Emit.load(Rdi, LoweringBasics.slot_place(slot)),
+				Emit.load(Rsi, piece),
+				Emit.call(OwnedLowering.append_routine),
+				Emit.store(LoweringBasics.slot_place(slot), Rax),
+				Emit.store(piece, Rax),
+			]
+			Taken(place) => taken_items(place)
+		}
 
 	## The remark of an index write at `site` whose key comes from an owned
 	## slot, which `lowering_way` copies at the write: none for any other

@@ -1,6 +1,6 @@
 -- tools/roc_imports.shale: how a Roc module's imports are read, the one
 -- home of it for tools/roc_build.shale (the files a build's key hashes) and
--- tools/expects_reached.shale (the modules a `roc test` reaches). A library:
+-- tools/check_every_expect_is_reached.shale (the modules a `roc test` reaches). A library:
 -- `use("./roc_imports.shale")`.
 
 -- The modules a file imports bare: `import Machine`, `import Machine as M`,

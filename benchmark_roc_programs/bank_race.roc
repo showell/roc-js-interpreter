@@ -1,6 +1,6 @@
-# The bank race, x86/bank/bank_race.js, in Roc: a bank ledger makes N
+# The bank race, benchmark_races/bank/bank_race.js, in Roc: a bank ledger makes N
 # transfers. The same 500 accounts, the same Park-Miller generator, the same
-# transfers and audits, and the same three lines printed, so x86/bank.shale
+# transfers and audits, and the same three lines printed, so benchmark_races/run_bank_race.shale
 # holds it to verify.js's output the same way. Built with --opt=speed for
 # the race.
 #
@@ -32,7 +32,7 @@ audit_every = 10000
 check_at : U64
 check_at = 100000
 
-# Computed offline: node x86/bank/verify.js 100000.
+# Computed offline: node benchmark_races/bank/verify.js 100000.
 checksum_at : U64
 checksum_at = 401234543
 

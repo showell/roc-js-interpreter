@@ -1,6 +1,6 @@
 -- Short terms KavaScript's Roc names may hold though no word list has them,
--- one a line, each with its reason after `--`. tools/lints.shale hands it to
--- find_names_and_docs_that_say_too_little (`accepted=`), through
--- kava/lints.shale.
+-- one a line, each with its reason after `--`.
+-- quality_assurance/lint_roc_files.shale hands it to
+-- find_names_and_docs_that_say_too_little (`accepted=`), by its SETTINGS.
 kava   -- KavaScript's code name, which every module of its front end carries
 null   -- JavaScript's own value, the subset's tree's `Null`, which the type rules name

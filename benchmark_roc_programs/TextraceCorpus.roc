@@ -1,7 +1,7 @@
 # Rocco's packages/ui/TextCorpus.roc (rocco-engine b1194ae), generated there
 # by `odin test engine` from TEXT_CORPUS in engine/text_corpus_test.odin,
 # copied here for the text race with every F32 made F64 and Ui made
-# TextraceLayout (x86/textrace/README.md). Its `measured` numbers are the
+# TextraceLayout (benchmark_races/text/README.md). Its `measured` numbers are the
 # host's, in F32.
 import TextraceLayout
 

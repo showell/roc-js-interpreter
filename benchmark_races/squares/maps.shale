@@ -1,0 +1,23 @@
+-- benchmark_races/squares/maps.shale: the squares challenge's seeded maps, a library
+-- that benchmark_races/squares/check_squares_same_answers.shale and benchmark_races/measure_squares_scaling.shale `use`;
+-- each program they run is given the maps as its arguments.
+
+-- Park-Miller, as the races' generators: seed * 48271 mod 2^31 - 1.
+const MULTIPLIER = 48271
+const MODULUS = 2147483647
+
+-- A map of `width` by `height` cells, each a tree when the generator's next
+-- draw, mod 100, is under `density`; its rows apart by newlines.
+function generated(width, height, density, seed)
+  local s = seed
+  local rows = {}
+  for r = 1, height do
+    local row = {}
+    for c = 1, width do
+      s = (s * MULTIPLIER) % MODULUS
+      if s % 100 < density then push(row, "#") else push(row, ".") end
+    end
+    push(rows, join(row, ""))
+  end
+  return join(rows, "\n")
+end

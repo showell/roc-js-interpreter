@@ -1,4 +1,4 @@
-## The city race, x86/city/city.js, in Roc, shared by its two entries:
+## The city race, benchmark_races/city/city.js, in Roc, shared by its two entries:
 ## city.roc, an app on Roc's default platform built to an executable, and
 ## city_wasm.roc, an app on wasm_platform/ beside it built to a WebAssembly
 ## module. Each reads ROUNDS and SIZE where it runs and runs
@@ -11,7 +11,7 @@
 ## ledgers and the midnight report.
 ##
 ## Where the JS changes a value in place (a district's count, a corner's
-## streets), the port builds the new value and inserts it back. x86/city/README.md's
+## streets), the port builds the new value and inserts it back. benchmark_races/city/README.md's
 ## "The Roc contestant" lists each difference the languages force.
 CityRace :: [].{
 
@@ -435,7 +435,7 @@ CityRace :: [].{
 		var $searching = True
 		while $searching {
 			var $nearest = Err(Nobody)
-			for (place, blocks) in $distance.to_list() {
+			for (place, blocks) in $distance {
 				if !$done.contains(place) {
 					closer = match $nearest {
 						Ok(near) => blocks < value_at($distance, near)
@@ -544,7 +544,7 @@ CityRace :: [].{
 		}
 
 		var $by_district = Dict.empty()
-		var $oldest = Err(Nobody)
+		var $oldest = item_at(residents, 0)
 		var $any_doctor = False
 		var $all_adults = True
 		var $benefits = 0.U64
@@ -560,23 +560,19 @@ CityRace :: [].{
 				district,
 				{ people: counted.people + 1, total_age: counted.total_age + age },
 			)
-			$oldest = match $oldest {
-				Ok(older) => if (age > older.age) Ok(person) else Ok(older)
-				Err(Nobody) => Ok(person)
+			if age > $oldest.age {
+				$oldest = person
 			}
 			$any_doctor = $any_doctor or job == "doctor"
 			$all_adults = $all_adults and age >= 18
 			$benefits = $benefits + benefits_of(sector_of(job))
 		}
-		oldest = match $oldest {
-			Ok(person) => person
-			Err(Nobody) => crash "city: a census with no one in it"
-		}
+		oldest = $oldest
 
-		for (district, { people, total_age }) in $by_district.to_list() {
+		for (district, { people, total_age }) in $by_district {
 			$checksum = $checksum.add([district, people.to_str(), total_age.to_str()])
 		}
-		for (sector, count) in $sectors.to_list() {
+		for (sector, count) in $sectors {
 			$checksum = $checksum.add([sector, count.to_str()])
 		}
 		$sums = $sums.append($checksum.sum)
@@ -613,7 +609,11 @@ CityRace :: [].{
 
 		# ── Stage 2: the clerk's office, where lookups can miss ──
 
-		registry = Dict.from_list(residents.map(|resident| (resident.id, resident)))
+		var $registry = Dict.empty()
+		for resident in residents {
+			$registry = $registry.insert(resident.id, resident)
+		}
+		registry = $registry
 		var $lookups = 0.U64
 		var $missing = 0.U64
 		for id in [3, -1, residents.len().to_i64_wrap(), 7] {
@@ -645,16 +645,14 @@ CityRace :: [].{
 		expected = residents.sort_with(district_then_age_order)
 		var $agrees = True
 		for place in 0..<ordered.len() {
-			if $agrees and item_at(ordered, place).id != item_at(expected, place).id {
+			if item_at(ordered, place).id != item_at(expected, place).id {
 				$agrees = False
 			}
 		}
 		var $place = 0.U64
-		for resident in ordered {
-			if $place % 25 == 0 {
-				$checksum = $checksum.add([resident.id.to_str()])
-			}
-			$place = $place + 1
+		while $place < ordered.len() {
+			$checksum = $checksum.add([item_at(ordered, $place).id.to_str()])
+			$place = $place + 25
 		}
 		eldest = districts.map(
 			|district|
@@ -761,7 +759,7 @@ CityRace :: [].{
 		# ── Stage 5: which house numbers are prime, by the sieve of Eratosthenes ──
 
 		limit = size * 300
-		var $is_prime = List.with_capacity(limit + 1)
+		var $is_prime = []
 		for number in 0..<(limit + 1) {
 			$is_prime = $is_prime.append(number >= 2)
 		}
@@ -831,8 +829,12 @@ CityRace :: [].{
 				$counts = $counts.insert($word, before + 1)
 			}
 		}
+		var $usages = []
+		for (word, count) in $counts {
+			$usages = $usages.append({ word, count })
+		}
 		ranked : List(Usage)
-		ranked = $counts.to_list().map(|(word, count)| { word, count }).sort_with(
+		ranked = $usages.sort_with(
 			|left, right|
 				if left.count != right.count {
 					if (right.count < left.count) Before else After
@@ -842,10 +844,13 @@ CityRace :: [].{
 					After
 				},
 		)
-		longest = $counts.keys().fold(
-			"",
-			|best, word| if (word.count_utf8_bytes() > best.count_utf8_bytes()) word else best,
-		)
+		var $longest = ""
+		for (word, _) in $counts {
+			if word.count_utf8_bytes() > $longest.count_utf8_bytes() {
+				$longest = word
+			}
+		}
+		longest = $longest
 		for { word, count } in ranked.take_first(10) {
 			$checksum = $checksum.add([word, count.to_str()])
 		}

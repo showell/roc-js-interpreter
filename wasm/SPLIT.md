@@ -44,6 +44,8 @@ The walk does keep the answer, though. `code_walk` inserts the state at every re
 
 ### The lowering
 
+A dated snapshot, as of master 7a881fc: the modules below have changed since (js-x86's lowering now decides, then emits, 2026-12), so their line numbers and names are history.
+
 | module | lines | class | what is tangled |
 |---|---|---|---|
 | LoweringBasics | 1,346 | mixed | `Kind`, `Slot`, `State`, `Context`, `Versions`, `Kept` (:31 to :186), `met_kind` (:224), and the whole integer-range algebra (`integer_arithmetic` :310, `integer_floor_quotient` :333, `bitwise_kind` :380, `integer_stepped` :409, :1011 to :1226) are pure. `Site` (:434) holds only bytecode facts too. `HoistedArray` (:473) holds `X86.Mem`; `slot_place` (:572) and `stack_place` (:580) fix the frame below `rbp`; `Lowered` (:529) holds `Assembly.Statement`s; `integer_converted_items` (:275), `copy_items`, `constant_items`, `store_items`, `load_items`, `truth_items`, `update_items` and the rest (:620 to :1000) emit. |
@@ -194,7 +196,7 @@ The value representation carries over to wasm's `i64` directly:
 
 ## The benchmarks
 
-The ladder (x86/LADDER.md) applies with one change at each rung:
+The ladder (benchmark_races/LADDER.md) applies with one change at each rung:
 
 - **Rung 1, self.** llvm-mca can't read V8's code, but the counter can be rebuilt in wasm: a pass that adds `global.get`, `i64.const 1`, `i64.add`, `global.set` at each block's start (Counter's rule for where blocks start carries over) gives an exact count of wasm blocks or instructions run, deterministic on any load. A wasm lane's rung 1 compares that count with master's.
 - **Rung 2, warm.** Node runs both in one process. The host loads the `.wasm`, runs the race's JS (by `vm.runInThisContext` or an `import`), and times each with `process.cpuUsage()`, alternated, medians of five. Wasm warms up too: V8 compiles it first with Liftoff and tiers hot functions up to TurboFan, so the rung measures at the race's middle size after a warm run, or with tier-up forced, and says which.

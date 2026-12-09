@@ -1,8 +1,8 @@
-# The text race, x86/textrace/textrace.js, in Roc: Rocco's text layout over
+# The text race, benchmark_races/text/textrace.js, in Roc: Rocco's text layout over
 # Rocco's own corpus, in F64. TextraceLayout.roc, TextraceFont.roc and
 # TextraceCorpus.roc beside it are Rocco's packages/ui/ files (Ui.roc's text
 # part, Font.roc and TextCorpus.roc at b1194ae) in F64, restyled to this
-# repository's lints with every expression kept (x86/textrace/README.md).
+# repository's lints with every expression kept (benchmark_races/text/README.md).
 # This file is the race's loop, written as textrace.js writes it, its loops
 # as `var` and `while` so their shapes match. Built with --opt=speed for the
 # race.
@@ -23,7 +23,7 @@ hash_text = |hash, text| Str.to_utf8(text).fold(
 )
 
 ## The corpus's texts and sizes that are ASCII, in its order: every one but
-## "naïve café über", which js-x86 refuses (x86/textrace/README.md).
+## "naïve café über", which js-x86 refuses (benchmark_races/text/README.md).
 ascii_cases : List(TextraceCorpus.Case)
 ascii_cases = TextraceCorpus.cases.keep_if(|case| Str.to_utf8(case.text).all(|byte| byte < 128))
 

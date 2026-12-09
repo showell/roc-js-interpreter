@@ -1,0 +1,68 @@
+-- quality_assurance/gate_lines.shale: the lines every run_*_gates script
+-- prints, one a check, PASS or FAIL with its numbers, and the summary that
+-- ends a run. A library: each entry point `use`s it beside itself and keeps
+-- its own board, `{lines = {}, failed = 0}`, which these functions fill.
+--
+--   const board = {lines = {}, failed = 0}
+--   script_check(board, "x86/hello.shale", "the hello-world executable")
+--   gates_summary(board, WHO)        -- at the run's end
+--
+-- A function here sees only its arguments, so the board is one of them.
+
+-- One check's line: PASS or FAIL, counted on the board and printed.
+function say(board, ok, what)
+  local mark = "FAIL"
+  if ok then mark = "PASS" else board.failed = board.failed + 1 end
+  push(board.lines, mark .. "  " .. what)
+  print(mark .. "  " .. what)
+  return nil
+end
+
+-- One script's run: its lines other than PASS ones printed, and its
+-- verdict a line here. It keeps a failed script's last 200 lines, so the
+-- failure's own lines show (each program's line, as `<program>: stopped at
+-- its hang guard of 160 s (gcalways)`), above Shale's reports, which come
+-- last. `limit_ms` is its time limit, ten minutes unless
+-- given. `summary`, when given, is the prefix of the script's summary line:
+-- the last line starting with it is the one shown, wherever Shale's `──`
+-- lines fall (a `── budgets from the script's header` line comes first).
+function script_check(board, script, what, args?, limit_ms?, summary?)
+  local argv = {"shale", "--root", ".", script}
+  if args ~= nil then
+    for a in args do push(argv, a) end
+  end
+  local limit = 600000
+  if limit_ms ~= nil then limit = limit_ms end
+  local r = run(argv, {timeout_ms = limit, tail = 200, not_re = "^PASS "})
+  -- A run stopped by its timeout has no exit code: it failed, and says so,
+  -- since the script's own lines stop wherever the limit caught it.
+  if not has_key(r, "code") then
+    r.code = -1
+    print(script .. ": stopped at its gate's limit of " .. (limit // 60000) .. " minutes, a hang guard")
+  end
+  if r.code ~= 0 then print(trim(r.out)) end
+  -- The script's last line of its own: Shale's reports come after it
+  -- (all but the budgets line, which comes first), and a `── time:` line
+  -- can quote an argument that holds line breaks.
+  local said = ""
+  local reports = false
+  for l in lines(trim(r.out)) do
+    if starts_with(l, "──") and not starts_with(l, "── budgets") then reports = true end
+    if summary == nil and not reports and trim(l) ~= "" and not starts_with(l, "…") and not starts_with(l, "──") then said = ": " .. l end
+    if summary ~= nil and starts_with(l, summary) then said = ": " .. l end
+  end
+  say(board, r.code == 0, script .. ", " .. what .. said)
+  -- The run's output and its lines are garbage once its line is said.
+  -- Uncollected, they piled up run after run until one more check ran the
+  -- default 16 MiB arena out; a yield keeps only what is still reached.
+  yield()
+  return nil
+end
+
+-- The run's last line, `<who>: N of N passed`, or a stop naming how many
+-- failed.
+function gates_summary(board, who)
+  if board.failed > 0 then fail(who .. ": " .. board.failed .. " of " .. #board.lines .. " checks failed") end
+  print(who .. ": " .. #board.lines .. " of " .. #board.lines .. " passed")
+  return nil
+end

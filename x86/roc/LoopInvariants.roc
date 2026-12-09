@@ -41,7 +41,7 @@
 ## **THE LOWERING** (Lowering's `code_walk`). At a planned loop's head that
 ## only the instruction before falls to (no jump from before it lands
 ## there), the walk places the facts' loads before the head's label
-## (`preheader_items`), for each planned slot whose kind there is an array
+## (`kept_loads`), for each planned slot whose kind there is an array
 ## (`is_array_kind`) or may be an object, so only the way in runs them and
 ## every jump back passes them by. A field's load is FieldSlots' guard: the
 ## value an object, its entries more than an expected place, and the entry
@@ -258,16 +258,69 @@ LoopInvariants :: [].{
 	## field's guard, and on the way in, each product's `imul` (no test: its
 	## `*` tests it, or the item read its sum indexes, TypedLowering's
 	## `index_sums_of`; a slow way changes no factor, so it isn't made
-	## again). Their labels are the site's. They change `rax`, `rcx`, `rdx`
-	## and `rdi`, which hold nothing between two instructions or after the
-	## runtime's call of a slow way.
-	preheader_items : LoweringBasics.Site,
+	## again). Their labels are the site's. `kept_loads_items` emits them.
+	kept_loads : LoweringBasics.Site,
 	{
 		kept : LoweringBasics.Kept,
 		piece : Str,
-	} -> List(Assembly.Statement)
-	preheader_items = |site, { kept, piece }| {
-		arrays = kept.arrays.join_map(
+	} -> LoopInvariants.KeptLoads
+	kept_loads = |site, { kept, piece }| {
+		in_shape = |field| kept.shapes.any(|shape| shape.fields.contains(field))
+		# FieldSlots' guard of each kept field, `label` starting its labels.
+		field_load = |field, at| {
+			label = "kept_${piece}_${at.to_str()}"
+			next_of = |guess| LoweringBasics.inner_label(site, "${label}_next_${guess.to_str()}")
+			{
+				field,
+				key_label: LoweringBasics.text_label(site, field.key),
+				guesses: field.guesses.map(|guess| { guess, next: next_of(guess) }),
+				missed: LoweringBasics.inner_label(site, "${label}_missed"),
+				found: LoweringBasics.inner_label(site, "${label}_found"),
+			}
+		}
+		fields = kept.fields.drop_if(in_shape).map_with_index(field_load)
+		products =
+			if piece == "in" {
+				kept.products
+			} else {
+				[]
+			}
+		{ arrays: kept.arrays, fields, products }
+	}
+
+	## The loads of the facts kept (`kept_loads`): each array's, each
+	## field's guard (`FieldLoad`), and each product's `imul`, on the way in
+	## alone.
+	KeptLoads : {
+		arrays : List(LoweringBasics.KeptArray),
+		fields : List(LoopInvariants.FieldLoad),
+		products : List(LoweringBasics.KeptProduct),
+	}
+
+	## FieldSlots' guard of a kept `field` (`field_guard_items`): the key's
+	## literal at `key_label`, the label each guess's miss goes to
+	## (`guesses`), and the labels where every guess `missed` and where one
+	## was `found`.
+	FieldLoad : {
+		field : LoweringBasics.KeptField,
+		key_label : Str,
+		guesses : List({ guess : U64, next : Str }),
+		missed : Str,
+		found : Str,
+	}
+
+	## The statements of the facts' loads (`kept_loads`). They change `rax`,
+	## `rcx`, `rdx` and `rdi`, which hold nothing between two instructions or
+	## after the runtime's call of a slow way.
+	kept_loads_items : LoopInvariants.KeptLoads -> List(Assembly.Statement)
+	kept_loads_items = |
+		{
+			arrays: kept_arrays,
+			fields: kept_fields,
+			products: kept_products,
+		},
+	| {
+		arrays = kept_arrays.join_map(
 			|array|
 				[Emit.load(Rdi, LoweringBasics.slot_place(array.slot))]
 					.concat(RuntimeBuilders.unboxed_items(Rdi))
@@ -279,40 +332,35 @@ LoopInvariants :: [].{
 						Emit.store(LoweringBasics.slot_place(array.items), Rax),
 					]),
 		)
-		in_shape = |field| kept.shapes.any(|shape| shape.fields.contains(field))
-		fields =
-			kept.fields
-				.drop_if(in_shape)
-				.map_with_index(|field, at| (field, at))
-				.join_map(
-					|(field, at)| field_guard_items(
-						site,
-						{ field, label: "kept_${piece}_${at.to_str()}" },
-					),
-				)
-		products =
-			if piece == "in" {
-				kept.products.join_map(
-					|product| [
-						Emit.load(Rax, LoweringBasics.slot_place(product.left)),
-						Emit.load(Rcx, LoweringBasics.slot_place(product.right)),
-						Instruction(Imul({ to: Rax, from: Rcx })),
-						Emit.store(LoweringBasics.slot_place(product.slot), Rax),
-					],
-				)
-			} else {
-				[]
-			}
+		fields = kept_fields.join_map(field_guard_items)
+		products = kept_products.join_map(
+			|product| [
+				Emit.load(Rax, LoweringBasics.slot_place(product.left)),
+				Emit.load(Rcx, LoweringBasics.slot_place(product.right)),
+				Instruction(Imul({ to: Rax, from: Rcx })),
+				Emit.store(LoweringBasics.slot_place(product.slot), Rax),
+			],
+		)
 		[arrays, fields, products].join()
 	}
 
-	## The loads again of every fact the loops around a site keep, for a slow
-	## way whose runtime's call may have changed them, and the function's kept
-	## shapes tested again (ShapeGuards); nothing outside them.
-	refresh_items : LoweringBasics.Site -> List(Assembly.Statement)
-	refresh_items = |site|
-		LoopInvariants.preheader_items(site, { kept: site.kept, piece: "again" })
-			.concat(ShapeGuards.check_items(site, { shapes: site.kept.shapes, piece: "again" }))
+	## What a slow way whose runtime's call may change the kept facts does
+	## after the call (`refresh`): the loads again of every fact the loops
+	## around its site keep (`loads`), and the function's kept shapes tested
+	## again (`checks`, ShapeGuards); nothing outside them.
+	Refresh : { loads : LoopInvariants.KeptLoads, checks : List(ShapeGuards.ShapeCheck) }
+
+	## The `Refresh` of a slow way at the site.
+	refresh : LoweringBasics.Site -> LoopInvariants.Refresh
+	refresh = |site| {
+		loads: LoopInvariants.kept_loads(site, { kept: site.kept, piece: "again" }),
+		checks: ShapeGuards.shape_checks(site, { shapes: site.kept.shapes, piece: "again" }),
+	}
+
+	## The statements of a slow way's `Refresh`.
+	refresh_items : LoopInvariants.Refresh -> List(Assembly.Statement)
+	refresh_items = |{ loads, checks }|
+		LoopInvariants.kept_loads_items(loads).concat(ShapeGuards.shape_checks_items(checks))
 
 	## Whether an instruction keeps every fact (the header's list, and
 	## `keeps_facts_of` below).
@@ -403,18 +451,17 @@ LoopInvariants :: [].{
 			_ => False
 		}
 
-	## A field read in line through its kept address (`value`), into
-	## `receiver`, when it isn't 0; else `guarded`, FieldSlots' read as it
-	## was, which ends at the label `done`.
-	field_read_items : LoweringBasics.Site,
-	{
+	## A field read in line through its kept address (`value_address`),
+	## into `receiver`, when it isn't 0; else, at `full`, `guarded`,
+	## FieldSlots' read as it was, which ends at the label `done`.
+	field_read_items : {
 		value_address : X86.Mem,
+		full : Str,
 		receiver : X86.Mem,
 		done : Str,
 		guarded : List(Assembly.Statement),
 	} -> List(Assembly.Statement)
-	field_read_items = |site, { value_address, receiver, done, guarded }| {
-		full = LoweringBasics.inner_label(site, "kept_full")
+	field_read_items = |{ value_address, full, receiver, done, guarded }| {
 		[
 			Emit.load(Rdi, value_address),
 			Emit.test(Rdi, Rdi),
@@ -427,18 +474,17 @@ LoopInvariants :: [].{
 			.concat(guarded)
 	}
 
-	## A field written in line through its kept address (`value`), from
-	## `value_place`, when it isn't 0; else `guarded`, FieldSlots' write as
-	## it was, which ends at the label `done`.
-	field_write_items : LoweringBasics.Site,
-	{
+	## A field written in line through its kept address (`value_address`),
+	## from `value_place`, when it isn't 0; else, at `full`, `guarded`,
+	## FieldSlots' write as it was, which ends at the label `done`.
+	field_write_items : {
 		value_address : X86.Mem,
+		full : Str,
 		value_place : X86.Mem,
 		done : Str,
 		guarded : List(Assembly.Statement),
 	} -> List(Assembly.Statement)
-	field_write_items = |site, { value_address, value_place, done, guarded }| {
-		full = LoweringBasics.inner_label(site, "kept_full")
+	field_write_items = |{ value_address, full, value_place, done, guarded }| {
 		[
 			Emit.load(Rdi, value_address),
 			Emit.test(Rdi, Rdi),
@@ -511,18 +557,11 @@ LoopInvariants :: [].{
 
 ## FieldSlots' guard of a kept field, from its slot: the address of the
 ## key's value at the first expected place whose entry holds the key's
-## literal, or 0, stored in the field's slot. `label` starts its labels.
-field_guard_items : LoweringBasics.Site,
-{
-	field : LoweringBasics.KeptField,
-	label : Str,
-} -> List(Assembly.Statement)
-field_guard_items = |site, { field, label }| {
-	missed = LoweringBasics.inner_label(site, "${label}_missed")
-	found = LoweringBasics.inner_label(site, "${label}_found")
-	tests = field.guesses.join_map(
-		|guess| {
-			next = LoweringBasics.inner_label(site, "${label}_next_${guess.to_str()}")
+## literal, or 0, stored in the field's slot.
+field_guard_items : LoopInvariants.FieldLoad -> List(Assembly.Statement)
+field_guard_items = |{ field, key_label, guesses, missed, found }| {
+	tests = guesses.join_map(
+		|{ guess, next }| {
 			entry = 16 * guess.to_i64_wrap()
 			[
 				Emit.cmp_imm(Rcx, guess.to_i64_wrap()),
@@ -543,7 +582,7 @@ field_guard_items = |site, { field, label }| {
 		.concat([
 			Emit.load(Rcx, Emit.mem(Rdi, 0)),
 			Emit.load(Rdi, Emit.mem(Rdi, 16)),
-			Emit.address_of(Rdx, LoweringBasics.text_label(site, field.key)),
+			Emit.address_of(Rdx, key_label),
 		])
 		.concat(tests)
 		.concat([

@@ -74,7 +74,7 @@ Slice 5 is under way. Its first step: an item read of an array kava
 traps the bounds of tests them once. Where the receiver is known an array
 (`Array(Boxed)`) and the index an `Integer` or a double, the in-line
 read's own tests are the trap's, so its slow way is the trap's throw
-(TypedLowering's `indexed_throw_items`) and kava's `bounds_items` is left
+(TypedLowering's `read_throw`) and kava's `bounds_items` is left
 out; the length it tests is the one the read loads, a loop's kept length
 included (LoopInvariants). And Versioning no longer guards an array whose
 item reads kava proves no numbers (`is_unnumbered`: a `boolean[]` never
@@ -85,7 +85,7 @@ edges (0, the last, a push, a pop, a call's index, -1, the length).
 An array of numbers (`Numbers`, `Integers`) is read the same way, and a
 store into a known array runs kava's test (at most the length) on its
 cold way, ahead of the append, with none in front
-(`stored_throw_items`); kava/tests/trap-index-numbers-* and
+(`store_test`); kava/tests/trap-index-numbers-* and
 trap-store-numbers-* hold those edges. A `Value` receiver and a versioned
 loop's `Int32Items` copy keep kava's test in front.
 Squares: 787,937,383 to 487,564,462 instructions, 99.5 to 61.6 a step.
@@ -98,7 +98,7 @@ allow-list of one shape (TypedLowering's `index_sums_of`; js-to-wasm's
   landing on the read, has no range test of its own: the read's unsigned
   test against the length passes only an index below 2^32, so the exact
   int64 sum was in range. The read's cold way tests the sum's range first,
-  with its message, then throws its own (`moved_tests_items`).
+  with its message, then throws its own (`moved_tests`).
 - **The hoisted product.** `a * b` of two slots a loop LoopInvariants
   plans never writes, an i64 product that can't pass int64, is made once
   before the loop's head by one `imul` with no test (LoopInvariants'
@@ -349,7 +349,7 @@ facts themselves still come in through JsToX86.
      those holding a function known before the program runs. A variable
      the compiler boxes because its scope holds a closure, but that no
      closure captures, is no cell: its `SetBoxed` stores to the frame
-     (CallLowering's `boxed_store_items`), so it may be an integer slot.
+     (Lowering's `slot_written`), so it may be an integer slot.
    - wasm's non-`Plain` slots are a function declaration's box (`Known`),
      the program's top-level constants that functions read (`Constant`),
      a class's boxes and a code's captured boxes. wasm refuses a closure
@@ -567,7 +567,7 @@ ranges show that an index in range means the product was in range. The
 - the x86/kava.shale corpus, each held to its `.checked.out` or
   `.strip.out` (under (B), the -0 baselines move as §1 lists, and only
   those);
-- squares' `same_answers.shale` and its race line;
+- squares' `check_squares_same_answers.shale` and its race line;
 - `sum_i32.kava`;
 - every untyped program (the corpus, fib, bank, nibble, the kernels'
   `.js`), byte for byte, which shows nothing outside kava's facts moved;

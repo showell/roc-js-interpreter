@@ -16,6 +16,7 @@ Its parts, each with its own README or manuscript:
 - [playground_kava_programs/](playground_kava_programs/): every program the playground offers, in the page's order as `js/playground.shale` lists it.
 - [benchmark_kava_programs/](benchmark_kava_programs/): the races' Kava contestants, each racing a Roc program of the same work.
 - [benchmark_roc_programs/](benchmark_roc_programs/): the races' Roc contestants, each named for its race, with the modules they share and the platform the wasm ones run on.
+- [quality_assurance/](quality_assurance/README.md): every gate's entry point, one script a tier, with the static checks and the Roc lints.
 - [RACES.md](RACES.md): where the races stand against Roc, on x86 and on wasm, and how each verdict is taken.
 - [QUEUE.md](QUEUE.md): the compiler's pending work in one place, by outcome, each item's state and where its detail lives.
 - [QUADRATIC.md](QUADRATIC.md): the ledger of the compiler's own slowdowns that grew faster than they should.
@@ -37,10 +38,11 @@ The first two moved here from [roc-apps](https://github.com/showell/roc-apps) wi
 
 ## Checking it
 
-    shale check.shale          # the full gate: lints, roc fmt, the roots built or checked, their expects and every tier's programs
-    shale check.shale counts=1 # the canvas demos' checks, after every merge
-    shale check.shale js=1     # the controls' allocations, in the release and the dev build
-    shale check.shale scaling=1   # kava's compile-scaling tier
+    shale quality_assurance/run_default_gates.shale              # the full gate: lints, roc fmt, the roots built or checked, their expects and every tier's programs
+    shale quality_assurance/run_canvas_demo_gates.shale          # the canvas demos' checks, after every merge
+    shale quality_assurance/run_js_vm_allocation_gates.shale     # the controls' allocations, in the release and the dev build
+    shale quality_assurance/run_compile_scaling_gates.shale      # kava's and js-to-wasm's compile-scaling tier
+    shale quality_assurance/run_playground_programs_on_x86_gates.shale   # every playground program on x86, held to node
     shale js/build.shale       # the playground, built and checked, into the dev channel's /js/
     shale js-book/book.shale   # the book, built and checked, into the dev channel's /js-book/
 

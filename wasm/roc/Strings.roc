@@ -524,7 +524,7 @@ high_word = 136
 ## that rose with the memory's size at each `memory.grow` (3,000 one-page
 ## growths of a bare memory take node 22 about 1.9 s, 12 doublings 19 ms),
 ## so the Rocco math race spent nearly all its time growing:
-## x86/rocco/rocco.js at 300 rounds grew 4,843 times, 2.7 s of user CPU,
+## benchmark_races/rocco/rocco.js at 300 rounds grew 4,843 times, 2.7 s of user CPU,
 ## and 0.08 s with the memory grown up front. The doubling is held under
 ## 65,536 pages (`growth_cap`), where `memory_end`'s `i32` would wrap to 0,
 ## and a doubling the engine refuses falls back to the pages lacked, so a

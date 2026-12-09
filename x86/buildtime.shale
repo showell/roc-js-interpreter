@@ -1,4 +1,4 @@
--- budget: steps=2000000000 arena_bytes=1500000000 output_bytes=400000 changes=100000 programs=3000
+-- budget: steps=2000000000 arena_bytes=1500000000 output_bytes=400000 changes=100000 programs=3000 read_bytes=268435456
 -- x86/buildtime.shale: where js-x86's build time goes, and whether a change
 -- to the compiler changed what it writes. From the repository's root:
 --
@@ -22,9 +22,11 @@
 --   phase whose time grows faster than the program shows.
 -- - `identity`: x86 byte identity, the check a refactor of js-x86 is held
 --   to (it changes no output, byte for byte). Every program in x86/tests/,
---   x86/kernels/ (`.js` and `.kava`), x86/tests/refused/, js/tests/ and the
---   races compiled; for x86/tests/, the kernels and the races, its
---   `remarks` and `facts` too. Each output's sha256 and exit code are
+--   x86/kernels/ (`.js` and `.kava`), x86/tests/refused/, js/tests/,
+--   kava/tests/ (kava mode) and the races compiled; for x86/tests/, the
+--   kernels and the races, its `remarks` and `facts` too. A crash of
+--   js-x86 on any of them fails the run, whatever the base holds; a
+--   program the base lacks is counted, not held. Each output's sha256 and exit code are
 --   written to `save=` (a TSV: path, mode, code, hash), or held to
 --   `against=`'s, each one that differs named, and the run fails if any
 --   does. `only=` keeps the programs whose path holds it. A lane saves on
@@ -35,22 +37,21 @@
 -- Everything runs niced (19), one program at a time, and each table says the
 -- load average before it, since other work on the box moves every number.
 --
--- It takes the box's heavy lock (x86/heavy_lock.shale) for its whole run,
+-- It takes the box's heavy lock (the prelude's `heavy_lock`) for its whole run,
 -- so a second heavy tier waits for it rather than competing for the cores.
 
 use("./executables.shale")
-use("./heavy_lock.shale")
 
 const WHO = "x86/buildtime.shale"
 const JS_X86_APP = "x86/roc/JsToX86.roc"
 
 const RACES = {
-  {name = "fib", js = "x86/race/fib_race.js"},
-  {name = "bank", js = "x86/bank/bank_race.js"},
-  {name = "nibble", js = "x86/nibble/nibble.js"},
-  {name = "city", js = "x86/city/city.js"},
-  {name = "rocco", js = "x86/rocco/rocco.js"},
-  {name = "text", js = "x86/textrace/textrace.js"},
+  {name = "fib", js = "benchmark_races/fib/fib_race.js"},
+  {name = "bank", js = "benchmark_races/bank/bank_race.js"},
+  {name = "nibble", js = "benchmark_races/nibble/nibble.js"},
+  {name = "city", js = "benchmark_races/city/city.js"},
+  {name = "rocco", js = "benchmark_races/rocco/rocco.js"},
+  {name = "text", js = "benchmark_races/text/textrace.js"},
 }
 local race_paths = {} for r in RACES do push(race_paths, r.js) end named_files(WHO, "RACES", race_paths)
 
@@ -78,7 +79,7 @@ end
 function timed(exe, text, mode)
   local argv = {exe, text}
   if mode ~= "" then push(argv, mode) end
-  local r = run(argv, {timeout_ms = 120000, whole = 8000000, nice = 19, want = WANT_DRIVER})
+  local r = run(argv, {timeout_ms = 120000, whole = 8000000, nice = 19, want = want_x86_driver()})
   if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": js-x86 " .. mode .. " failed: " .. sub(r.out, 1, 300)) end
   return {cpu = r.cpu_ms, ms = r.ms}
 end
@@ -187,6 +188,9 @@ function identity_programs()
   for p in glob("x86/kernels/*.kava") do push(out, {path = p, deep = true}) end
   for p in glob("x86/tests/refused/*.js") do push(out, {path = p, deep = false}) end
   for p in glob("js/tests/*.js") do push(out, {path = p, deep = false}) end
+  -- kava/tests/ in kava mode: its typed programs reach TypedLowering's
+  -- traps, which no program above does (a crash there passed identity).
+  for p in glob("kava/tests/*.kava") do push(out, {path = p, deep = false}) end
   for r in RACES do push(out, {path = r.js, deep = true}) end
   return out
 end
@@ -202,9 +206,14 @@ function identity_row(exe, path, mode)
   local argv = {exe, read(path)}
   if ends_with(path, ".kava") then argv = {exe, "kava", "file=" .. basename(path), read(path)} end
   if mode ~= "" then push(argv, mode) end
-  local r = run(argv, {timeout_ms = 300000, whole = 16000000, nice = 19, want = WANT_DRIVER})
+  local r = run(argv, {timeout_ms = 300000, whole = 16000000, nice = 19, want = want_x86_driver()})
   local code = -1
   if r.ended == "exit" then code = r.code end
+  -- A crash of js-x86 is a bug whatever the base holds.
+  if contains(r.out, "Roc application crashed") then
+    print("CRASHED " .. path .. " " .. mode .. ": " .. trim(r.out))
+    code = "crashed"
+  end
   return path .. "\t" .. mode .. "\t" .. code .. "\t" .. sha256(r.out)
 end
 
@@ -226,6 +235,11 @@ function part_identity(exe, save, against, only)
   end
   local text = join(rows, "\n") .. "\n"
   print(programs .. " programs, " .. #rows .. " outputs")
+  local crashed = 0
+  for l in rows do
+    if split(l, "\t")[3] == "crashed" then crashed = crashed + 1 end
+  end
+  if crashed > 0 then fail(WHO .. ": js-x86 crashed on " .. crashed .. " outputs") end
   if save ~= "" then
     mkdir(dirname(save))
     if exists(save) then remove(save) end
@@ -240,15 +254,20 @@ function part_identity(exe, save, against, only)
       want[f[1] .. "\t" .. f[2]] = f[3] .. "\t" .. f[4]
     end
     local differ = 0
+    local new = 0
     for l in rows do
       local f = split(l, "\t")
       local k = f[1] .. "\t" .. f[2]
-      if get(want, k, "") ~= f[3] .. "\t" .. f[4] then
+      if not has_key(want, k) then
+        -- A program the base was saved without: no base to hold it to.
+        new = new + 1
+      elseif want[k] ~= f[3] .. "\t" .. f[4] then
         differ = differ + 1
         print("DIFFERS " .. f[1] .. " " .. f[2])
       end
     end
-    print(differ .. " of " .. #rows .. " outputs differ from " .. against)
+    if new > 0 then print(new .. " outputs are not in " .. against .. " (saved before they were held): save a new base to hold them") end
+    print(differ .. " of " .. #rows - new .. " outputs differ from " .. against)
     if differ > 0 then fail(WHO .. ": " .. differ .. " outputs moved") end
   end
   return nil

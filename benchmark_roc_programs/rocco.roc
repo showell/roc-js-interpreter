@@ -1,8 +1,8 @@
-# The rocco race, x86/rocco/rocco.js, in Roc: a frame's 3D math from Rocco,
+# The rocco race, benchmark_races/rocco/rocco.js, in Roc: a frame's 3D math from Rocco,
 # in F64. RoccoVector.roc, RoccoRotation.roc and RoccoPose.roc beside it are
 # Rocco's own packages/linalg/ files (Vec3, Quat, Pose at b1194ae) in F64,
 # restyled to this repository's lints with every expression kept
-# (x86/rocco/README.md). This
+# (benchmark_races/rocco/README.md). This
 # file is the scene and the frame, written as rocco.js writes them, its
 # loops as `var` and `while` so their shapes match.
 # `normalized_turn` is the one routine that isn't Rocco's, as in the JS.

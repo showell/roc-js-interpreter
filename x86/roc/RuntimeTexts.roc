@@ -341,7 +341,7 @@ texts = [
 		"x86: a string made of a function, its source's text, is not compiled yet\n",
 	),
 	# A value whose tag a routine doesn't name stops it, never read as
-	# another kind (x86/tag_dispatch.shale).
+	# another kind (quality_assurance/check_x86_tag_tests_send_unnamed_tags_to_a_stop.shale).
 	(
 		"runtime_text_unknown_text_of",
 		"x86: a string made of a value of a tag `String` doesn't know\n",

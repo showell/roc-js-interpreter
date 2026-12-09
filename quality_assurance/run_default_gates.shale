@@ -1,0 +1,289 @@
+-- budget: steps=200000000
+-- quality_assurance/run_default_gates.shale: roc-js-interpreter's default
+-- gates, every check of the JavaScript subset, KavaScript and the book's
+-- Roc, one line each, PASS or FAIL with its numbers. A change is done when
+-- it prints `run_default_gates: N of N passed`. From the repository's root:
+--
+--   shale quality_assurance/run_default_gates.shale
+--
+-- The other tiers are their own scripts beside this one (README.md says
+-- when each runs). This run fails unless every line passed:
+--   - Shale's Roc recipes over every .roc file git tracks, each count held
+--     exact (quality_assurance/lint_roc_files.shale, whose lines this takes);
+--   - the roots, each a Roc file that is an app (an `app [` header, or a
+--     `main! =` on the default platform), held exactly to ROOTS, so a root
+--     that stops being found fails as surely as one that stops compiling;
+--   - `roc fmt --check` over every tracked .roc file, by the Roc that
+--     roc-version pins (the prelude's `pinned_roc`);
+--   - a dev build of each root a tier builds (BUILT), through
+--     tools/roc_build.shale, which fails on any error or warning, and
+--     `roc check` of every other root, from its own folder, with no error
+--     and no warning;
+--   - `roc test` of each root in TESTED, from its own folder, all its
+--     expects passing: one root for each set of expects, since the other
+--     roots' are subsets of these (TESTED's comment says whose);
+--   - the static checks, each holding a class at zero with its plants
+--     caught each run (each script's header says its class);
+--   - js/dump.shale, which holds the bytecode dumper's output for one
+--     program exactly, and tools/check_js_vm_machine_size.shale, which holds the VM's
+--     machine to its size inline exactly (past 256 bytes every instruction
+--     calls memcpy), and tools/roc_build_cache_test.shale, which holds the
+--     shared build cache's prune to never removing a build in use, and
+--     x86/heavy_lock_test.shale, which holds the heavy tiers' box-wide lock
+--     to waiting, taking a stale lock over and letting a run under its
+--     holder go on, and benchmark_races/test_timing_rules.shale, which holds a
+--     timing's rules (the box's health bounds, the interleaved order, the
+--     spread and the contestants' manifest) to planted numbers, and
+--     tools/elf_loads_test.shale, which holds tools/elf_loads.shale's join
+--     of two adjacent writable loads to a planted ELF;
+--   - js/oracle.shale, which grades the bytecode VM against node on every
+--     program in js/tests/ and every console program of the playground, and
+--     js/canvas.shale, which holds each canvas program of the playground to
+--     its golden log of effects;
+--   - wasm/programs.shale, which compiles each program in wasm/tests/ with
+--     js-to-wasm and holds it under node to node, and each in
+--     wasm/tests/refused/ to its refusal, and wasm/counted.shale, which
+--     holds js-to-wasm's counted mode to a loop's count worked out by hand,
+--     and wasm/pages.shale, which holds a growth-heavy program's memory
+--     pages, the free lists' gain;
+--   - x86/hello.shale, which runs the hello-world executable the x86-64
+--     backend writes, its output and exit code held exactly;
+--   - x86/fib.shale timing=0, which runs the compiler's expects, all passing
+--     (the x86-64 backend's among them), and compiles
+--     x86/fib.js, its executable's output held to node's, and
+--     x86/programs.shale, which holds each program in x86/tests/ to node and
+--     each in x86/tests/refused/ to its refusal;
+--   - x86/kernels.shale, which compiles each kernel of x86/kernels/ and
+--     holds its executable's checksum to node's and its Roc twin's (the
+--     twins' release builds come from the shared cache, so a run is about
+--     30 s; a kernel's Roc change costs its rebuild once). A register-
+--     allocation miscompile once crashed dot.js and passed every other gate
+--     (2026-12-08);
+--   - x86/cost.shale proof=1, which holds js-x86's `counted` mode to a
+--     loop's counts worked out by hand (the kernels' remarks goldens,
+--     x86/remarks.shale, are the benchmark ladder's rung 1, not this gate's:
+--     a lost optimization is a race's finding, not a bug);
+--   - kava/programs.shale, which holds KavaScript's front end: its strip and
+--     checked modes the identity on every program of js/tests/ and
+--     x86/tests/, its counted mode printing what each of them prints, each
+--     program of kava/tests/ in every mode to node, each of
+--     kava/tests/cost/ to the cost runner's report (kava/cost.shale), each of
+--     kava/tests/refused/ to its refusal, and each of wasm/tests/'s programs
+--     ported to typed KavaScript in kava/tests/wasm/ to node running the
+--     original (kava/wasm_ports.shale), and x86/kava.shale, which
+--     compiles each program of kava/tests/ with js-x86 (`js-x86 kava`) and
+--     holds it to node's strip-mode transcript, and each of
+--     kava/tests/refused/ and x86/tests/kava/ to its refusal.
+--
+-- It takes the box's heavy lock (the prelude's `heavy_lock`) once, for the
+-- whole run: a heavy tier it runs goes on under it, and another heavy tier
+-- elsewhere on the box waits for it.
+--
+-- The playground's build (js/build.shale) and the book's (js-book/book.shale)
+-- are not run here: each writes into the box's dev channel, and each is its
+-- own gate.
+
+use("./gate_lines.shale")
+
+const WHO = "quality_assurance/run_default_gates.shale"
+const WANT = "roc-pin: the repository's pinned nightly"
+-- Every app root, held exactly: 41 since roc-wasm-opponents added
+-- benchmark_roc_programs/fibonacci_bignum_wasm.roc, benchmark_roc_programs/nibble_machine_wasm.roc and
+-- benchmark_roc_programs/city_wasm.roc, the races' roc-wasm contestants (38 before, which
+-- this line still gave as city-roc's 37).
+const ROOTS = {"benchmark_roc_programs/bank_race.roc", "benchmark_roc_programs/city.roc", "benchmark_roc_programs/city_wasm.roc", "benchmark_roc_programs/fibonacci_bignum.roc", "benchmark_roc_programs/fibonacci_bignum_wasm.roc", "benchmark_roc_programs/nibble_machine.roc", "benchmark_roc_programs/nibble_machine_wasm.roc", "benchmark_roc_programs/rocco.roc", "benchmark_roc_programs/squares_examples.roc", "benchmark_roc_programs/squares_race.roc", "benchmark_roc_programs/squares_race_wasm.roc", "benchmark_roc_programs/textrace.roc", "js-book/app/main.roc", "js/roc/JsApp.roc", "js/roc/JsCanvas.roc", "js/roc/JsDump.roc", "js/roc/JsMachineSize.roc", "js/roc/JsVm.roc", "kava/roc/Kava.roc", "kava/roc/KavaDrafts.roc", "native/parity/Parity.roc", "wasm/roc/JsToWasm.roc", "wasm/roc/WasmStructure.roc", "x86/kernels/append_read.roc", "x86/kernels/call.roc", "x86/kernels/call_loop.roc", "x86/kernels/concat.roc", "x86/kernels/dot.roc", "x86/kernels/fibonacci_remainder.roc", "x86/kernels/fields.roc", "x86/kernels/map_get.roc", "x86/kernels/method.roc", "x86/kernels/push.roc", "x86/kernels/select.roc", "x86/kernels/sum_array.roc", "x86/kernels/sum_i32.roc", "x86/kernels/text_keys.roc", "x86/kernels/threaded.roc", "x86/kernels/walk.roc", "x86/roc/Hello.roc", "x86/roc/JsToX86.roc"}
+named_files(WHO, "ROOTS", ROOTS)
+-- The roots whose expects `roc test` runs, one for each set of expects,
+-- each held to all of them passing (no count is held). Each other root's
+-- expects are a subset of one of these, listed by `roc test --verbose`
+-- (2026-12-05): JsVm.roc's, JsCanvas.roc's, JsDump.roc's and Kava.roc's run
+-- under JsApp.roc's, and WasmStructure.roc's under JsToWasm.roc's.
+-- JsToX86.roc's run in x86/fib.shale, and Hello.roc's are a subset of them.
+-- The book's app and the Roc races' contestants (rocco, squares' examples,
+-- textrace, and city's, a root of its own since city-roc) hold
+-- expects of their own, which no other root reaches.
+-- tools/check_every_expect_is_reached.shale holds every expect to a root here or one an
+-- x86 script tests.
+const TESTED = {"js/roc/JsApp.roc", "wasm/roc/JsToWasm.roc", "js-book/app/main.roc", "benchmark_roc_programs/rocco.roc", "benchmark_roc_programs/squares_examples.roc", "benchmark_roc_programs/textrace.roc", "benchmark_roc_programs/city.roc"}
+named_files(WHO, "TESTED", TESTED)
+-- The roots the run's tiers build, each built here first, on the dev
+-- backend, through tools/roc_build.shale (the prelude's built_roc), by the
+-- name its tier gives it, so the tier reuses the build. A build fails on any
+-- error or warning, as `roc check` does, so these get no `roc check`; every
+-- other root of ROOTS does.
+const BUILT = {
+  {root = "js/roc/JsCanvas.roc", name = "js-canvas"},
+  {root = "js/roc/JsDump.roc", name = "js-dump"},
+  {root = "js/roc/JsMachineSize.roc", name = "js-machine-size"},
+  {root = "js/roc/JsVm.roc", name = "js-vm"},
+  {root = "kava/roc/Kava.roc", name = "kava"},
+  {root = "kava/roc/KavaDrafts.roc", name = "kava-drafts"},
+  {root = "wasm/roc/JsToWasm.roc", name = "js-to-wasm"},
+  {root = "x86/roc/Hello.roc", name = "x86-hello"},
+  {root = "x86/roc/JsToX86.roc", name = "js-x86"},
+}
+local built_paths = {} for b in BUILT do push(built_paths, b.root) end named_files(WHO, "BUILT", built_paths)
+
+const board = {lines = {}, failed = 0}
+
+function tracked_roc_files()
+  local r = must(run({"git", "ls-files", "*.roc"}, {timeout_ms = 30000, whole = 1000000}))
+  local kept = {}
+  for f in lines(trim(r.out)) do
+    if f ~= "" then push(kept, f) end
+  end
+  return kept
+end
+
+-- The tracked Roc files that are apps: an `app [` header, or a `main! =` at
+-- the top level, as an app on the default platform has.
+function found_roots(files)
+  local found = {}
+  for f in files do
+    local is_root = false
+    for l in lines(read(f)) do
+      if starts_with(l, "app [") or starts_with(l, "main! = ") then is_root = true end
+    end
+    if is_root then push(found, f) end
+  end
+  sort(found)
+  return found
+end
+
+-- One root of BUILT built on the dev backend: its executable's path, or a
+-- stop that says why not.
+function dev_built(b)
+  return built_roc(WHO, b.root, b.name, "dev")
+end
+
+-- The ✗ and ● lines of a compiler's output.
+function marks(out)
+  local n = 0
+  for l in lines(out) do
+    if contains(l, "✗") or contains(l, "●") then n = n + 1 end
+  end
+  return n
+end
+
+-- Shale's Roc recipes: quality_assurance/lint_roc_files.shale prints a `PASS` or `FAIL` line a
+-- recipe, each a line here. A run that printed none, or failed with every
+-- line passing, is a line of its own, and so is a run its limit stopped
+-- (ten minutes, a hang guard: about 90 s alone, past 300 s on a busy box).
+function lints()
+  local r = run({"shale", "--root", ".", "quality_assurance/lint_roc_files.shale"}, {timeout_ms = 600000, tail = 60})
+  if not has_key(r, "code") then r.code = -1 end
+  local count = 0
+  local any_failed = false
+  for l in lines(r.out) do
+    if starts_with(l, "PASS  ") or starts_with(l, "FAIL  ") then
+      count = count + 1
+      if starts_with(l, "FAIL  ") then any_failed = true end
+      say(board, starts_with(l, "PASS  "), sub(l, 7))
+    end
+  end
+  if count == 0 or (r.code ~= 0 and not any_failed) then
+    say(board, false, "quality_assurance/lint_roc_files.shale exited " .. r.code .. ": " .. trim(r.out))
+  end
+  return nil
+end
+
+-- The roots: found, held to ROOTS, formatted, built or checked, and tested.
+function roots_checked()
+  local files = tracked_roc_files()
+  local roots = found_roots(files)
+  local same = join(roots, ",") == join(ROOTS, ",")
+  say(board, same, "roots: " .. #roots .. " found (" .. join(roots, ", ") .. "), held at " .. #ROOTS)
+  local strays = {}
+  for b in BUILT do
+    if not has_item(ROOTS, b.root) then push(strays, b.root .. " (BUILT)") end
+  end
+  for root in TESTED do
+    if not has_item(ROOTS, root) then push(strays, root .. " (TESTED)") end
+  end
+  say(board, #strays == 0, "each root of BUILT and TESTED is in ROOTS" .. (#strays == 0 and "" or (": not " .. join(strays, ", "))))
+  local roc = pinned_roc("run_default_gates")
+  local fmt = {roc, "fmt", "--check"}
+  for f in files do push(fmt, f) end
+  local f = run(fmt, {timeout_ms = 600000, whole = 4000000, want = WANT})
+  say(board, f.code == 0, "roc fmt --check: " .. #files .. " files" .. (f.code == 0 and "" or (": " .. trim(f.out))))
+  -- Each run's output is garbage once its line is said, as in script_check:
+  -- the lints, the file list and the builds here ran the default arena out
+  -- once the tree passed 250 .roc files, so each step yields.
+  yield()
+  local built = {}
+  for b in BUILT do
+    built[b.root] = true
+    local r = attempt(dev_built, b)
+    say(board, r.ok, "built " .. b.root .. " on the dev backend, with no error and no warning" .. (r.ok and "" or (": " .. r.error)))
+    yield()
+  end
+  for root in ROOTS do
+    if has_key(built, root) then continue end
+    local m = re_find(root, "^(.*)/([^/]+)$")
+    local r = run({roc, "check", m.groups[2]}, {cwd = m.groups[1], timeout_ms = 120000, whole = 4000000, want = WANT, nice = 19})
+    local n = marks(r.out)
+    say(board, r.code == 0 and n == 0 and contains(r.out, "No errors found"), "roc check " .. root .. ": " .. n .. " errors and warnings, exit " .. r.code)
+    yield()
+  end
+  for root in TESTED do
+    local m = re_find(root, "^(.*)/([^/]+)$")
+    local r = run({roc, "test", m.groups[2]}, {cwd = m.groups[1], timeout_ms = 300000, tail = 40, want = WANT, nice = 19})
+    local passed = re_find(r.out, "All \\(([0-9]+)\\) tests passed")
+    say(board, r.code == 0 and passed ~= nil and tonumber(passed.group) > 0, "roc test " .. root .. ": " .. (passed == nil and ("exit " .. r.code .. ": " .. trim(r.out)) or ("all " .. passed.group .. " expects passed")))
+    yield()
+  end
+  return nil
+end
+
+-- The static checks: each holds a class at zero, its plants caught each run.
+function static_checks()
+  script_check(board, "quality_assurance/check_roc_reads_no_record_after_a_call_took_it.shale", "no record read after a call took it, its plants caught")
+  script_check(board, "quality_assurance/check_kava_faults_have_places.shale", "no kava fault placed at line 0, its plants caught")
+  script_check(board, "quality_assurance/check_kava_reads_no_facts_from_messages.shale", "no kava fact read back out of a message's words, its plants caught")
+  script_check(board, "quality_assurance/check_kava_length_reads_go_through_kava_lengths.shale", "no kava `.length` trusted outside KavaLengths.roc, its plants caught")
+  script_check(board, "quality_assurance/check_x86_tag_tests_send_unnamed_tags_to_a_stop.shale", "every tag dispatch in x86/roc names each tag or stops, its plants caught")
+  script_check(board, "quality_assurance/check_shale_file_tables_call_named_files.shale", "every table that names files checks them at load, its plants caught")
+  script_check(board, "tools/check_every_expect_is_reached.shale", "every expect reached by a root a gate tests, its plant caught")
+  script_check(board, "quality_assurance/check_kava_language_md_claims.shale", "LANGUAGE.md's cited tests tracked, its status tags well formed, its references headings, its plants caught")
+  return nil
+end
+
+-- The programs: each suite holds its target's programs to node, or to a
+-- golden, and the refused to their refusals.
+function program_suites()
+  script_check(board, "js/oracle.shale", "the JavaScript subset against node")
+  script_check(board, "js/canvas.shale", "the canvas samples against their logs")
+  script_check(board, "js/dump.shale", "the bytecode dumper's output for one program")
+  script_check(board, "tools/check_js_vm_machine_size.shale", "the VM's machine held to its size inline")
+  script_check(board, "tools/roc_build_cache_test.shale", "the shared build cache's prune never removing a build in use")
+  script_check(board, "tools/elf_loads_test.shale", "tools/elf_loads.shale's join of adjacent writable loads, held to a planted ELF")
+  script_check(board, "quality_assurance/check_native_host_matches_roc_glue.shale", "the native host's Roc layouts and seam held to roc glue's, field by field")
+  script_check(board, "quality_assurance/check_native_platform_parity.shale", "the native platform held to Roc's default platform byte for byte, its seam's allocations to its frees")
+  script_check(board, "x86/heavy_lock_test.shale", "the heavy tiers' lock: a wait, a stale lock, a nested run and a wait's limit")
+  script_check(board, "benchmark_races/test_timing_rules.shale", "a timing's rules: the box's health bounds, the interleaved order, the spread and the contestants' manifest")
+  script_check(board, "wasm/programs.shale", "the WebAssembly target's programs held to node, and the refused to their refusals")
+  script_check(board, "wasm/counted.shale", "js-to-wasm's counted mode held to a loop's count worked out by hand")
+  script_check(board, "wasm/pages.shale", "js-to-wasm's free lists held to a growth-heavy program's pages")
+  script_check(board, "x86/hello.shale", "the x86-64 backend's hello-world executable")
+  script_check(board, "x86/fib.shale", "the compiler's expects and fib, compiled and held to node", {"timing=0"})
+  -- Ten minutes on a quiet box; with lanes running it has passed the
+  -- default 10-minute limit twice (2026-11-29), so it gets 30.
+  script_check(board, "x86/programs.shale", "the compiled programs held to node, and the refused to their refusals", nil, 1800000)
+  script_check(board, "x86/kernels.shale", "the kernels compiled, each held to node's checksum and its Roc twin's")
+  script_check(board, "x86/cost.shale", "the counter held to a loop's counts, worked out by hand", {"proof=1"})
+  -- About four minutes alone, but 14 to 15 with lanes running, so the
+  -- default 10-minute limit failed it three times under load (2026-12-05);
+  -- 30 is a hang guard, as x86/programs' is.
+  script_check(board, "kava/programs.shale", "KavaScript's front end: the identity on the corpus, counted mode, its tests held to node, its cost claims and its refusals", nil, 1800000)
+  script_check(board, "x86/kava.shale", "KavaScript compiled by js-x86, held to node, and the refused to their refusals")
+  return nil
+end
+
+local held = heavy_lock(WHO)
+lints()
+yield()
+roots_checked()
+static_checks()
+program_suites()
+heavy_unlock(held)
+gates_summary(board, "run_default_gates")

@@ -17,14 +17,13 @@
 -- (its remarks' `callee-not-leaf`).
 -- A kernel's sizes are the JS file's `const NAME = <digits>;` lines that
 -- SIZES names, in that order; the Roc twin reads them from its arguments.
--- check.shale runs it (about 30 s with the Roc twins in the shared build
+-- The default gates run it (about 30 s with the Roc twins in the shared build
 -- cache; a twin's first release build takes a minute or more).
 --
--- It takes the box's heavy lock (x86/heavy_lock.shale) for its whole run,
+-- It takes the box's heavy lock (the prelude's `heavy_lock`) for its whole run,
 -- its Roc release builds above all, so a second heavy tier waits for it.
 
 use("./executables.shale")
-use("./heavy_lock.shale")
 
 const WHO = "x86/kernels.shale"
 const DIR = "x86/kernels"
@@ -96,8 +95,8 @@ function main()
     if not twin and exists(DIR .. "/" .. name .. ".roc") then fail(WHO .. ": " .. name .. " is in NODE_ONLY but has a Roc twin") end
     local roc_exe = nil
     if twin then roc_exe = built_roc(WHO, DIR .. "/" .. name .. ".roc", "kernel-" .. re_replace(name, "_", "-"), "speed") end
-    local ours = ran("js-x86's " .. name, {real(path)}, WANT_BINARY)
-    local node = ran("node's " .. name, {"node", real(js)}, WANT_NODE)
+    local ours = ran("js-x86's " .. name, {real(path)}, want_x86_binary())
+    local node = ran("node's " .. name, {"node", real(js)}, want_node_oracle())
     if ours.out ~= node.out then fail(WHO .. ": " .. name .. ": js-x86's executable printed " .. trim(ours.out) .. ", node " .. trim(node.out)) end
     local roc = {ms = "-"}
     if twin then

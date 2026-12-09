@@ -63,7 +63,7 @@
 --     one a program of wasm/tests/, each held by kava/wasm_ports.shale in
 --     checked and strip modes to node running the original, every
 --     parameter typed and no guard fired;
---   - **kava/tests/bank/:** the bank race, x86/bank/bank_race.js, ported
+--   - **kava/tests/bank/:** the bank race, benchmark_races/bank/bank_race.js, ported
 --     to typed KavaScript in each transfer idiom kava accepts, held by
 --     kava/bank.shale in checked and strip modes to node running the
 --     original, its five ports (map.kava the original's dictionary as a

@@ -67,28 +67,28 @@ MethodTables :: [].{
 	## place of the receiver's class's table when the test in line holds
 	## (the header), else `slow_items`, the runtime's call. `receiver_kind`
 	## is `Object` or `Value`; a `Value` that isn't an object takes the slow
-	## way.
-	table_read_items : LoweringBasics.Site,
-	{
-		places : List(U64),
+	## way. The table's expected places are `guesses`, the key's literal is at
+	## `key_label`, and `way` is the slow way's two labels.
+	table_read_items : {
+		guesses : List(FieldSlots.ExpectedPlace),
+		way : { slow : Str, done : Str },
 		receiver : X86.Mem,
 		receiver_kind : LoweringBasics.Kind,
-		key : Str,
+		key_label : Str,
 		result : X86.Mem,
 		slow_items : List(Assembly.Statement),
 	} -> List(Assembly.Statement)
 	table_read_items = |
-		site,
 		{
-			places,
+			guesses,
+			way,
 			receiver,
 			receiver_kind,
-			key,
+			key_label,
 			result,
 			slow_items,
 		},
 	| {
-		way = LoweringBasics.slow_way(site, "method")
 		slow_label = way.slow
 		done_label = way.done
 		tag_test =
@@ -125,7 +125,7 @@ MethodTables :: [].{
 				.concat([
 					Emit.load(Rcx, Emit.mem(Rdi, 0)),
 					Emit.load(Rdi, Emit.mem(Rdi, 16)),
-					Emit.address_of(Rdx, LoweringBasics.text_label(site, key)),
+					Emit.address_of(Rdx, key_label),
 				])
 		hit_items = |place| [
 			Emit.load(Rax, Emit.mem(Rdi, 16 * place.to_i64_wrap() + 8)),
@@ -133,7 +133,7 @@ MethodTables :: [].{
 			Emit.jmp(done_label),
 		]
 		opened
-			.concat(FieldSlots.entry_tests_items(site, { slots: places, hit_items }))
+			.concat(FieldSlots.entry_tests_items({ guesses, hit_items }))
 			.append(Emit.slow_mark(way))
 			.concat(slow_items)
 			.append(Emit.mark(done_label))

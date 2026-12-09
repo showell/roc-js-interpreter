@@ -996,22 +996,6 @@ LoweringBasics :: [].{
 		}
 	}
 
-	## The place holding the address of `key`'s value in the object `down`
-	## places below the stack's top, or 0, when a loop keeps that field.
-	field_below : LoweringBasics.Site,
-	{
-		depth : U64,
-		down : U64,
-		key : Str,
-	} -> Try(X86.Mem, [NotHoisted])
-	field_below = |site, { depth, down, key }| {
-		slot = LoweringBasics.origin_below(site, { depth, down })?
-		match site.kept.fields.find_first(|kept| kept.slot == slot and kept.key == key) {
-			Ok(kept) => Ok(LoweringBasics.slot_place(kept.value_address))
-			Err(_) => Err(NotHoisted)
-		}
-	}
-
 	## What an instruction lowers to: its machine code, the state after it when
 	## the next instruction follows, and the state at a jump's target.
 	Lowered : {
@@ -1187,32 +1171,10 @@ LoweringBasics :: [].{
 		Ok({ ..state, slots })
 	}
 
-	## The value on top of the stack stored in its slot: a number stored in
-	## an integer slot made the integer it is (`cvttsd2si`, exact, since
-	## kava's types prove it whole and in its type's range; a -0 becomes 0,
-	## as an integer holds no -0), anything else copied.
-	store_items : LoweringBasics.Site,
-	{
-		state : LoweringBasics.State,
-		slot : U64,
-	} -> List(Assembly.Statement)
-	store_items = |site, { state, slot }| {
-		from = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)
-		to = LoweringBasics.slot_place(slot)
-		truncated =
-			LoweringBasics.integer_slot_range(site.context, slot).is_ok()
-				and LoweringBasics.holds_double_bits(LoweringBasics.kind_below(state, 0))
-		if truncated {
-			LoweringBasics.truncated_items({ from, to })
-		} else {
-			LoweringBasics.copy_items({ from, to })
-		}
-	}
-
 	## The kind an integer slot of the type's `range` holds once `given` is
 	## written to it (x86/INTEGERS.md, §2): an `Integer` stays one, its range
 	## cut to the type's; a number, a double's bits, is made the integer it is
-	## (`store_items`); any other kind is held as it is, and the walk demotes the
+	## (Lowering's `slot_stored`); any other kind is held as it is, and the walk demotes the
 	## slot where it meets an `Integer`.
 	integer_stored : LoweringBasics.Kind, IntegerSlots.TypeRange -> LoweringBasics.Kind
 	integer_stored = |given, range|
@@ -1265,64 +1227,6 @@ LoweringBasics :: [].{
 			Err(_) => Err(Plain)
 		}
 
-	## A slot's value pushed.
-	load_items : LoweringBasics.Site,
-	{
-		state : LoweringBasics.State,
-		slot : U64,
-	} -> List(Assembly.Statement)
-	load_items = |site, { state, slot }| LoweringBasics.copy_items({
-		from: LoweringBasics.slot_place(slot),
-		to: LoweringBasics.stack_place(site.code, state.stack_kinds.len()),
-	})
-
-	## A truth test of the value on top of the stack: the flags set so that
-	## `E` holds when it is falsy (false, 0, -0 or NaN).
-	truth_items : LoweringBasics.Site,
-	LoweringBasics.State -> Try(
-		{} -> List(Assembly.Statement),
-		[Refused(Str)],
-	)
-	truth_items = |site, state| {
-		top = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)
-		match LoweringBasics.kind_below(state, 0) {
-			Boolean => Ok(
-				|_| [
-					Instruction(MovRegMem({ to: Rax, from: top })),
-					Emit.imm(Rcx, Boxing.false_bits),
-					Emit.cmp(Rax, Rcx),
-				],
-			)
-			Number =>
-				Ok(
-					|_| [
-						Instruction(MovsdLoad({ to: Xmm0, from: top })),
-						Instruction(
-							Alu({
-								operation: Xor,
-								to: Rcx,
-								from: Rcx,
-							}),
-						),
-						Instruction(MovqToXmm({ to: Xmm1, from: Rcx })),
-						Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
-					],
-				)
-			kind =>
-				if LoweringBasics.is_value_kind(kind) {
-					Ok(
-						|_| [
-							Emit.load(Rdi, top),
-							Emit.call(Runtime.truthy),
-							Emit.test(Rax, Rax),
-						],
-					)
-				} else {
-					LoweringBasics.refusal(site, "a test of ${LoweringBasics.kind_phrase(kind)}")
-				}
-		}
-	}
-
 	## A jump's target: `skip` instructions on from the next, or back.
 	forward : LoweringBasics.Site, U64 -> U64
 	forward = |site, skip| site.at + 1 + skip
@@ -1340,9 +1244,7 @@ LoweringBasics :: [].{
 		if !LoweringBasics.is_numeric(kind) {
 			return LoweringBasics.refusal(site, "`++` or `--` of a value that is not a number")
 		}
-		top = LoweringBasics.stack_place(site.code, state.stack_kinds.len())
-		checked = |_|
-			LoweringBasics.number_check_items({ kind, place: LoweringBasics.slot_place(slot) })
+		pushed = LoweringBasics.stack_place(site.code, state.stack_kinds.len())
 		numbered = {
 			..state,
 			slots: state.slots.set(
@@ -1350,31 +1252,12 @@ LoweringBasics :: [].{
 				Ready(Number),
 			) ?? crash "LoweringBasics.update_items: a slot",
 		}
-		items = |_| {
-			stepped = [
-				Instruction(MovsdLoad({ to: Xmm0, from: LoweringBasics.slot_place(slot) })),
-				Instruction(MovRegImm({ to: Rax, value: step.delta.to_bits().to_i64_wrap() })),
-				Instruction(MovqToXmm({ to: Xmm1, from: Rax })),
-				Instruction(
-					Sse({
-						operation: Addsd,
-						to: Xmm0,
-						from: Xmm1,
-					}),
-				),
-				Instruction(MovsdStore({ to: LoweringBasics.slot_place(slot), from: Xmm0 })),
-			]
-			match step.fixity {
-				Postfix => LoweringBasics.copy_items({
-					from: LoweringBasics.slot_place(slot),
-					to: top,
-				}).concat(stepped)
-				Prefix => stepped.append(Instruction(MovsdStore({ to: top, from: Xmm0 })))
-			}
-		}
 		Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_items(site, |_| checked({}).concat(items({}))),
+				LoweringBasics.site_items(
+					site,
+					|_| LoweringBasics.step_items(SlotStepped({ kind, slot, step, pushed })),
+				),
 				LoweringBasics.with_top(numbered, Number),
 			),
 		)
@@ -1399,27 +1282,99 @@ LoweringBasics :: [].{
 				"`++` or `--` of the property `${key}` of ${LoweringBasics.kind_phrase(kind)}",
 			)
 		}
-		top = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)
+		receiver = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)
 		fixity = match step.fixity {
 			Postfix => 0
 			Prefix => 1
 		}
-		items = |_| [
-			Emit.load(Rdi, top),
-			Emit.address_of(Rsi, LoweringBasics.text_label(site, key)),
-			Emit.imm(R8, ObjectTable.key_hash(key)),
-			Emit.imm(Rdx, step.delta.to_bits().to_i64_wrap()),
-			Emit.imm(Rcx, fixity),
-			Emit.call(ObjectTable.update_property_hashed),
-			Emit.store(top, Rax),
-		]
 		Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_items(site, items),
+				LoweringBasics.site_items(
+					site,
+					|_| LoweringBasics.step_items(
+						PropertyStepped({
+							receiver,
+							key_label: LoweringBasics.text_label(site, key),
+							hash: ObjectTable.key_hash(key),
+							delta: step.delta,
+							fixity,
+						}),
+					),
+				),
 				LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Number),
 			),
 		)
 	}
+
+	## What `update_items` and `property_update_items` decided to emit for
+	## `++` or `--`.
+	StepPlan : [
+		## A slot's number checked and stepped, and its old value (postfix) or
+		## its new (prefix) pushed at `pushed`.
+		SlotStepped(
+			{
+				kind : LoweringBasics.Kind,
+				slot : U64,
+				step : Bytecode.Update,
+				pushed : X86.Mem,
+			},
+		),
+
+		## A property of the receiver at `receiver`, its key's literal at
+		## `key_label` and its `hash`, stepped by `delta` in the runtime, its
+		## old number (`fixity` 0) or its new (1) in the receiver's place.
+		PropertyStepped(
+			{
+				receiver : X86.Mem,
+				key_label : Str,
+				hash : I64,
+				delta : F64,
+				fixity : I64,
+			},
+		),
+	]
+
+	## The statements that carry out a step plan.
+	step_items : LoweringBasics.StepPlan -> List(Assembly.Statement)
+	step_items = |plan|
+		match plan {
+			SlotStepped({ kind, slot, step, pushed }) => {
+				checked = LoweringBasics.number_check_items({
+					kind,
+					place: LoweringBasics.slot_place(slot),
+				})
+				stepped = [
+					Instruction(MovsdLoad({ to: Xmm0, from: LoweringBasics.slot_place(slot) })),
+					Instruction(MovRegImm({ to: Rax, value: step.delta.to_bits().to_i64_wrap() })),
+					Instruction(MovqToXmm({ to: Xmm1, from: Rax })),
+					Instruction(
+						Sse({
+							operation: Addsd,
+							to: Xmm0,
+							from: Xmm1,
+						}),
+					),
+					Instruction(MovsdStore({ to: LoweringBasics.slot_place(slot), from: Xmm0 })),
+				]
+				pushing = match step.fixity {
+					Postfix => LoweringBasics.copy_items({
+						from: LoweringBasics.slot_place(slot),
+						to: pushed,
+					}).concat(stepped)
+					Prefix => stepped.append(Instruction(MovsdStore({ to: pushed, from: Xmm0 })))
+				}
+				checked.concat(pushing)
+			}
+			PropertyStepped({ receiver, key_label, hash, delta, fixity }) => [
+				Emit.load(Rdi, receiver),
+				Emit.address_of(Rsi, key_label),
+				Emit.imm(R8, hash),
+				Emit.imm(Rdx, delta.to_bits().to_i64_wrap()),
+				Emit.imm(Rcx, fixity),
+				Emit.call(ObjectTable.update_property_hashed),
+				Emit.store(receiver, Rax),
+			]
+		}
 
 	## Whether a kind may be a number: arithmetic on it is checked or free.
 	is_numeric : LoweringBasics.Kind -> Bool
@@ -1586,30 +1541,32 @@ LoweringBasics :: [].{
 			Conversion({ name, at: _ }) => "`${name}`"
 		}
 
-	## The statements that put an array of `count` values from the stack's
-	## place `base` on, in order, in `rax`: a call's arguments, for a routine
-	## that takes any count of them.
-	arguments_array_items : LoweringBasics.Site,
-	{
-		base : U64,
-		count : U64,
-	} -> List(Assembly.Statement)
-	arguments_array_items = |site, { base, count }|
-		LoweringBasics.array_made_items(site, { base, count, made_by: Runtime.new_array })
+	## The places of the `count` values on the stack from its place `base`:
+	## a call's arguments, or a literal's items.
+	stack_places : LoweringBasics.Site, { base : U64, count : U64 } -> List(X86.Mem)
+	stack_places = |site, { base, count }| {
+		var $places = []
+		for at in 0..<count {
+			$places = $places.append(LoweringBasics.stack_place(site.code, base + at))
+		}
+		$places
+	}
+
+	## The statements that put an array of the values at `places`, in order,
+	## in `rax`: a call's arguments, for a routine that takes any count of
+	## them.
+	arguments_array_items : List(X86.Mem) -> List(Assembly.Statement)
+	arguments_array_items = |places|
+		LoweringBasics.array_made_items({ places, made_by: Runtime.new_array })
 
 	## The same, the array made by the routine `made_by`, `Runtime.new_array`
 	## or another of its shape.
-	array_made_items : LoweringBasics.Site,
-	{
-		base : U64,
-		count : U64,
-		made_by : Str,
-	} -> List(Assembly.Statement)
-	array_made_items = |site, { base, count, made_by }| {
-		var $filled = [Emit.imm(Rdi, count.to_i64_wrap()), Emit.call(made_by)]
-		for item in 0..<count {
+	array_made_items : { places : List(X86.Mem), made_by : Str } -> List(Assembly.Statement)
+	array_made_items = |{ places, made_by }| {
+		var $filled = [Emit.imm(Rdi, places.len().to_i64_wrap()), Emit.call(made_by)]
+		for (place, item) in places.map_with_index(|place, item| (place, item)) {
 			$filled = $filled.concat([
-				Emit.load(Rcx, LoweringBasics.stack_place(site.code, base + item)),
+				Emit.load(Rcx, place),
 				Emit.store(Emit.mem(Rdx, (8 * item).to_i64_wrap()), Rcx),
 			])
 		}

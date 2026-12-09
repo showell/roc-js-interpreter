@@ -458,7 +458,7 @@ Remarks :: [].{
 	## A planned loop's fact: an array's three, or a field's address.
 	KeptFact : [KeptArray({ slot : U64 }), KeptField({ slot : U64, entry : U64 })]
 
-	## The facts' loads placed before the head (`LoopInvariants.preheader_items`).
+	## The facts' loads placed before the head (`LoopInvariants.kept_loads`).
 	InvariantsApplied : [AtPreheader]
 
 	InvariantsDeclined : [

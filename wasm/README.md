@@ -665,7 +665,7 @@ made once before the side loop.
 ## How it is checked
 
 `roc test wasm/roc/JsToWasm.roc` runs every expect js-to-wasm reaches,
-Wasm.roc's among them, and check.shale holds their number exactly.
+Wasm.roc's among them, and quality_assurance/run_default_gates.shale holds their number exactly.
 Wasm.roc's hold LEB128 at the edges of each byte count and at the 64-bit
 limits, each instruction's bytes, and small modules byte for byte, section
 by section.
@@ -723,7 +723,7 @@ another; for arrays,
 items of two kinds in a literal, a push or a store, and objects of two
 shapes); as plain JavaScript, most of them now come to the refusal of a
 name with no type, until they are ported typed. The races,
-x86/nibble/nibble.js and x86/rocco/rocco.js, are plain JavaScript,
+benchmark_races/nibble/nibble.js and benchmark_races/rocco/rocco.js, are plain JavaScript,
 which js-to-wasm refuses, so they are held nowhere until they have typed
 ports.
 
@@ -734,10 +734,10 @@ uncounted module prints the program's lines alone. The module prints by
 itself, so its printing's instructions count too; they are measured from
 `console.log(n);` and held beside the loop's hand count.
 
-`check.shale` runs wasm/programs.shale, wasm/counted.shale and
+`quality_assurance/run_default_gates.shale` runs wasm/programs.shale, wasm/counted.shale and
 wasm/pages.shale, builds JsToWasm.roc and runs its `roc test` (whose
 expects include all of WasmStructure.roc's), and runs `roc check` of
-WasmStructure.roc. wasm/lints.shale gives the Roc lints
+WasmStructure.roc. quality_assurance/lint_roc_files.shale's SETTINGS gives the Roc lints
 the specification's short words (wasm/accepted_terms.txt: `eqz`, `tee`,
 `rotl`), which they would otherwise read as abbreviations.
 

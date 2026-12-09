@@ -2,8 +2,8 @@
 -- list has them, one a line, each with its reason after `--`: the words of
 -- the WebAssembly core specification, whose instruction names they spell
 -- (`i32.eqz` is `I32Eqz`), and which a reader of the writer looks up there.
--- tools/lints.shale hands it to find_names_and_docs_that_say_too_little
--- (`accepted=`), through wasm/lints.shale.
+-- quality_assurance/lint_roc_files.shale hands it to
+-- find_names_and_docs_that_say_too_little (`accepted=`), by its SETTINGS.
 nop    -- an instruction's name (nop), in the specification's spelling
 tee    -- an instruction's name (local.tee), in the specification's spelling
 eqz    -- an instruction's name (i32.eqz: equal to zero), in the specification's spelling

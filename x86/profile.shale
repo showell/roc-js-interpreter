@@ -30,10 +30,10 @@ const WANT_OBJDUMP = "x86: the compiled race read back for its profile"
 
 -- Each race: its source, the const line its size sets, and that size unset.
 function race_of(name)
-  if name == "fib" then return {path = "x86/race/fib_race.js", line = "N", size = "200000"} end
-  if name == "bank" then return {path = "x86/bank/bank_race.js", line = "TRANSFERS", size = "10000000"} end
-  if name == "nibble" then return {path = "x86/nibble/nibble.js", line = "ROUNDS", size = "1000"} end
-  if name == "city" then return {path = "x86/city/city.js", line = "ROUNDS", size = "300"} end
+  if name == "fib" then return {path = "benchmark_races/fib/fib_race.js", line = "N", size = "200000"} end
+  if name == "bank" then return {path = "benchmark_races/bank/bank_race.js", line = "TRANSFERS", size = "10000000"} end
+  if name == "nibble" then return {path = "benchmark_races/nibble/nibble.js", line = "ROUNDS", size = "1000"} end
+  if name == "city" then return {path = "benchmark_races/city/city.js", line = "ROUNDS", size = "300"} end
   if name == "heapkinds" then return {path = "x86/specialization/heap_kinds.js", line = "REPS", size = "4000"} end
   if name == "localkinds" then return {path = "x86/specialization/local_kinds.js", line = "REPS", size = "4000"} end
   fail(WHO .. ": race= is fib, bank, nibble, city, heapkinds or localkinds, not " .. name)
@@ -213,7 +213,7 @@ function main()
   print("load: " .. trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out))
   local prof = dir .. "/x86.prof"
   if exists(prof) then remove(prof) end
-  local r = run({real(path), "profile"}, {cwd = dir, timeout_ms = 600000, whole = 100000, want = WANT_BINARY, nice = 19})
+  local r = run({real(path), "profile"}, {cwd = dir, timeout_ms = 600000, whole = 100000, want = want_x86_binary(), nice = 19})
   if r.code ~= 0 then fail(WHO .. ": the executable exited " .. r.code .. ": " .. sub(r.out, 1, 2000)) end
   print("ran in " .. r.ms .. " ms, " .. r.cpu_ms .. " ms of CPU")
   local samples = samples_of(prof)

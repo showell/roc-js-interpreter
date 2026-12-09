@@ -498,7 +498,8 @@ Collections :: [].{
 				.concat([
 					Emit.cmp_imm(Rcx, Boxing.array_tag),
 					Emit.jcc(E, "runtime_collection_next_array"),
-					# Any tag but a Map's or a Set's stops (x86/tag_dispatch.shale).
+					# Any tag but a Map's or a Set's stops
+					# (quality_assurance/check_x86_tag_tests_send_unnamed_tags_to_a_stop.shale).
 					Emit.cmp_imm(Rcx, Boxing.collection_tag),
 					Emit.jcc(Ne, "runtime_collection_next_unknown"),
 				])

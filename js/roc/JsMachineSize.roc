@@ -1,5 +1,5 @@
 # A probe of the machine's size inline (`Machine.Machine`), for
-# tools/machine_size.shale, which reads it with roc-alloc-trace's `where`.
+# tools/check_js_vm_machine_size.shale, which reads it with roc-alloc-trace's `where`.
 #
 #   js-machine-size <passes> <room>
 #

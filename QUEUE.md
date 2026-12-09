@@ -11,7 +11,7 @@ This page is the one list of compiler work that is pending: what each item is, i
 **An item is done** when all four hold:
 
 1. It is merged to master as part of a batch: the lanes that have reported are stacked, one gate set runs on the stack, and master fast-forwards.
-2. It is measured on the KavaScript contestant it serves: first by instructions (x86/LADDER.md, rung 1), then in the next timed verdict.
+2. It is measured on the KavaScript contestant it serves: first by instructions (benchmark_races/LADDER.md, rung 1), then in the next timed verdict.
 3. The verdict is recorded in RACES.md.
 4. Whatever it designed or decided is in the repo's docs, in the place those docs already use.
 
@@ -19,24 +19,24 @@ This page is the one list of compiler work that is pending: what each item is, i
 
 ## Where the races stand
 
-From RACES.md: squares, fib and nibble from the KavaScript verdict of 2026-12-07 (master c2d03af); the other four rows are plain-JavaScript contestants from 2026-12-06 (master d8b70e0), history until their ports exist.
+From RACES.md, x86 verdicts only: every wasm row is being retaken with both contestants under `--no-liftoff` (RACES.md, "Fairness and noise"). Bank, rocco and text are plain-JavaScript contestants from 2026-12-06 (master d8b70e0), history until their ports exist.
 
 | race | KavaScript contestant | compiled/Roc at the last verdict | what the port needs |
 |---|---|---|---|
-| squares | `benchmark_kava_programs/squares_solution.kava` + `squares_race.kava` (x86/squares/race.program) | x86 2% slower, even within the spread (5.42 s against 5.33 s, 2026-12-08 after Webs); wasm 41% faster than roc-wasm (6.44 s against 10.91 s, `__multi3` disclosed) | nothing: speed only |
+| squares | `benchmark_kava_programs/squares_solution.kava` + `squares_race.kava` (benchmark_races/squares/race.program) | 2% slower, even within the spread (5.42 s against 5.33 s, 2026-12-08 after Webs) | nothing: speed only |
 | fib | `benchmark_kava_programs/fibonacci_bignum.kava` | 32% faster (37.78 s against 55.17 s, 2026-12-08 after Words64; Roc's rounds spread 48.2 to 63.6 s) | nothing: speed only |
 | nibble | `benchmark_kava_programs/nibble_machine.kava` | 7% slower (22.13 s against 20.73 s, 2026-12-08 after Webs; 71% slower on 12-07's afternoon) | nothing: speed only |
 | bank | kava/tests/bank/map.kava (checks under kava, held to bank_race.js) | 0.67 (plain JS) | a typed class js-x86 compiles; `Map<string, Account>` in js-x86 (decided 2026-12-07: the port races with the Map, as Roc's Dict) |
 | rocco | a draft, parked as `parked/rocco-kava-draft` | 23.45 (plain JS) | item loans, part B (kava/LOANS.md) |
 | text | none | 18.06 (plain JS) | tagged unions; an item read of an array of arrays (the kerning table) |
-| city | `benchmark_kava_programs/city.kava`, fully typed (2026-12-07) | 4% faster (27.06 s against 28.18 s, 2026-12-07, its first race) | none |
+| city | `benchmark_kava_programs/city.kava`, fully typed (2026-12-07) | 4% faster (27.06 s against 28.18 s, 2026-12-07, its first race); to be rerun, its Roc now mirrored (benchmark_races/city/README.md, items 9 and 10) | none |
 
 ## Contestants: giving each race a KavaScript port
 
-- **rocco.** Needs item loans, `f(lent worlds[k])`. *Designed* in full (kava/LOANS.md). Part A, the new-value rule, is *on branch item-read* (f7cc741, 460d3cd, 55e5a81), with its two reviews' holes fixed; it was cut from 279a64f, so it needs a rebase over the kava reader's split (5601392 and after) and one more cold review before it merges. Part B (the loan itself) is *not built*; part C (no ownership words on numbers) is *not built*. Then the port: the types to use, its one disclosed risk and the frame's four steps are in x86/rocco/README.md, "A KavaScript port". A draft of the port is parked as `parked/rocco-kava-draft`.
+- **rocco.** Needs item loans, `f(lent worlds[k])`. *Designed* in full (kava/LOANS.md). Part A, the new-value rule, is *on branch item-read* (f7cc741, 460d3cd, 55e5a81), with its two reviews' holes fixed; it was cut from 279a64f, so it needs a rebase over the kava reader's split (5601392 and after) and one more cold review before it merges. Part B (the loan itself) is *not built*; part C (no ownership words on numbers) is *not built*. Then the port: the types to use, its one disclosed risk and the frame's four steps are in benchmark_races/rocco/README.md, "A KavaScript port". A draft of the port is parked as `parked/rocco-kava-draft`.
 - **text.** Needs tagged unions (kava/LANGUAGE.md section 3, "Tagged unions": decided, not built in any backend) and an item read of an array of arrays for the kerning table (refused today; LANGUAGE.md section 3, "Index reads of arrays and records"; part B's loans cover an array of arrays only as a `lent` argument, not a number read out of one), and types on destructured parameters (refused until enforced, section 2.16). *Order decided* 2026-12-07: item loans part B (rocco) first, then tagged unions (text, and city's full port); the kerning read gets its design with the tagged-unions lane.
 - **bank.** Needs a typed class that js-x86 compiles (js-x86 refuses a class's declared field today: "a class's declared field isn't compiled yet") and `Map<string, Account>`. The port exists (kava/tests/bank/map.kava). *Decided* 2026-12-07: it races with the Map, the same shape as bank_race.roc's `Dict(Str, Account)`. js-x86's class fields and Map are *not built*.
-- **city** (big daddy until 2026-12-07). Fully typed: `city.kava` was ported by refusal (x86/city/README.md, "Porting by refusal") and is the contestant; the closures became records and named functions, the exceptions, the `null`s and the timers are gone, and the census's printed object is formatted by hand until typed Kava's `print_line(s: string)` lands (a lane of its own). Its first race against Roc, 2026-12-07, was the first Kava win (RACES.md).
+- **city** (big daddy until 2026-12-07). Fully typed: `city.kava` was ported by refusal (benchmark_races/city/README.md, "Porting by refusal") and is the contestant; the closures became records and named functions, the exceptions, the `null`s and the timers are gone, and the census's printed object is formatted by hand until typed Kava's `print_line(s: string)` lands (a lane of its own). Its first race against Roc, 2026-12-07, was the first Kava win (RACES.md).
 
 ## Speed: making the contestants faster
 
@@ -75,12 +75,12 @@ Ranked by the estimated gain on a KavaScript contestant. The estimates are read 
 
 The listing's estimate: with all but the last, about 100 to 110 instructions a point; with the last, about 40 to 60. In time, the loop-carried items (the run's trip through the frame, register homes) matter more than the call: the quiet-box time ratio was 1.23 where instructions were 2.74x, because Roc's 64-bit `div` sets its time.
 
-**wasm (fib, nibble against roc-wasm).** After fix 1 (constant divisors, inlined integer parameters) and fix 2 (`i64[]` as words where LaidOut keeps them), small single runs put nibble at 2.41x roc-wasm and fib at 1.26x (2026-12-08, lane wasm-gaps).
+**wasm (fib, nibble against roc-wasm).** Counted under `--no-liftoff`, nibble's module runs 443.9 instructions a point on master against roc-wasm's 102.6 (2026-12-08; 314.3 on the unmerged nibble-gap lane). Its next steps need integer ranges on the wasm side, which wait on the decide-then-emit refactor of js-x86's lowering (decided 2026-12-08): the range analysis is x86's lowering run without emitting, so it can't be shared until decisions and emission are apart.
 
 | item | serves | estimate | state |
 |---|---|---|---|
-| CountedWalks' index an integer slot in wasm: nibble's counted walk over `places` keeps its index a double, so each item read tests it in f64 (`checked_read_instructions`) and converts it | nibble | nibble's next gap: about 4 conversions and 3 f64 compares a line (read from the listing, not measured) | not built |
-| The quotient's f64 round trip: an integer `divTrunc` answers a double after an f64 range test (`integer_division_instructions`), truncated again for the `% 4` after it | nibble | 3 conversions and 2 f64 compares a line (read from the listing) | not built |
+| CountedWalks' index an integer slot in wasm: nibble's counted walk over `places` keeps its index a double, so each item read tests it in f64 (`checked_read_instructions`) and converts it | nibble | about 4 conversions and 3 f64 compares a line (read from the listing, not measured) | built, merged 2026-12-08 |
+| The quotient's f64 round trip: an integer `divTrunc` answers a double after an f64 range test (`integer_division_instructions`), truncated again for the `% 4` after it | nibble | 3 conversions and 2 f64 compares a line (read from the listing) | built (wasm-carry, merged 2026-12-08, 1c22bc8c) |
 | wasm's `boolean[]` bytes under LaidOut's decision too: wasm lays every `boolean[]` out as bytes by its own fields, where `i64[]` words now follow `LaidOut.decision_of`; one home for every layout | none (one home) | none | not built |
 
 **Allocation (rocco, text).** x86/ALLOCATION.md has the design and the measurements. Lanes A to C are merged.
