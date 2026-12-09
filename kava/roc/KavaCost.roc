@@ -68,7 +68,7 @@ KavaCost :: [].{
 	##   `endsWith` read it whole at most;
 	## - an array's `push` (O(1) amortized) and `pop`, `at`, a string's
 	##   `charAt` and `charCodeAt`, and `Math`'s `floor`, `ceil`, `round`,
-	##   `trunc`, `abs`, `sign`, `sqrt`, `pow`, `min`, `max` and `random` are
+	##   `trunc`, `abs`, `sign`, `sqrt`, `min`, `max` and `random` are
 	##   one each (a spread argument, `Math.max(...xs)`, costs its length as
 	##   every spread does).
 	##
@@ -290,11 +290,6 @@ KavaCost :: [].{
 		},
 		{
 			method: "sqrt",
-			owners: ["Math"],
-			measure: One,
-		},
-		{
-			method: "pow",
 			owners: ["Math"],
 			measure: One,
 		},
