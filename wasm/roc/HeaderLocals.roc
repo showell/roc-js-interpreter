@@ -51,7 +51,11 @@ HeaderLocals :: [].{
 		if candidates.is_empty() {
 			return unchanged
 		}
-		walked = header_reads(instructions, Set.from_list(candidates))
+		# A local every set of which copies one parameter holds it wherever it is
+		# read: the lowering reads a depth local only after setting it.
+		first_walk = header_reads(instructions, { candidates: Set.from_list(candidates), copies: Dict.empty() })
+		copies = first_walk.copied.keep_if(|(local, _)| !first_walk.mixed.contains(local))
+		walked = header_reads(instructions, { candidates: Set.from_list(candidates), copies })
 		if walked.read.is_empty() {
 			return unchanged
 		}
@@ -140,14 +144,24 @@ Followed : [Whole(U64), Address(U64), Unnamed]
 ## load of a parameter's array, its length or its items' address.
 Made : [Kept(Wasm.Instruction), Length(U64), Items(U64)]
 
-## The walk over a body: each instruction made, and the parameters whose
-## headers it reads.
-header_reads : List(Wasm.Instruction), Set(U64) -> { out : List(Made), read : Set(U64) }
-header_reads = |instructions, candidates| {
+## The walk over a body: each instruction made, the parameters whose
+## headers it reads, the locals it saw set to a parameter's copy
+## (`copied`), and those set to anything else as well (`mixed`). `copies`
+## are the locals known to hold a parameter wherever they are read.
+header_reads : List(Wasm.Instruction),
+	{ candidates : Set(U64), copies : Dict(U64, U64) } -> {
+		out : List(Made),
+		read : Set(U64),
+		copied : Dict(U64, U64),
+		mixed : Set(U64),
+	}
+header_reads = |instructions, { candidates, copies }| {
 	var $stack = []
 	var $holds = Dict.empty()
 	var $out = []
 	var $read = Set.empty()
+	var $copied = Dict.empty()
+	var $mixed = Set.empty()
 	for instruction in instructions {
 		match instruction {
 			LocalGet(local) => {
@@ -156,7 +170,11 @@ header_reads = |instructions, candidates| {
 				} else {
 					match $holds.get(local) {
 						Ok(slot) => Whole(slot)
-						Err(_) => Unnamed
+						Err(_) =>
+							match copies.get(local) {
+								Ok(slot) => Whole(slot)
+								Err(_) => Unnamed
+							}
 					}
 				}
 				$stack = $stack.append(value)
@@ -167,6 +185,15 @@ header_reads = |instructions, candidates| {
 				$holds = match value {
 					Whole(slot) => $holds.insert(local, slot)
 					_ => $holds.remove(local)
+				}
+				match (value, $copied.get(local)) {
+					(Whole(slot), Ok(before)) if slot == before => {}
+					(Whole(slot), Err(_)) => {
+						$copied = $copied.insert(local, slot)
+					}
+					_ => {
+						$mixed = $mixed.insert(local)
+					}
 				}
 				$stack = match instruction {
 					LocalTee(_) => $stack
@@ -212,7 +239,7 @@ header_reads = |instructions, candidates| {
 			}
 		}
 	}
-	{ out: $out, read: $read }
+	{ out: $out, read: $read, copied: $copied, mixed: $mixed }
 }
 
 ## A read parameter's two locals.
@@ -260,9 +287,9 @@ expect {
 	kept(stores) and kept(calls) and kept(sets) and !kept(traps)
 }
 
-## A value the walk can't name, after a branch, is never taken for the
-## parameter.
+## A depth local set to anything but the parameter too is never taken for
+## it after a branch.
 expect {
-	body = [LocalGet(0), LocalSet(5), Block(Empty), LocalGet(5), I32WrapI64, I64Load(Arrays.length_place), Drop, End, End]
+	body = [LocalGet(0), LocalSet(5), Block(Empty), I64Const(3), LocalSet(5), LocalGet(5), I32WrapI64, I64Load(Arrays.length_place), Drop, End, End]
 	HeaderLocals.read_once({ instructions: body, parameters: 1, first: 6, trap: 9 }).locals.is_empty()
 }
