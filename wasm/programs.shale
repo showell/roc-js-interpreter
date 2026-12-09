@@ -7,7 +7,8 @@
 -- WebAssembly compiles only strictly typed KavaScript (Steve, 2026-11-29),
 -- so each program of wasm/tests/ is compiled from its typed port,
 -- kava/tests/wasm/<name>.kava (kava/wasm_ports.shale holds the ports to
--- node one for one), and held to node running the original `.js`.
+-- node one for one), and held to node running the original, an untyped
+-- `.kava` whose strip build node runs (the prelude's generated_js).
 --
 -- It builds js-to-wasm (wasm/roc/JsToWasm.roc) on the dev backend, then:
 --   - each port is compiled to a module under the build mount and run
@@ -55,10 +56,10 @@ const PORTS_REFUSED = {
   ["object-sat-push"] = "refused: the method `slice` of an array (code 0, instruction 1)",
 }
 
-function js_files(dir)
+function kava_files(dir)
   local out = {}
   for name in ls(dir) do
-    if ends_with(name, ".js") then push(out, dir .. "/" .. name) end
+    if ends_with(name, ".kava") then push(out, dir .. "/" .. name) end
   end
   sort(out)
   if #out == 0 then fail(WHO .. ": " .. dir .. " holds no program") end
@@ -140,19 +141,20 @@ function held_transcript(port)
   return {code = parse_int(m.groups[2]), out = m.groups[1]}
 end
 
--- Why the port of the program at `js_path` failed, or nil.
-function held_to_node(exe, dir, js_path)
-  local port = PORTS .. "/" .. re_replace(basename(js_path), "\\.js$", ".kava")
+-- Why the port of the program at `original` failed, or nil; `kava` is
+-- kava's executable, which writes the original's strip build for node.
+function held_to_node(exe, kava, dir, original)
+  local port = PORTS .. "/" .. basename(original)
   if not exists(port) then return "it has no port " .. port end
   local made = wasm_driver_run(exe, basename(port), read(port))
   if hung(made, "js-to-wasm") ~= nil then return hung(made, "js-to-wasm") end
   if made.code ~= 0 then return "js-to-wasm exited " .. made.code .. ": " .. trim(made.out) end
-  local path = dir .. "/" .. re_replace(basename(js_path), "\\.js$", ".wasm")
+  local path = dir .. "/" .. re_replace(basename(original), "\\.kava$", ".wasm")
   local bad = wasm_hex_written(trim(made.out), path)
   if bad ~= nil then return bad end
-  local given = program_arguments(js_path)
+  local given = program_arguments(original)
   local wanted = held_transcript(port)
-  if wanted == nil then wanted = node_run(with_arguments({"node", real(js_path)}, given)) end
+  if wanted == nil then wanted = node_run(with_arguments({"node", real(generated_js(WHO, kava, original))}, given)) end
   if has_key(wanted, "ended") and hung(wanted, "node") ~= nil then return hung(wanted, "node") end
   if wanted.code ~= 0 then return "node exited " .. wanted.code .. ": " .. trim(wanted.out) end
   local runners = {
@@ -204,25 +206,21 @@ end
 
 function main()
   local exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
+  local kava = built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev")
   local dir = "build:roc-js-interpreter/wasm/" .. basename(real(".")) .. "/programs"
   mkdir(dir)
   local wrong = {}
-  local held = js_files("wasm/tests")
-  local refused = js_files("wasm/tests/refused")
-  local traps = {}
-  for name in ls("wasm/tests/traps") do
-    if ends_with(name, ".kava") then push(traps, "wasm/tests/traps/" .. name) end
-  end
-  sort(traps)
-  if #traps == 0 then fail(WHO .. ": wasm/tests/traps holds no program") end
+  local held = kava_files("wasm/tests")
+  local refused = kava_files("wasm/tests/refused")
+  local traps = kava_files("wasm/tests/traps")
   local compiled = 0
   local waiting = 0
   for p in held do
-    local name = re_replace(basename(p), "\\.js$", "")
+    local name = re_replace(basename(p), "\\.kava$", "")
     local text = get(PORTS_REFUSED, name, nil)
     local why = nil
     if text == nil then
-      why = held_to_node(exe, dir, p)
+      why = held_to_node(exe, kava, dir, p)
       compiled = compiled + 1
     else
       why = refused_as(exe, PORTS .. "/" .. name .. ".kava", text)
