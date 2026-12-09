@@ -51,6 +51,11 @@ Fields :: [].{
 		}
 	}
 
+	## A Map's key or a Set's item (wasm/MAPS.md): a string or an integer
+	## (`i32` or `i64`); kava refuses any other. A Map is no field yet: a
+	## Map's kind is a local's, a parameter's or a result's alone.
+	Key : [Text, Whole]
+
 	## An object's keys, in the order of their entries, and what each holds.
 	Shape : List(Fields.Keyed)
 

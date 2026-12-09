@@ -231,6 +231,7 @@ LowerContext :: [].{
 			},
 			constants: shared.constants,
 			routines: shared.routines,
+			reads: shared.reads,
 			imported: shared.imported,
 			top_constants: LowerTypes.first_by_key(
 				shared.top_constants,

@@ -1,6 +1,6 @@
 ## This module holds KavaScript's ownership rules, judged on the program's
 ## tree: the subset's own parse of the program with every addition blanked
-## out (`found_in`), each byte where it was, so a name's line and column are
+## out (`tree_of`), each byte where it was, so a name's line and column are
 ## the ones the reader saw. The reader's facts (KavaOwnershipTypes.Facts)
 ## say where the annotations stood; the rules follow every value they touch.
 ##
@@ -63,7 +63,7 @@
 ## write as kava's method (KavaChecks.take_method).
 ##
 ## **THE PARTS.** This module reads the program and judges it
-## (`found_in`, `findings`); its parts, lowest first:
+## (`tree_of`, `found_in`, `findings`); its parts, lowest first:
 ## - KavaOwnershipTypes.roc: the shared types, and a place's small facts;
 ## - KavaOwnershipPaths.roc: a path's variables, ways joined, a loop's head;
 ## - KavaOwnershipNames.roc: a name's variable, its uses judged, a fault;
@@ -79,7 +79,6 @@ import js.Parser
 import Edits
 import KavaState
 import KavaOwnershipTypes
-import KavaOwnershipExpects
 import KavaOwnershipWalk
 
 KavaOwnership :: [].{
@@ -100,10 +99,30 @@ KavaOwnership :: [].{
 	not_in_subset : Str
 	not_in_subset = "the program without its additions is not in the JavaScript subset"
 
-	## The subset's parse of the program's text with every addition blanked
-	## out, and the `cuts` too.
-	tree_of : KavaState.State, List(Edits.Edit) -> Try(Ast.Program, Lexer.Fault)
-	tree_of = |reader, cuts| {
+	## The program a reader read, as the compiler reads it: the subset's
+	## parse of its text with every addition blanked out, each byte where it
+	## was, so the reader's tokens place the facts. Each `expect` is read as
+	## ordinary code of the top level, its keyword alone blanked out
+	## (`ExpectsAsCode`, the tree the passes judge), or deleted whole
+	## (`ExpectsCut`, the compilers' tree, as strip mode writes none).
+	tree_of : KavaState.State, [ExpectsAsCode, ExpectsCut] -> Try(Ast.Program, Lexer.Fault)
+	tree_of = |reader, expects| {
+		cuts = match expects {
+			ExpectsAsCode => reader.expects.map(
+				|expected| {
+					word = KavaState.token_at(reader, expected.keyword)
+					Edits.deletion(
+						reader.src,
+						{
+							start: word.start,
+							end: word.end,
+							side: SpacesAfter,
+						},
+					)
+				},
+			)
+			ExpectsCut => KavaState.expect_statements(reader)
+		}
 		blank = match Edits.blank_additions(
 			reader.src,
 			[reader.strip_edits, reader.tree_cuts, cuts].join(),
@@ -121,32 +140,10 @@ KavaOwnership :: [].{
 		}
 	}
 
-	## The program a reader read, as the compiler reads it: the subset's
-	## parse of its text with every addition blanked out (each byte where it
-	## was, so the reader's tokens place the facts), and its ownership rules
-	## judged.
-	found_in : KavaState.State -> Try(
-		{ tree : Ast.Program, found : KavaOwnership.Found },
-		Lexer.Fault,
-	)
-	found_in = |reader| {
-		# An `expect` is read as ordinary code of the top level: its keyword
-		# alone is blanked out.
-		words = reader.expects.map(
-			|expected| {
-				word = KavaState.token_at(reader, expected.keyword)
-				Edits.deletion(
-					reader.src,
-					{
-						start: word.start,
-						end: word.end,
-						side: SpacesAfter,
-					},
-				)
-			},
-		)
-		tree = KavaOwnership.tree_of(reader, words)?
-		KavaOwnershipExpects.expects_read_only(reader)?
+	## The ownership rules judged on a reader's tree (`tree_of`), the
+	## reader's facts placed by its tokens.
+	found_in : KavaState.State, Ast.Program -> Try(KavaOwnership.Found, Lexer.Fault)
+	found_in = |reader, tree| {
 		placed = |index| {
 			here = KavaState.token_at(reader, index)
 			{ line: here.line, column: here.column }
@@ -203,8 +200,7 @@ KavaOwnership :: [].{
 				},
 			),
 		}
-		found = KavaOwnership.findings(tree, facts)?
-		Ok({ tree: tree, found: found })
+		KavaOwnership.findings(tree, facts)
 	}
 
 	## The program's ownership rules judged: what they found, or the first

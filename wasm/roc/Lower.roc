@@ -125,6 +125,7 @@ import LowerDivisions
 import LowerWalk
 import LowerContext
 import LowerSignatures
+import HeaderLocals
 
 ## The lowering's types, each in its one home, LowerTypes.roc.
 
@@ -196,47 +197,61 @@ Lower :: [].{
 		# the place its facts name. No program is lowered without facts: one
 		# the analysis refuses is refused here with its reason, whose rules
 		# have one home.
+		made = |facts| {
+			# The `i64[]`s laid out as words: where LaidOut keeps the layout for
+			# the program (its one home, read by js-x86 too), each literal kava
+			# proves one, and each parameter typed so.
+			words = Lower.word_literals(program, proved)
+			code_types = LowerSignatures.typed_signatures(
+				facts.program,
+				{ signatures, words: !words.is_empty() },
+			)
+			# Each code's integer declarations, the slots an inlined body's
+			# parameter took whose parameter kava proves an integer
+			# (IntegerSlots' `inlined_wholes`, the rule js-x86 reads too).
+			declared = IntegerSlots.whole_locals_of(facts.program, proved.integers)
+			range_of = |callee, parameter|
+				parameter_range(code_types, { callee, parameter })
+			inlined = |index|
+				IntegerSlots.inlined_wholes(facts.inlined_parameters, { index, range_of })
+			# And each counted walk's place (CountedWalks' `counted_places`, the
+			# shape's one home): a whole number from 0 below 2^53.
+			counted = |index|
+				CountedWalks.counted_places(LowerTypes.item_at(facts.program.codes, index)).map(
+					|slot| { slot, range: { low: 0, high: 9007199254740991 } },
+				)
+			whole_locals = declared.map_with_index(
+				|wholes, index| List.join([wholes, inlined(index), counted(index)]),
+			)
+			top_scope = scope_size(tree)
+			program_module(
+				facts,
+				{
+					code_types,
+					whole_locals,
+					traps: proved.traps,
+					operations,
+					exports,
+					top_scope,
+					words,
+				},
+			)
+		}
+		# A program refused with its walks counted is lowered again with none
+		# counted, as js-x86's lowering takes it (Kinds.roc's
+		# `walked_facts`): a walk of a string is no array's. When that one
+		# is refused too, the counted one's refusal stands.
+		size = |facts| facts.program.codes.map(|code| code.ops.len()).sum()
 		match Kinds.facts_of(program) {
-			Ok(facts) => {
-				# The `i64[]`s laid out as words: where LaidOut keeps the layout for
-				# the program (its one home, read by js-x86 too), each literal kava
-				# proves one, and each parameter typed so.
-				words = Lower.word_literals(program, proved)
-				code_types = LowerSignatures.typed_signatures(
-					facts.program,
-					{ signatures, words: !words.is_empty() },
-				)
-				# Each code's integer declarations, the slots an inlined body's
-				# parameter took whose parameter kava proves an integer
-				# (IntegerSlots' `inlined_wholes`, the rule js-x86 reads too).
-				declared = IntegerSlots.whole_locals_of(facts.program, proved.integers)
-				range_of = |callee, parameter|
-					parameter_range(code_types, { callee, parameter })
-				inlined = |index|
-					IntegerSlots.inlined_wholes(facts.inlined_parameters, { index, range_of })
-				# And each counted walk's place (CountedWalks' `counted_places`, the
-				# shape's one home): a whole number from 0 below 2^53.
-				counted = |index|
-					CountedWalks.counted_places(LowerTypes.item_at(facts.program.codes, index)).map(
-						|slot| { slot, range: { low: 0, high: 9007199254740991 } },
-					)
-				whole_locals = declared.map_with_index(
-					|wholes, index| List.join([wholes, inlined(index), counted(index)]),
-				)
-				top_scope = scope_size(tree)
-				program_module(
-					facts,
-					{
-						code_types,
-						whole_locals,
-						traps: proved.traps,
-						operations,
-						exports,
-						top_scope,
-						words,
-					},
-				)
-			}
+			Ok(facts) =>
+				match made(facts) {
+					Ok(lowered) => Ok(lowered)
+					Err(why) =>
+						match Kinds.walked_facts(program, { counted: False }) {
+							Ok(plain) if size(plain) != size(facts) => made(plain).map_err(|_| why)
+							_ => Err(why)
+						}
+				}
 			Err(why) => Err("refused: ${why}")
 		}
 	}
@@ -403,6 +418,13 @@ program_module = |facts, given| {
 	}
 	routines = imported + program.codes.len()
 	heap = !constants.places.is_empty() or makes_blocks(program) or uses.arguments
+	# Strings.roc's reads follow Arguments.roc's two, where the module has them.
+	arguments_count = if uses.arguments or uses.numbers {
+		2
+	} else {
+		0
+	}
+	reads = routines + Printing.first_offset + Printing.own_routines_count + arguments_count
 	# The traps by place, each place's in kava's order, so an instruction's
 	# traps are a lookup, not a scan of every trap (QUADRATIC.md, entry 14).
 	var $by_place = Dict.empty()
@@ -418,6 +440,7 @@ program_module = |facts, given| {
 			{ key: |each| each.text, value: |each| each.at },
 		),
 		routines,
+		reads,
 		imported,
 		heap,
 		top_constants: [],
@@ -682,7 +705,16 @@ program_module = |facts, given| {
 			),
 		),
 	})
-	for routine in runtime.routines.concat(arguments_routines) {
+	# Strings.roc's reads, last, only where a code calls one.
+	read_routines = Strings.reads_routines(routines + Strings.allocate_routine)
+	read_end = reads + read_routines.len()
+	reads_called = Printing.calls_of($functions).any(|index| index >= reads and index < read_end)
+	last_routines = if reads_called {
+		read_routines
+	} else {
+		[]
+	}
+	for routine in List.join([runtime.routines, arguments_routines, last_routines]) {
 		made = {
 			type_index: $types.len(),
 			locals: routine.locals,
@@ -1100,7 +1132,19 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 		quotients: $quotients,
 	}
 	body = body_instructions(lowering, { states, items, layout }).map_err(refused)?
-	Ok({ type_index, locals: $locals, instructions: body })
+	# A steady body reads each parameter array's header once, at entry
+	# (HeaderLocals.roc), its locals after the others.
+	once = HeaderLocals.read_once({
+		instructions: body,
+		parameters,
+		first: parameters + $locals.len(),
+		trap: LowerTypes.printing_routine(shared.routines, Printing.trap_routine),
+	})
+	Ok({
+		type_index,
+		locals: $locals.concat(once.locals),
+		instructions: once.instructions,
+	})
 }
 
 ## A code as the heap's hand back reads it (wasm/roc/PassReset.roc): each
@@ -1118,7 +1162,7 @@ reset_code = |code, { states, slots, presized }| {
 		|(held, slot)|
 			match held {
 				HoldsText | HoldsArray(_) | HoldsObject(_) | HoldsScalar(_) => Ok(slot)
-				_ => Err(NoPointer)
+				Unset | HoldsNumber | HoldsBoolean => Err(NoPointer)
 			},
 	)
 	global_slots = slots.map_with_index(|used, slot| (used, slot)).keep_oks(
@@ -1169,7 +1213,9 @@ reset_states = |program, { index, shared, signatures, settled }|
 
 ## A kind as the heap's hand back reads it: a string, an array or an object
 ## a `Pointer`; a number or a boolean a `Value`; a code a call calls; an
-## array's `push`; anything else, with no value at run time, `Inert`.
+## array's `push`; a Map, a Set, a walk of one and its entry a `Pointer`, and
+## their methods a `Collector`; anything else, with no value at run time,
+## `Inert`. No arm is a catch-all, so a new kind is placed here by hand.
 reset_view : Kind -> PassReset.View
 reset_view = |kind| match kind {
 	# An array of any items, an `i64[]`'s words among them, is its record's
@@ -1179,7 +1225,30 @@ reset_view = |kind| match kind {
 	Function(code) | MethodOf(code) => Callee(code)
 	ArrayPush => Pusher
 	ArrayJoin | TextSlice | Console | Log | Undefined | MathObject | MathMethod(_) => Inert
+	TextRead(_) => Inert
 	ClassTable(_) | Conversion(_) | Process | NumberFunction => Inert
+	Map(_, _) | Set(_) | MapWalk(_) | MapEntry(_, _) => Pointer
+	MapMethod(_) => Collector
+}
+
+## A Map, a Set, a walk of one and its entry are pointers to the proof, and
+## their methods collectors; a number beside them is a value.
+expect {
+	walk = MapWalk(
+		{
+			keyed_by: Text,
+			holding: Number,
+			part: Entries,
+		},
+	)
+	pointers = [
+		Map(Text, Number),
+		Set(Whole),
+		walk,
+		MapEntry(Whole, Text),
+	]
+	pointed = pointers.all(|kind| reset_view(kind) == Pointer)
+	pointed and reset_view(MapMethod("set")) == Collector and reset_view(Integer) == Value
 }
 
 ## What the body's lowering adds at a planned item for the heap's hand back

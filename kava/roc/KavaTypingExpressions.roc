@@ -328,52 +328,6 @@ KavaTypingExpressions :: [].{
 		)
 	}
 
-	## F8: each default in a pattern, walked and held: the names a pattern
-	## binds have no type, so a default that is a changeable typed value
-	## would hand it to untyped code (adversary pass 1, d02 to d04:
-	## `const [a = XS] = []`). A literal default of a loop's typed item
-	## (`take_apart`) is a scalar, so it passes.
-	pattern_defaults_held : KavaTypingSweep.Sweep, Ast.Pattern -> KavaTypingSweep.Sweep
-	pattern_defaults_held = |walk, pattern| {
-		defaulted = |given, default| match default {
-			Defaulted(value) => KavaTypingExpressions.default_kept(
-				given,
-				{ defaulted: value, place: PatternDefault },
-			)
-			NoDefault => given
-		}
-		rested = |given, rest| match rest {
-			RestOf(inner) => KavaTypingExpressions.pattern_defaults_held(given, inner)
-			NoRest => given
-		}
-		match pattern {
-			Leaf(_) => walk
-			ArrayPattern(items, rest) => {
-				var $walk = walk
-				for item in items {
-					$walk = match item {
-						Item(inner, default) => KavaTypingExpressions.pattern_defaults_held(
-							defaulted($walk, default),
-							inner,
-						)
-						Hole => $walk
-					}
-				}
-				rested($walk, rest)
-			}
-			ObjectPattern(properties, rest) => {
-				var $walk = walk
-				for property in properties {
-					$walk = KavaTypingExpressions.pattern_defaults_held(
-						defaulted($walk, property.default),
-						property.pattern,
-					)
-				}
-				rested($walk, rest)
-			}
-		}
-	}
-
 	## Each value walked as it reaches an untyped place, `place` saying which.
 	untyped_reached : KavaTypingSweep.Sweep,
 	{
@@ -628,8 +582,8 @@ KavaTypingExpressions :: [].{
 		}
 		Destructure(pattern, value, at) => {
 			# F7: a typed value is taken apart as a declaration's is, so a
-			# changeable part never reaches the pattern's untyped names; F8:
-			# its defaults are held.
+			# changeable part never reaches the pattern's untyped names. Its
+			# defaults are literals (KavaRules.defaults_held), never typed values.
 			(after, known) = KavaTypingExpressions.free_type(walk, value)
 			named = match known {
 				Declared(shape) => KavaTypingExpressions.take_apart(
@@ -638,10 +592,7 @@ KavaTypingExpressions :: [].{
 				)
 				_ => KavaTypingExpressions.pattern_unknown(after, { pattern, why: GivenByPattern })
 			}
-			(
-				KavaTypingExpressions.pattern_defaults_held(named, pattern),
-				KavaTypingShapes.unknown("", Destructuring),
-			)
+			(named, KavaTypingShapes.unknown("", Destructuring))
 		}
 		New(
 			Name(class_name, _, name_at),

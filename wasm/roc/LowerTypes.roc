@@ -41,6 +41,9 @@ LowerTypes :: [].{
 		# the receiver under it: neither has a value at run time.
 		ArrayJoin,
 		TextSlice,
+		# A string's `charCodeAt`, `indexOf` or `includes`, by its name, which a
+		# method lookup finds, the receiver under it (Strings.roc's reads).
+		TextRead(Str),
 		# A plain object (wasm/roc/Objects.roc), a NaN-boxed `i64`, by its shape:
 		# the keys its literal writes and what each holds.
 		Object(Fields.Shape),
@@ -70,6 +73,27 @@ LowerTypes :: [].{
 		# The builtin `Number`, for its call of a string or a number: it has no
 		# value at run time.
 		NumberFunction,
+		# A Map by its key and the field its values hold, and a Set by its
+		# items' key (wasm/MAPS.md), each a NaN-boxed `i64`. Neither is
+		# compiled yet: every instruction on one refuses by name
+		# (LowerInstructions.roc's `map_refusal`).
+		Map(Fields.Key, Fields.Field),
+		Set(Fields.Key),
+		# A Map's or a Set's method that a method lookup finds, by its name,
+		# the receiver under it: it has no value at run time.
+		MapMethod(Str),
+		# A Map's `keys()`, `values()` or `entries()`, which only a
+		# `for ... of` takes, by the Map's key and value fields.
+		MapWalk(
+			{
+				keyed_by : Fields.Key,
+				holding : Fields.Field,
+				part : [Keys, Values, Entries],
+			},
+		),
+		# The entry a walk of a Map is at, by its key and value fields, which
+		# only a `[key, value]` pattern takes apart.
+		MapEntry(Fields.Key, Fields.Field),
 	]
 
 	## A code's parameters' kinds and its result's, from its calls and its
@@ -201,6 +225,8 @@ LowerTypes :: [].{
 		# Each string constant's address in memory, by its text.
 		constants : Dict(Str, U64),
 		routines : U64,
+		# The first of Strings.roc's reads, the module's last routines.
+		reads : U64,
 		imported : U64,
 		# The top-level constants, by slot.
 		top_constants : Dict(U64, TopConstant),
@@ -383,6 +409,8 @@ LowerTypes :: [].{
 		# Each string constant's address, by its text.
 		constants : Dict(Str, U64),
 		routines : U64,
+		# The first of Strings.roc's reads, after Arguments.roc's routines.
+		reads : U64,
 		# The module's imports' count (`program_module`'s): code k is function
 		# `imported` + k.
 		imported : U64,
@@ -478,7 +506,13 @@ LowerTypes :: [].{
 	is_pending_kind = |kind| match kind {
 		Array(items) => Fields.is_item_pending(items)
 		Object(shape) => Fields.is_pending(Object(shape))
-		_ => False
+		Map(_, value) | MapEntry(_, value) => Fields.is_pending(value)
+		MapWalk(walk) => Fields.is_pending(walk.holding)
+		Number | Integer | Text | Boolean | ArrayPush | ArrayJoin | Scalar(_) => False
+		TextSlice | TextRead(_) => False
+		Function(_) | Console | Log | Undefined | MathObject | MathMethod(_) => False
+		ClassTable(_) | MethodOf(_) | Conversion(_) | Process | NumberFunction => False
+		Set(_) | MapMethod(_) => False
 	}
 
 	## A structure's item to lower, and whether it is in a hoisted loop's
@@ -551,6 +585,7 @@ LowerTypes :: [].{
 		ArrayPush => "an array's `push`"
 		ArrayJoin => "an array's `join`"
 		TextSlice => "a string's `slice`"
+		TextRead(name) => "a string's `${name}`"
 		Object(_) | Scalar(_) => "an object"
 		Function(_) => "a function"
 		Console => "console"
@@ -563,6 +598,33 @@ LowerTypes :: [].{
 		Conversion({ name, .. }) => "`${name}`"
 		Process => "`process`"
 		NumberFunction => "`Number`"
+		Map(_, _) => "a Map"
+		Set(_) => "a Set"
+		MapMethod(name) => "a Map's or a Set's `${name}`"
+		MapWalk({ part, .. }) => "a Map's `${walk_said(part)}()`"
+		MapEntry(_, _) => "a Map's entry"
+	}
+
+	## A Map walk's method, by its part.
+	walk_said : [Keys, Values, Entries] -> Str
+	walk_said = |part| match part {
+		Keys => "keys"
+		Values => "values"
+		Entries => "entries"
+	}
+
+	## Whether a kind is a Map, a Set, or one of their methods, walks or
+	## entries: none is compiled yet (wasm/MAPS.md), so every instruction
+	## that takes one refuses by name (LowerInstructions.roc's
+	## `map_refusal`).
+	is_collection : Kind -> Bool
+	is_collection = |kind| match kind {
+		Map(_, _) | Set(_) | MapMethod(_) | MapWalk(_) | MapEntry(_, _) => True
+		Number | Integer | Text | Boolean | Array(_) | ArrayPush | ArrayJoin => False
+		TextSlice | TextRead(_) => False
+		Object(_) | Scalar(_) | Function(_) | Console | Log | Undefined => False
+		MathObject | MathMethod(_) | ClassTable(_) | MethodOf(_) => False
+		Conversion(_) | Process | NumberFunction => False
 	}
 
 	## Whether a kind is a value wasm holds: a number, a string or a boolean.

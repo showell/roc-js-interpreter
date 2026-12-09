@@ -356,6 +356,16 @@ signature_kind = |proof, words| match proof {
 ## The kind of a value of a proved type.
 proof_kind : KavaTypingProved.Proof -> [Typed(Kind), Untyped]
 proof_kind = |proof| match proof {
+	Proved(Keyed(key, value)) =>
+		match (key_field(key), shape_field(value)) {
+			(Ok(key_held), Ok(value_held)) => Typed(Map(key_held, value_held))
+			_ => Untyped
+		}
+	Proved(Members(item)) =>
+		match key_field(item) {
+			Ok(key_held) => Typed(Set(key_held))
+			Err(Untyped) => Untyped
+		}
 	Proved(shape) =>
 		match shape_field(shape) {
 			Ok(field) => Typed(LowerTypes.kind_of_field(field))
@@ -379,7 +389,18 @@ shape_field = |shape| match shape {
 		}
 		Ok(Object($shape))
 	}
-	_ => Err(Untyped)
+	# A Map is no field yet (Fields.roc's `Key`): `proof_kind` gives its kind.
+	Keyed(_, _) | Members(_) | Big | Instance(_) => Err(Untyped)
+}
+
+## A Map's key or a Set's item as Fields.roc keeps it: a string, or an
+## integer of either width. kava refuses any other key.
+key_field : KavaTypes.Shape -> Try(Fields.Key, [Untyped])
+key_field = |shape| match shape {
+	Text => Ok(Text)
+	Whole32 | Whole64 => Ok(Whole)
+	Number | Boolean | Big | Items(_) | Record(_) => Err(Untyped)
+	Instance(_) | Keyed(_, _) | Members(_) => Err(Untyped)
 }
 
 ## The hints an empty literal's site takes from the typed place its value

@@ -10,11 +10,13 @@ The general habits are roc-apps' (its `CLAUDE.md`, `docs/roc-style.md` and
 Shale for every shell step. This file adds only what is particular here.
 
 - **The gates** start in `quality_assurance/` (its README lists them), one
-  zero-argument script a tier, run from the root. A change is done when
+  zero-argument script a tier, run from the root. The gates a change
+  needs follow from what it can break (quality_assurance/README.md,
+  "Choosing the gates"); a batch of merges is pushed once
   `shale quality_assurance/run_default_gates.shale` prints
-  `run_default_gates: N of N passed`.
-  `quality_assurance/run_canvas_demo_gates.shale` is run after every
-  merge, beside the default gates on the merged tree: every canvas demo's
+  `run_default_gates: N of N passed` on it.
+  `quality_assurance/run_canvas_demo_gates.shale` is run before pushing
+  a merge that touches kava/, wasm/ or js/: every canvas demo's
   check (canvas/*/, each named in its README), which only it runs.
   `run_js_vm_allocation_gates.shale` is the allocation tier,
   `run_compile_scaling_gates.shale` is the compile-scaling tier, run before

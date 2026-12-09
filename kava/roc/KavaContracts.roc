@@ -2139,8 +2139,9 @@ KavaContracts :: [].{
 	function_proved = |context, definition| {
 		known = KavaContracts.entry_known(context, definition)
 		name = known.context.current
+		first_ensured = known.context.ensured.first()
 		reach = KavaContracts.walk_statements(known, definition.statements)?
-		match (reach, known.context.ensured.first()) {
+		match (reach, first_ensured) {
 			(Falls(_), Ok(clause)) => {
 				fix = "end each way out with a `return`"
 				unproved = "where `ensures ${clause.text}` goes unproved"
