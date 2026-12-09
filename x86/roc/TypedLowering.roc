@@ -946,9 +946,9 @@ TypedLowering :: [].{
 		})
 	}
 
-	## The statements of a chain's compare's cold way (`ChainCompare`), the
-	## one home of its range tests' and throws' order, which this module's
-	## traps own and OperatorLowering's integer jump emits.
+	## The statements of a chain's compare's cold way (`ChainCompare`), their
+	## one home: the sum's bound test, then each of `chain_compare`'s tests,
+	## in its list's order, with its throw.
 	chain_compare_items : TypedLowering.ChainCompare -> List(Assembly.Statement)
 	chain_compare_items = |{ left, target, bound, tests }|
 		[
@@ -963,11 +963,7 @@ TypedLowering :: [].{
 						[Emit.load(Rax, left)],
 						taken.join_map(|added| [Emit.load(Rcx, added), Emit.minus(Rax, Rcx)]),
 						range_tested_items({ scalar, range, label }),
-						[
-							Emit.address_of(Rsi, text),
-							Emit.jmp(TypedLowering.trap_routine),
-							Emit.mark(label),
-						],
+						throw_items({ text, label }),
 					].join(),
 			),
 		)
@@ -1885,8 +1881,14 @@ unsigned_items = |place| [
 
 ## The throw of `message`, then `label`, where the test's way on lands.
 thrown_items : LoweringBasics.Site, Thrown -> List(Assembly.Statement)
-thrown_items = |site, { message, label }| [
-	Emit.address_of(Rsi, LoweringBasics.text_label(site, message)),
+thrown_items = |site, { message, label }|
+	throw_items({ text: LoweringBasics.text_label(site, message), label })
+
+## The throw of the message whose text is at `text`, by the trap routine,
+## then `label`, where the test's way on lands.
+throw_items : { text : Str, label : Str } -> List(Assembly.Statement)
+throw_items = |{ text, label }| [
+	Emit.address_of(Rsi, text),
 	Emit.jmp(TypedLowering.trap_routine),
 	Emit.mark(label),
 ]

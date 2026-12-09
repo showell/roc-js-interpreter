@@ -1,7 +1,7 @@
 ## This module lowers JavaScript's operators and the conditional jumps
 ## that test a value: a binary operator on the stack's top two values
 ## (`binary_items`, the arithmetic, the comparisons, `+` of what isn't numbers), `===`
-## and `!==` of values whose kinds may differ (`dynamic_equality_items`), a
+## and `!==` of values whose kinds may differ (`equality_plan`), a
 ## unary operator on the top value (`unary_items`), and the jumps of `??`
 ## and a default, a `switch`'s case, an optional link, and `if`, the loops
 ## and the logical operators.
@@ -179,10 +179,7 @@ OperatorLowering :: [].{
 					|_| Powered({
 						left,
 						right,
-						checked: [
-							(kinds.0, left),
-							(kinds.1, right),
-						].keep_if(|(kind, _)| kind != Number).map(|(_, place)| place),
+						tests: number_tests([(kinds.0, left), (kinds.1, right)]),
 					}),
 					Number,
 				)
@@ -200,7 +197,7 @@ OperatorLowering :: [].{
 
 	## A bitwise operator on the two values on top (x86/README.md, "The
 	## bitwise operators"), its answer in the first's place: each operand
-	## made its 32-bit integer in its own place (`word_items`), then the
+	## made its 32-bit integer in its own place (`word_made_items`), then the
 	## operator on the low 32 bits of `rax` and `rcx` (or an immediate, for a
 	## side known before the program runs), the answer sign-extended from 32
 	## bits (`movsxd`), or for `>>>` its operand zero-extended first
@@ -278,7 +275,7 @@ OperatorLowering :: [].{
 	}
 
 	## `~` of the value on top, in its place: the operand made its 32-bit
-	## integer (`word_items`), its bits turned over, and the answer
+	## integer (`word_made_items`), its bits turned over, and the answer
 	## sign-extended from 32 bits, an `Integer` of
 	## `LoweringBasics.bitwise_not_kind`'s range (a double where a `try` is).
 	bitwise_not_items : LoweringBasics.Site,
@@ -640,20 +637,16 @@ OperatorLowering :: [].{
 		kinds = (LoweringBasics.kind_below(state, 1), LoweringBasics.kind_below(state, 0))
 		target = site.at + 2 + skip
 		label = LoweringBasics.place_label(site.context, target)
-		# `===` is false on `jne` or `jp`; `!==` when `je` holds and `jp`
-		# doesn't, past an `unordered` label; `runtime_strict_equal`'s boolean
-		# is false on `unequal`.
 		planned = |_| {
-			(jumps, unequal) = match operator {
-				StrictEqual => (WhenUnequal, Ne)
-				_ => (WhenEqual(LoweringBasics.inner_label(site, "unordered")), E)
+			jumps = match operator {
+				StrictEqual => WhenUnequal
+				_ => WhenEqual(LoweringBasics.inner_label(site, "unordered"))
 			}
 			EqualJumped({
 				left,
 				right,
 				label,
 				jumps,
-				unequal,
 				dispatch: jump_dispatch(site, { kinds, left, right }),
 			})
 		}
@@ -678,7 +671,7 @@ OperatorLowering :: [].{
 	## flags keeps `held`'s: CF and ZF are clear only when the first is the
 	## greater and neither is a NaN (`cmova`), and CF alone when the first is
 	## at least the second (`cmovae`), so an ordering with a NaN keeps
-	## `otherwise`, as JavaScript's false: this is that rule's one home.
+	## `otherwise`, as JavaScript's false.
 	selected_items : LoweringBasics.Site,
 	{
 		state : LoweringBasics.State,
@@ -776,12 +769,12 @@ OperatorLowering :: [].{
 				)
 			}
 			(Negate, Value) | (Plus, Value) => {
-				negated = match operator {
-					Negate => True
-					_ => False
+				sign = match operator {
+					Negate => Negated
+					_ => Kept
 				}
 				lowered(
-					|_| ValueNumbered({ top, negated }),
+					|_| ValueNumbered({ top, sign }),
 					LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Number),
 				)
 			}
@@ -1047,13 +1040,13 @@ OperatorLowering :: [].{
 		),
 
 		## `**` of the values at `left` and `right` by `runtime_power`, after
-		## the stop of each place in `checked`, whose value may not be a
-		## number.
+		## the stop of each place `tests` names, whose value may not be a
+		## number, each tested on its own.
 		Powered(
 			{
 				left : X86.Mem,
 				right : X86.Mem,
-				checked : List(X86.Mem),
+				tests : OperatorLowering.NumberTests,
 			},
 		),
 
@@ -1096,15 +1089,13 @@ OperatorLowering :: [].{
 
 		## `===` or `!==` of the values at `left` and `right` and the jump to
 		## `label` where it is false: on the `ucomisd`'s flags (`jumps`), or
-		## on `runtime_strict_equal`'s boolean, `unequal` where it is false, as
-		## `dispatch` says.
+		## on `runtime_strict_equal`'s boolean, as `dispatch` says.
 		EqualJumped(
 			{
 				left : X86.Mem,
 				right : X86.Mem,
 				label : Str,
 				jumps : OperatorLowering.EqualJumps,
-				unequal : X86.Condition,
 				dispatch : OperatorLowering.Dispatch,
 			},
 		),
@@ -1168,9 +1159,9 @@ OperatorLowering :: [].{
 		## `!` of the boolean at `top`: its lowest bit turned over.
 		BooleanNot(X86.Mem),
 
-		## Unary `+` or `-` (`negated`) of the value at `top`: made a number by
+		## Unary `+` (`Kept`) or `-` (`Negated`) of the value at `top`: made a number by
 		## `runtime_check_number`, its sign bit turned over for `-`.
-		ValueNumbered({ top : X86.Mem, negated : Bool }),
+		ValueNumbered({ top : X86.Mem, sign : [Kept, Negated] }),
 
 		## `typeof` of a value of a known kind: the string at `label`, boxed,
 		## at `top`.
@@ -1207,17 +1198,14 @@ OperatorLowering :: [].{
 			},
 		),
 
-		## `===` (`same` `E`, `parity` `Np`, `joined` `And`) or `!==` (`Ne`,
-		## `P`, `Or`) of the two numbers at `left` and `right`, the boolean at
-		## `left`: two doubles are equal when ZF is set and PF, the NaN's flag,
-		## is not.
+		## `===` (`Same`) or `!==` (`Flipped`) of the two numbers at `left`
+		## and `right`, the boolean at `left`: two doubles are equal when ZF is
+		## set and PF, the NaN's flag, is not.
 		NumbersEqual(
 			{
 				left : X86.Mem,
 				right : X86.Mem,
-				same : X86.Condition,
-				parity : X86.Condition,
-				joined : X86.AluOperation,
+				sense : [Same, Flipped],
 			},
 		),
 
@@ -1234,13 +1222,13 @@ OperatorLowering :: [].{
 		## `===` of two values whose kinds aren't both numbers or both
 		## booleans, the boolean at `left`: `false` when their kinds are
 		## known to differ (`Unequal`), else `runtime_strict_equal`'s answer
-		## (`Asked`), turned over for `!==` (`flipped`).
+		## (`Asked`), turned over for `!==` (`Flipped`).
 		DynamicallyEqual(
 			{
 				left : X86.Mem,
 				right : X86.Mem,
 				answer : [Unequal, Asked],
-				flipped : Bool,
+				sense : [Same, Flipped],
 			},
 		),
 
@@ -1411,7 +1399,9 @@ OperatorLowering :: [].{
 
 	## Where `===` or `!==` of two numbers jumps on the `ucomisd`'s flags:
 	## `===` when they are unequal (`jne` or `jp`), `!==` when they are equal
-	## (`je`, a NaN's `jp` going past to the `unordered` label).
+	## (`je`, a NaN's `jp` going past to the `unordered` label). Its slow
+	## way compares `runtime_strict_equal`'s boolean with `true`: `===` is
+	## false on `jne`, `!==` on `je`.
 	EqualJumps : [WhenUnequal, WhenEqual(Str)]
 
 	## How `Math.floor(a / b)` of two `Integer`s divides: by 1, an arithmetic
@@ -1444,25 +1434,31 @@ OperatorLowering :: [].{
 	operator_items : OperatorLowering.OperatorPlan -> List(Assembly.Statement)
 	operator_items = |plan|
 		match plan {
-			NumbersEqual({ left, right, same, parity, joined }) => [
-				Instruction(MovsdLoad({ to: Xmm0, from: left })),
-				Instruction(MovsdLoad({ to: Xmm1, from: right })),
-				Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
-				Instruction(Setcc({ condition: same, to: Al })),
-				Instruction(Setcc({ condition: parity, to: Cl })),
-				Instruction(MovzxByte({ to: Rax, from: Al })),
-				Instruction(MovzxByte({ to: Rcx, from: Cl })),
-				Instruction(
-					Alu({
-						operation: joined,
-						to: Rax,
-						from: Rcx,
-					}),
-				),
-				Emit.imm(Rcx, Boxing.false_bits),
-				Emit.plus(Rax, Rcx),
-				Emit.store(left, Rax),
-			]
+			NumbersEqual({ left, right, sense }) => {
+				(same, parity, joined) = match sense {
+					Same => (E, Np, And)
+					Flipped => (Ne, P, Or)
+				}
+				[
+					Instruction(MovsdLoad({ to: Xmm0, from: left })),
+					Instruction(MovsdLoad({ to: Xmm1, from: right })),
+					Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
+					Instruction(Setcc({ condition: same, to: Al })),
+					Instruction(Setcc({ condition: parity, to: Cl })),
+					Instruction(MovzxByte({ to: Rax, from: Al })),
+					Instruction(MovzxByte({ to: Rcx, from: Cl })),
+					Instruction(
+						Alu({
+							operation: joined,
+							to: Rax,
+							from: Rcx,
+						}),
+					),
+					Emit.imm(Rcx, Boxing.false_bits),
+					Emit.plus(Rax, Rcx),
+					Emit.store(left, Rax),
+				]
+			}
 			BooleansCompared({ left, right, condition }) =>
 				[
 					Emit.load(Rax, left),
@@ -1472,7 +1468,7 @@ OperatorLowering :: [].{
 				]
 					.concat(LoweringBasics.boolean_items)
 					.append(Emit.store(left, Rax))
-			DynamicallyEqual({ left, right, answer, flipped }) => {
+			DynamicallyEqual({ left, right, answer, sense }) => {
 				compared = match answer {
 					Unequal => [Emit.imm(Rax, Boxing.false_bits)]
 					Asked => [
@@ -1481,20 +1477,18 @@ OperatorLowering :: [].{
 						Emit.call(Runtime.strict_equal),
 					]
 				}
-				turned =
-					if flipped {
-						[
-							Instruction(
-								AluImm({
-									operation: Xor,
-									to: Rax,
-									value: 1,
-								}),
-							),
-						]
-					} else {
-						[]
-					}
+				turned = match sense {
+					Flipped => [
+						Instruction(
+							AluImm({
+								operation: Xor,
+								to: Rax,
+								value: 1,
+							}),
+						),
+					]
+					Same => []
+				}
 				compared.concat(turned).append(Emit.store(left, Rax))
 			}
 			SameJumped({ answer, label }) => [
@@ -1591,15 +1585,22 @@ OperatorLowering :: [].{
 						})
 				}
 			}
-			Powered({ left, right, checked }) =>
-				checked
-					.join_map(|place| numbers_tested_items([place], Runtime.not_a_number_stop))
-					.concat([
-						Emit.load(Rdi, left),
-						Emit.load(Rsi, right),
-						Emit.call(Runtime.power),
-						Emit.store(left, Rax),
-					])
+			Powered({ left, right, tests }) => {
+				# Each place's test loads the least tag's bits itself.
+				tested = match tests {
+					Untested => []
+					Tested(places) =>
+						places.join_map(
+							|place| numbers_tested_items([place], Runtime.not_a_number_stop),
+						)
+				}
+				tested.concat([
+					Emit.load(Rdi, left),
+					Emit.load(Rsi, right),
+					Emit.call(Runtime.power),
+					Emit.store(left, Rax),
+				])
+			}
 			Bitwise({ first, second, loaded, operation, stored }) => {
 				loading = match loaded {
 					Constant(word) => Emit.imm(Rax, word)
@@ -1651,23 +1652,18 @@ OperatorLowering :: [].{
 							.append(Emit.jcc(read.fails, label)),
 					},
 				)
-			EqualJumped(
-				{
-					left,
-					right,
-					label,
-					jumps,
-					unequal,
-					dispatch,
-				},
-			) => {
-				jumped = match jumps {
-					WhenUnequal => [Emit.jcc(Ne, label), Emit.jcc(P, label)]
-					WhenEqual(unordered) => [
-						Emit.jcc(P, unordered),
-						Emit.jcc(E, label),
-						Emit.mark(unordered),
-					]
+			EqualJumped({ left, right, label, jumps, dispatch }) => {
+				# `runtime_strict_equal`'s boolean is false on `unequal`.
+				(jumped, unequal) = match jumps {
+					WhenUnequal => ([Emit.jcc(Ne, label), Emit.jcc(P, label)], Ne)
+					WhenEqual(unordered) => (
+						[
+							Emit.jcc(P, unordered),
+							Emit.jcc(E, label),
+							Emit.mark(unordered),
+						],
+						E,
+					)
 				}
 				dispatched_items(
 					dispatch,
@@ -1841,22 +1837,20 @@ OperatorLowering :: [].{
 				),
 				Emit.store(top, Rax),
 			]
-			ValueNumbered({ top, negated }) => {
-				turned =
-					if negated {
-						[
-							Emit.imm(Rcx, (0x8000000000000000).to_i64_wrap()),
-							Instruction(
-								Alu({
-									operation: Xor,
-									to: Rax,
-									from: Rcx,
-								}),
-							),
-						]
-					} else {
-						[]
-					}
+			ValueNumbered({ top, sign }) => {
+				turned = match sign {
+					Negated => [
+						Emit.imm(Rcx, (0x8000000000000000).to_i64_wrap()),
+						Instruction(
+							Alu({
+								operation: Xor,
+								to: Rax,
+								from: Rcx,
+							}),
+						),
+					]
+					Kept => []
+				}
 				[Emit.load(Rax, top), Emit.call(Runtime.check_number)]
 					.concat(turned)
 					.append(Emit.store(top, Rax))
@@ -2226,7 +2220,7 @@ word_operation_items : OperatorLowering.WordOperation -> List(Assembly.Statement
 word_operation_items = |operation| {
 	extended = Instruction(Movsxd({ to: Rax, from: Rax }))
 	match operation {
-		Combined({ operation: alu, operand, extended: signed }) => {
+		Combined({ operation: alu, operand, extended: sign_extended }) => {
 			combined = match operand {
 				Immediate(word) => [
 					Instruction(
@@ -2248,7 +2242,7 @@ word_operation_items = |operation| {
 					),
 				]
 			}
-			if signed {
+			if sign_extended {
 				combined.append(extended)
 			} else {
 				combined
@@ -2411,28 +2405,21 @@ equality_plan : {
 	right : X86.Mem,
 } -> OperatorLowering.OperatorPlan
 equality_plan = |{ operator, kinds, left, right }| {
-	flipped = match operator {
-		StrictNotEqual => True
-		_ => False
+	sense = match operator {
+		StrictNotEqual => Flipped
+		_ => Same
 	}
 	match kinds {
-		(Number, Number) if flipped =>
-			NumbersEqual({
+		(Number, Number) => NumbersEqual({ left, right, sense })
+		(Boolean, Boolean) =>
+			BooleansCompared({
 				left,
 				right,
-				same: Ne,
-				parity: P,
-				joined: Or,
+				condition: match sense {
+					Same => E
+					Flipped => Ne
+				},
 			})
-		(Number, Number) => NumbersEqual({
-			left,
-			right,
-			same: E,
-			parity: Np,
-			joined: And,
-		})
-		(Boolean, Boolean) if flipped => BooleansCompared({ left, right, condition: Ne })
-		(Boolean, Boolean) => BooleansCompared({ left, right, condition: E })
 		(one, other) => {
 			answer =
 				if one != other and one != Value and other != Value {
@@ -2440,7 +2427,7 @@ equality_plan = |{ operator, kinds, left, right }| {
 				} else {
 					Asked
 				}
-			DynamicallyEqual({ left, right, answer, flipped })
+			DynamicallyEqual({ left, right, answer, sense })
 		}
 	}
 }
