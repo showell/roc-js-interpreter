@@ -2,10 +2,10 @@
 
 The code here was written by AI coding agents (Claude), with human supervision.
 
-**Decided 2026-12-08:** the maintainer took every lean below (D1 to D7). D1's layout waits on the pinned Roc's source (section 7); D5 changes city's Roc contestant to do Kava's lookups (`has` then `get`), and city's x86 verdict is rerun after. Nothing here is built yet; slice 1 comes first.
+**Decided 2026-12-08:** the maintainer took every lean below (D1 to D7). D1's layout is confirmed against the pinned Roc's source (section 7, 2026-12-09); D5 changes city's Roc contestant to do Kava's lookups (`has` then `get`), and city's x86 verdict is rerun after. Nothing here is built yet; slice 1 comes first.
 
 **Summary.**
-1. A Map or a Set is a record over two blocks: its **entries**, 16 bytes each (key word, value word), kept dense in insertion order, and a **bucket index**, 8 bytes each (distance and fingerprint, entry number), robin-hood probed. That is the Dict layout of a Roc source checkout, and it is the race's fairness target. That checkout is not the pinned Roc's source, so the layout is unverified for the pin (section 7).
+1. A Map or a Set is a record over two blocks: its **entries**, 16 bytes each (key word, value word), kept dense in insertion order, and a **bucket index**, 8 bytes each (distance and fingerprint, entry number), robin-hood probed. That is the pinned Roc's Dict layout (15177e9, read in section 7), and it is the race's fairness target.
 2. Keys are kava's only: a string (hashed from its bytes, compared by fingerprint and then by bytes) or an integer (the raw `i64`, which needs no canonical form). Values are stored as Objects.roc's entries already store them, so a Map adds no new value encoding.
 3. The runtime is one new module, `wasm/roc/Maps.roc`, with seven routines. Its lowering is one new module, `wasm/roc/LowerMaps.roc`, with one entry point. Every other lowering site only recognises a Map kind and hands it on.
 4. **Slice 1 must close a hole in PassReset first.** Lower.roc's `reset_view` ends in `_ => Inert`, and an `Inert` method call is allowed, so a Map loop would be proved and its pass's heap reused: a use after free. Maps leak through slice 3, and slice 4 frees them under rule O1 once x86's Escapes treats `new Map()` as a site.
@@ -80,13 +80,13 @@ A bucket is 8 bytes:
 - `dist_and_fingerprint: u32`: the distance from the key's home bucket plus one, times 256, plus the hash's low 8 bits;
 - `entry: u32`: the entry's number.
 
-These are the checkout's `DictBucket` and its constants (`dict_dist_inc` 256, fingerprint mask 255). The bucket count is a power of two, at least 8. A key's home bucket is the hash's top bits (`hash >> shift`). Insertion is robin hood: a key that has come further takes the place of one that has come less far, and the displaced bucket moves on. Deletion shifts the following buckets back while their distance is above 1, so the index never holds a tombstone; only the entries do.
+These are the checkout's `DictBucket` and its constants (`dict_dist_inc` 256, fingerprint mask 255). The bucket count is a power of two, at least 8. A key's home bucket is the hash's top bits (`hash >> shift`). Insertion places the new bucket where its probe stopped and moves every bucket after it, up to the next empty one, one place on (Roc's `dict_place_and_shift_up`). Deletion shifts the following buckets back while their distance is above 1, so the index never holds a tombstone; only the entries do.
 
-A probe compares the fingerprint first and reads the key only when it matches. For strings that is one `i64` compare (the same string value), then the byte counts, then the bytes (Strings.roc's `equal`). The probe ends at an empty bucket or at one whose distance is below the probe's own.
+A probe compares the fingerprint first and reads the key only when it matches. For strings that is one `i64` compare (the same string value), then the byte counts, then the bytes (Strings.roc's `equal`). The probe ends at the first bucket whose whole word (distance and fingerprint) is below the probe's; an empty bucket's word is 0.
 
 ### Hashing
 
-- **An integer key:** multiply by 2^64/φ (x86's constant in Collections.roc) and take the top bits by `shift`.
+- **An integer key:** multiply by 2^64/φ (x86's constant in Collections.roc) and take the top bits by `shift`. This is js-x86's mix, not Roc's: Roc hashes an `I64` with wyhash (section 7).
 - **A string key:** hashed from its bytes on every operation, since wasm's string has no hash word (StringLayout.roc: two words, then UTF-8). The function is D3. It masks the last word by the byte count rather than trusting the padding, since I didn't verify that `concat`'s reused blocks keep StringLayout's zero padding.
 
 ### Growth and compaction
@@ -226,16 +226,51 @@ After slice 3, no Map or Set use in city refuses. The remaining blockers are oth
 
 ## 7. Fairness with Roc on wasm
 
-**The source read is not the pin's.** I read Dict in the box's `repos:roc` checkout (d6312ed7c4, 2026-09-16, src/build/roc/Builtin.roc: `Dict(k, v) :: [HashMap({ entries, buckets, max_entries_before_grow, shifts })]`, the `dict_*` helpers near line 21280). The pinned Roc is 0.1.0_RC1, built from source 15177e9 (benchmark_races/city/README.md, item 8), and that commit is not in repos:roc's history (`git show 15177e9:...` fails). **Everything below about Roc's Dict is unverified for the pin.**
+### Roc's Dict at the pin (read 2026-12-09)
 
-To check it, fetch roc-lang/roc into repos:roc (`git_fetch`) and read `15177e9:src/build/roc/Builtin.roc` for Dict and the Zig host's `hasher_finish` for the hash. This is the first step of slice 1, before D1 is taken as settled.
+**The source read is the pin's.** `roc-version` is `0.1.0_RC1`, which is commit 15177e9 (quality_assurance/check_native_host_matches_roc_glue.shale, `RELEASE_COMMITS`). Its source tree is the box's `tools:roc-15177e9`; this section reads its src/build/roc/Builtin.roc (Dict at line 6131, the `dict_*` helpers at lines 23933-24363) and src/builtins/hash.zig. The earlier draft read `repos:roc` (d6312ed7c4, 2026-09-16), which is not the pin. Its Dict helpers are the same in every constant and step listed below; its hash.zig differs only in how short inputs are framed, with the same result.
 
-**What the checkout shows** (ankerl's unordered_dense):
+**The value.** `Dict(k, v) :: [HashMap({ entries : List((k, v)), buckets : List({ dist_and_fingerprint : U32, entry_index : U32 }), max_entries_before_grow : U64, shifts : U8 })]`. `Set(item)` is `Dict(item, {})`, so a Set's entry is its key alone.
 
-- dense `entries: List((k, v))` in insertion order;
-- 8-byte `{ dist_and_fingerprint: U32, entry_index: U32 }` buckets with robin hood, at most 4/5 full, 8 buckets first, home by the hash's top bits;
-- `remove` moves the last entry into the hole, so order changes;
-- the hash is the host's seeded `hasher_finish`.
+**The constants.**
+
+| Name | Value | Meaning |
+|---|---|---|
+| `dict_dist_inc` | 256 | one step of distance in a bucket's word |
+| `dict_fingerprint_mask` | 255 | the word's low byte is the fingerprint |
+| `dict_initial_shifts` | 61 | 8 buckets |
+| `dict_min_shifts` | 32 | at most 2^32 buckets |
+| `dict_shifts_mask`, `dict_runtime_seed_bit` | 127, 128 | `shifts`' low 7 bits are the shift; its high bit says which seed built the buckets (below) |
+| room | `bucket_count * 4 / 5`, integer division | 8 buckets hold 6, 16 hold 12, 32 hold 25, 64 hold 51 |
+
+**The index.**
+
+- A key's hash `h` gives its home bucket `h >> shift` (the top bits) and its first word `(h & 255) | 256`: distance 1, fingerprint the low byte. An empty bucket's word is 0.
+- **Find** (`dict_find_from`) walks from home, adding 256 to the probe's word at each step, wrapping at the end. At a bucket whose word equals the probe's, it reads the entry's key and compares; a match is found, a mismatch walks on. It stops, missing, at the first bucket whose word is below the probe's (an empty bucket is 0, so it stops there too). The comparison is of the whole word, distance and fingerprint together, not of distances alone.
+- **Insert** of a missing key takes the bucket where find stopped. If `len(entries) < room`, the entry is appended and the new bucket placed there; every bucket from that one up to the first empty bucket moves one place on, its distance plus 1 (`dict_place_and_shift_up`). A key already present has its pair replaced in place, so its order is kept.
+- **Growth** comes on the insert of a missing key when `len(entries) == room`: the smallest bucket count whose room holds `len + 1` (in effect, double), new buckets, and every entry's key **rehashed** into them in entry order (`dict_fill_buckets_from_entries`, the same placement as insert). Then the key is found again in the grown index before it is placed, so a growing insert hashes its key twice. The entries list is reserved to the new room (`List.reserve`).
+- **The first insert.** `Dict.empty()` has no buckets and room 0, so the first insert grows to 8 buckets and room 6.
+- **Remove** (`dict_remove_bucket_data`) shifts the following buckets back one place while their distance is 2 or more (word at least 512), each word minus 256, and empties the last. It then **swap-removes**: the last entry moves into the removed entry's place, its key is hashed again, and the index is scanned from that key's home for the bucket naming the last entry, which is changed to name the hole. So a remove can cost a second hash, and it changes the walk order of what remains.
+
+**The hash** (src/builtins/hash.zig): wyhash, with 64-bit multiplies folded to 64 bits from their 128-bit product (`mum`), over the primes `0xa0761d6478bd642f`, `0xe7037ed1a0b428db`, `0x8ebc6af09c88c6e3`, `0x589965cc75374cc3`, `0x1d8e4e27c47d124f`. A key's hash is `hasher_finish(to_hash(key, hasher_start(seed)))`, two wyhash passes:
+
+1. **A string key** (`hasher_write_str`): wyhash, seeded, of one domain byte `0x10`, the byte count as a little-endian `u64`, then the UTF-8 bytes. It reads 32 bytes a round, then the rest by its length (cases 0 to 31).
+2. **An `I64` key** (`hasher_write_i64`): the same, with domain byte `0x0a` and the 8 little-endian bytes (17 bytes in all).
+3. **The finish** (`hasher_finish`): wyhash, seeded with step 1's or 2's result, of the domain byte `0xff` and a zero `u64` (9 bytes).
+
+**The seed.** `dict_pseudo_seed` is the address of a builtin function with bit 63 set. On wasm it is constant for a build (a table index). `shifts`' high bit selects it (1) or seed 0 (a compile-time constant Dict); an insert into a seed-0 Dict rebuilds its buckets with the runtime seed first. Every insert of a missing key reads the seed once to check the bit (`dict_prepare_for_insert`).
+
+**On wasm,** Roc's backend calls these Zig builtins compiled to wasm (WasmCodeGen.zig `emitHasherLowLevel`), so each hash is two calls, and `mum`'s 128-bit product is built from 64-bit multiplies, since wasm has no wide multiply.
+
+**What the earlier draft had wrong:**
+
+- It took the probe's stop to be "a bucket whose distance is below the probe's own"; it is a bucket whose whole word is below the probe's.
+- It described insertion as robin-hood swapping; Roc places the new bucket and shifts the run after it up to the next empty bucket. The resulting index is the same; the code to copy is the shift.
+- Its integer hash (multiply by 2^64/φ, take the top bits) is js-x86's, not Roc's. Roc hashes an `I64` with the same two wyhash passes as a string.
+- It did not say that growth and remove each hash a key a second time, or that the first insert grows from no buckets.
+- It called the hash "the host's seeded `hasher_finish`"; it is a builtin (hash.zig), not the host's, and the seed is fixed per build on wasm.
+
+**What D1 and D3 become.** D1 (the robin-hood index) holds as written: the layout, the constants and the probe are Roc's. D3's "word-at-a-time multiply-and-fold" describes wyhash itself; matching Roc exactly means wyhash with its two passes, and a single pass of the same rounds would hash cheaper than Roc does.
 
 **What fairness requires:**
 
@@ -263,7 +298,6 @@ To check it, fetch roc-lang/roc into repos:roc (`git_fetch`) and read `15177e9:s
 
 ## Unverified, for the first lane to check
 
-- **The pinned Roc's Dict and hash** (15177e9; section 7).
 - The bytecode of a destructured `for ... of` head over a Map.
 - Whether `concat`'s strings keep their zero padding. The hash masks by the byte count regardless.
 - That LowerStack's conversions bring a walk's `Integer` key into every typed local it reaches.
@@ -276,7 +310,7 @@ To check it, fetch roc-lang/roc into repos:roc (`git_fetch`) and read `15177e9:s
 - (a) The checkout's Roc layout: robin hood with fingerprints, 4/5 full.
 - (b) js-x86's: linear-probe slots built lazily, with a linear search below 8 entries.
 
-*Lean (a), once the pin's source confirms it.* It is unverified for 15177e9. If the pin differs, the lean follows the pin.
+*Lean (a).* Confirmed against 15177e9 on 2026-12-09 (section 7).
 
 **D2. Delete.**
 - (a) Tombstones, with compaction gated by the `walks` count. JavaScript's order is kept.
