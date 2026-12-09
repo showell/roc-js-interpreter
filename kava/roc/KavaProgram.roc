@@ -15,6 +15,7 @@ import KavaContracts
 import KavaCostCheck
 import KavaFacts
 import KavaOwnership
+import KavaOwnershipExpects
 import KavaReader
 import KavaRules
 import KavaState
@@ -76,7 +77,8 @@ KavaProgram :: [].{
 			KavaRules.claims_measured(reader)?
 		}
 		KavaRules.ghosts_kept_apart(reader)?
-		tree = KavaOwnership.tree_in(reader)?
+		tree = KavaOwnership.tree_of(reader, ExpectsAsCode)?
+		KavaOwnershipExpects.expects_read_only(reader)?
 		# The rules that resolve a name find its variable here, read once from
 		# the tree. The defaults rule reads them before the ownership rules
 		# run, so no program it refuses pays for those, and no default of a
@@ -106,11 +108,7 @@ KavaProgram :: [].{
 			}
 			proved = KavaTyping.found_in(reader, tree)?
 			required_ranges = match contracted {
-				Contracted(kept) => KavaContracts.proved_in({
-					reader,
-					tree,
-					bindings: kept,
-				})?
+				Contracted(kept) => KavaContracts.proved_in({ reader, tree, bindings: kept })?
 				Uncontracted => Dict.empty()
 			}
 			{ typing: proved, required_ranges }
@@ -123,7 +121,7 @@ KavaProgram :: [].{
 		compiled = if reader.expects.is_empty() {
 			tree
 		} else {
-			KavaOwnership.tree_of(reader, KavaState.expect_statements(reader))?
+			KavaOwnership.tree_of(reader, ExpectsCut)?
 		}
 		is_stated = |trap| reader.expects.any(
 			|expected| KavaState.is_place_inside(expected.span, trap.at),
