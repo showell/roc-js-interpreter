@@ -39,7 +39,10 @@
 -- inline-past-conversions.kava holds calls inlined past an argument's
 -- `divTrunc` and the calls whose callee the walk can't find (Inlining.roc);
 -- integer-narrow-divisions.kava holds each division done narrow and each
--- one refused, with its reason (Lowering.roc's `division_remarks`). For each program of KAVA_FACTS it prints `js-x86 kava "<program>"
+-- one refused, with its reason (Lowering.roc's `division_remarks`);
+-- requires-ranges.kava holds remainders made unsigned or narrow by a proved
+-- `requires` alone (Lowering.roc's `parameter_kind`), beside the near misses
+-- that stay signed. For each program of KAVA_FACTS it prints `js-x86 kava "<program>"
 -- facts`, held to `<name>.kava.facts` beside it: sum_i32.kava's typed
 -- slots and parameter are Integers of the i32 range (x86/INTEGERS.md,
 -- slice 2), and its traps are x86/roc/TypedLowering.roc's, which
@@ -75,6 +78,7 @@ const KAVA = {
   ["kava/tests/integer-select.kava"] = " integer-select applied:cmov ",
   ["kava/tests/inline-past-conversions.kava"] = " inline-call:0 applied:within-share ",
   ["kava/tests/integer-narrow-divisions.kava"] = " narrow-divide applied:div32 ",
+  ["kava/tests/requires-ranges.kava"] = " narrow-divide applied:div32 ",
 }
 named_files(WHO, "KAVA", keys(KAVA))
 
