@@ -3027,7 +3027,9 @@ shapes_after_items = |site, { instruction, before, after, planned }| {
 				Ok(Ready(held)) => held
 				_ => Undefined
 			}
-			ShapeGuards.written_items(site, { planned, slot, kind })
+			ShapeGuards.shape_guards_items(
+				ShapeGuards.written_guards(site, { planned, slot, kind }),
+			)
 		}
 		Err(NoWrite) => []
 	}
@@ -4030,7 +4032,9 @@ code_walk = |
 					}
 				if emit {
 					$body = $body.concat(
-						ShapeGuards.entry_items(entry_site, { planned: shaped, kind_of }),
+						ShapeGuards.shape_guards_items(
+							ShapeGuards.entry_guards(entry_site, { planned: shaped, kind_of }),
+						),
 					)
 				}
 			}
