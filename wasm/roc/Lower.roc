@@ -1014,7 +1014,8 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 		integers,
 		scalars: Placed($places),
 	}
-	# Each loop-invariant product's local, after the others; none before a
+	# Each loop-invariant product's two locals, the product and whether it is
+	# past its range (`Hoisted`), after the others; none before a
 	# loop whose instruction before it a branch-free `if` lowers, which
 	# `hoists_added` never sees.
 	in_free = |place|
@@ -1024,13 +1025,16 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 	for invariant in context.invariants {
 		if !in_free(invariant.before) {
 			local = parameters + $locals.len()
-			$locals = $locals.append(I64)
-			$hoisted = $hoisted.insert(invariant.at, local)
+			outside = local + 1
+			$locals = $locals.concat([I64, I32])
+			$hoisted = $hoisted.insert(invariant.at, { product: local, outside })
 			earlier = $hoists.get(invariant.before) ?? []
 			$hoists = $hoists.insert(invariant.before, [])
 			$hoists = $hoists.insert(
 				invariant.before,
-				earlier.append({ local, left: invariant.left, right: invariant.right }),
+				earlier.append(
+					{ local, outside, at: invariant.at, left: invariant.left, right: invariant.right },
+				),
 			)
 		}
 	}

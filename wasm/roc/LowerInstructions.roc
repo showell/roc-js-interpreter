@@ -178,13 +178,7 @@ LowerInstructions :: [].{
 		)
 		# Each loop-invariant product of the loop after this instruction, made
 		# into its local (`invariant_products`).
-		hoisted = (context.hoists.get(at) ?? []).join_map(
-			|hoist|
-				LowerOperators.checked_product_instructions({
-					left_instructions: operand_instructions(hoist.left),
-					right_instructions: operand_instructions(hoist.right),
-				}).append(LocalSet(hoist.local)),
-		)
+		hoisted = (context.hoists.get(at) ?? []).join_map(|hoist| hoist_instructions(context, hoist))
 		made = { ..presized, out: presized.out.concat(hoisted) }
 		bounded = match trap {
 			Ok(found) => found.scalar == Whole64 and context.bounded_steps.contains(at)
@@ -192,7 +186,10 @@ LowerInstructions :: [].{
 		}
 		# A product LowerProducts.roc's `small_products` proves needs no check.
 		small = context.small_products.contains(at)
-		if bounded or small or LowerTraps.index_sum_trap(context, { at, low: made }).is_ok() {
+		# A hoisted product's range was tested where it was made
+		# (`hoisted_product`).
+		hoisted_read = hoisted_product(context, { at, low: guarded }).is_ok()
+		if bounded or small or hoisted_read or LowerTraps.index_sum_trap(context, { at, low: made }).is_ok() {
 			Ok(made)
 		} else {
 			Ok(LowerTraps.range_guarded(context, { low: made, trap, instruction }))
@@ -396,6 +393,64 @@ presize_added = |context, { at, low }| {
 		],
 	])
 	{ ..low, out: low.out.concat(code) }
+}
+
+## A loop-invariant product made before its loop (`invariant_products`):
+## the product into its local, then its range tested once, the answer (1
+## when past the range) into the `i32` local beside it, which its `*` reads
+## at each step (`hoisted_product`). Neither traps here: the product
+## saturates (`checked_product_instructions`), so a loop that never reaches
+## its `*` traps nowhere, and one that does traps at the `*`, as before.
+hoist_instructions : Context, LowerTypes.Hoist -> List(Wasm.Instruction)
+hoist_instructions = |context, hoist| {
+	made = LowerOperators.checked_product_instructions({
+		left_instructions: operand_instructions(hoist.left),
+		right_instructions: operand_instructions(hoist.right),
+	}).append(LocalSet(hoist.local))
+	test = match context.code.ops.get(hoist.at) {
+		Ok(operation) =>
+			match LowerTraps.trap_of(context, operation) {
+				Ok(found) if found.overflow != "" => [
+					LocalGet(hoist.local),
+					I64Const(found.range.low),
+					I64Sub,
+					I64Const(found.range.high - found.range.low),
+					I64GtU,
+				]
+				_ => [I32Const(0)]
+			}
+		Err(_) => [I32Const(0)]
+	}
+	made.concat(test).append(LocalSet(hoist.outside))
+}
+
+## The `*` at `at` as its step reads it when its loop made the product
+## before it (`invariant_products`): its two locals (`Hoisted`) and its range
+## trap's message, or `NotHoisted`, where the `*` makes and tests its product
+## itself. The one home of that choice: the step lowering reads the
+## answer here, and `range_guarded` is skipped for this `*` alone.
+hoisted_product : Context,
+	{ at : U64, low : Low } -> Try({ product : U64, outside : U64, message : Str }, [NotHoisted])
+hoisted_product = |context, { at, low }| {
+	place = match context.code.ops.get(at) {
+		Ok(Binary(Multiply, found)) => found
+		_ => return Err(NotHoisted)
+	}
+	locals = match context.hoisted.get(at) {
+		Ok(found) => found
+		Err(_) => return Err(NotHoisted)
+	}
+	message = match LowerTraps.trap_of(context, Binary(Multiply, place)) {
+		Ok(found) if found.scalar == Whole64 and found.overflow != "" => found.overflow
+		_ => return Err(NotHoisted)
+	}
+	size = low.stack_entries.len()
+	both = size >= 2
+		and low.stack_entries.drop_first(size - 2).all(|entry| entry.kind == Integer)
+	if context.small_products.contains(at) or !both {
+		return Err(NotHoisted)
+	}
+	Ok({ product: locals.product, outside: locals.outside, message })
 }
 
 ## A hoisted product's operand as `i64` code: its local, or its literal.
@@ -689,16 +744,25 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 			Err(_) => False
 		}
 		size = low.stack_entries.len()
-		both = size >= 2
-			and low.stack_entries.drop_first(size - 2).all(|entry| entry.kind == Integer)
-		match context.hoisted.get(at) {
-			# Its loop made the product before it (`invariant_products`).
-			Ok(local) if checked and both => {
+		match hoisted_product(context, { at, low }) {
+			# Its loop made the product, and tested its range, before it: the
+			# step reads the test's answer and traps as the `*` did.
+			Ok(hoisted) => {
 				ready = LowerStack.spill(low)
 				rest = { ..ready, stack_entries: ready.stack_entries.take_first(size - 2) }
-				Ok(LowerStack.push(rest, { kind: Integer, instructions: [LocalGet(local)] }))
+				test = List.join([
+					[LocalGet(hoisted.outside), If(Empty)],
+					LowerTraps.trap_call_instructions(context, { low: ready, message: hoisted.message }),
+					[End],
+				])
+				Ok(
+					LowerStack.push(
+						{ ..rest, out: rest.out.concat(test) },
+						{ kind: Integer, instructions: [LocalGet(hoisted.product)] },
+					),
+				)
 			}
-			_ => LowerOwned.string_kept(
+			Err(NotHoisted) => LowerOwned.string_kept(
 				context,
 				{
 					made: LowerOperators.binary_lowered(

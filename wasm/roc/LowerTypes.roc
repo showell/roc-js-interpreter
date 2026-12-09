@@ -246,11 +246,11 @@ LowerTypes :: [].{
 		selects : Dict(U64, Selected),
 		small_products : Set(U64),
 		# The products made before their loop (`invariant_products`), and once
-		# their locals are placed, each one's local by the place of its `*`, and
+		# their locals are placed, each one's locals by the place of its `*`, and
 		# each loop's products by the place of the instruction before it: empty
 		# but in the last lowering's body.
 		invariants : List(Invariant),
-		hoisted : Dict(U64, U64),
+		hoisted : Dict(U64, Hoisted),
 		hoists : Dict(U64, List(Hoist)),
 		# The loops whose passes hand the heap back (wasm/roc/PassReset.roc), each
 		# its head's place and the local its mark is saved in: empty but in the
@@ -284,11 +284,23 @@ LowerTypes :: [].{
 		right : Bytecode.Op,
 	}
 
-	## An invariant product made before its loop, into its own local.
+	## An invariant product made before its loop, into its own local, with
+	## whether it is past its range in an `i32` local beside it: the place of
+	## its `*` (whose trap names the range), and its two operands.
 	Hoist : {
 		local : U64,
+		outside : U64,
+		at : U64,
 		left : Bytecode.Op,
 		right : Bytecode.Op,
+	}
+
+	## A hoisted product's two locals, as its `*` reads them: the product, and
+	## the `i32` that is 1 when the product is past its range
+	## (`LowerInstructions.hoisted_product`).
+	Hoisted : {
+		product : U64,
+		outside : U64,
 	}
 
 	## A refusal, at a place.
