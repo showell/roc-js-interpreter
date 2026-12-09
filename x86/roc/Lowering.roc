@@ -303,6 +303,20 @@ Lowering :: [].{
 			},
 		),
 
+		## A fast copy's test of a store into a slot it keeps as `Int32Items`
+		## (`fast_before`): the side exit's `flip`, then the value at `from`
+		## tested for an array whose header says Int32, its tag `TagTested`
+		## (a `Value`'s) or `TagKnown` (an `Array`'s), a jump to `failed`
+		## when it isn't one (`int32_array_tested_items`).
+		FastStoreTested(
+			{
+				flip : Flip,
+				from : X86.Mem,
+				tag : [TagTested, TagKnown],
+				failed : Str,
+			},
+		),
+
 		## A slot's value copied into another as `made` says
 		## (`slot_copy_items`): a guard's copy into its fast slot, or the
 		## top's store into its slot.
@@ -733,6 +747,10 @@ Lowering :: [].{
 			GuardTested({ from, to, failed }) => int32_tested_items({ from, to, failed })
 			GuardArrayTested({ from, tag, failed, to }) =>
 				int32_array_tested_items({ from, tagged: tag, failed }).append(Emit.store(to, Rax))
+			FastStoreTested({ flip, from, tag, failed }) =>
+				flip_items(flip, failed).concat(
+					int32_array_tested_items({ from, tagged: tag, failed }),
+				)
 			SlotCopied(copy) => slot_copy_items(copy)
 			LoopExited({ copies, target }) => exit_copies_items(copies).append(JmpTo(target))
 			ByteTested(
@@ -4371,12 +4389,17 @@ code_walk = |
 							# A fast copy's test of a store (`fast_before`).
 							match valued.before.test {
 								Tested({ top, tagged, exit }) =>
-									flip_items(flip_of(site), exit.label).concat(
-										int32_array_tested_items({
-											from: top,
-											tagged,
-											failed: exit.label,
-										}),
+									LoweringBasics.site_items(
+										site,
+										|_| Lowering.lowering_items(
+											site,
+											FastStoreTested({
+												flip: flip_of(site),
+												from: top,
+												tag: tagged,
+												failed: exit.label,
+											}),
+										),
 									)
 								Untested => []
 							},
