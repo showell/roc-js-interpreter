@@ -508,7 +508,8 @@ LowerTypes :: [].{
 		Object(shape) => Fields.is_pending(Object(shape))
 		Map(_, value) | MapEntry(_, value) => Fields.is_pending(value)
 		MapWalk(walk) => Fields.is_pending(walk.holding)
-		Number | Integer | Text | Boolean | ArrayPush | ArrayJoin | TextSlice | TextRead(_) | Scalar(_) => False
+		Number | Integer | Text | Boolean | ArrayPush | ArrayJoin | Scalar(_) => False
+		TextSlice | TextRead(_) => False
 		Function(_) | Console | Log | Undefined | MathObject | MathMethod(_) => False
 		ClassTable(_) | MethodOf(_) | Conversion(_) | Process | NumberFunction => False
 		Set(_) | MapMethod(_) => False
@@ -619,7 +620,8 @@ LowerTypes :: [].{
 	is_collection : Kind -> Bool
 	is_collection = |kind| match kind {
 		Map(_, _) | Set(_) | MapMethod(_) | MapWalk(_) | MapEntry(_, _) => True
-		Number | Integer | Text | Boolean | Array(_) | ArrayPush | ArrayJoin | TextSlice | TextRead(_) => False
+		Number | Integer | Text | Boolean | Array(_) | ArrayPush | ArrayJoin => False
+		TextSlice | TextRead(_) => False
 		Object(_) | Scalar(_) | Function(_) | Console | Log | Undefined => False
 		MathObject | MathMethod(_) | ClassTable(_) | MethodOf(_) => False
 		Conversion(_) | Process | NumberFunction => False
