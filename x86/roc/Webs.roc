@@ -930,7 +930,9 @@ root_of = |parents, node| {
 
 ## Whether a load's register is read before it is written again, along
 ## the straight run after it: any statement but an instruction or a label
-## (a jump, a call) may read it.
+## (a jump, a call) may read it, and so may any instruction Moves takes to
+## read every register (`Moves.accesses`' `Opaque`: a `ret`, a raw jump or
+## call, a `syscall`, a 64-bit divide).
 load_read : List(Assembly.Statement), PlaceMove -> Bool
 load_read = |statements, load| {
 	var $at = load.at + 1
@@ -938,6 +940,10 @@ load_read = |statements, load| {
 	var $answer = True
 	while !$settled {
 		match statements.get($at) {
+			Ok(Instruction(instruction)) if Moves.accesses(instruction) == Err(Opaque) => {
+				$answer = True
+				$settled = True
+			}
 			Ok(Instruction(instruction)) => {
 				operands = InstructionTable.operands_of(instruction)
 				implicit = InstructionTable.form_of(instruction).implicit
