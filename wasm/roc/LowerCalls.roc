@@ -469,7 +469,11 @@ LowerCalls :: [].{
 	## `includes` whether `indexOf` found it.
 	read_lowered : Context, { low : Low, name : Str, count : U64 } -> Try(Low, Str)
 	read_lowered = |context, { low, name, count }| {
-		texts = if name == "charCodeAt" { 0 } else { 1 }
+		texts = if name == "charCodeAt" {
+			0
+		} else {
+			1
+		}
 		if count < texts or count > texts + 1 {
 			given = "${count.to_str()} arguments"
 			return Err("`${name}` of ${given} isn't compiled yet")
@@ -492,7 +496,11 @@ LowerCalls :: [].{
 				return Err("`${name}` of an index that is ${said} isn't compiled yet")
 			}
 		}
-		missing = if count == texts { [F64Const(0.0)] } else { [] }
+		missing = if count == texts {
+			[F64Const(0.0)]
+		} else {
+			[]
+		}
 		(called, kind, after) = match name {
 			"charCodeAt" => (Strings.char_code_at_routine, Number, [])
 			"indexOf" => (Strings.index_of_routine, Integer, [])

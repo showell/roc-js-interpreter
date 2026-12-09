@@ -144,8 +144,16 @@ write_module! = |given, finish| {
 					extra = runtime - Printing.routine_names.len()
 					# Strings.roc's reads come last, where a code calls one.
 					reads = Strings.reads_names.len()
-					arguments = if extra >= reads { extra - reads } else { extra }
-					read_names = if extra >= reads { Strings.reads_names } else { [] }
+					arguments = if extra >= reads {
+						extra - reads
+					} else {
+						extra
+					}
+					read_names = if extra >= reads {
+						Strings.reads_names
+					} else {
+						[]
+					}
 					Names.section(
 						compiled,
 						{

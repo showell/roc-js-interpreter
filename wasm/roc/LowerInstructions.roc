@@ -355,7 +355,8 @@ LowerInstructions :: [].{
 ## `character`, 1 or 2 UTF-16 units, as JavaScript's walk by code point
 ## gives) is set into the local of the depth it takes, and the place moved
 ## past its bytes.
-text_step : Context, { ready : Low, slot : U64, kinds : List(Kind) } -> {
+text_step : Context,
+{ ready : Low, slot : U64, kinds : List(Kind) } -> {
 	low : Low,
 	taken_kinds : List(Kind),
 	fall_kinds : List(Kind),
