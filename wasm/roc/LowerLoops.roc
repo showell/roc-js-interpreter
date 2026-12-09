@@ -124,11 +124,13 @@ LowerLoops :: [].{
 	## The product is made by `checked_product_instructions`, which never traps
 	## (a product past 2^53 saturates), so making it before a loop that runs no
 	## pass, or before a pass that never reaches the `*`, changes nothing. Its
-	## range is tested once there too, into an `i32` local, and the `*` reads
-	## that answer and traps on it (LowerInstructions' `hoist_instructions` and
-	## `hoisted_product`): the operands are the same values at every pass, so
-	## the locals hold what the `*` would make and test, and the trap fires
-	## where and when it fired before.
+	## range trap stays at the `*` (`range_guarded`, on the local read there):
+	## the operands are the same values at every pass, so the local holds what
+	## the `*` would make, and the trap fires where and when it fired before.
+	## Testing the range once at the hoist into an `i32` the `*` reads saved
+	## 0.3M of squares' 122.3M instructions a map (2026-12-09); dropping the
+	## per-step tests saves 27M there, which needs loop versioning or range
+	## facts (decide-then-emit, level 2).
 	invariant_products : List(Bytecode.Op), Set(U64) -> List(Invariant)
 	invariant_products = |ops, integer_slots| {
 		# An instruction SlotEffects.roc doesn't name: no product is hoisted.
