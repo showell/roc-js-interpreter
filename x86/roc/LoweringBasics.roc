@@ -1141,8 +1141,12 @@ LoweringBasics :: [].{
 	refusal : LoweringBasics.Site, Str -> Try(a, [Refused(Str)])
 	refusal = |site, why| {
 		named = LoweringBasics.function_name(site.context)
-		Err(Refused("${named}, instruction ${site.at.to_str()}: ${why}"))
+		Err(Refused(LoweringBasics.refusal_words(named, { at: site.at, why })))
 	}
+
+	## A refusal's words: its function's name, its place and why.
+	refusal_words : Str, { at : U64, why : Str } -> Str
+	refusal_words = |named, { at, why }| "${named}, instruction ${at.to_str()}: ${why}"
 
 	## An instruction that falls through to the next with `state`.
 	falling : List(Assembly.Statement), LoweringBasics.State -> LoweringBasics.Lowered
