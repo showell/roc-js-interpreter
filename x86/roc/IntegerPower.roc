@@ -2,7 +2,7 @@
 ## for js-x86 and js-to-wasm alike (kava/LANGUAGE.md, 2.2): Roc's
 ## `signed_pow_try` (Roc's Builtin.roc), by squaring and multiplying. It
 ## holds the algorithm's decisions as data each backend emits its own code
-## for: a negative exponent's answer by its base (`negative_way`), and the
+## for: a negative exponent's answer by its base (`negative_bases`), and the
 ## loop's steps in their order (`loop_steps`). `power` runs those same steps
 ## on Roc's integers, so the expects below hold the shape the backends read
 ## to Roc's answers, and kava's checked mode (`$kava_pow` in
@@ -16,16 +16,10 @@ IntegerPower :: [].{
 	## where Roc's `pow` crashes.
 	NegativeWay : [One, ByParity, Traps]
 
-	## The way of a negative exponent for `base`.
-	negative_way : I64 -> IntegerPower.NegativeWay
-	negative_way = |base|
-		if base == 1 {
-			One
-		} else if base == -1 {
-			ByParity
-		} else {
-			Traps
-		}
+	## The bases a negative exponent doesn't trap for, each with its way, in
+	## the order a backend tests them; every other base `Traps`.
+	negative_bases : List({ base : I64, way : IntegerPower.NegativeWay })
+	negative_bases = [{ base: 1, way: One }, { base: -1, way: ByParity }]
 
 	## One step of the loop, which starts with the result 1 and an exponent
 	## of at least 0: `Done` ends it when the exponent is 0; `MultiplyIfOdd`
@@ -40,7 +34,7 @@ IntegerPower :: [].{
 	loop_steps : List(IntegerPower.LoopStep)
 	loop_steps = [Done, MultiplyIfOdd, Halve, Done, Square, Again]
 
-	## `base ** exponent` within `range` by `negative_way` and `loop_steps`:
+	## `base ** exponent` within `range` by `negative_bases` and `loop_steps`:
 	## `Err(Overflow)` where a product leaves the range, `Err(Negative)`
 	## where a negative exponent traps.
 	power : {
@@ -50,7 +44,8 @@ IntegerPower :: [].{
 	} -> Try(I64, [Overflow, Negative])
 	power = |{ base, exponent, range }| {
 		if exponent < 0 {
-			return match IntegerPower.negative_way(base) {
+			listed = IntegerPower.negative_bases.find_first(|case| case.base == base)
+			return match listed.map_ok(|case| case.way) ?? Traps {
 				One => Ok(1)
 				ByParity => if exponent % 2 == 0 {
 					Ok(1)

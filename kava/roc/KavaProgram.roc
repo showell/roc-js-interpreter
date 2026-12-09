@@ -81,6 +81,7 @@ KavaProgram :: [].{
 		# the tree the ownership pass made.
 		bindings = KavaBindings.of(judged.tree)
 		KavaRules.defaults_held(bindings)?
+		KavaRules.math_held(bindings)?
 		KavaRules.handovers_held(reader, bindings)?
 		program_scope = KavaBindings.program_scope(judged.tree)
 		KavaRules.block_functions_held(bindings, program_scope)?

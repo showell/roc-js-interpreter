@@ -68,9 +68,9 @@ KavaCost :: [].{
 	##   `endsWith` read it whole at most;
 	## - an array's `push` (O(1) amortized) and `pop`, `at`, a string's
 	##   `charAt` and `charCodeAt`, and `Math`'s `floor`, `ceil`, `round`,
-	##   `trunc`, `abs`, `sign`, `sqrt`, `min`, `max` and `random` are
-	##   one each (a spread argument, `Math.max(...xs)`, costs its length as
-	##   every spread does).
+	##   `trunc`, `abs`, `sign`, `sqrt`, `min`, `max`, `random`, `fround` and
+	##   `imul` are one each (a spread argument, `Math.max(...xs)`, costs its
+	##   length as every spread does), and so are reads of `PI` and `E`.
 	##
 	## The static check (KavaCostCheck) refuses, in a claimed function and in
 	## whatever its cost depends on, a call of a method this table doesn't
@@ -308,7 +308,36 @@ KavaCost :: [].{
 			owners: ["Math"],
 			measure: One,
 		},
+		{
+			method: "fround",
+			owners: ["Math"],
+			measure: One,
+		},
+		{
+			method: "imul",
+			owners: ["Math"],
+			measure: One,
+		},
+		{
+			method: "PI",
+			owners: ["Math"],
+			measure: One,
+		},
+		{
+			method: "E",
+			owners: ["Math"],
+			measure: One,
+		},
 	]
+
+	## **THE ALLOW-LIST OF `Math`'S MEMBERS,** read from the cost table: a
+	## program reads `Math` only as `Math.<name>`, `<name>` one of these
+	## (KavaRules.math_held). `pow` is none: `**` is the integer power.
+	math_members : List(Str)
+	math_members = {
+		owned = KavaCost.builtins.keep_if(|builtin| builtin.owners.contains("Math"))
+		owned.map(|builtin| builtin.method)
+	}
 
 	## The builtins of the table that call their callback once an item
 	## (`xs.map(f)`): the static check (KavaCostCheck) takes their arguments
@@ -812,8 +841,27 @@ KavaCost :: [].{
 		"\n",
 	)
 
-	## The cost table names forty-six methods.
-	expect KavaCost.builtins.map(|builtin| builtin.method).len() == 47
+	## The cost table names fifty methods and members.
+	expect KavaCost.builtins.map(|builtin| builtin.method).len() == 50
+
+	## `Math`'s allowed members are the table's, with no `pow`.
+	expect
+		KavaCost.math_members == [
+			"floor",
+			"ceil",
+			"round",
+			"trunc",
+			"abs",
+			"sign",
+			"sqrt",
+			"min",
+			"max",
+			"random",
+			"fround",
+			"imul",
+			"PI",
+			"E",
+		]
 
 	## Every callback builtin is a method the table counts.
 	expect KavaCost.callback_methods.all(|method| KavaCost.is_costed_method(method))

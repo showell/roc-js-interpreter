@@ -67,46 +67,41 @@ import js.Lexer
 
 KavaTyping :: [].{
 
-	## The program's types judged: the traps found, or the first fault.
-	## The powers every program is held to, typed or not, the rules' one home
-	## for powers read from the tokens (LANGUAGE.md, 2.2): `**` is an
-	## integer power alone, so `Math.pow`, a power of numbers, is refused
-	## everywhere, and so is `**` in a program the type rules don't judge
-	## (`unjudged`): one with no types holds no i32 and no i64, not even a
-	## literal, which takes a type only from a typed place. A judged
-	## program's `**` is the type rules' (KavaTypingExpressions.operation).
-	powers_held : KavaState.State, Bool -> Try({}, Lexer.Fault)
-	powers_held = |reader, unjudged| {
-		allowed = KavaTypingSyntax.power_allowed
-		kind_at = |at| KavaState.token_at(reader, at).kind
-		var $at = 0
-		while $at < reader.tokens.len() {
-			token = KavaState.token_at(reader, $at)
-			is_operator = token.kind == Punct("**") or token.kind == Punct("**=")
-			is_math_pow = token.kind == Name("Math")
-				and $at + 2 < reader.tokens.len()
-				and kind_at($at + 1) == Punct(".")
-				and kind_at($at + 2) == Name("pow")
-			if is_math_pow {
-				return Err({
-					why: "type: `Math.pow` isn't an integer power: ${allowed}",
-					line: token.line,
-					column: token.column,
-				})
+	## Each `**`'s number literal operands as the source writes them, by the
+	## operator's place (KavaTypingTypes.TypedPlaces' `power_literals`).
+	power_literals : KavaState.State -> Dict(Ast.Where, { left : Str, right : Str })
+	power_literals = |reader| {
+		count = reader.tokens.len()
+		kind_at = |index| KavaState.token_at(reader, index).kind
+		literal_at = |index|
+			match kind_at(index) {
+				Number(_, _) => KavaState.one_line(reader, { first: index, past: index + 1 })
+				_ => ""
 			}
-			if is_operator and unjudged {
-				untyped = "a program with no types holds no i32 or i64"
-				return Err({
-					why: "type: this `**` isn't an integer power, since ${untyped}: ${allowed}",
-					line: token.line,
-					column: token.column,
-				})
+		var $found = Dict.empty()
+		for index in 0..<count {
+			token = KavaState.token_at(reader, index)
+			if token.kind == Punct("**") and index > 0 and index + 1 < count {
+				# The right operand's literal past its `(`s and its sign, the
+				# left's before its `)`s: the tree holds `(2.0)` and `-2.0` as the
+				# literal's value alone.
+				var $right = index + 1
+				is_opening = |at| kind_at(at) == Punct("(") or kind_at(at) == Punct("-")
+				while $right + 1 < count and is_opening($right) {
+					$right = $right + 1
+				}
+				var $left = index - 1
+				while $left > 0 and kind_at($left) == Punct(")") {
+					$left = $left - 1
+				}
+				texts = { left: literal_at($left), right: literal_at($right) }
+				$found = $found.insert({ line: token.line, column: token.column }, texts)
 			}
-			$at = $at + 1
 		}
-		Ok({})
+		$found
 	}
 
+	## The program's types judged: the traps found, or the first fault.
 	found_in : KavaState.State, Ast.Program -> Try(KavaTypingProved.Proved, Lexer.Fault)
 	found_in = |reader, tree| {
 		for met in reader.uses {
@@ -123,9 +118,26 @@ KavaTyping :: [].{
 		has_types = !reader.typed_names.is_empty() or !reader.signatures.is_empty()
 		is_untyped = !has_types and reader.typed_fields.is_empty()
 		is_unjudged = is_untyped and !uses_conversion
-		KavaTyping.powers_held(reader, is_unjudged)?
 		if is_unjudged {
-			return Ok(KavaTypingProved.nothing_proved)
+			# `**` is an integer power alone (LANGUAGE.md, 2.2), and a program
+			# the type rules don't judge, with no types, holds no i32 and no
+			# i64, not even a literal, which takes a type only from a typed
+			# place. A judged program's `**` is the type rules'
+			# (KavaTypingExpressions.operation); `Math`'s members are
+			# KavaRules.math_held's.
+			is_power = |token| token.kind == Punct("**") or token.kind == Punct("**=")
+			return match reader.tokens.find_first(is_power) {
+				Ok(power) => {
+					untyped = "a program with no types holds no i32 or i64"
+					allowed = KavaTypingSyntax.power_allowed
+					Err({
+						why: "type: this `**` isn't an integer power, since ${untyped}: ${allowed}",
+						line: power.line,
+						column: power.column,
+					})
+				}
+				Err(NotFound) => Ok(KavaTypingProved.nothing_proved)
+			}
 		}
 		placed = |index| {
 			here = KavaState.token_at(reader, index)
@@ -190,6 +202,7 @@ KavaTyping :: [].{
 			),
 			classes,
 			expects: reader.expects.map(|expected| expected.span),
+			power_literals: KavaTyping.power_literals(reader),
 		}
 		judged = KavaTypingFunctions.sweep_through(tree, typed_facts)
 		in_order = |findings, { body_findings, given }| {

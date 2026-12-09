@@ -1393,7 +1393,50 @@ KavaTypingExpressions :: [].{
 				(Ok((scalar, given)), NoTrap) => (given, Declared(scalar))
 				(Ok(_), _) => refused("`**=` isn't built: write `x = x ** e`")
 				(Err(NotAllowed), _) => {
-					refused("`${text()}` isn't an integer power: ${KavaTypingSyntax.power_allowed}")
+					# A literal quoted as the source writes it (`power_literals`):
+					# one past 2^53 is a number whose double rounds it. A whole
+					# number spelled `2.0` never gets here: the parser refuses it
+					# (Parser.operand_spelled).
+					written = walk.facts.power_literals.get(at) ?? { left: "", right: "" }
+					quoted = |code, source| match code {
+						Number(_) if source != "" => source
+						_ => KavaTypingSyntax.text_of(code)
+					}
+					power_text = "${quoted(left, written.left)} ** ${quoted(right, written.right)}"
+					# A literal past 2^53 in size, beside an integer: no integer type
+					# holds it (a double that large is a whole number), so it is out
+					# of range, as a literal elsewhere is.
+					is_past = |code| match code {
+						Number(value) => value > 9007199254740991.0 or value < -9007199254740991.0
+						_ => False
+					}
+					out_of_range = match (
+						KavaTypingShapes.shape_of(left_known),
+						KavaTypingShapes.shape_of(right_known),
+					) {
+						(Shaped(scalar, True), _) if is_power_type(scalar) and is_past(right) =>
+							Ok((scalar, quoted(right, written.right)))
+						(_, Shaped(scalar, True)) if is_power_type(scalar) and is_past(left) =>
+							Ok((scalar, quoted(left, written.left)))
+						_ => Err(InRange)
+					}
+					match out_of_range {
+						Ok((scalar, literal)) => {
+							range = if scalar == Whole32 {
+								KavaTypes.integer_range(Whole32)
+							} else {
+								KavaTypes.integer_range(Whole64)
+							}
+							named = KavaTypingShapes.name_of(scalar)
+							bounds = "from ${range.low.to_str()} to ${range.high.to_str()}"
+							none = "no integer type holds it"
+							refused("`${literal}` is out of ${named}'s range, ${bounds}: ${none}")
+						}
+						Err(InRange) => {
+							takes = KavaTypingSyntax.power_allowed
+							refused("`${power_text}` isn't an integer power: ${takes}")
+						}
+					}
 				}
 			}
 		}

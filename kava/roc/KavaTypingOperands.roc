@@ -76,7 +76,7 @@ KavaTypingOperands :: [].{
 			"instanceof",
 			"yield",
 		].contains(word)
-		Number(_) => True
+		Number(_, _) => True
 		Text(_) => True
 		TemplateWhole(_) => True
 		TemplateTail(_) => True

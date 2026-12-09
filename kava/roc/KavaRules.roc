@@ -25,6 +25,7 @@ import js.Lexer
 import Edits
 import KavaBindings
 import KavaChecks
+import KavaCost
 import KavaCostSize
 import KavaState
 import KavaTypes
@@ -403,6 +404,36 @@ KavaRules :: [].{
 	## pattern's that is no literal, since it runs, unseen, each time its
 	## pattern is given `undefined` (on every trip of a loop whose head holds
 	## it), where no rule (a contract's, a cost's) reads it.
+	## The first use of the global `Math` kava refuses, in every program,
+	## typed or not. **The allow-list:** a member read `Math.<name>`, `<name>`
+	## one of KavaCost.math_members; any other use (an alias, a computed
+	## member, a pattern's source, `Math` passed on, any other member) is
+	## refused, so no power of numbers gets in by another spelling.
+	math_held : KavaBindings.Bindings -> Try({}, Lexer.Fault)
+	math_held = |bindings| {
+		allowed = KavaCost.math_members
+		is_allowed = |found| match found.use {
+			Read(name) => allowed.contains(name)
+			Other => False
+		}
+		match bindings.math_uses.drop_if(is_allowed).first() {
+			Ok(found) => {
+				listed = Str.join_with(allowed.map(|name| "`${name}`"), ", ")
+				what = match found.use {
+					Read(name) => "`Math.${name}` isn't one of kava's `Math` members"
+					Other => "`Math` is read only as a member, `Math.<name>`"
+				}
+				powers = "`**` is the integer power, and any other power is a function of your own"
+				Err({
+					why: "math: ${what}, which are ${listed}: ${powers}",
+					line: found.at.line,
+					column: found.at.column,
+				})
+			}
+			Err(ListWasEmpty) => Ok({})
+		}
+	}
+
 	defaults_held : KavaBindings.Bindings -> Try({}, Lexer.Fault)
 	defaults_held = |bindings| match bindings.defaults.first() {
 		Ok({ at, kind: ParameterDefault({ function, parameter }) }) => {

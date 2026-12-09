@@ -2927,18 +2927,18 @@ power_routine_items = |scalar, range| {
 			[Emit.mark(here)].concat(code)
 		},
 	)
-	bases = [1, -1]
+	bases = IntegerPower.negative_bases
 	base_tests = bases.map_with_index(
-		|base, index| [
-			Emit.imm(Rcx, base),
+		|listed, index| [
+			Emit.imm(Rcx, listed.base),
 			Emit.cmp(Rdi, Rcx),
 			Emit.jcc(E, label("base_${index.to_str()}")),
 		],
 	)
 	base_ways = bases.map_with_index(
-		|base, index| {
+		|listed, index| {
 			even = label("even_base_${index.to_str()}")
-			way = match IntegerPower.negative_way(base) {
+			way = match listed.way {
 				One => [Emit.imm(Rax, 1), Emit.ret]
 				ByParity => [
 					Emit.imm(Rax, 1),

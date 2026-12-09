@@ -148,7 +148,7 @@ LowerOperators :: [].{
 				Again => [Br(0)]
 			},
 		)
-		way = |base_value| match IntegerPower.negative_way(base_value) {
+		way = |negative_way| match negative_way {
 			One => [I64Const(1)]
 			ByParity => [
 				I64Const(1),
@@ -161,26 +161,23 @@ LowerOperators :: [].{
 			]
 			Traps => trapped(trap.negative).append(I64Const(0))
 		}
-		negative = List.join([
-			[
-				LocalGet(base),
-				I64Const(1),
-				I64Eq,
-				If(Value(I64)),
-			],
-			way(1),
-			[
-				Else,
-				LocalGet(base),
-				I64Const(-1),
-				I64Eq,
-				If(Value(I64)),
-			],
-			way(-1),
-			[Else],
-			way(2),
-			[End, End],
-		])
+		# Each of IntegerPower's `negative_bases` tested in turn, its way in
+		# its `if`, and any other base's trap in the last `else`.
+		listed = IntegerPower.negative_bases
+		tested = listed.join_map(
+			|case| List.join([
+				[
+					LocalGet(base),
+					I64Const(case.base),
+					I64Eq,
+					If(Value(I64)),
+				],
+				way(case.way),
+				[Else],
+			]),
+		)
+		closed = List.repeat(End, listed.len())
+		negative = List.join([tested, way(Traps), closed])
 		code = List.join([
 			[
 				LocalGet(exponent),

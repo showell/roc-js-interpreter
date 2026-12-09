@@ -344,13 +344,13 @@ KavaTypingClasses :: [].{
 		second = KavaState.token_at(reader, field.initializer.first + 1).kind
 		is_whole = |value| value.div_trunc_by(1.0) == value
 		fits = match (field.shape, first) {
-			(Number, Number(_)) => count == 1
+			(Number, Number(_, _)) => count == 1
 			(Number, Punct("-")) => count == 2
-			(Whole32, Number(value)) => count == 1 and is_whole(value) and value <= 2147483647.0
+			(Whole32, Number(value, _)) => count == 1 and is_whole(value) and value <= 2147483647.0
 			(Whole32, Punct("-")) => count == 2
 			(
 				Whole64,
-				Number(value),
+				Number(value, _),
 			) => count == 1 and is_whole(value) and value <= 9007199254740991.0
 			(Whole64, Punct("-")) => count == 2
 			(Text, Text(_)) => count == 1

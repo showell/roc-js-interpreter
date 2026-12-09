@@ -136,7 +136,7 @@ ParserBasics :: [].{
 
 	token_text : Lexer.TokenKind -> Str
 	token_text = |kind| match kind {
-		Number(number) => NumberText.text_for(number)
+		Number(number, _) => NumberText.text_for(number)
 		Text(_) => "a string"
 		Name(text) => "`${text}`"
 		Punct(text) => "`${text}`"
