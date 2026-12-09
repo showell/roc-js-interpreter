@@ -36,7 +36,7 @@ function built_roc(who, app, name, mode, opts?)
   local stdin = "app=" .. app .. "\nname=" .. name .. "\nmode=" .. mode .. "\n"
   if has_key(o, "flags") then stdin = stdin .. "flags=" .. join(o.flags, ",") .. "\n" end
   if has_key(o, "allow") then stdin = stdin .. "allow=" .. join(o.allow, "|") .. "\n" end
-  local r = run({"shale", "--root", ".", "tools/roc_build.shale", "--args-stdin"}, {timeout_ms = 1800000, tail = 60, stdin = stdin})
+  local r = run({"shale", "--root", ".", "tools/roc_build.shale", "--args-stdin"}, {timeout_ms = 3660000, tail = 60, stdin = stdin})
   local exe = nil
   for l in lines(r.out) do
     if starts_with(l, "exe\t") then exe = sub(l, 5) else print(l) end

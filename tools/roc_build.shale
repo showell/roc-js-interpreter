@@ -219,7 +219,8 @@ function main()
   push(argv, "--output=" .. real(part) .. "/" .. NAME)
   if host ~= nil then argv = native_archive_argv(roc, APP, flags, made) end
   -- The whole output, since a warning's ● line can come before any tail.
-  local r = run(argv, {cwd = dirname(APP), timeout_ms = 1800000, whole = 50000000, nice = 19, want = WANT_ROC})
+  -- An hour: js-x86's release build took 30m22s at be75c4bd on this box's two cores.
+  local r = run(argv, {cwd = dirname(APP), timeout_ms = 3600000, whole = 50000000, nice = 19, want = WANT_ROC})
   if went_wrong(r.out, allow) or not exists(made) then
     print(join(last(lines(trim(r.out)), 200), "\n"))
     remove_tree(part)
