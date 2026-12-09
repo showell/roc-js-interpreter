@@ -45,8 +45,9 @@ KavaRules :: [].{
 	## - a claim needs its function's `size` generator, which measures it;
 	## - each name of its size is a parameter of its function: a body's
 	##   local, a top-level value or a name nothing declares is no size;
-	## - that parameter carries a type (a defaulted or a rest parameter is
-	##   left to the cost check's shape rule, whose fix comes first);
+	## - that parameter carries a type (a defaulted parameter is left to
+	##   `defaults_held`, a rest one to the cost check's shape rule, whose
+	##   fixes come first);
 	## - the type fits its use: a `.length` is an array's or a string's, and
 	##   a name by itself is a number's.
 	claims_measured : KavaState.State -> Try({}, Lexer.Fault)
@@ -143,8 +144,8 @@ KavaRules :: [].{
 
 	## Why a name of a claim's size is no size of a typed parameter, or ""
 	## when it is one. A defaulted or a rest parameter is judged too: the
-	## cost check's shape rule, which refuses it after, runs in no counted
-	## build.
+	## rule that refuses it after (`defaults_held`, or the cost check's
+	## shape rule, which runs in no counted build) comes later.
 	root_fault : KavaState.State,
 	{
 		costed : KavaState.Costed,
@@ -394,6 +395,45 @@ KavaRules :: [].{
 			}
 		}
 		Ok({})
+	}
+
+	## The first default value kava refuses (KavaBindings.Defaulted), in
+	## every mode: a parameter's, since a function takes exactly the
+	## parameters it declares and every call passes them all; and a
+	## pattern's that is no literal, since it runs, unseen, each time its
+	## pattern is given `undefined` (on every trip of a loop whose head holds
+	## it), where no rule (a contract's, a cost's) reads it.
+	defaults_held : KavaBindings.Bindings -> Try({}, Lexer.Fault)
+	defaults_held = |bindings| match bindings.defaults.first() {
+		Ok({ at, kind: ParameterDefault({ function, parameter }) }) => {
+			function_said = match function {
+				Named(name) => "`${name}`"
+				ConstructorOf(class_name) => "class `${class_name}`'s constructor"
+				Unnamed => "a function"
+			}
+			owner = match parameter {
+				Ok(name) => "${function_said}'s parameter `${name}`"
+				Err(NoName) => "a parameter of ${function_said}"
+			}
+			exactly = "a function takes exactly the parameters it declares"
+			fix = "drop the default and pass the value at the call"
+			Err({
+				why: "defaults: ${owner} has a default value, but ${exactly}: ${fix}",
+				line: at.line,
+				column: at.column,
+			})
+		}
+		Ok({ at, kind: PatternDefault }) => {
+			literal = "a number, a string, a boolean, `null` or `undefined`"
+			only = "a pattern's default is a literal (${literal}) or nothing"
+			fix = "read the item, then test it: `const v = a === undefined ? d : a`"
+			Err({
+				why: "defaults: this default value is no literal, and ${only}: ${fix}",
+				line: at.line,
+				column: at.column,
+			})
+		}
+		Err(ListWasEmpty) => Ok({})
 	}
 
 	## A function declared inside a block refused: JavaScript outside strict

@@ -1,4 +1,4 @@
-// refused: type: `f`'s parameter `xs` is i64[], and this call gives it no value (line 9, column 13)
+// refused: defaults: `u`'s parameter `n` has a default value, but a function takes exactly the parameters it declares: drop the default and pass the value at the call (line 2, column 12)
 function u(n = 0) {
   return n;
 }

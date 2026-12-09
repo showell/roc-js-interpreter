@@ -451,10 +451,6 @@ KavaTypingReasons :: [].{
 		ParameterOf(name, parameter) => "`${name}`'s parameter `${parameter}` is untyped"
 		ParametersOf(name) => "`${name}`'s parameters have no type"
 		NoParameterThere(name) => "`${name}` has no parameter there"
-		DefaultOf(
-			name,
-			parameter,
-		) => "it is the default of ${name}'s parameter `${parameter}`, which is untyped"
 		PatternDefault => "it is a default in a pattern, whose names have no type"
 		Thrown => "a `throw` hands it to an untyped `catch`"
 		Accumulated => "it would be `reduce`'s accumulator, an untyped parameter"

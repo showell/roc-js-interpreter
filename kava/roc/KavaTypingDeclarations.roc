@@ -224,42 +224,15 @@ KavaTypingDeclarations :: [].{
 		)
 	}
 
-	## F6: each parameter's default, walked and held. A typed parameter's is
-	## held to its type; an untyped one's may not be a changeable typed
-	## value, which the parameter would hand to untyped code (adversary pass
-	## 1, b07: `function u(a = XS) { a.length = 9 }`). The defaults inside a
-	## parameter's pattern are F8's.
-	parameter_defaults_held : KavaTypingSweep.Sweep,
-	{
-		binding : Ast.ParameterBinding,
-		function_name : Str,
-		typed : List({ name : Str, binding : KavaTypingTypes.Binding }),
-	} -> KavaTypingSweep.Sweep
-	parameter_defaults_held = |walk, { binding, function_name, typed }| match binding {
+	## F8's defaults inside each parameter's pattern, held as a
+	## declaration's are. A parameter's own default is refused before the
+	## type rules run (KavaRules.defaults_held).
+	parameter_patterns_held : KavaTypingSweep.Sweep, Ast.ParameterBinding -> KavaTypingSweep.Sweep
+	parameter_patterns_held = |walk, binding| match binding {
 		Plain => walk
 		Patterned({ items, rest }) => {
 			var $walk = walk
 			for item in items {
-				$walk = match (item.default, item.pattern) {
-					(Defaulted(value), Leaf(ToName(parameter, _, _))) => {
-						found = typed.find_first(|each| each.name == parameter)
-						match found {
-							Ok({ binding: Typed(scalar), .. }) => KavaTypingExpressions.held_to(
-								$walk,
-								{ code: value, place: "`${parameter}`", scalar },
-							)
-							_ => KavaTypingExpressions.default_kept(
-								$walk,
-								{ defaulted: value, place: DefaultOf(function_name, parameter) },
-							)
-						}
-					}
-					(Defaulted(value), _) => KavaTypingExpressions.default_kept(
-						$walk,
-						{ defaulted: value, place: PatternDefault },
-					)
-					(NoDefault, _) => $walk
-				}
 				$walk = KavaTypingExpressions.pattern_defaults_held($walk, item.pattern)
 			}
 			match rest {

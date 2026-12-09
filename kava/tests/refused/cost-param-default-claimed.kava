@@ -1,4 +1,4 @@
-// refused: cost: a parameter of `main` at line 4 has a default value, but a function the cost check reads (a claimed one, one its calls reach, or one written inside either) takes each parameter as a plain name, with its type, and nothing else: drop the default and pass the value at every call (line 4, column 19)
+// refused: defaults: `main`'s parameter `c` has a default value, but a function takes exactly the parameters it declares: drop the default and pass the value at the call (line 4, column 19)
 // Adversarial pass 13: the claimed function's own default value `c =
 // [...xs]` copies xs at every call that leaves c out.
 function main(xs, c = [...xs]) cost constant {

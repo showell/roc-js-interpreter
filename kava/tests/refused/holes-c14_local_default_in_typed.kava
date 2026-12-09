@@ -1,4 +1,4 @@
-// refused: type: `xs` is i64[], and it is the default of `f`'s parameter `a`, which is untyped, so untyped code could change it: type that parameter as `i64[]` (line 4, column 18)
+// refused: defaults: `f`'s parameter `a` has a default value, but a function takes exactly the parameters it declares: drop the default and pass the value at the call (line 4, column 14)
 function g(): i64 {
   const xs: i64[] = [];
   const f = (a = xs) => {

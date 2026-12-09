@@ -1,0 +1,28 @@
+// The near misses of refused/contract-default-*.kava: a pattern's default
+// is a literal, and a value a function would have defaulted is passed at
+// the call, where its `requires` is proved.
+function q(x: i64): i64 requires 0 <= x {
+  return x % 4;
+}
+function h(a) {
+  return a;
+}
+console.log(h(q(7)));
+const [b = 7] = [];
+console.log(b);
+const { c = 7 } = {};
+console.log(c);
+let d = 0;
+[d = 7] = [];
+console.log(d);
+const k = (e) => e;
+console.log(k(q(7)));
+const [[g = 7]] = [[]];
+console.log(g);
+for (const [f = 7] of [[]]) {
+  console.log(f);
+}
+function m(n: i64, g: i64): i64 requires 0 <= n {
+  return g + q(n);
+}
+console.log(m(6, q(6)));

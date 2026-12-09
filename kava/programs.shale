@@ -96,7 +96,6 @@ const WANT_DRAFTS = "kava: the drafts harness, built here"
 -- node's reads the method's name. A program may hold several, each
 -- replaced wherever it stands.
 const COUNTED_WORDING = {
-  {path = "js/tests/42-runtime-errors.js", node = "TypeError | 5 is not iterable", counted = "TypeError | $kava_spread[6] is not iterable"},
   {path = "x86/tests/method-lookup-nullish.js", node = "(reading 'push')", counted = "(reading 'Symbol(kava site 3)')"},
   {path = "x86/tests/method-lookup-nullish.js", node = "(reading 'includes')", counted = "(reading 'Symbol(kava site 4)')"},
   {path = "x86/tests/method-lookup-nullish.js", node = "(reading 'get')", counted = "(reading 'Symbol(kava site 5)')"},
@@ -113,6 +112,12 @@ local wording_paths = {} for w in COUNTED_WORDING do push(wording_paths, w.path)
 -- corpus program fails.
 const CORPUS_REFUSED = {
   {path = "x86/tests/conversion-named.js", refusal = "type: `divTrunc` is kava's own conversion: a program may not declare it: rename it (line 9, column 10)"},
+  {path = "js/tests/40-parameters.js", refusal = "defaults: `greet`'s parameter `greeting` has a default value, but a function takes exactly the parameters it declares: drop the default and pass the value at the call (line 2, column 22)"},
+  {path = "js/tests/42-runtime-errors.js", refusal = "defaults: `f`'s parameter `a` has a default value, but a function takes exactly the parameters it declares: drop the default and pass the value at the call (line 49, column 16)"},
+  {path = "x86/tests/parameters.js", refusal = "defaults: `greet`'s parameter `greeting` has a default value, but a function takes exactly the parameters it declares: drop the default and pass the value at the call (line 2, column 22)"},
+  {path = "js/tests/39-destructuring.js", refusal = "defaults: this default value is no literal, and a pattern's default is a literal (a number, a string, a boolean, `null` or `undefined`) or nothing: read the item, then test it: `const v = a === undefined ? d : a` (line 7, column 24)"},
+  {path = "js/tests/58-classes.js", refusal = "defaults: class `Counter`'s constructor's parameter `start` has a default value, but a function takes exactly the parameters it declares: drop the default and pass the value at the call (line 37, column 21)"},
+  {path = "js/tests/59-class-extends.js", refusal = "defaults: class `Named`'s constructor's parameter `last` has a default value, but a function takes exactly the parameters it declares: drop the default and pass the value at the call (line 82, column 22)"},
   {path = "js/tests/49-loops-labels.js", refusal = "a labelled `continue` (`continue rows`) jumps back across loops, which costs every loop's optimizations: `break` out of the inner loop instead, and if the outer loop's body goes on after it, set a flag before the `break` and test it there with a plain `continue` (line 40, column 18)"},
 }
 local refused_paths = {} for c in CORPUS_REFUSED do push(refused_paths, c.path) end named_files(WHO, "CORPUS_REFUSED", refused_paths)

@@ -320,7 +320,7 @@ KavaTypingLocals :: [].{
 					"call the function by its own name, or keep a closure's ",
 					"state in a record and pass it to named functions",
 				)
-				ParameterOf(_, _) | ParametersOf(_) | NoParameterThere(_) | DefaultOf(_, _) =>
+				ParameterOf(_, _) | ParametersOf(_) | NoParameterThere(_) =>
 					"type that parameter as `${named}`"
 				ArrayLiteral | ObjectLiteral => Str.concat(
 					"write it with a type: ",

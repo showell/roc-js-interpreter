@@ -33,13 +33,6 @@ function rewritten(x: i64): i64 requires 0 <= x {
   x = x - 10;
   return x % 4;
 }
-// A parameter with a default value is no plain parameter, so js-x86 keeps
-// no `Integer` of it (LoweringBasics' `typed_parameters_of`) and its
-// `requires` narrows nothing. A call that gives it no value is refused by
-// kava's types (kava/tests/refused/contract-requires-too-few.kava).
-function defaulted(x: i64 = 3): i64 requires 0 <= x {
-  return x % 4;
-}
 // A leaf called in a loop is inlined, and an inlined body's parameter is
 // not seeded from its `requires`: it takes the argument's range. Here the
 // argument is a call's result, which kava's `ensures` proves at least 0
@@ -66,5 +59,4 @@ console.log(narrowHalf(-7, 3), narrowHalf(999, 7));
 console.log(either(-7), either(7));
 console.log(below(-7, 0), below(7, 8));
 console.log(rewritten(3), rewritten(14));
-console.log(defaulted(5));
 console.log(leaves(9), leaf(6));
