@@ -1528,6 +1528,25 @@ LoweringBasics :: [].{
 			"${count.to_str()} ${noun}s"
 		}
 
+	## Whether the lowering refuses an `Integer` as the operand of the
+	## instruction `depth` places below the top: the receiver of a property
+	## read, write or step, of a method's lookup, or of an item read, write or
+	## step. Each of Lowering's arms for them lowers a list of kinds that
+	## leaves `Integer` out (`GetProperty`'s "the property of", `SetProperty`'s
+	## "written", `property_update_items`, `MethodLookup`'s "the method of",
+	## `GetIndex`'s "an index of", `SetIndex`'s "written", `UpdateIndex`'s "of
+	## an item of"); this is the one list of where, which Versioning reads to
+	## leave unguarded an array whose items a loop takes so (its
+	## `has_object_item`). An arm that comes to take an `Integer` changes it.
+	integer_operand_refused : Bytecode.Op, U64 -> Bool
+	integer_operand_refused = |instruction, depth|
+		match instruction {
+			GetProperty(_, _) | UpdateProperty(_) | MethodLookup(_, _) => depth == 0
+			SetProperty(_, _) | GetIndex(_) | UpdateIndex(_) => depth == 1
+			SetIndex(_) => depth == 2
+			_ => False
+		}
+
 	## A kind's words with their article: `a number`, `an array`.
 	kind_phrase : LoweringBasics.Kind -> Str
 	kind_phrase = |kind| {
