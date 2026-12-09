@@ -654,9 +654,83 @@ segments_from : Unit, U64 -> List(Segment)
 segments_from = |unit, from| unit.segments.drop_first(from)
 
 ## Where each unit stands in a phase: a code unit kept from a segment on
-## (`places`, past the last when dropped or passed with the program), and how
-## many opening labels of a unit of data were taken out (`dropped`).
-Standing : { places : List(U64), dropped : List(U64) }
+## (`places`, past the last when dropped or passed with the program), how
+## many opening labels of a unit of data were taken out (`dropped`), and the
+## code units done once kept (`kept`: those whose place is before their
+## last segment's end), in the runtime's order. A code unit not kept has no
+## segment kept, so a fit check finds nothing in it and a walk over the
+## units as they stand adds nothing for it: the checks and walks go over
+## `kept` and `data_units`, not every unit.
+Standing : { places : List(U64), dropped : List(U64), kept : List(U64) }
+
+## The units of data (no code, so always kept), and the units of code, each
+## in the runtime's order.
+data_units : List(U64)
+data_units = units_where(|unit| !unit.code)
+
+code_units : List(U64)
+code_units = units_where(|unit| unit.code)
+
+units_where : (Unit -> Bool) -> List(U64)
+units_where = |wanted| {
+	var $out = []
+	for at in 0..<units.len() {
+		unit = units.get(at) ?? crash "RuntimePosts.units_where: a unit"
+		if wanted(unit) {
+			$out = $out.append(at)
+		}
+	}
+	$out
+}
+
+## The labels whose address the units of data take, before Moves: a unit
+## of data is kept from its first segment in every phase.
+data_addressed : Set(Str)
+data_addressed = {
+	var $addressed = Set.empty()
+	for at in data_units {
+		unit = units.get(at) ?? crash "RuntimePosts.data_addressed: a unit"
+		for segment in unit.segments {
+			for label in segment.addressed_labels {
+				$addressed = $addressed.insert(label)
+			}
+		}
+	}
+	$addressed
+}
+
+## The order of two units by their places in the runtime.
+unit_order : U64, U64 -> [Before, Same, After]
+unit_order = |one, other|
+	if one < other {
+		Before
+	} else if one > other {
+		After
+	} else {
+		Same
+	}
+
+## The units of the three lists, in the runtime's order, each once.
+units_merged : List(U64), List(U64), List(U64) -> List(U64)
+units_merged = |first_units, second_units, third_units| {
+	var $out = []
+	for at in first_units.concat(second_units).concat(third_units).sort_with(unit_order) {
+		repeated = match $out.last() {
+			Ok(before) => before == at
+			Err(_) => False
+		}
+		if !repeated {
+			$out = $out.append(at)
+		}
+	}
+	$out
+}
+
+## The units in the whole as a phase leaves them, in its order: those
+## passed with the program (`passed_order`), the code units done once kept
+## and the units of data. A code unit dropped is in no piece of the whole.
+units_standing : List(U64), Standing -> List(U64)
+units_standing = |passed_order, standing| units_merged(passed_order, standing.kept, data_units)
 
 ## Where a unit stands kept from in a phase (`Standing.places`).
 place_of : Standing, U64 -> U64
@@ -849,7 +923,7 @@ phase = |
 			}
 		}
 		$own = after
-		$standing = { places: reached.places, dropped: $dropped }
+		$standing = { places: reached.places, dropped: $dropped, kept: reached.kept }
 		whole = own_length($own) + standing_length($standing, rest)
 		if whole == $length {
 			return phase_left({
@@ -875,6 +949,7 @@ PhaseWalk : {
 	numbers : List(Bool),
 	numbers_to_walk : List(U64),
 	places : List(U64),
+	kept : List(U64),
 }
 
 ## The walk with a label a reached statement names: an own label, a label of
@@ -935,6 +1010,7 @@ phase_reached : {
 	own : Set(Str),
 	numbers : List(Bool),
 	places : List(U64),
+	kept : List(U64),
 }
 phase_reached = |{ threaded, standing, names, marks }| {
 	own_marks = Jumps.mark_places(threaded)
@@ -951,6 +1027,7 @@ phase_reached = |{ threaded, standing, names, marks }| {
 		numbers: List.repeat(False, label_count),
 		numbers_to_walk: [],
 		places: units.map(|unit| if (unit.code) unit.segments.len() else 0),
+		kept: [],
 	}
 	for label in start.names {
 		$walk = walk_label($walk, label)
@@ -1014,12 +1091,14 @@ phase_reached = |{ threaded, standing, names, marks }| {
 		own: if (tail_reached) walk.own.insert(tail_label) else walk.own,
 		numbers: walk.numbers,
 		places: walk.places,
+		kept: walk.kept.sort_with(unit_order),
 	}
 }
 
 ## The walk with the runtime's label of `number` reached in its unit done
 ## once: the unit kept from the label's segment, if that is before where it
-## was kept from, and the names of each segment newly kept reached.
+## was kept from (and listed kept, the first time), and the names of each
+## segment newly kept reached.
 unit_walked : PhaseWalk,
 {
 	number : U64,
@@ -1035,6 +1114,7 @@ unit_walked = |walk, { number, standing, names }|
 				var $walk = {
 					..walk,
 					places: walk.places.set(at, place) ?? crash "RuntimePosts.unit_walked: a place",
+					kept: if (was == unit.segments.len()) walk.kept.append(at) else walk.kept,
 				}
 				for segment in unit.segments.sublist({ start: place, len: was - place }) {
 					for name in names(segment) {
@@ -1402,15 +1482,24 @@ with_units = |one, more_units| {
 	$all
 }
 
-## The post-passes with every unit but `passed` done already, those passed
-## with the program; or the units whose passes done once don't fit beside
-## this program (`Grow`), or `Apart` naming the rule above it doesn't meet.
-trial_posts : {
+## What a try starts from: the units passed with the program in the
+## runtime's order, the own statements (the program's, each unit passed with
+## a gap where units done once stand between, the seam and the tail), the
+## gaps, the passed units' labels, where each unit stands before the first
+## Jumps, and the units' count of statements done once.
+trial_start : {
 	program_statements : List(Assembly.Statement),
 	tail_statements : List(Assembly.Statement),
 	passed : Set(U64),
-} -> Try(List(Assembly.Statement), [Apart(Str), Grow(List(U64))])
-trial_posts = |{ program_statements, tail_statements, passed }| {
+} -> {
+	order : List(U64),
+	own : List(Assembly.Statement),
+	gaps : Dict(Str, Gap),
+	marks : List({ label : Str, number : U64 }),
+	start : Standing,
+	first_length : U64,
+}
+trial_start = |{ program_statements, tail_statements, passed }| {
 	order = passed_list(passed)
 	var $own = program_statements
 	var $passed_length = 0
@@ -1418,7 +1507,7 @@ trial_posts = |{ program_statements, tail_statements, passed }| {
 	var $next = 0
 	var $gaps = Dict.empty()
 	for at in order {
-		piece = pieces.get(at) ?? crash "RuntimePosts.trial_posts: a piece"
+		piece = pieces.get(at) ?? crash "RuntimePosts.trial_start: a piece"
 		$own = if at == $next {
 			$own.concat(piece)
 		} else {
@@ -1429,44 +1518,115 @@ trial_posts = |{ program_statements, tail_statements, passed }| {
 		$next = at + 1
 		$passed_length = $passed_length + piece.len()
 	}
-	gaps = $gaps
-	own = $own.append(seam).append(tail_mark).concat(tail_statements)
 	var $marks = []
 	for at in order {
-		piece = pieces.get(at) ?? crash "RuntimePosts.trial_posts: a piece"
+		piece = pieces.get(at) ?? crash "RuntimePosts.trial_start: a piece"
 		for label in marks_of(piece) {
 			$marks = $marks.append({ label, number: label_numbers.get(label) ?? label_count })
 		}
 	}
-	marks = $marks
-	var $pieces_length = 0
-	for piece in pieces {
-		$pieces_length = $pieces_length + piece.len()
+	{
+		order,
+		own: $own.append(seam).append(tail_mark).concat(tail_statements),
+		gaps: $gaps,
+		marks: $marks,
+		start: {
+			places: List.map_with_index(
+				units,
+				|unit, at|
+					if passed.contains(at) {
+						unit.segments.len()
+					} else {
+						0
+					},
+			),
+			dropped: units.map(|_| 0),
+			kept: code_units.drop_if(|at| passed.contains(at)),
+		},
+		first_length: pieces_length - $passed_length,
 	}
-	start = {
-		places: List.map_with_index(
-			units,
-			|unit, at|
-				if passed.contains(at) {
-					unit.segments.len()
-				} else {
-					0
-				},
-		),
-		dropped: units.map(|_| 0),
-	}
+}
 
-	# The first Jumps.
-	first = phase({
+## The runtime's count of statements before the passes.
+pieces_length : U64
+pieces_length = {
+	var $sum = 0
+	for piece in pieces {
+		$sum = $sum + piece.len()
+	}
+	$sum
+}
+
+## The first Jumps of a try.
+first_phase : {
+	order : List(U64),
+	own : List(Assembly.Statement),
+	gaps : Dict(Str, Gap),
+	marks : List({ label : Str, number : U64 }),
+	start : Standing,
+	first_length : U64,
+} -> {
+	own_statements : List(Assembly.Statement),
+	standing : Standing,
+	named : Set(Str),
+	named_numbers : List(Bool),
+}
+first_phase = |{ order: _, own, gaps, marks, start, first_length }|
+	phase({
 		own_statements: own,
 		hops: first_hops,
 		standing: start,
-		first: $pieces_length - $passed_length,
+		first: first_length,
 		names: |segment| segment.first_names,
 		rest: |segment| segment.first_rest,
 		marks,
 		gaps,
 	})
+
+## The units a fit check or a walk goes over are exactly those kept
+## (`kept_held`), before the first Jumps and after it, on a program that
+## keeps units done once beside the seed's and grows the units passed.
+expect {
+	main = "runtime_posts_kept_main"
+	program_statements = Runtime.start_items(main).concat([
+		Mark(main),
+		CallTo("runtime_allocate_texts"),
+		CallTo("runtime_find_element_kind"),
+		JmpTo(Runtime.run_timers),
+	])
+	setup = trial_start({ program_statements, tail_statements: [], passed: seed })
+	first = first_phase(setup)
+	kept_held(setup.start) and kept_held(first.standing) and !first.standing.kept.is_empty()
+}
+
+## Whether a standing's `kept` lists exactly the code units kept from a
+## segment, in the runtime's order: what lets the fit checks and the walks
+## over the units as they stand skip every other unit.
+kept_held : Standing -> Bool
+kept_held = |standing| {
+	wanted = code_units.keep_if(
+		|at| {
+			unit = units.get(at) ?? crash "RuntimePosts.kept_held: a unit"
+			place_of(standing, at) < unit.segments.len()
+		},
+	)
+	standing.kept == wanted
+}
+
+## The post-passes with every unit but `passed` done already, those passed
+## with the program; or the units whose passes done once don't fit beside
+## this program (`Grow`), or `Apart` naming the rule above it doesn't meet.
+trial_posts : {
+	program_statements : List(Assembly.Statement),
+	tail_statements : List(Assembly.Statement),
+	passed : Set(U64),
+} -> Try(List(Assembly.Statement), [Apart(Str), Grow(List(U64))])
+trial_posts = |{ program_statements, tail_statements, passed }| {
+	setup = trial_start({ program_statements, tail_statements, passed })
+	order = setup.order
+	marks = setup.marks
+	gaps = setup.gaps
+	first = first_phase(setup)
 	first_cut = own_cut(first.own_statements)
 	# Every unit the first Jumps finds that doesn't fit, found at once, so
 	# that a compile tries again as few times as it can.
@@ -1476,6 +1636,7 @@ trial_posts = |{ program_statements, tail_statements, passed }| {
 			{
 				standing: first.standing,
 				passed,
+				order,
 				last: |unit| unit.first_last,
 				length: |segment| segment.first_length,
 			},
@@ -1484,15 +1645,10 @@ trial_posts = |{ program_statements, tail_statements, passed }| {
 	inner = units_to_grow(inner_named(first.standing, first.named_numbers))?
 
 	# Whose address is taken: no pass but Jumps' dropping changes that.
-	var $addressed = addressed_of(first.own_statements)
-	for at in 0..<units.len() {
+	var $addressed = with_labels(addressed_of(first.own_statements), data_addressed)
+	for at in first.standing.kept {
 		unit = units.get(at) ?? crash "RuntimePosts.trial_posts: a unit"
-		from = if unit.code {
-			place_of(first.standing, at)
-		} else {
-			0
-		}
-		for segment in segments_from(unit, from) {
+		for segment in segments_from(unit, place_of(first.standing, at)) {
 			for label in segment.addressed_labels {
 				$addressed = $addressed.insert(label)
 			}
@@ -1500,19 +1656,17 @@ trial_posts = |{ program_statements, tail_statements, passed }| {
 	}
 	addressed = $addressed
 	var $grow = []
-	for at in 0..<units.len() {
+	for at in first.standing.kept {
 		unit = units.get(at) ?? crash "RuntimePosts.trial_posts: a unit"
-		if unit.code {
-			fits = segments_from(unit, place_of(first.standing, at)).all(
-				|segment| segment.reached.all(
-					|
-						{ label, addressed: was },
-					| addressed.contains(label) == was,
-				),
-			)
-			if !fits {
-				$grow = $grow.append(at)
-			}
+		fits = segments_from(unit, place_of(first.standing, at)).all(
+			|segment| segment.reached.all(
+				|
+					{ label, addressed: was },
+				| addressed.contains(label) == was,
+			),
+		)
+		if !fits {
+			$grow = $grow.append(at)
 		}
 	}
 	# What the runtime alone found read at a label whose address it took
@@ -1558,6 +1712,7 @@ trial_posts = |{ program_statements, tail_statements, passed }| {
 		{
 			standing: second.standing,
 			passed,
+			order,
 			last: |unit| unit.second_last,
 			length: |segment| segment.trimmed_length,
 		},
@@ -1566,7 +1721,7 @@ trial_posts = |{ program_statements, tail_statements, passed }| {
 	# The program's code, the units as they stand or as they were passed
 	# with it, then the tail.
 	var $out = LoopRotation.loops_rotated(second_cut.code_statements)
-	for at in 0..<units.len() {
+	for at in units_standing(order, second.standing) {
 		unit = units.get(at) ?? crash "RuntimePosts.trial_posts: a unit"
 		if passed.contains(at) {
 			$out = $out.concat(second_cut.passed.get(at) ?? [])
@@ -1604,24 +1759,22 @@ reads_held : List(Dict(Str, U32)),
 } -> Try({}, [Apart(Str), Grow(List(U64))])
 reads_held = |reads, { standing, passed, addressed }| {
 	var $grow = []
-	for at in 0..<units.len() {
+	for at in standing.kept {
 		unit = units.get(at) ?? crash "RuntimePosts.reads_held: a unit"
-		if unit.code and !passed.contains(at) {
-			for segment in segments_from(unit, place_of(standing, at)) {
-				for { label, addressed: _ } in segment.reached {
-					passed_to = match unit_of.get(label) {
-						Ok(target) => passed.contains(target)
-						Err(_) => False
-					}
-					if passed_to and !addressed.contains(label) {
-						same = List.map2(
-							reads,
-							trimmed.reads,
-							|own, alone| own.get(label) == alone.get(label),
-						).all(|held| held)
-						if !same and !$grow.contains(at) {
-							$grow = $grow.append(at)
-						}
+		for segment in segments_from(unit, place_of(standing, at)) {
+			for { label, addressed: _ } in segment.reached {
+				passed_to = match unit_of.get(label) {
+					Ok(target) => passed.contains(target)
+					Err(_) => False
+				}
+				if passed_to and !addressed.contains(label) {
+					same = List.map2(
+						reads,
+						trimmed.reads,
+						|own, alone| own.get(label) == alone.get(label),
+					).all(|held| held)
+					if !same and !$grow.contains(at) {
+						$grow = $grow.append(at)
 					}
 				}
 			}
@@ -1656,19 +1809,17 @@ hops_held : Dict(Str, Str),
 } -> Try({}, [Apart(Str), Grow(List(U64))])
 hops_held = |hops, { standing, passed }| {
 	var $grow = []
-	for at in 0..<units.len() {
+	for at in standing.kept {
 		unit = units.get(at) ?? crash "RuntimePosts.hops_held: a unit"
-		if unit.code and !passed.contains(at) {
-			for segment in segments_from(unit, place_of(standing, at)) {
-				for { label, addressed: _ } in segment.reached {
-					passed_to = match unit_of.get(label) {
-						Ok(target) => passed.contains(target)
-						Err(_) => False
-					}
-					hop_moved = hops.get(label) != second_hops.get(label)
-					if passed_to and hop_moved and !$grow.contains(at) {
-						$grow = $grow.append(at)
-					}
+		for segment in segments_from(unit, place_of(standing, at)) {
+			for { label, addressed: _ } in segment.reached {
+				passed_to = match unit_of.get(label) {
+					Ok(target) => passed.contains(target)
+					Err(_) => False
+				}
+				hop_moved = hops.get(label) != second_hops.get(label)
+				if passed_to and hop_moved and !$grow.contains(at) {
+					$grow = $grow.append(at)
 				}
 			}
 		}
@@ -1710,10 +1861,11 @@ ends_apart : Own,
 {
 	standing : Standing,
 	passed : Set(U64),
+	order : List(U64),
 	last : Unit -> Try(Str, [NoJump]),
 	length : Segment -> U64,
 } -> Try({}, [Apart(Str), Grow(List(U64))])
-ends_apart = |cut, { standing, passed, last, length }| {
+ends_apart = |cut, { standing, passed, order, last, length }| {
 	match cut.code_statements.last() {
 		Ok(JmpTo(_)) | Ok(Instruction(Ret)) => {}
 		_ => return Err(Apart("the program's code doesn't end with a ret or a jmp"))
@@ -1727,7 +1879,7 @@ ends_apart = |cut, { standing, passed, last, length }| {
 			starting: [],
 		},
 	]
-	for at in 0..<units.len() {
+	for at in units_standing(order, standing) {
 		unit = units.get(at) ?? crash "RuntimePosts.ends_apart: a unit"
 		if passed.contains(at) {
 			statements = cut.passed.get(at) ?? []
@@ -1818,16 +1970,13 @@ ends_apart = |cut, { standing, passed, last, length }| {
 inner_named : Standing, List(Bool) -> Try({}, [Apart(Str), Grow(List(U64))])
 inner_named = |standing, named| {
 	var $grow = []
-	for at in 0..<units.len() {
+	for at in standing.kept {
 		unit = units.get(at) ?? crash "RuntimePosts.inner_named: a unit"
-		from = place_of(standing, at)
-		if unit.code and from < unit.segments.len() {
-			fits = segments_from(unit, from).all(
-				|segment| segment.leading or segment.named == is_named(named, segment.number),
-			)
-			if !fits {
-				$grow = $grow.append(at)
-			}
+		fits = segments_from(unit, place_of(standing, at)).all(
+			|segment| segment.leading or segment.named == is_named(named, segment.number),
+		)
+		if !fits {
+			$grow = $grow.append(at)
 		}
 	}
 	if $grow.is_empty() {
