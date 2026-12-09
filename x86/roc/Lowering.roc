@@ -8355,14 +8355,16 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				Ok(Integer(range)) => range.low >= -2147483648 and range.high <= 2147483647
 				_ => False
 			}
-			access = IndexLowering.access_of(state, { checked, instruction }).map_err(|_| NoFastWay)
 			Ok({
 				statements: LoweringBasics.site_items(
 					site,
 					|_| Lowering.lowering_items(
 						site,
 						Int32ItemWritten({
-							access,
+							access: IndexLowering.access_of(
+								state,
+								{ checked, instruction },
+							).map_err(|_| NoFastWay),
 							receiver: top_place(2),
 							index: top_place(1),
 							value_place: top_place(0),
