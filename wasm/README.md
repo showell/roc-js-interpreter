@@ -820,7 +820,7 @@ one. Each answer is in UTF-16 units read from UTF-8: `charCodeAt` gives a
 4-byte character's two surrogates, and a walk goes by code point, as
 node's does. A walk of a string is never counted (x86/roc/CountedWalks.roc
 reads an item by its unit); the program refused with its walks counted is
-lowered again with none (Kinds.roc's `uncounted_facts_of`), as js-x86 does.
+lowered again with none (Kinds.roc's `walked_facts`), as js-x86 does.
 A lone surrogate never reaches a string: the front end refuses its escape
 (wasm/tests/refused/string-lone-surrogate.js). **A known cost:** each step
 of a string's walk allocates its character as a new string of 1 to 4

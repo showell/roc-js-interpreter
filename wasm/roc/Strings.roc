@@ -298,14 +298,14 @@ Strings :: [].{
 	## that calls none is what it was before them, byte for byte. Each reads a
 	## string's UTF-8 bytes by JavaScript's UTF-16 units.
 	##
-	## `char_code_at(s, index)`: JavaScript's `s.charCodeAt(index)`, an `f64`:
+	## The routine of `(s, index)`: JavaScript's `s.charCodeAt(index)`, an `f64`:
 	## NaN past either end, a surrogate pair's two halves from its one 4-byte
-	## character (`char_code_at_instructions`).
+	## character (`unit_code_instructions`).
 	char_code_at_routine : U64
 	char_code_at_routine = 0
 
-	## `index_of(s, sought, from)`: JavaScript's `s.indexOf(sought, from)`, an
-	## `i64` count of units, -1 when absent (`index_of_instructions`).
+	## The routine of `(s, sought, from)`: JavaScript's `s.indexOf(sought, from)`, an
+	## `i64` count of units, -1 when absent (`search_instructions`).
 	index_of_routine : U64
 	index_of_routine = 1
 
@@ -324,12 +324,12 @@ Strings :: [].{
 		{
 			signature: { parameters: [I64, F64], results: [F64] },
 			locals: List.repeat(I32, 6),
-			instructions: char_code_at_instructions,
+			instructions: unit_code_instructions,
 		},
 		{
 			signature: { parameters: [I64, I64, F64], results: [I64] },
 			locals: List.repeat(I32, 9),
-			instructions: index_of_instructions,
+			instructions: search_instructions,
 		},
 		{
 			signature: { parameters: [I64, I32], results: [I64] },
@@ -1318,20 +1318,28 @@ handed_instructions = |{ write, separator }| {
 		])
 }
 
-## The byte `k` past byte `place` of the text at `text`, an `i32`.
-byte_at : { text : U64, place : U64, k : U64 } -> List(Wasm.Instruction)
-byte_at = |{ text, place, k }| [
+## The byte `ahead` bytes past byte `place` of the text at `text`, an `i32`.
+byte_instructions : {
+	text : U64,
+	place : U64,
+	ahead : U64,
+} -> List(Wasm.Instruction)
+byte_instructions = |{ text, place, ahead }| [
 	LocalGet(text),
 	LocalGet(place),
 	I32Add,
-	I32Load8U({ align: 0, offset: StringLayout.text_offset + k }),
+	I32Load8U({ align: 0, offset: StringLayout.text_offset + ahead }),
 ]
 
 ## The step past the character whose lead byte is in `lead`: `seen` its
 ## UTF-16 units on (1, 2 from a lead 0xF0), and `place` its bytes (1, 2
 ## from 0xC0, 3 from 0xE0, 4 from 0xF0), `slice`'s walk.
-stepped : { lead : U64, seen : U64, place : U64 } -> List(Wasm.Instruction)
-stepped = |{ lead, seen, place }| [
+past_character_instructions : {
+	lead : U64,
+	seen : U64,
+	place : U64,
+} -> List(Wasm.Instruction)
+past_character_instructions = |{ lead, seen, place }| [
 	LocalGet(seen),
 	I32Const(1),
 	I32Add,
@@ -1358,14 +1366,14 @@ stepped = |{ lead, seen, place }| [
 	LocalSet(place),
 ]
 
-## `char_code_at(s, index)`: the index NaN 0, else truncated; outside 0 to
+## A string's `charCodeAt(index)`: the index NaN 0, else truncated; outside 0 to
 ## s's units, NaN. A string of only ASCII (its two counts the same) is its
 ## byte there; any other is walked a character at a time to the one holding
 ## the unit, then decoded from UTF-8: a character past U+FFFF answers its
 ## high surrogate at its first unit and its low at its second, as
 ## JavaScript's two units of it.
-char_code_at_instructions : List(Wasm.Instruction)
-char_code_at_instructions = {
+unit_code_instructions : List(Wasm.Instruction)
+unit_code_instructions = {
 	index = 1
 	text = 2
 	unit = 3
@@ -1373,7 +1381,7 @@ char_code_at_instructions = {
 	seen = 5
 	lead = 6
 	next = 7
-	low6 = |k| byte_at({ text, place, k }).concat([I32Const(0x3F), I32And])
+	low6 = |ahead| byte_instructions({ text, place, ahead }).concat([I32Const(0x3F), I32And])
 	List.join([
 		[
 			LocalGet(0),
@@ -1420,7 +1428,7 @@ char_code_at_instructions = {
 			Block(Empty),
 			Loop(Empty),
 		],
-		byte_at({ text, place, k: 0 }),
+		byte_instructions({ text, place, ahead: 0 }),
 		[
 			LocalSet(lead),
 			LocalGet(seen),
@@ -1435,7 +1443,7 @@ char_code_at_instructions = {
 			I32GtU,
 			BrIf(1),
 		],
-		stepped({ lead, seen, place }),
+		past_character_instructions({ lead, seen, place }),
 		[
 			Br(0),
 			End,
@@ -1521,7 +1529,7 @@ char_code_at_instructions = {
 	])
 }
 
-## `index_of(s, sought, from)`: `from` NaN 0, else truncated and held to 0
+## A string's `indexOf(sought, from)`: `from` NaN 0, else truncated and held to 0
 ## to s's units. An empty `sought` is `from`. Else s is walked a character
 ## at a time, its units counted, and at each character at or past `from`
 ## sought's bytes are compared with s's there; the first whole match
@@ -1529,8 +1537,8 @@ char_code_at_instructions = {
 ## answers -1. A `from` between a surrogate pair's two units starts at the
 ## character after it, where JavaScript's first match can be too, since
 ## sought, UTF-8, starts with a character.
-index_of_instructions : List(Wasm.Instruction)
-index_of_instructions = {
+search_instructions : List(Wasm.Instruction)
+search_instructions = {
 	from = 2
 	text = 3
 	sought = 4
@@ -1539,7 +1547,7 @@ index_of_instructions = {
 	place = 7
 	seen = 8
 	lead = 9
-	k = 10
+	offset = 10
 	start = 11
 	List.join([
 		[
@@ -1584,7 +1592,7 @@ index_of_instructions = {
 			I32GtU,
 			BrIf(1),
 		],
-		byte_at({ text, place, k: 0 }),
+		byte_instructions({ text, place, ahead: 0 }),
 		[
 			LocalSet(lead),
 			LocalGet(seen),
@@ -1592,10 +1600,10 @@ index_of_instructions = {
 			I32GeU,
 			If(Empty),
 			I32Const(0),
-			LocalSet(k),
+			LocalSet(offset),
 			Block(Empty),
 			Loop(Empty),
-			LocalGet(k),
+			LocalGet(offset),
 			LocalGet(count),
 			I32GeU,
 			If(Empty),
@@ -1606,25 +1614,25 @@ index_of_instructions = {
 			LocalGet(text),
 			LocalGet(place),
 			I32Add,
-			LocalGet(k),
+			LocalGet(offset),
 			I32Add,
 			I32Load8U(text_byte),
 			LocalGet(sought),
-			LocalGet(k),
+			LocalGet(offset),
 			I32Add,
 			I32Load8U(text_byte),
 			I32Ne,
 			BrIf(1),
-			LocalGet(k),
+			LocalGet(offset),
 			I32Const(1),
 			I32Add,
-			LocalSet(k),
+			LocalSet(offset),
 			Br(0),
 			End,
 			End,
 			End,
 		],
-		stepped({ lead, seen, place }),
+		past_character_instructions({ lead, seen, place }),
 		[
 			Br(0),
 			End,
@@ -1647,7 +1655,7 @@ character_instructions = |allocate| {
 	made = 5
 	List.join([
 		[LocalGet(0), I32WrapI64, LocalSet(text)],
-		byte_at({ text, place, k: 0 }),
+		byte_instructions({ text, place, ahead: 0 }),
 		[
 			LocalTee(lead),
 			I32Const(0xC0),
@@ -1692,6 +1700,13 @@ character_instructions = |allocate| {
 		],
 		boxed_instructions(made),
 	])
+}
+
+## The reads are as many as their names, each routine's locals past its
+## parameters, so the name section names each one.
+expect {
+	reads = Strings.reads_routines(0)
+	reads.len() == Strings.reads_names.len() and reads.all(|routine| !routine.locals.is_empty())
 }
 
 ## The constants are laid out from address 8, each at a multiple of 8, in

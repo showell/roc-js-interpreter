@@ -78,18 +78,15 @@ Kinds :: [].{
 	## The facts of a compiled program (the header), or why it has none: a
 	## function made at two places, whose captures would differ.
 	facts_of : Bytecode.Program -> Try(Kinds.Facts, Str)
-	facts_of = |compiled| facts_with(compiled, { counted: True })
+	facts_of = |compiled| walked_facts(compiled, { counted: True })
 
-	## The facts of the program with no walk counted, the one js-x86's
-	## lowering takes when the counted one is refused (x86/roc/Lowering.roc's
-	## `inlined_lowering`): a walk of a string, which a counted step would
-	## read by its UTF-16 units, steps by its characters instead.
-	uncounted_facts_of : Bytecode.Program -> Try(Kinds.Facts, Str)
-	uncounted_facts_of = |compiled| facts_with(compiled, { counted: False })
-
-	## The facts of a compiled program, its walks counted or not.
-	facts_with : Bytecode.Program, { counted : Bool } -> Try(Kinds.Facts, Str)
-	facts_with = |compiled, options| {
+	## The facts of a compiled program, its walks counted or not. With none
+	## counted, it is the program js-x86's lowering takes when the counted one
+	## is refused (x86/roc/Lowering.roc's `inlined_lowering`): a walk of a
+	## string, which a counted step would read by its UTF-16 units, steps by
+	## its characters instead.
+	walked_facts : Bytecode.Program, { counted : Bool } -> Try(Kinds.Facts, Str)
+	walked_facts = |compiled, options| {
 		lowered = lowered_program(compiled, options)
 		program = lowered.program
 		makers = match KnownFunctions.makers_of(program) {

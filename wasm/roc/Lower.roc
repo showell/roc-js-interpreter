@@ -238,7 +238,7 @@ Lower :: [].{
 		}
 		# A program refused with its walks counted is lowered again with none
 		# counted, as js-x86's lowering takes it (Kinds.roc's
-		# `uncounted_facts_of`): a walk of a string is no array's. When that one
+		# `walked_facts`): a walk of a string is no array's. When that one
 		# is refused too, the counted one's refusal stands.
 		size = |facts| facts.program.codes.map(|code| code.ops.len()).sum()
 		match Kinds.facts_of(program) {
@@ -246,7 +246,7 @@ Lower :: [].{
 				match made(facts) {
 					Ok(lowered) => Ok(lowered)
 					Err(why) =>
-						match Kinds.uncounted_facts_of(program) {
+						match Kinds.walked_facts(program, { counted: False }) {
 							Ok(plain) if size(plain) != size(facts) => made(plain).map_err(|_| why)
 							_ => Err(why)
 						}
@@ -713,7 +713,7 @@ program_module = |facts, given| {
 	} else {
 		[]
 	}
-	for routine in runtime.routines.concat(arguments_routines).concat(last_routines) {
+	for routine in List.join([runtime.routines, arguments_routines, last_routines]) {
 		made = {
 			type_index: $types.len(),
 			locals: routine.locals,
@@ -1209,7 +1209,8 @@ reset_view = |kind| match kind {
 	Number | Integer | Boolean => Value
 	Function(code) | MethodOf(code) => Callee(code)
 	ArrayPush => Pusher
-	ArrayJoin | TextSlice | TextRead(_) | Console | Log | Undefined | MathObject | MathMethod(_) => Inert
+	ArrayJoin | TextSlice | Console | Log | Undefined | MathObject | MathMethod(_) => Inert
+	TextRead(_) => Inert
 	ClassTable(_) | Conversion(_) | Process | NumberFunction => Inert
 }
 

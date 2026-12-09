@@ -295,7 +295,10 @@ LowerInstructions :: [].{
 				place = slot + 1
 				items = match (LowerStack.held_by(ready, slot), LowerStack.held_by(ready, place)) {
 					(HoldsArray(found), HoldsNumber) => found
-					(HoldsText, HoldsNumber) => return Ok(text_step(context, { ready, slot, kinds }))
+					(HoldsText, HoldsNumber) => {
+						walked = text_step(context, { ready, slot, kinds })
+						return Ok(walked)
+					}
 					_ => return Err("a `for ... of` of a value but an array")
 				}
 				kind = LowerHeap.item_kind(context, items)?
@@ -356,7 +359,11 @@ LowerInstructions :: [].{
 ## gives) is set into the local of the depth it takes, and the place moved
 ## past its bytes.
 text_step : Context,
-{ ready : Low, slot : U64, kinds : List(Kind) } -> {
+{
+	ready : Low,
+	slot : U64,
+	kinds : List(Kind),
+} -> {
 	low : Low,
 	taken_kinds : List(Kind),
 	fall_kinds : List(Kind),
@@ -394,7 +401,11 @@ text_step = |context, { ready, slot, kinds }| {
 	fall = kinds.append(Text)
 	stack = fall.map(|kind| { kind, held: LowerStack.resting(kind) })
 	{
-		low: { ..ready, stack_entries: stack, out: ready.out.concat(step) },
+		low: {
+			..ready,
+			stack_entries: stack,
+			out: ready.out.concat(step),
+		},
 		taken_kinds: kinds,
 		fall_kinds: fall,
 	}

@@ -169,7 +169,7 @@ const HELD = {
   -- routines' others (bump_instructions, concat_instructions).
   -- 23 -> 22 with integer-slots: Lower.roc's integer_locals moved to
   -- x86/roc/IntegerSlots.roc, the slot rule's one home, with an expect.
-  ["wasm/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 22, -- wasm-scaffold: FibonacciRemainder.fibonacci_instructions went with its app; wasm-strings: Strings.boxed_bits gained a second caller, number_joined_instructions (the scratch string boxed), which took number_text_instructions' place
+  ["wasm/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 21, -- city-s2: Printing.calls_of gained a second caller, Lower.roc's test for Strings.roc's reads; wasm-scaffold: FibonacciRemainder.fibonacci_instructions went with its app; wasm-strings: Strings.boxed_bits gained a second caller, number_joined_instructions (the scratch string boxed), which took number_text_instructions' place
   -- x86's 111 -> 110 with escape-facts: Facts.text_of grew a statement (its
   -- sites), past what the recipe reads as a one-caller function to inline;
   -- 110 -> 109 with x86-inline-ctors (ObjectLiterals.plan_at's second caller);

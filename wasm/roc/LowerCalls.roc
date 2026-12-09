@@ -467,7 +467,12 @@ LowerCalls :: [].{
 	## missing one 0. `charCodeAt` answers a number (NaN past the end, as
 	## kava's types have it), `indexOf` an `Integer` (kava's `i64`), and
 	## `includes` whether `indexOf` found it.
-	read_lowered : Context, { low : Low, name : Str, count : U64 } -> Try(Low, Str)
+	read_lowered : Context,
+	{
+		low : Low,
+		name : Str,
+		count : U64,
+	} -> Try(Low, Str)
 	read_lowered = |context, { low, name, count }| {
 		texts = if name == "charCodeAt" {
 			0
