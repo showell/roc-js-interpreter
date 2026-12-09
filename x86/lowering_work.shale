@@ -20,7 +20,8 @@
 --
 -- **The small set's goldens.** With no `program=`, each program of SMALL
 -- (one an outcome: a rule kept first try; a rule refused, then the next
--- kept; Versioning's loops lowered; Versioning's lowering refused) must
+-- kept; Versioning's loops lowered; Versioning's lowering refused;
+-- Versioning's walks taken for the functions it left as they were) must
 -- print its golden, x86/lowering_work/<program's file>.work, byte for
 -- byte: a count that moves fails until the golden (and the commit that
 -- moves it, which says why) says so.
@@ -36,9 +37,11 @@ const COUNT = arg("count", false)
 const FREEZE = arg("freeze", false)
 -- The set run with no `program=`, one an outcome: fib (its rule kept first
 -- try, no loop), conversion-named (integer-items refused as numbers
--- escape, number-items kept), index-strings (a loop versioned) and
--- lazy-sweep-churn (Versioning's lowering refused).
-const SMALL = {"x86/fib.js", "x86/tests/conversion-named.js", "x86/tests/index-strings.js", "x86/tests/lazy-sweep-churn.js"}
+-- escape, number-items kept), index-strings (a loop versioned),
+-- lazy-sweep-churn (Versioning's lowering refused) and carried-registers
+-- (a loop versioned in a program of several functions, the ones Versioning
+-- left as they were taken from the unversioned lowering: `trailed`).
+const SMALL = {"x86/fib.js", "x86/tests/conversion-named.js", "x86/tests/index-strings.js", "x86/tests/lazy-sweep-churn.js", "x86/tests/carried-registers.js"}
 const GOLDENS = "x86/lowering_work"
 const WANT_COUNT = "lowering-work: cachegrind counts the compile's instructions"
 

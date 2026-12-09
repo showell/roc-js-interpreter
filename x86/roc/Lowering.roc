@@ -1820,13 +1820,22 @@ versions_tried = |
 	loops = versioning.loops
 	# The versioned program has the codes and parameters of the program as
 	# it was, so its passes start from that lowering's settled kinds: most
-	# settle at the first pass.
+	# settle at the first pass, and a code Versioning left as it was takes
+	# its settled walk when the kinds it reads are those (`Taken`).
+	unchanged = versioning.placed.map_with_index(|placed, index| (placed, index)).keep_if(
+		|(placed, _)| placed.is_empty(),
+	).map(|(_, index)| index)
 	tried = items_unposted(
 		versioning.program,
 		{
 			arrays: lowered.rule,
 			versions: versioning.versions,
 			seed: Seeded(lowered.settled),
+			taken: Unversioned({
+				kinds: lowered.settled,
+				walks: lowered.settled_walks,
+				codes: unchanged,
+			}),
 			limits,
 			proved,
 		},
@@ -1903,6 +1912,9 @@ RulesLowered : {
 	settled : Settled,
 	remarks : List(Remarks.Remark),
 	analysis : Facts.Analysis,
+	# Each code's walk in the settled pass, for the versioned lowering to
+	# take where Versioning left the code as it was (`Taken`).
+	settled_walks : List(Walked),
 }
 
 ## The kinds a lowering's passes settled at (Facts.Settled, its one home).
@@ -1950,7 +1962,7 @@ rules_items = |program, { limits, proved, steps }| {
 			{
 				arrays: rule,
 				seed: Unseeded,
-				trail: $trail,
+				taken: RuleBefore($trail),
 			},
 		)
 		$trail = passed.trail
@@ -1969,6 +1981,7 @@ rules_items = |program, { limits, proved, steps }| {
 					settled: lowered.settled,
 					remarks: lowered.remarks,
 					analysis: lowered.analysis,
+					settled_walks: lowered.settled_walks,
 				}),
 				attempt,
 			}
@@ -1999,6 +2012,7 @@ items_with_numbers = |program, { arrays, versions }| {
 			arrays,
 			versions,
 			seed: Unseeded,
+			taken: RuleBefore([]),
 			limits: X86Limits,
 			proved: LoweringBasics.unannotated,
 		},
@@ -2119,16 +2133,27 @@ items_unposted : Bytecode.Program,
 	arrays : LoweringBasics.ArrayRule,
 	versions : List(LoweringBasics.Versions),
 	seed : [Unseeded, Seeded(Settled)],
+	taken : Taken,
 	limits : LoweringBasics.Limits,
 	proved : LoweringBasics.Proved,
 } -> {
 	answer : Try(ItemsLowered, [Refused(Str), Uncountable]),
 	passes_run : [SetupRefused(Str), Ran(LoweringWork.PassesRun)],
 }
-items_unposted = |program, { arrays, versions, seed, limits, proved }|
+items_unposted = |
+	program,
+	{
+		arrays,
+		versions,
+		seed,
+		taken,
+		limits,
+		proved,
+	},
+|
 	match items_setup(program, { versions, limits, proved }) {
 		Ok(setup) => {
-			passed = items_passes(setup, { arrays, seed, trail: [] })
+			passed = items_passes(setup, { arrays, seed, taken })
 			outcome = match passed.answer {
 				Ok(_) => Kept
 				Err(refusal) => Refused(refusal)
@@ -2158,7 +2183,25 @@ ItemsLowered : {
 	settled : Settled,
 	remarks : List(Remarks.Remark),
 	analysis : Facts.Analysis,
+	settled_walks : List(Walked),
 }
+
+## The walks a run may take from another run's instead of walking (each
+## held to `reads_unchanged`): the rule before's at the same pass, for a code
+## that reads no rule (`Trail`); or the unversioned lowering's settled pass
+## (its kinds and walks), at every pass, for a code Versioning left as it
+## was (`codes`): the versioned program keeps every code's index, and such a
+## code's instructions, versions and slots are the ones it was walked with.
+Taken : [
+	RuleBefore(Trail),
+	Unversioned(
+		{
+			kinds : Settled,
+			walks : List(Walked),
+			codes : List(U64),
+		},
+	),
+]
 
 ## What `items_unposted`'s walks read of a program but the passes' kinds and
 ## the rule for arrays of numbers: the same under every rule, so
@@ -2386,14 +2429,14 @@ items_setup = |program, { versions, limits, proved }| {
 
 ## `items_unposted`'s passes over a program's setup under the rule `arrays`,
 ## and each pass's kinds and walks (`Trail`), whose walks the next rule may
-## take; `trail` is the rule's before, or none. `passes` counts its passes
+## take; `taken` is the walks it may take instead of walking. `passes` counts its passes
 ## and how each code's walk was had (LoweringWork.Passes), and its refusal
 ## says why where it is decided (LoweringWork.PassesRefusal).
 items_passes : Setup,
 {
 	arrays : LoweringBasics.ArrayRule,
 	seed : [Unseeded, Seeded(Settled)],
-	trail : Trail,
+	taken : Taken,
 } -> {
 	answer : Try(
 		ItemsLowered,
@@ -2406,7 +2449,7 @@ items_passes : Setup,
 	trail : Trail,
 	passes : LoweringWork.Passes,
 }
-items_passes = |setup, { arrays, seed, trail }| {
+items_passes = |setup, { arrays, seed, taken }| {
 	program = setup.program
 	makers = setup.makers
 	statics = setup.statics
@@ -2485,9 +2528,16 @@ items_passes = |setup, { arrays, seed, trail }| {
 				}) => Ok(walked)
 				_ => Err(OutOfBounds)
 			}
-			earlier = |{}|
-				match trail.get(pass) {
-					Ok(tried) if setup.rule_free_codes.contains(index) =>
+			earlier = |{}| {
+				before_now = match taken {
+					RuleBefore(trail) if setup.rule_free_codes.contains(index) =>
+						trail.get(pass).map_err(|_| Untaken)
+					Unversioned({ kinds, walks, codes }) if codes.contains(index) =>
+						Ok({ kinds, walks })
+					_ => Err(Untaken)
+				}
+				match before_now {
+					Ok(tried) =>
 						match tried.walks.get(index) {
 							Ok(walked) if reads_unchanged({
 								fixed,
@@ -2500,6 +2550,7 @@ items_passes = |setup, { arrays, seed, trail }| {
 						}
 					_ => Err(OutOfBounds)
 				}
+			}
 			reused = match kept {
 				Ok(walked) => Ok(walked)
 				Err(_) => earlier({})
@@ -2628,6 +2679,7 @@ items_passes = |setup, { arrays, seed, trail }| {
 						heads: $heads,
 						settled: settled_kinds,
 						remarks: $remarks,
+						settled_walks: $walks,
 						analysis: {
 							program,
 							rule: arrays,
