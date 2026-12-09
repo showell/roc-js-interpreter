@@ -196,47 +196,61 @@ Lower :: [].{
 		# the place its facts name. No program is lowered without facts: one
 		# the analysis refuses is refused here with its reason, whose rules
 		# have one home.
+		made = |facts| {
+			# The `i64[]`s laid out as words: where LaidOut keeps the layout for
+			# the program (its one home, read by js-x86 too), each literal kava
+			# proves one, and each parameter typed so.
+			words = Lower.word_literals(program, proved)
+			code_types = LowerSignatures.typed_signatures(
+				facts.program,
+				{ signatures, words: !words.is_empty() },
+			)
+			# Each code's integer declarations, the slots an inlined body's
+			# parameter took whose parameter kava proves an integer
+			# (IntegerSlots' `inlined_wholes`, the rule js-x86 reads too).
+			declared = IntegerSlots.whole_locals_of(facts.program, proved.integers)
+			range_of = |callee, parameter|
+				parameter_range(code_types, { callee, parameter })
+			inlined = |index|
+				IntegerSlots.inlined_wholes(facts.inlined_parameters, { index, range_of })
+			# And each counted walk's place (CountedWalks' `counted_places`, the
+			# shape's one home): a whole number from 0 below 2^53.
+			counted = |index|
+				CountedWalks.counted_places(LowerTypes.item_at(facts.program.codes, index)).map(
+					|slot| { slot, range: { low: 0, high: 9007199254740991 } },
+				)
+			whole_locals = declared.map_with_index(
+				|wholes, index| List.join([wholes, inlined(index), counted(index)]),
+			)
+			top_scope = scope_size(tree)
+			program_module(
+				facts,
+				{
+					code_types,
+					whole_locals,
+					traps: proved.traps,
+					operations,
+					exports,
+					top_scope,
+					words,
+				},
+			)
+		}
+		# A program refused with its walks counted is lowered again with none
+		# counted, as js-x86's lowering takes it (Kinds.roc's
+		# `uncounted_facts_of`): a walk of a string is no array's. When that one
+		# is refused too, the counted one's refusal stands.
+		size = |facts| facts.program.codes.map(|code| code.ops.len()).sum()
 		match Kinds.facts_of(program) {
-			Ok(facts) => {
-				# The `i64[]`s laid out as words: where LaidOut keeps the layout for
-				# the program (its one home, read by js-x86 too), each literal kava
-				# proves one, and each parameter typed so.
-				words = Lower.word_literals(program, proved)
-				code_types = LowerSignatures.typed_signatures(
-					facts.program,
-					{ signatures, words: !words.is_empty() },
-				)
-				# Each code's integer declarations, the slots an inlined body's
-				# parameter took whose parameter kava proves an integer
-				# (IntegerSlots' `inlined_wholes`, the rule js-x86 reads too).
-				declared = IntegerSlots.whole_locals_of(facts.program, proved.integers)
-				range_of = |callee, parameter|
-					parameter_range(code_types, { callee, parameter })
-				inlined = |index|
-					IntegerSlots.inlined_wholes(facts.inlined_parameters, { index, range_of })
-				# And each counted walk's place (CountedWalks' `counted_places`, the
-				# shape's one home): a whole number from 0 below 2^53.
-				counted = |index|
-					CountedWalks.counted_places(LowerTypes.item_at(facts.program.codes, index)).map(
-						|slot| { slot, range: { low: 0, high: 9007199254740991 } },
-					)
-				whole_locals = declared.map_with_index(
-					|wholes, index| List.join([wholes, inlined(index), counted(index)]),
-				)
-				top_scope = scope_size(tree)
-				program_module(
-					facts,
-					{
-						code_types,
-						whole_locals,
-						traps: proved.traps,
-						operations,
-						exports,
-						top_scope,
-						words,
-					},
-				)
-			}
+			Ok(facts) =>
+				match made(facts) {
+					Ok(lowered) => Ok(lowered)
+					Err(why) =>
+						match Kinds.uncounted_facts_of(program) {
+							Ok(plain) if size(plain) != size(facts) => made(plain).map_err(|_| why)
+							_ => Err(why)
+						}
+				}
 			Err(why) => Err("refused: ${why}")
 		}
 	}
@@ -404,7 +418,11 @@ program_module = |facts, given| {
 	routines = imported + program.codes.len()
 	heap = !constants.places.is_empty() or makes_blocks(program) or uses.arguments
 	# Strings.roc's reads follow Arguments.roc's two, where the module has them.
-	arguments_count = if uses.arguments or uses.numbers { 2 } else { 0 }
+	arguments_count = if uses.arguments or uses.numbers {
+		2
+	} else {
+		0
+	}
 	reads = routines + Printing.first_offset + Printing.own_routines_count + arguments_count
 	# The traps by place, each place's in kava's order, so an instruction's
 	# traps are a lookup, not a scan of every trap (QUADRATIC.md, entry 14).
@@ -690,7 +708,11 @@ program_module = |facts, given| {
 	read_routines = Strings.reads_routines(routines + Strings.allocate_routine)
 	read_end = reads + read_routines.len()
 	reads_called = Printing.calls_of($functions).any(|index| index >= reads and index < read_end)
-	last_routines = if reads_called { read_routines } else { [] }
+	last_routines = if reads_called {
+		read_routines
+	} else {
+		[]
+	}
 	for routine in runtime.routines.concat(arguments_routines).concat(last_routines) {
 		made = {
 			type_index: $types.len(),

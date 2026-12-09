@@ -53,7 +53,6 @@ const PORTS_REFUSED = {
   ["class-fields"] = "kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 4, column 3)",
   ["classes"] = "kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 8, column 3)",
   ["object-sat-push"] = "refused: the method `slice` of an array (code 0, instruction 1)",
-  ["string-walk"] = "refused: an index `[...]` of a string (code 0, instruction 18)",
 }
 
 function js_files(dir)
