@@ -76,8 +76,6 @@ bounds code_1_197 48:11 direct in-range missed:receiver-not-numbers saved=3 budg
 bounds code_1_202 49:11 direct array-tag missed:receiver-not-array saved=5 budget=- count=-
 bounds code_1_202 49:11 direct whole missed:index-not-number saved=8 budget=- count=-
 bounds code_1_202 49:11 direct in-range missed:receiver-not-numbers saved=3 budget=- count=-
-sinking code_2 - direct sink:0 applied:sunk saved=2 budget=- count=-
-sinking code_2 - direct sink:0 applied:sunk saved=2 budget=- count=-
 bounds code_2_34 73:18 direct array-tag missed:receiver-not-array saved=5 budget=- count=-
 bounds code_2_34 73:18 direct whole missed:receiver-not-numbers saved=4 budget=- count=-
 bounds code_2_34 73:18 direct in-range missed:receiver-not-numbers saved=3 budget=- count=-
@@ -135,7 +133,6 @@ bounds code_2_161 89:11 direct in-range missed:receiver-not-numbers saved=3 budg
 bounds code_2_166 90:11 direct array-tag missed:receiver-not-array saved=5 budget=- count=-
 bounds code_2_166 90:11 direct whole missed:receiver-not-numbers saved=4 budget=- count=-
 bounds code_2_166 90:11 direct in-range missed:receiver-not-numbers saved=3 budget=- count=-
-sinking code_4 - direct sink:0 applied:sunk saved=2 budget=- count=-
 sinking code_4 - direct sink:0 applied:sunk saved=2 budget=- count=-
 inlining code_4_4 107:18 direct inline-call:0 declined:call-not-in-loop saved=0 budget=- count=-
 inlining code_4_15 111:17 direct inline-call:0 declined:call-not-in-loop saved=0 budget=- count=-
