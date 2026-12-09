@@ -1,4 +1,7 @@
--- budget: steps=800000000 arena_bytes=200000000 programs=3500 read_bytes=268435456 change_bytes=1000000000 kept_bytes=16000000
+-- budget: steps=800000000 arena_bytes=200000000 programs=4000 read_bytes=268435456 change_bytes=1000000000 kept_bytes=16000000 changes=3000
+-- (changes: node runs each x86/tests/ program's strip build, a file written
+-- for each beside the executables, 2026-12-09; programs went from 3500 to
+-- 4000 then too, for the kava strip run that writes each.)
 -- (programs: a whole run launched 2921 on 2026-12-05, over the 2000 it
 -- had, so a plain run stopped partway; 3500 leaves room to grow. And
 -- change_bytes: each executable written counts its bytes, and the corpus

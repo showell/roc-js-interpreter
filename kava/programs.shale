@@ -1,4 +1,6 @@
--- budget: steps=300000000 arena_bytes=1000000000 programs=4600
+-- budget: steps=300000000 arena_bytes=1000000000 programs=4600 changes=2000
+-- (changes: counted's node runs read x86/tests/'s strip builds, each a
+-- file written, 2026-12-09; the default 1000 ran out in kava/tests/.)
 -- kava/programs.shale: KavaScript's front end held to node, its oracle. From
 -- the repository's root:
 --
