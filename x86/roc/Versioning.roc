@@ -9,7 +9,9 @@
 ## numbers (`is_unnumbered`: a `boolean[]`'s, whose header never says Int32
 ## while it holds an item, so its guard would only fail) or the loop takes
 ## an item it reads as an object, the receiver of a property, a method or an
-## item (`has_object_item`: `points[j].x`, `grid[r][c]`, an `Integer` in
+## item, at once or through a slot that holds only its items
+## (`has_object_item`: `points[j].x`, `grid[r][c]`, `const row = m[r];
+## row.length`, an `Integer` in
 ## the fast copy, whose property the lowering refuses, so the guard would
 ## have the whole versioned program refused; a fact of the code, for
 ## JavaScript as for kava). The guard tests each such number, and each
@@ -749,11 +751,71 @@ item_reads = |body_instructions, slot|
 ## lookup or of an item read or write (`is_object_use`). In the fast copy
 ## that item is an `Integer`, whose property, method or item the lowering
 ## refuses, so a guard on the array would only have the versioned program
-## refused. An item stored in a slot and read back, or passed to a call, is
-## not followed.
+## refused. An item stored in a slot that holds only such items
+## (`item_slots`: `const row = m[r]`) is followed to each read of the slot.
+## An item passed to a call is not followed.
 has_object_item : List(Bytecode.Op), U64 -> Bool
-has_object_item = |body_instructions, slot|
-	item_reads(body_instructions, slot).any(|place| is_object_use(body_instructions, place))
+has_object_item = |body_instructions, slot| {
+	reads = item_reads(body_instructions, slot)
+	direct = reads.any(|place| is_object_use(body_instructions, place))
+	direct
+		or item_slots(body_instructions, reads).any(
+			|held| is_loaded_as_object(body_instructions, held),
+		)
+}
+
+## The slots that hold, in the loop, only items the item reads at `reads`
+## give: each slot a `StoreLocal` or `SetLocal` writes right after one of
+## them, or after one of them and an `UpdateLocal` and its `Pop`, which
+## leave the item on top (a counted `for ... of`'s step, CountedWalks'
+## header), when every write of it in the loop is such a store and the
+## first instruction that names it writes it (`read_first`), so no value
+## from before the loop is read. Any other write of the slot, or a read
+## before its first store, and it is not followed.
+item_slots : List(Bytecode.Op), List(U64) -> List(U64)
+item_slots = |body_instructions, reads| {
+	store_places = reads.map(
+		|place|
+			match (body_instructions.get(place + 1), body_instructions.get(place + 2)) {
+				(Ok(UpdateLocal(_)), Ok(Pop)) => place + 3
+				_ => place + 1
+			},
+	)
+	stored_item = |at|
+		match body_instructions.get(at) {
+			Ok(StoreLocal(held)) | Ok(SetLocal(held)) if store_places.contains(at) => Ok(held)
+			_ => Err(NotStoredItem)
+		}
+	held_slots = store_places.keep_oks(stored_item)
+	held_slots.keep_if(
+		|held| {
+			only_items = body_instructions
+				.map_with_index(|instruction, at| (instruction, at))
+				.all(
+					|(instruction, at)|
+						match written_slot(instruction) {
+							Ok(written) if written == held => stored_item(at) == Ok(held)
+							_ => True
+						},
+				)
+			only_items and !read_first(body_instructions, held)
+		},
+	)
+}
+
+## Whether some `LoadLocal` of `held` pushes a value taken as an object
+## (`is_object_use`).
+is_loaded_as_object : List(Bytecode.Op), U64 -> Bool
+is_loaded_as_object = |body_instructions, held|
+	body_instructions
+		.map_with_index(|instruction, at| (instruction, at))
+		.any(
+			|(instruction, at)|
+				match instruction {
+					LoadLocal(read) if read == held => is_object_use(body_instructions, at)
+					_ => False
+				},
+		)
 
 ## An item of `a` (slot 0) read, `i` in slot 2, `s` in slot 1, `o` in slot
 ## 3: taken as an object by a property read, write or step or a method call,
@@ -814,7 +876,75 @@ expect {
 		SetIndex(at),
 		Pop,
 	])
-	[read, written, stepped, called, indexed, item_written].all(|body| has_object_item(body, 0))
+	[
+		read,
+		written,
+		stepped,
+		called,
+		indexed,
+		item_written,
+	].all(|body| has_object_item(body, 0))
+}
+
+## An item stored in a slot that holds only items of `m` (slot 0), `const
+## row = m[r]` (`r` in slot 2, `row` in 3, `c` in 4), then read as an object
+## (`row.length`): the array is one `has_object_item` names. Near misses,
+## left to the guard: the slot also written from elsewhere (`row = null`),
+## and the slot read before its first item store (a value from before the
+## loop).
+expect {
+	at = { line: 1, column: 1 }
+	row_held = [
+		LoadLocal(0),
+		LoadLocal(2),
+		GetIndex(at),
+		SetLocal(3),
+		LoadLocal(4),
+		LoadLocal(3),
+		GetProperty("length", at),
+		Binary(Less, at),
+		JumpIfFalse(1),
+	]
+	written_elsewhere = [
+		LoadLocal(0),
+		LoadLocal(2),
+		GetIndex(at),
+		SetLocal(3),
+		LoadLocal(3),
+		GetProperty("length", at),
+		Pop,
+		PushNull,
+		SetLocal(3),
+	]
+	read_before = [
+		LoadLocal(3),
+		GetProperty("length", at),
+		Pop,
+		LoadLocal(0),
+		LoadLocal(2),
+		GetIndex(at),
+		SetLocal(3),
+		LoadLocal(3),
+		GetProperty("length", at),
+		Pop,
+	]
+	# A counted `for (const v of m) ... v.x`: the step's item read, its
+	# place (slot 2) moved on, then `v` (slot 3) set.
+	walked = [
+		LoadLocal(0),
+		LoadLocal(2),
+		GetIndex(at),
+		UpdateLocal({ slot: 2, step: { delta: 1.0, fixity: Postfix, at } }),
+		Pop,
+		SetLocal(3),
+		LoadLocal(3),
+		GetProperty("x", at),
+		Pop,
+	]
+	has_object_item(row_held, 0)
+		and has_object_item(walked, 0)
+		and !has_object_item(written_elsewhere, 0)
+		and !has_object_item(read_before, 0)
 }
 
 ## An item used as an index (`o[a[i]]`) is not the receiver: the array is

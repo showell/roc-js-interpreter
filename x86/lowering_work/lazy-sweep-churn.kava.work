@@ -1,6 +1,0 @@
-lowering plain: rule number-items refused (the program, instruction 10: an array of numbers may escape here): 2 passes, 2 walks (2 walked, 0 kept, 0 trailed, 0 carried)
-lowering plain: rule any-items kept: 1 passes, 1 walks (1 walked, 0 kept, 0 trailed, 0 carried)
-versioning: 1 loops refused (the program, instruction 219: the property `name` of a number): 2 passes, 2 walks (2 walked, 0 kept, 0 trailed, 0 carried)
-total: 2 setups, 3 runs, 5 passes, 5 walks (5 walked, 0 kept, 0 trailed, 0 carried)
-refused: 2 runs, 4 passes, 4 walks (4 walked, 0 kept, 0 trailed, 0 carried)
-posts: beside (2 tries, 71 units passed with the program, 63 from the start)

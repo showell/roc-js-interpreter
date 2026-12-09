@@ -20,9 +20,9 @@
 --
 -- **The small set's goldens.** With no `program=`, each program of SMALL
 -- (one an outcome: a rule kept first try; a rule refused, then the next
--- kept; Versioning's loops lowered; Versioning's lowering refused;
--- Versioning's walks carried for the functions it left as they were; an
--- uncountable walk refused; a replaced program) must
+-- kept; Versioning's loops lowered; Versioning's walks carried for the
+-- functions it left as they were; an uncountable walk refused; a replaced
+-- program) must
 -- print its golden, x86/lowering_work/<program's file>.work, byte for
 -- byte: a count that moves fails until the golden (and the commit that
 -- moves it, which says why) says so.
@@ -39,14 +39,16 @@ const FREEZE = arg("freeze", false)
 -- The set run with no `program=`, one an outcome: fib (its rule kept first
 -- try, no loop), result-to-parameter (integer-items refused as numbers
 -- escape, number-items kept), index-strings (a loop versioned),
--- lazy-sweep-churn (Versioning's lowering refused) and carried-registers
--- (a loop versioned in a program of several functions, the ones Versioning
--- left as they were carried from the unversioned lowering: `carried`),
--- collections-big (a counted lowering refused for an uncountable walk) and
--- number-arrays-missed (a scalar-replaced program's lowering).
+-- carried-registers (a loop versioned in a program of several functions,
+-- the ones Versioning left as they were carried from the unversioned
+-- lowering: `carried`), collections-big (a counted lowering refused for an
+-- uncountable walk) and number-arrays-missed (a scalar-replaced program's
+-- lowering). Versioning's lowering refused has no program: since Versioning
+-- leaves an array whose items a loop takes as objects unguarded, no
+-- program of x86/tests/ or the races has its versioned program refused.
 const SMALL = {
   "x86/fib.js", "x86/tests/result-to-parameter.kava", "x86/tests/index-strings.kava",
-  "x86/tests/lazy-sweep-churn.kava", "x86/tests/carried-registers.kava",
+  "x86/tests/carried-registers.kava",
   "x86/tests/collections-big.kava", "x86/tests/number-arrays-missed.kava",
 }
 named_files(WHO, "SMALL", SMALL)
