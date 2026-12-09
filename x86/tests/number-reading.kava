@@ -2,7 +2,7 @@
 // (x86/roc/NumberReading.roc): every case here is one js-x86 compiles
 // exactly (a sign and up to 15 digits, a radix's digits up to 2^53) or text
 // that is no number at all, which is NaN. The valid forms it doesn't
-// compile stop the program (tests/refused/number-*.js, parse-int-*.js).
+// compile stop the program (tests/refused/number-*.kava, parse-int-*.js).
 const texts = [
   "0", "-0", "+7", "  42  ", "\t\n12\r", "", "   ", "\v\f9",
   "123456789012345", "-123456789012345", "007",

@@ -272,8 +272,8 @@ end
 -- Every program the byte-identity part compiles, by its path.
 function identity_programs()
   local out = {}
-  for p in glob("x86/tests/*.js") do push(out, p) end
-  for p in glob("x86/tests/refused/*.js") do push(out, p) end
+  for p in glob("x86/tests/*.kava") do push(out, p) end
+  for p in glob("x86/tests/refused/*.kava") do push(out, p) end
   for p in glob("js/tests/*.js") do push(out, p) end
   for r in RACES do push(out, r.js) end
   return out
@@ -288,11 +288,12 @@ function part_bytes(compilers)
   local differ = 0
   local made = 0
   for p in programs do
-    local text = read(p)
     local first = ""
     local first_code = 0
     for i = 1, #compilers do
-      local r = run({compilers[i].driver, text}, {timeout_ms = 60000, whole = 4000000, nice = 19, want = want_x86_driver()})
+      local argv = {compilers[i].driver, read(p)}
+      if ends_with(p, ".kava") then argv = {compilers[i].driver, "kava", "file=" .. basename(p), read(p)} end
+      local r = run(argv, {timeout_ms = 60000, whole = 4000000, nice = 19, want = want_x86_driver()})
       local h = sha256(r.out)
       if i == 1 then
         first = h

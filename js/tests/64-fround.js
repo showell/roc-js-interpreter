@@ -3,7 +3,7 @@
 // console.log writes it as node does: values that round (to nearest, ties
 // to even), NaN, the infinities, -0, a value past a single's largest, the
 // subnormals, an integer argument, and a sum carried in
-// singles round a loop as Rocco's F32 math is. x86/tests/fround.js is its
+// singles round a loop as Rocco's F32 math is. x86/tests/fround.kava is its
 // twin, with a call of no argument too, which js-vm's Math refuses.
 
 // The two rounding ways, and a single's own value kept.

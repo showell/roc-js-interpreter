@@ -1,4 +1,6 @@
--- budget: steps=300000000 arena_bytes=1000000000 programs=4600
+-- budget: steps=300000000 arena_bytes=1000000000 programs=4600 changes=2000
+-- (changes: counted's node runs read x86/tests/'s strip builds, each a
+-- file written, 2026-12-09; the default 1000 ran out in kava/tests/.)
 -- kava/programs.shale: KavaScript's front end held to node, its oracle. From
 -- the repository's root:
 --
@@ -6,8 +8,8 @@
 --   shale kava/programs.shale freeze=1   the same, writing each test's expected outputs anew
 --
 -- It holds, each a line, PASS or FAIL with its count:
---   - **strip and checked are the identity on JavaScript:** every program
---     in js/tests/ and x86/tests/ (the `.js` files, the corpus and the
+--   - **strip and checked are the identity on untyped programs:** every
+--     program in js/tests/ (`.js`, the corpus) and x86/tests/ (`.kava`, the
 --     compiler's programs) comes out of `kava strip` and `kava checked` byte
 --     for byte as it went in, so node prints for each exactly what it
 --     printed before (the same bytes run the same, so node isn't run on
@@ -84,8 +86,10 @@ const WANT_NODE = "kava: node is KavaScript's oracle"
 const NODE_CLOCK = "js/node_clock.cjs"
 const RUN_CPU_MS = 20000
 const RUN_MS = 120000
-const IDENTITY_DIRS = {"js/tests", "x86/tests"}
-local identity_folders = {} for d in IDENTITY_DIRS do push(identity_folders, d .. "/") end named_files(WHO, "IDENTITY_DIRS", identity_folders)
+-- Each folder of the corpus, with its programs' extension: x86/tests/ holds
+-- untyped `.kava` programs, js/tests/ plain JavaScript.
+const IDENTITY_DIRS = {{dir = "js/tests", ext = ".js"}, {dir = "x86/tests", ext = ".kava"}}
+local identity_folders = {} for d in IDENTITY_DIRS do push(identity_folders, d.dir .. "/") end named_files(WHO, "IDENTITY_DIRS", identity_folders)
 const MODES = {"strip", "checked"}
 const WANT_DRAFTS = "kava: the drafts harness, built here"
 -- The lines a counted build prints differently from its program, each an
@@ -96,13 +100,13 @@ const WANT_DRAFTS = "kava: the drafts harness, built here"
 -- node's reads the method's name. A program may hold several, each
 -- replaced wherever it stands.
 const COUNTED_WORDING = {
-  {path = "x86/tests/method-lookup-nullish.js", node = "(reading 'push')", counted = "(reading 'Symbol(kava site 3)')"},
-  {path = "x86/tests/method-lookup-nullish.js", node = "(reading 'includes')", counted = "(reading 'Symbol(kava site 4)')"},
-  {path = "x86/tests/method-lookup-nullish.js", node = "(reading 'get')", counted = "(reading 'Symbol(kava site 5)')"},
-  {path = "x86/tests/method-lookup-nullish.js", node = "(reading 'has')", counted = "(reading 'Symbol(kava site 6)')"},
-  {path = "x86/tests/method-lookup-nullish.js", node = "(reading 'charCodeAt')", counted = "(reading 'Symbol(kava site 7)')"},
-  {path = "x86/tests/method-lookup-nullish.js", node = "(reading 'indexOf')", counted = "(reading 'Symbol(kava site 8)')"},
-  {path = "x86/tests/string-methods-value-receiver.js", node = "(reading 'charCodeAt')", counted = "(reading 'Symbol(kava site 18)')"},
+  {path = "x86/tests/method-lookup-nullish.kava", node = "(reading 'push')", counted = "(reading 'Symbol(kava site 3)')"},
+  {path = "x86/tests/method-lookup-nullish.kava", node = "(reading 'includes')", counted = "(reading 'Symbol(kava site 4)')"},
+  {path = "x86/tests/method-lookup-nullish.kava", node = "(reading 'get')", counted = "(reading 'Symbol(kava site 5)')"},
+  {path = "x86/tests/method-lookup-nullish.kava", node = "(reading 'has')", counted = "(reading 'Symbol(kava site 6)')"},
+  {path = "x86/tests/method-lookup-nullish.kava", node = "(reading 'charCodeAt')", counted = "(reading 'Symbol(kava site 7)')"},
+  {path = "x86/tests/method-lookup-nullish.kava", node = "(reading 'indexOf')", counted = "(reading 'Symbol(kava site 8)')"},
+  {path = "x86/tests/string-methods-value-receiver.kava", node = "(reading 'charCodeAt')", counted = "(reading 'Symbol(kava site 18)')"},
 }
 local wording_paths = {} for w in COUNTED_WORDING do push(wording_paths, w.path) end named_files(WHO, "COUNTED_WORDING", wording_paths)
 -- The corpus programs kava refuses, each by its whole last line after
@@ -111,10 +115,8 @@ local wording_paths = {} for w in COUNTED_WORDING do push(wording_paths, w.path)
 -- hold each to its refusal, exit 1, in every mode; an entry naming no
 -- corpus program fails.
 const CORPUS_REFUSED = {
-  {path = "x86/tests/conversion-named.js", refusal = "type: `divTrunc` is kava's own conversion: a program may not declare it: rename it (line 9, column 10)"},
   {path = "js/tests/40-parameters.js", refusal = "defaults: `greet`'s parameter `greeting` has a default value, but a function takes exactly the parameters it declares: drop the default and pass the value at the call (line 2, column 22)"},
   {path = "js/tests/42-runtime-errors.js", refusal = "defaults: `f`'s parameter `a` has a default value, but a function takes exactly the parameters it declares: drop the default and pass the value at the call (line 49, column 16)"},
-  {path = "x86/tests/parameters.js", refusal = "defaults: `greet`'s parameter `greeting` has a default value, but a function takes exactly the parameters it declares: drop the default and pass the value at the call (line 2, column 22)"},
   {path = "js/tests/39-destructuring.js", refusal = "defaults: this default value is no literal, and a pattern's default is a literal (a number, a string, a boolean, `null` or `undefined`) or nothing: read the item, then test it: `const v = a === undefined ? d : a` (line 7, column 24)"},
   {path = "js/tests/58-classes.js", refusal = "defaults: class `Counter`'s constructor's parameter `start` has a default value, but a function takes exactly the parameters it declares: drop the default and pass the value at the call (line 37, column 21)"},
   {path = "js/tests/59-class-extends.js", refusal = "defaults: class `Named`'s constructor's parameter `last` has a default value, but a function takes exactly the parameters it declares: drop the default and pass the value at the call (line 82, column 22)"},
@@ -164,12 +166,12 @@ function corpus_refusal_fault(f, r, refusal)
   return nil
 end
 
--- Every entry of CORPUS_REFUSED names a corpus program: a `.js` file the
+-- Every entry of CORPUS_REFUSED names a corpus program: a file the
 -- identity check reads.
 function corpus_refused_found()
   local corpus = {}
-  for dir in IDENTITY_DIRS do
-    for f in files_in(dir, ".js") do corpus[f] = true end
+  for d in IDENTITY_DIRS do
+    for f in files_in(d.dir, d.ext) do corpus[f] = true end
   end
   local stale = {}
   for c in CORPUS_REFUSED do
@@ -187,8 +189,8 @@ end
 function identity(exe)
   local n = 0
   local wrong = {}
-  for dir in IDENTITY_DIRS do
-    for f in files_in(dir, ".js") do
+  for d in IDENTITY_DIRS do
+    for f in files_in(d.dir, d.ext) do
       local text = read(f)
       for mode in MODES do
         n = n + 1
@@ -259,8 +261,8 @@ end
 function counted_corpus(exe, out_dir)
   local n = 0
   local wrong = {}
-  for dir in IDENTITY_DIRS do
-    for f in files_in(dir, ".js") do
+  for d in IDENTITY_DIRS do
+    for f in files_in(d.dir, d.ext) do
       n = n + 1
       local r = kava_run(exe, "counted", f)
       local refusal = corpus_refusal(f)
@@ -272,7 +274,7 @@ function counted_corpus(exe, out_dir)
       else
         local js = out_dir .. "/counted.js"
         replace(js, r.out)
-        local want = cut_transcript(f)
+        local want = cut_transcript(generated_js(WHO, exe, f))
         local got = cut_transcript(js)
         for w in wordings_of(f) do
           if not contains(want, w.node) or not contains(got, w.counted) then push(wrong, f .. ": COUNTED_WORDING's line `" .. w.counted .. "` is no longer a difference") end

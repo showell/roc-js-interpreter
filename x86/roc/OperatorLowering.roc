@@ -43,7 +43,7 @@
 ##   JavaScript's, and one not 0 keeps the sign it has.
 ## MagicDivision's expects hold the multiply to Roc's own
 ## remainder for the divisors the tests use, over dividends to 2^63 in
-## size, and x86/tests/remainder-constant.js holds the whole of it to node.
+## size, and x86/tests/remainder-constant.kava holds the whole of it to node.
 import js.Ast
 import js.Bytecode
 import js.ValueRules

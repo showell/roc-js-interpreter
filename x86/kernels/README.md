@@ -35,7 +35,7 @@ The SAT race is retired (2026-11-28; its race, its study and its four kernels, s
 
 ## The codegen gaps still open
 
-1. **Doubles live in general registers and the frame, not in `xmm` registers.** One `addsd` is two `movq`s in and one out. A first try is parked at tag `parked/x86-xmm`: it lost predicted cycles because copies between registers go to port 5, mixed-use places crossed between register kinds, and Moves' joins stop at labels; its test, x86/tests/xmm-places.js, is on master.
+1. **Doubles live in general registers and the frame, not in `xmm` registers.** One `addsd` is two `movq`s in and one out. A first try is parked at tag `parked/x86-xmm`: it lost predicted cycles because copies between registers go to port 5, mixed-use places crossed between register kinds, and Moves' joins stop at labels; its test, x86/tests/xmm-places.kava, is on master.
 2. **A runtime call costs saves and layers.** The four spare registers are stored before every call and reloaded after, live or not, and the routines nest three or four deep. **Fix:** an append fast path in line, saving only the places live after a call, and flatter push and collection routines.
 3. **`s = s + x` in a loop copies the whole string each time,** unless the string is declared `own let` in KavaScript. **Fix:** a buffer with room for a string a local alone holds, found by an escape check.
 4. **Peephole losses:** a constant compared through a register, chains of moves, stack places stored and loaded back at once, and `1.0` made for every `i++` of a double. **Fix:** Moves' joins extended to immediates, and FrameValues' forwarding over the stack's places within a straight run.

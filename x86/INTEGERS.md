@@ -147,8 +147,9 @@ as a double (`cvttsd2si` and `cvtsi2sd` a step). nibble's
 `for (const place of places)` is one: rung 1, 300 rounds, 1,803,857,878
 to 1,405,534,678 instructions (-22.1%). kava/tests/conversion-walks.kava
 (its facts held by x86/remarks.shale: the two walks planned, the near
-misses not), trap-walk-conversion.kava and x86/tests/conversion-named.js
-(a program's own `divTrunc`, no conversion) hold it.
+misses not) and trap-walk-conversion.kava hold it. A program's own
+`divTrunc`, no conversion, can't reach a plan: kava refuses a program that
+declares one of its conversions' names (kava/tests/refused/type-reserved-name.kava).
 
 Then the inlined callee's parameters: Inlining.roc reports the slots each
 inlined body's parameters took (`LoweringBasics.InlinedParameter`, carried

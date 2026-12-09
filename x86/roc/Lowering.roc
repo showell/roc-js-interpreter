@@ -5880,7 +5880,7 @@ loop_targets = |code| {
 ## made a `JumpIfFalse` to that one's target (SkipThreading.roc): the same
 ## value dropped, the same place reached. The `JumpIfFalse` after `b` is
 ## then reached by `b` alone, so a test before each jump is fused with it.
-## x86/tests/equal-jumps.js holds `&&`s of one, two and three tests to node.
+## x86/tests/equal-jumps.kava holds `&&`s of one, two and three tests to node.
 ##
 ## An ordering, a `===` or a `!==` of two `Integer`s and its `JumpIfFalse`
 ## are a `cmp` and a jump (`OperatorLowering.integer_jump_items`); with no
@@ -5893,7 +5893,7 @@ loop_targets = |code| {
 ## flags, with no boolean made and tested. So is one where either side is a
 ## `Value`: each `Value` tested for a number in line, the `ucomisd` when
 ## both are, and `runtime_strict_equal`'s answer tested when either isn't.
-## x86/tests/equal-jumps.js and equal-values.js hold both operators, NaNs,
+## x86/tests/equal-jumps.kava and equal-values.kava hold both operators, NaNs,
 ## -0, strings, objects and a near miss (a `JumpIfFalse` that another way
 ## reaches) to node.
 ##

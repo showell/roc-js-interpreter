@@ -1,6 +1,6 @@
 // Object literals x86/roc/ScalarSites.roc decides and ScalarReplacement.roc
 // rewrites: each object made nowhere, its fields kept in slots of their
-// own. Each function is one accepted case; x86/tests/scalar-refused.js holds
+// own. Each function is one accepted case; x86/tests/scalar-refused.kava holds
 // each one's near miss, which stays allocated. Every line must be node's.
 
 // Read, set, stepped, `+=`, and moved through a plain variable.
