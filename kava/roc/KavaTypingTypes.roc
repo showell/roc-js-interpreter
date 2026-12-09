@@ -151,8 +151,6 @@ KavaTypingTypes :: [].{
 		# The function.
 		ParametersOf(Str),
 		NoParameterThere(Str),
-		# F8: a default in a pattern, whose names have no type.
-		PatternDefault,
 		# F15: a thrown value, which an untyped `catch` receives.
 		Thrown,
 		# F13: `reduce`'s initial value, its untyped accumulator.

@@ -200,9 +200,8 @@ KavaTypingStatements :: [].{
 					KavaTypingExpressions.pattern_unknown(inside, { pattern, why })
 				}
 			}
-			defaulted = KavaTypingExpressions.pattern_defaults_held(named, loop.pattern)
 			KavaTypingSweep.scope_left(
-				KavaTypingStatements.statement(defaulted, loop.body),
+				KavaTypingStatements.statement(named, loop.body),
 				walk.scopes,
 			)
 		}
@@ -244,12 +243,9 @@ KavaTypingStatements :: [].{
 						Bound(pattern) => {
 							outer_scopes = after_try.scopes
 							inside = KavaTypingSweep.scope_entered(after_try)
-							named = KavaTypingExpressions.pattern_defaults_held(
-								KavaTypingExpressions.pattern_unknown(
-									inside,
-									{ pattern: pattern, why: Caught },
-								),
-								pattern,
+							named = KavaTypingExpressions.pattern_unknown(
+								inside,
+								{ pattern: pattern, why: Caught },
 							)
 							KavaTypingSweep.scope_left(
 								KavaTypingStatements.block(named, clause.body),
