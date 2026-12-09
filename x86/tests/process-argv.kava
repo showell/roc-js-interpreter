@@ -3,4 +3,4 @@
 // is the runtime's, as node's flags are node's, so it is not among them.
 console.log(process.argv.length);
 console.log(typeof process.argv[0], typeof process.argv[1]);
-console.log(process.argv.slice(2));
+console.log(process.argv.slice(2, process.argv.length));

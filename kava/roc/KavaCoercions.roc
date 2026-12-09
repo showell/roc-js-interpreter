@@ -259,11 +259,13 @@ KavaCoercions :: [].{
 		}
 
 	## Why a call given `count` arguments (or a spread) doesn't pass the
-	## `wanted` count of the built-in `named`, or nothing.
+	## `wanted` count of the built-in `named`, or nothing. The refusal's kind
+	## is said here, `arity:`, for the type rules' check and
+	## KavaRules.arity_held's alike.
 	count_fault : { named : Str, wanted : U64, instead : Str }, { count : U64, spread : Bool } -> Try({}, Str)
 	count_fault = |{ named, wanted, instead }, { count, spread }| {
 		noun = if (wanted == 1) "argument" else "arguments"
-		said = "`${named}` takes exactly ${wanted.to_str()} ${noun}"
+		said = "arity: `${named}` takes exactly ${wanted.to_str()} ${noun}"
 		if spread {
 			Err("${said}, and a spread passes any number: ${instead}")
 		} else if count != wanted {

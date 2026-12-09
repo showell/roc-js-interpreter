@@ -26,11 +26,10 @@ const least = 1.401298464324817e-45;
 console.log(Math.fround(1e-45) === least, Math.fround(1e-46), Math.fround(2.5e-45) / least);
 console.log(1 / Math.fround(-1e-46), Math.fround(1.1754942e-38) === 1.1754942106924411e-38);
 
-// An integer argument, and none.
+// An integer argument.
 let whole = 0;
 for (let i = 0; i < 20; i++) whole = whole + Math.fround(i * 16777215);
-const none = Math.fround();
-console.log(whole, none !== none);
+console.log(whole);
 
 // A sum carried in singles: each step rounded, as F32 arithmetic is.
 let s = 0;

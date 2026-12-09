@@ -80,24 +80,28 @@ grown[1] = 2.5;
 grown[2] = "c";
 console.log(grown[1] * 4, grown[2], grown.length);
 
-// splice puts items in; sort and reverse only move them.
-const spliced = [1, 2, 3, 4];
-const removed = spliced.splice(1, 2, 4.5, "t", 6);
+// A splice takes items out, unshift and a spread put them in; sort and
+// reverse only move them.
+const unspliced = [1, 2, 3, 4];
+const removed = unspliced.splice(1, 2);
+const spliced = [...unspliced.slice(0, 1), 4.5, "t", 6, ...unspliced.slice(1, 2)];
 console.log(spliced[1] * 4, spliced[2], spliced.length, removed);
 const whole_splice = [1, 2, 3];
-whole_splice.splice(0, 1, 9, 8);
+whole_splice.splice(0, 1);
+whole_splice.unshift(8);
+whole_splice.unshift(9);
 console.log(whole_splice);
 const sorted = [3, 1, 2, 0.5];
 sorted.sort((a, b) => a - b);
 sorted.reverse();
 console.log(sorted[0], sorted[3] * 4);
 const texts_sorted = [3, 1, "2"];
-texts_sorted.sort();
+texts_sorted.sort((a, b) => (String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0));
 console.log(texts_sorted);
 
 // Spreads append each item, and a concat its items or itself.
 const spread = [...whole, ...[4, 5], 6.5];
-const joined = [1, 2].concat([3, "four"], 5);
+const joined = [1, 2].concat([3, "four"]).concat([5]);
 console.log(spread[5] * 4, spread.length, joined);
 
 // The arrays routines make hold any values; stores into them keep that.

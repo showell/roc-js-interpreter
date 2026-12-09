@@ -13,7 +13,7 @@ function sum(first, ...rest) {
   return total;
 }
 console.log(sum(1), sum(1, 2, 3, 4));
-const tail = (...items) => items.slice(1);
+const tail = (...items) => items.slice(1, items.length);
 console.log(tail(), tail(1), tail(1, 2, 3));
 function area({ width, height = 2 }) {
   return width * height;

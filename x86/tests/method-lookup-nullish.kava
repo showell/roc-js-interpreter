@@ -20,7 +20,7 @@ const tried = (family, call) => {
 
 tried("array", {
   receivers: receivers([1, 2]),
-  run: (v) => v.push(noted("push a", 3), noted("push b", 4)),
+  run: (v) => v.push(noted("push a", 3)),
 });
 tried("array", {
   receivers: receivers([5, 6]),

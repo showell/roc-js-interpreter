@@ -10,8 +10,8 @@ function logged(label, items) {
     log.push(a + ":" + b);
     return a - b;
   });
-  console.log(label, items.length, log.length, log.slice(0, 4).join(" "), log.slice(-2).join(" "));
-  console.log(out.slice(0, 5).join(","), out.slice(-3).join(","));
+  console.log(label, items.length, log.length, log.slice(0, 4).join(" "), log.slice(-2, log.length).join(" "));
+  console.log(out.slice(0, 5).join(","), out.slice(-3, out.length).join(","));
 }
 for (const n of [64, 100]) {
   const up = [];

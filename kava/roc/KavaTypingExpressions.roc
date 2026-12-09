@@ -1106,7 +1106,7 @@ KavaTypingExpressions :: [].{
 		} else {
 			match KavaCoercions.arity_fault(builtin, { count: arguments.len(), spread }) {
 				Ok({}) => walk
-				Err(why) => KavaTypingSweep.with_refusal(walk, { at, why })
+				Err(why) => KavaTypingSweep.with_said_refusal(walk, { at, why })
 			}
 		}
 		var $walk = counted
@@ -1162,7 +1162,7 @@ KavaTypingExpressions :: [].{
 		given = { count: arguments.len(), spread: KavaTypingExpressions.has_spread(arguments) }
 		match KavaCoercions.arity_fault(OfArray(method), given) {
 			Ok({}) => walk
-			Err(why) => KavaTypingSweep.with_refusal(walk, { at, why })
+			Err(why) => KavaTypingSweep.with_said_refusal(walk, { at, why })
 		}
 	}
 

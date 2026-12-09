@@ -454,7 +454,7 @@ KavaRules :: [].{
 			}
 			match fault {
 				Ok({}) => {}
-				Err(why) => return Err({ why: "type: ${why}", line: site.at.line, column: site.at.column })
+				Err(why) => return Err({ why, line: site.at.line, column: site.at.column })
 			}
 		}
 		Ok({})

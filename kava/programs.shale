@@ -128,6 +128,22 @@ const CORPUS_REFUSED = {
   {path = "js/tests/62-bitwise.js", refusal = "type: this `**` isn't an integer power, since a program with no types holds no i32 or i64: `**` takes two i32s or two i64s (an integer literal takes the other side's type); any other power needs a function of your own, with no operator (line 36, column 15)"},
   {path = "js/tests/17-math.js", refusal = "math: `Math.pow` isn't one of kava's `Math` members, which are `floor`, `ceil`, `round`, `trunc`, `abs`, `sign`, `sqrt`, `min`, `max`, `random`, `fround`, `imul`, `PI`, `E`: `**` is the integer power, and any other power is a function of your own (line 3, column 74)"},
   {path = "js/tests/66-typeof-globals.js", refusal = "math: `Math` is read only as a member, `Math.<name>`, which are `floor`, `ceil`, `round`, `trunc`, `abs`, `sign`, `sqrt`, `min`, `max`, `random`, `fround`, `imul`, `PI`, `E`: `**` is the integer power, and any other power is a function of your own (line 3, column 36)"},
+  -- Each refused for a builtin's arity (kava/LANGUAGE.md, "Exactly N parameters", 2026-12-09); js/tests is the interpreter's corpus, kept as JavaScript.
+  {path = "js/tests/08-array-push.js", refusal = "arity: `an array's push` takes exactly 1 argument, and is given 3: push one value a call, a loop for many (line 6, column 20)"},
+  {path = "js/tests/10-string-building.js", refusal = "arity: `an array's join` takes exactly 1 argument, and is given 0: pass the separator, `join(\",\")` (line 8, column 39)"},
+  {path = "js/tests/12-insertion-sort.js", refusal = "arity: `an array's or a string's slice` takes exactly 2 arguments, and is given 0: pass both ends, `slice(start, xs.length)`, or copy with `[...xs]` (line 2, column 21)"},
+  {path = "js/tests/13-quicksort.js", refusal = "arity: `an array's or a string's slice` takes exactly 2 arguments, and is given 1: pass both ends, `slice(start, xs.length)`, or copy with `[...xs]` (line 4, column 24)"},
+  {path = "js/tests/15-higher-order.js", refusal = "arity: `an array's reduce` takes exactly 2 arguments, and is given 1: pass exactly those (line 4, column 53)"},
+  {path = "js/tests/18-strings.js", refusal = "arity: `an array's or a string's slice` takes exactly 2 arguments, and is given 1: pass both ends, `slice(start, xs.length)`, or copy with `[...xs]` (line 3, column 20)"},
+  {path = "js/tests/26-sort.js", refusal = "arity: `an array's sort` takes exactly 1 argument, and is given 0: kava's sort wants a comparator, written at the call (line 2, column 28)"},
+  {path = "js/tests/35-spread.js", refusal = "arity: `Math.max` takes exactly 2 arguments, and a spread passes any number: compare two at a time, `Math.max(a, Math.max(b, c))` (line 7, column 21)"},
+  {path = "js/tests/51-collector-roots.js", refusal = "arity: `an array's sort` takes exactly 1 argument, and is given 0: kava's sort wants a comparator, written at the call (line 69, column 43)"},
+  {path = "js/tests/53-collector-callbacks.js", refusal = "arity: `an array's or a string's slice` takes exactly 2 arguments, and is given 0: pass both ends, `slice(start, xs.length)`, or copy with `[...xs]` (line 34, column 23)"},
+  {path = "js/tests/67-conversions.js", refusal = "arity: `an array's join` takes exactly 1 argument, and is given 0: pass the separator, `join(\",\")` (line 12, column 55)"},
+  {path = "js/tests/68-sort-answers.js", refusal = "arity: `an array's or a string's slice` takes exactly 2 arguments, and is given 0: pass both ends, `slice(start, xs.length)`, or copy with `[...xs]` (line 6, column 27)"},
+  {path = "js/tests/71-sort-write-back.js", refusal = "arity: `an array's or a string's slice` takes exactly 2 arguments, and is given 1: pass both ends, `slice(start, xs.length)`, or copy with `[...xs]` (line 54, column 61)"},
+  {path = "js/tests/72-sort-runs.js", refusal = "arity: `an array's or a string's slice` takes exactly 2 arguments, and is given 1: pass both ends, `slice(start, xs.length)`, or copy with `[...xs]` (line 13, column 84)"},
+  {path = "js/tests/73-odd-places.js", refusal = "arity: `an array's or a string's slice` takes exactly 2 arguments, and is given 1: pass both ends, `slice(start, xs.length)`, or copy with `[...xs]` (line 10, column 25)"},
 }
 local refused_paths = {} for c in CORPUS_REFUSED do push(refused_paths, c.path) end named_files(WHO, "CORPUS_REFUSED", refused_paths)
 const FREEZE = arg("freeze", false)

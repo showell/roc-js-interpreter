@@ -7,7 +7,7 @@ function sum(first, ...rest) {
   return total;
 }
 const add3 = (a, b, c) => a + b + c;
-console.log(sum(...xs), sum(10, ...xs), add3(...xs), add3(...[1, 2, 3, 4]), Math.max(...xs), Math.min(...xs, -5), Math.max(...[]));
+console.log(sum(...xs), sum(10, ...xs), add3(...xs), add3(...[1, 2, 3, 4]));
 console.log(...xs);
 console.log(...["a", 1], ...[]);
 const base = { a: 1, b: 2 };

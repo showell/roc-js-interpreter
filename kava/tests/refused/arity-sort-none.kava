@@ -1,4 +1,4 @@
-// refused: type: `an array's sort` takes exactly 1 argument, and is given 0: kava's sort wants a comparator, written at the call (line 5, column 8)
+// refused: arity: `an array's sort` takes exactly 1 argument, and is given 0: kava's sort wants a comparator, written at the call (line 5, column 8)
 // A sort with no comparator: kava wants one, written at the call. The near
 // miss is arity-replacements.kava's `sort((a, b) => a - b)`.
 const xs: i64[] = [3, 1, 2];

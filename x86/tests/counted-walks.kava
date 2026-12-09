@@ -30,7 +30,7 @@ function shortened() {
   let sum = 0;
   for (const y of b) {
     sum = sum + y;
-    b.splice(1);
+    b.splice(1, b.length);
   }
   return [seen, a.length, sum];
 }

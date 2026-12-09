@@ -17,7 +17,7 @@ for (let i = 0; i < a.length; i++) total = total + a[i];
 console.log("total", total);
 
 // The edges of 32 bits, each read back and stepped past them.
-const e = edges.slice();
+const e = [...edges];
 for (let i = 0; i < e.length; i++) e[i] = e[i];
 console.log(e, e[0] - 1, e[6] + 1);
 let steps = [];
@@ -26,14 +26,17 @@ console.log(steps);
 
 // Spliced, shifted, unshifted, reversed and sorted.
 const s = [1, 2, 3, 4, 5, 6];
-console.log(s.splice(1, 2, 20, 30, 40), s);
-console.log(s.shift(), s.unshift(-1, -2), s);
-console.log(s.reverse(), s.sort((x, y) => x - y), [3, 1, 2].sort());
+console.log(s.splice(1, 2), s);
+s.push(20);
+s.push(30);
+s.push(40);
+console.log(s.shift(), s.unshift(-2), s.unshift(-1), s);
+console.log(s.reverse(), s.sort((x, y) => x - y), [3, 1, 2].sort((x, y) => y - x));
 
 // Escapes to generic code: printing, join, searches, spreads, Maps, Sets.
 const t = [3, 1, 4, 1, 5, 9, 2, 6];
 console.log(t.join("-"), String(t), `${t}`, t.indexOf(5), t.includes(9), t.lastIndexOf(1));
-console.log([...t, 7], Math.max(...t), Math.min(...t), t.concat([8], 10));
+console.log([...t, 7], Math.max(t[0], Math.max(t[1], t[2])), Math.min(t[0], Math.min(t[1], t[2])), t.concat([8]).concat([10]));
 const m = new Map();
 m.set("t", t);
 m.set("u", [1, 2]);

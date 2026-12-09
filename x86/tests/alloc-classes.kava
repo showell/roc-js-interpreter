@@ -14,7 +14,10 @@ for (let round = 0; round < 3; round++) {
     total += a.length + a[size - 1];
     const text = "y".repeat(size * 8);
     total += text.length;
-    if (round === 1) keep.push(a, text);
+    if (round === 1) {
+      keep.push(a);
+      keep.push(text);
+    }
   }
   for (let i = 0; i < 400; i++) {
     const o = { i, j: i + 1 };

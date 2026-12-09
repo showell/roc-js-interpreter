@@ -1,4 +1,4 @@
-// refused: type: `an array's slice` takes exactly 2 arguments, and is given 0: pass both ends, `slice(start, xs.length)`, or copy with `[...xs]` (line 2, column 18)
+// refused: arity: `an array's slice` takes exactly 2 arguments, and is given 0: pass both ends, `slice(start, xs.length)`, or copy with `[...xs]` (line 3, column 18)
 function f(xs: i64[]): i64[] {
   return xs.slice();
 }

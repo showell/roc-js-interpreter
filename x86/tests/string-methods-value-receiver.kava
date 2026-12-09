@@ -16,7 +16,7 @@ for (let i = 0; i < 4; i++) {
   if (typeof v === "string") {
     console.log(v.charCodeAt(), v.charCodeAt(noted("one", 1)), v.charCodeAt(noted("a", 2), noted("b", 0)));
     console.log(v.charCodeAt(noted("x", 0), noted("y", 1), noted("z", 2)), v.charCodeAt(v.charCodeAt(0) - 97));
-    console.log(v.padStart(noted("w", 6), noted("f", "-")), v.substring(noted("s", 1)), v.replace("b", "B", noted("extra", 9)));
+    console.log(v.padStart(noted("w", 6), noted("f", "-")), v.substring(noted("s", 1), v.length), v.replace("b", "B", noted("extra", 9)));
   } else if (i === 1) {
     console.log(v.charCodeAt(), v.charCodeAt(noted("one", 1)), v.charCodeAt(noted("a", 2), noted("b", 3)));
     console.log(v.charCodeAt(noted("x", 4), noted("y", 5), noted("z", 6)), v.charCodeAt(v.charCodeAt(7)));
