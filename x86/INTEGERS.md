@@ -98,7 +98,7 @@ allow-list of one shape (TypedLowering's `index_sums_of`; js-to-wasm's
   landing on the read, has no range test of its own: the read's unsigned
   test against the length passes only an index below 2^32, so the exact
   int64 sum was in range. The read's cold way tests the sum's range first,
-  with its message, then throws its own (`moved_tests_items`).
+  with its message, then throws its own (`moved_tests`).
 - **The hoisted product.** `a * b` of two slots a loop LoopInvariants
   plans never writes, an i64 product that can't pass int64, is made once
   before the loop's head by one `imul` with no test (LoopInvariants'
