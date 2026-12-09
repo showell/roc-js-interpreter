@@ -2730,7 +2730,17 @@ typed_items = |plan|
 			whole.concat([Instruction(Movsxd({ to: Rax, from: Rax })), Emit.store(callee, Rax)])
 		}
 		Copied({ argument, callee }) => [Emit.load(Rax, argument), Emit.store(callee, Rax)]
-		Converted({ argument, kind, trap, before, after, label, callee }) => {
+		Converted(
+			{
+				argument,
+				kind,
+				trap,
+				before,
+				after,
+				label,
+				callee,
+			},
+		) => {
 			range = trap.range
 			# The value made a string by the routine is a double's bits.
 			thrown = List.concat(

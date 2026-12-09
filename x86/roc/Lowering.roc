@@ -846,10 +846,7 @@ Lowering :: [].{
 						BuiltinLowering.collection_size_items({
 							place: receiver,
 							way,
-							slow_items: field_read_items(
-								access,
-								{ receiver, slow_items: called },
-							),
+							slow_items: field_read_items(access, { receiver, slow_items: called }),
 						})
 				}
 			}
@@ -1280,7 +1277,9 @@ Lowering :: [].{
 				Instruction(Ret),
 			]
 			Finished => [Emit.jmp(Runtime.run_timers)]
-			ClosureMade({ made, captures, place }) => CallLowering.record_items({ made, captures, place })
+			ClosureMade(
+				{ made, captures, place },
+			) => CallLowering.record_items({ made, captures, place })
 			TryLeft => [
 				Emit.load(Rcx, Emit.mem(Rsp, 0)),
 				Emit.store(Runtime.handler_place, Rcx),
@@ -3015,8 +3014,8 @@ with_function_kept = |function_kept, loops_kept|
 ## The kept shapes after an instruction (ShapeGuards): a slot written once
 ## guarded after its write, and every shape tested again after an
 ## instruction that may add a key, unless it is a call of a function that
-## adds none (`KnownFunctions.adds_no_key`). `shapes_after_items` emits
-## them.
+## adds none (`KnownFunctions.adds_no_key`). ShapeGuards' emitters write
+## them: the guards, then the tests.
 shapes_after : LoweringBasics.Site,
 {
 	instruction : Bytecode.Op,
@@ -3056,16 +3055,7 @@ shapes_after = |site, { instruction, before, after, planned }| {
 }
 
 ## The kept shapes' guards and tests after an instruction (`shapes_after`).
-ShapesAfter : {
-	guards : List(ShapeGuards.ShapeGuard),
-	checks : List(ShapeGuards.ShapeCheck),
-}
-
-## The statements of the shapes after an instruction: the written slot's
-## guards, then every shape's test.
-shapes_after_items : ShapesAfter -> List(Assembly.Statement)
-shapes_after_items = |{ guards, checks }|
-	ShapeGuards.shape_guards_items(guards).concat(ShapeGuards.shape_checks_items(checks))
+ShapesAfter : { guards : List(ShapeGuards.ShapeGuard), checks : List(ShapeGuards.ShapeCheck) }
 
 ## How a property is read (`PropertyRead`): a known array's or string's
 ## `Length` (the array's `kind` as the inline reads take it, `integer` when
@@ -4390,16 +4380,17 @@ code_walk = |
 				# alone, so only the walk that writes it asks.
 				lowered_here = match lowered_base.falls {
 					Falls(next) if emit and !shaped.shapes.is_empty() => {
-						after = shapes_after_items(
-							shapes_after(
-								site,
-								{
-									instruction,
-									before: valued.state,
-									after: next,
-									planned: shaped,
-								},
-							),
+						shapes = shapes_after(
+							site,
+							{
+								instruction,
+								before: valued.state,
+								after: next,
+								planned: shaped,
+							},
+						)
+						after = ShapeGuards.shape_guards_items(shapes.guards).concat(
+							ShapeGuards.shape_checks_items(shapes.checks),
 						)
 						{ ..lowered_base, statements: lowered_base.statements.concat(after) }
 					}
@@ -4956,10 +4947,7 @@ guard_items = |site, { state, guard, demoted }| {
 		} else {
 			copy = copied({ from, to, kind })
 			$items = $items.concat(
-				LoweringBasics.site_items(
-					site,
-					|_| Lowering.lowering_items(SlotCopied(copy.copy)),
-				),
+				LoweringBasics.site_items(site, |_| Lowering.lowering_items(SlotCopied(copy.copy))),
 			)
 			$slots = $slots.set(to, copy.kind) ?? crash "Lowering.guard_items: a fast slot"
 		}
@@ -5006,10 +4994,7 @@ guard_items = |site, { state, guard, demoted }| {
 	for { from, to } in guard.copied {
 		copy = copied({ from, to, kind: held(from) })
 		$items = $items.concat(
-			LoweringBasics.site_items(
-				site,
-				|_| Lowering.lowering_items(SlotCopied(copy.copy)),
-			),
+			LoweringBasics.site_items(site, |_| Lowering.lowering_items(SlotCopied(copy.copy))),
 		)
 		$slots = $slots.set(to, copy.kind) ?? crash "Lowering.guard_items: a fast slot"
 	}
@@ -8033,9 +8018,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				LoweringBasics.falling(
 					LoweringBasics.site_items(
 						site,
-						|_| Lowering.lowering_items(
-							ConstantPushed({ bits, place: next_place }),
-						),
+						|_| Lowering.lowering_items(ConstantPushed({ bits, place: next_place })),
 					),
 					LoweringBasics.with_top(state, Boolean),
 				),
@@ -8500,9 +8483,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						LoweringBasics.falling(
 							LoweringBasics.site_items(
 								site,
-								|_| Lowering.lowering_items(
-									ItemsListed({ place: top_place(0) }),
-								),
+								|_| Lowering.lowering_items(ItemsListed({ place: top_place(0) })),
 							),
 							LoweringBasics.with_top(
 								LoweringBasics.without_top(state, 1),
@@ -8515,9 +8496,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						LoweringBasics.falling(
 							LoweringBasics.site_items(
 								site,
-								|_| Lowering.lowering_items(
-									WalkStarted({ place: top_place(0) }),
-								),
+								|_| Lowering.lowering_items(WalkStarted({ place: top_place(0) })),
 							),
 							state,
 						),
@@ -8535,9 +8514,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						LoweringBasics.falling(
 							LoweringBasics.site_items(
 								site,
-								|_| Lowering.lowering_items(
-									ItemsListed({ place: top_place(0) }),
-								),
+								|_| Lowering.lowering_items(ItemsListed({ place: top_place(0) })),
 							),
 							LoweringBasics.with_top(
 								LoweringBasics.without_top(state, 1),
@@ -8558,9 +8535,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				LoweringBasics.falling(
 					LoweringBasics.site_items(
 						site,
-						|_| Lowering.lowering_items(
-							ItemTaken({ place: top_place(0), position }),
-						),
+						|_| Lowering.lowering_items(ItemTaken({ place: top_place(0), position })),
 					),
 					LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Value),
 				),
@@ -8570,9 +8545,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				LoweringBasics.falling(
 					LoweringBasics.site_items(
 						site,
-						|_| Lowering.lowering_items(
-							ItemsSliced({ place: top_place(0), position }),
-						),
+						|_| Lowering.lowering_items(ItemsSliced({ place: top_place(0), position })),
 					),
 					LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Array(Boxed)),
 				),
@@ -8791,9 +8764,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				LoweringBasics.falling(
 					LoweringBasics.site_items(
 						site,
-						|_| Lowering.lowering_items(
-							slot_loaded(site, { slot, to: next_place }),
-						),
+						|_| Lowering.lowering_items(slot_loaded(site, { slot, to: next_place })),
 					),
 					LoweringBasics.with_top(state, kind),
 				),
@@ -8821,9 +8792,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				LoweringBasics.falling(
 					LoweringBasics.site_items(
 						site,
-						|_| Lowering.lowering_items(
-							slot_loaded(site, { slot, to: next_place }),
-						),
+						|_| Lowering.lowering_items(slot_loaded(site, { slot, to: next_place })),
 					),
 					LoweringBasics.with_top(state, kind),
 				),
@@ -8869,9 +8838,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						LoweringBasics.falling(
 							LoweringBasics.site_items(
 								site,
-								|_| Lowering.lowering_items(
-									slot_written(site, { state, slot }),
-								),
+								|_| Lowering.lowering_items(slot_written(site, { state, slot })),
 							),
 							after,
 						),
@@ -9262,10 +9229,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 		# The timers run once the program's own code is done.
 		Finish => {
 			Ok({
-				statements: LoweringBasics.site_items(
-					site,
-					|_| Lowering.lowering_items(Finished),
-				),
+				statements: LoweringBasics.site_items(site, |_| Lowering.lowering_items(Finished)),
 				falls: Ends,
 				branch: NoBranch,
 				result: GivesNothing,

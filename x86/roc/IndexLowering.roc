@@ -532,7 +532,17 @@ IndexLowering :: [].{
 		array_label : Str,
 		slow_items : List(Assembly.Statement),
 	} -> List(Assembly.Statement)
-	length_items = |{ kind, place, integer, hoisted, way, array_label, slow_items }| {
+	length_items = |
+		{
+			kind,
+			place,
+			integer,
+			hoisted,
+			way,
+			array_label,
+			slow_items,
+		},
+	| {
 		# The length kept as an `Integer` (a known array's or string's,
 		# whose slow way is never taken), or made a double.
 		stored =
@@ -845,11 +855,7 @@ IndexLowering :: [].{
 					.concat(record)
 					.concat([Emit.load(Rax, value_place), Emit.store(item_place, Rax)])
 					.concat(
-						HeapElementKinds.kind_kept_items({
-							bits: Rax,
-							stored,
-							label: item_label,
-						}),
+						HeapElementKinds.kind_kept_items({ bits: Rax, stored, label: item_label }),
 					)
 					.concat([Emit.jmp(done_label), Emit.slow_mark(way)])
 					.concat(slow_items)
