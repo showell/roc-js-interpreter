@@ -55,24 +55,39 @@ KavaProved :: [].{
 
 	## A function's parameters as kava's type rules proved them
 	## (`KavaTypingProved.Signature`), placed by its definition's `at`: each
-	## parameter's kind (`kind_of_type`), `Err(NoKind)` where none is proved.
+	## parameter's kind (`kind_of_type`), `Err(NoKind)` where none is proved,
+	## and its interval at entry where a proved `requires` narrows its
+	## integer type's range (KavaContracts' `entry_ranges`), `Err(TypeOnly)`
+	## where none does.
 	KindedSignature : {
 		at : Ast.Where,
-		parameters : List({ name : Str, kind : Try(KavaProved.Kind, [NoKind]) }),
+		parameters : List(
+			{
+				name : Str,
+				kind : Try(KavaProved.Kind, [NoKind]),
+				entry : Try({ low : I64, high : I64 }, [TypeOnly]),
+			},
+		),
 	}
 
-	## Each function's signature, as `KindedSignature` places it.
-	signatures : KavaTypingProved.Proved -> List(KavaProved.KindedSignature)
-	signatures = |typing|
+	## Each function's signature, as `KindedSignature` places it, with the
+	## entry intervals KavaProgram's Read carries (`entries`).
+	signatures : KavaTypingProved.Proved, Dict(Ast.Where, Dict(Str, { low : I64, high : I64 })) -> List(KavaProved.KindedSignature)
+	signatures = |typing, entries|
 		typing.signatures.to_list().map(
 			|(at, { name: _, parameters, result: _ })| {
+				narrowed = entries.get(at) ?? Dict.empty()
 				proved = parameters.map(
 					|{ name, proof }| {
 						kind = match proof {
 							Proved(shape) => kind_of_type(shape)
 							Unknown => Err(NoKind)
 						}
-						{ name, kind }
+						entry = match narrowed.get(name) {
+							Ok(range) => Ok(range)
+							Err(_) => Err(TypeOnly)
+						}
+						{ name, kind, entry }
 					},
 				)
 				{ at, parameters: proved }

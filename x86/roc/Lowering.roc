@@ -2051,6 +2051,7 @@ items_setup = |program, { versions, limits, proved }| {
 	known = { program, makers, statics }
 	methods = MethodTables.method_tables(known)
 	typed_by_code = LoweringBasics.typed_parameters_of(program, proved.signatures)
+	entry_by_code = LoweringBasics.entry_ranges_of(program, proved.signatures)
 	trying = program.codes.any(
 		|code|
 			code.ops.any(
@@ -2141,6 +2142,7 @@ items_setup = |program, { versions, limits, proved }| {
 				traps: proved.traps,
 				integer_slots,
 				typed_codes: typed_by_code,
+				entry_codes: entry_by_code,
 				proved_kinds: proved.kinds,
 				takes: proved.takes,
 				index_sums: sums.sums,
@@ -2748,16 +2750,23 @@ parameter_kind = |context, slot| {
 		}
 	# An integer type fixes its parameter where the function takes Integer
 	# parameters, its range the type's met with what the calls pass (every
-	# call is direct and passes an `Integer`, `integer_arguments`); any other
-	# proved kind narrows a `Value` and meets an array of another layout
+	# call is direct and passes an `Integer`, `integer_arguments`), and with
+	# the interval a proved `requires` gives it at entry, which kava proved
+	# at every call (LoweringBasics.Signature's `entry`); any other proved
+	# kind narrows a `Value` and meets an array of another layout
 	# (LoweringBasics.proved_parameter).
 	typed = (context.typed_codes.get(context.index) ?? []).get(slot)
 	match integer_parameter(context, { code: context.index, slot }) {
-		Ok(range) =>
-			match found {
-				Integer(passed) => LoweringBasics.integer_within_type(passed, range)
-				_ => Integer(range)
+		Ok(range) => {
+			bound = match (context.entry_codes.get(context.index) ?? []).get(slot) {
+				Ok(Ok(entry)) => entry
+				_ => range
 			}
+			match found {
+				Integer(passed) => LoweringBasics.integer_within_type(passed, bound)
+				_ => Integer(bound)
+			}
+		}
 		Err(NotInteger) =>
 			match (found, typed) {
 				(Value, Ok(Integer(_))) => Number

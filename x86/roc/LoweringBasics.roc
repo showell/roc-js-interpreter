@@ -166,6 +166,9 @@ LoweringBasics :: [].{
 		# code (`Signature`), `Value` for one they leave untyped; none for
 		# JavaScript, or a code with no signature.
 		typed_codes : List(List(LoweringBasics.Kind)),
+		# Each code's parameters' intervals at entry that a proved `requires`
+		# narrows (`entry_ranges_of`), by the code, as `typed_codes`.
+		entry_codes : List(List(Try(IntegerSlots.TypeRange, [TypeOnly]))),
 		# The kinds kava's types prove of the values operations, cells and
 		# `for ... of` items give (`ProvedKinds`); none for JavaScript.
 		proved_kinds : LoweringBasics.ProvedKinds,
@@ -318,24 +321,20 @@ LoweringBasics :: [].{
 	## The functions' signatures kava proved (kava's
 	## `KavaProved.signatures`), as the lowering reads them: a parameter
 	## kava proved no kind of is a `Value`.
-	kava_signatures : List(
-		{
-			at : Ast.Where,
-			parameters : List({ name : Str, kind : Try(LoweringBasics.KavaKind, [NoKind]) }),
-		},
-	) -> List(LoweringBasics.Signature)
+	kava_signatures : List(KavaProved.KindedSignature) -> List(LoweringBasics.Signature)
 	kava_signatures = |signatures|
 		signatures.map(
 			|{ at, parameters }| {
 				at,
 				parameters: parameters.map(
-					|{ name, kind }| {
+					|{ name, kind, entry }| {
 						name,
 						kind: match kind {
 							Ok(Whole(range)) => Integer(range)
 							Ok(named) => kava_kind(named)
 							Err(NoKind) => Value
 						},
+						entry,
 					},
 				),
 			},
@@ -362,7 +361,22 @@ LoweringBasics :: [].{
 	## bits are a value's bits too, so no call changes and no guard is needed
 	## where kava's rules proved what a guard would test (Lowering's
 	## `parameter_kind`).
-	Signature : { at : Ast.Where, parameters : List({ name : Str, kind : LoweringBasics.Kind }) }
+	##
+	## **A PROVED `requires` NARROWS ITS PARAMETER AT ENTRY** (`entry`, kava's
+	## KavaContracts' `entry_ranges`): where the parameter holds an
+	## `Integer`, the walk starts it at that interval met with what its calls
+	## pass (Lowering's `parameter_kind`). Its type's range stays the slot's,
+	## so a write in the body and the callers' conversions take the type's.
+	Signature : {
+		at : Ast.Where,
+		parameters : List(
+			{
+				name : Str,
+				kind : LoweringBasics.Kind,
+				entry : Try(IntegerSlots.TypeRange, [TypeOnly]),
+			},
+		),
+	}
 
 	## A place where an integer's operation traps, as kava's type rules found
 	## it (kava's `KavaProved.LoweredTrap`): the operation's place (a `Binary`'s, a
@@ -501,7 +515,34 @@ LoweringBasics :: [].{
 	## of which parameters are typed: the lowering and LaidOut.roc read it.
 	typed_parameters_of :
 		Bytecode.Program, List(LoweringBasics.Signature) -> List(List(LoweringBasics.Kind))
-	typed_parameters_of = |program, signatures| {
+	typed_parameters_of = |program, signatures|
+		LoweringBasics.signatures_by_code(program, signatures).map(
+			|parameters| parameters.map(|parameter| parameter.kind),
+		)
+
+	## Each code's parameters' intervals at entry that a proved `requires`
+	## narrows (`Signature`'s `entry`), as `typed_parameters_of` places the
+	## signatures: `Err(TypeOnly)` for each other parameter.
+	entry_ranges_of :
+		Bytecode.Program, List(LoweringBasics.Signature) -> List(List(Try(IntegerSlots.TypeRange, [TypeOnly])))
+	entry_ranges_of = |program, signatures|
+		LoweringBasics.signatures_by_code(program, signatures).map(
+			|parameters| parameters.map(|parameter| parameter.entry),
+		)
+
+	## Each code's signature's parameters, as `typed_parameters_of` says
+	## which code a signature is; none for a code with none.
+	signatures_by_code : Bytecode.Program,
+	List(LoweringBasics.Signature) -> List(
+		List(
+			{
+				name : Str,
+				kind : LoweringBasics.Kind,
+				entry : Try(IntegerSlots.TypeRange, [TypeOnly]),
+			},
+		),
+	)
+	signatures_by_code = |program, signatures| {
 		var $typed = List.repeat([], program.codes.len())
 		if signatures.is_empty() {
 			return $typed
@@ -519,9 +560,8 @@ LoweringBasics :: [].{
 						if plain {
 							match signatures.find_first(|signature| signature.at == defined.at) {
 								Ok(signature) if same_names(signature) => {
-									kinds = signature.parameters.map(|p| p.kind)
-									$typed = $typed.set(made, kinds)
-										?? crash "LoweringBasics.typed_parameters_of: a code"
+									$typed = $typed.set(made, signature.parameters)
+										?? crash "LoweringBasics.signatures_by_code: a code"
 								}
 								_ => {}
 							}

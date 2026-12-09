@@ -185,7 +185,7 @@ read_of = |{ text, dialect }| {
 								found: read.found,
 								traps: read.traps,
 								signatures: LoweringBasics.kava_signatures(
-									KavaProved.signatures(read.typing),
+									KavaProved.signatures(read.typing, read.entries),
 								),
 								kinds: LoweringBasics.kava_kinds(kinds),
 								integers: LoweringBasics.kava_integers(kinds.bindings),
