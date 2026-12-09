@@ -1485,7 +1485,7 @@ laid_lowering = |compiled, { flip, limits, proved }| {
 	# The walks counted first (CountedWalks), and the program as it was
 	# when a counted walk's value isn't known to be an array, or the counted
 	# program is refused.
-	counted = CountedWalks.counted_program(threaded)
+	counted = CountedWalks.counted_array_walks(threaded, proved)
 	var $earlier = []
 	if counted.walks > 0 {
 		tried = inlined_lowering(
@@ -1593,7 +1593,7 @@ inlined_lowering = |
 		# loop held a call LoopInvariants can't plan may keep its facts now.
 		# The inlined program is taken as it was when that one is refused.
 		if recount {
-			recounted = CountedWalks.counted_program(inlining.program)
+			recounted = CountedWalks.counted_array_walks(inlining.program, proved)
 			if recounted.walks > 0 {
 				counted = counted_remarks(inlining.remarks, recounted.steps)
 				ruled = replaced_rules(
@@ -7705,11 +7705,7 @@ item_storable = |array, item|
 ## Whether the value a `for ... of` walks, on top of the stack, is known to
 ## be an array or a string, which `IterStart` makes one.
 is_walked_array : LoweringBasics.State -> Bool
-is_walked_array = |state|
-	match LoweringBasics.kind_below(state, 0) {
-		Array(_) | Numbers | Integers(_) | String => True
-		_ => False
-	}
+is_walked_array = |state| CountedWalks.is_walked_kind(LoweringBasics.kind_below(state, 0))
 
 ## Whether the instruction may write into an array of whole numbers
 ## (`Integers`) a number outside its range, which its reads would take as an

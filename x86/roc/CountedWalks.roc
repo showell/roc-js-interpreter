@@ -32,7 +32,12 @@
 ## **ONLY AN ARRAY'S WALK IS COUNTED.** A Map's, a Set's and an iterator's
 ## walks are live, and an item read of one isn't its next entry, so the
 ## rewrite holds only when the walked slot holds an array, which only the
-## lowering knows. The lowering takes the counted program first and the
+## lowering knows. A walk certainly not of an array (`may_walk_an_array`:
+## every value it may walk an iterator a `keys`, `values` or `entries` call
+## gives, a new Map or Set, an item read kava doesn't prove an array, or a
+## value kava proves is neither an array nor a string) is not counted in
+## js-x86's program (`counted_array_walks`), so its refusal below costs no
+## second lowering. For any other walk the lowering takes the counted program first and the
 ## program as it was when that one is refused (Lowering's
 ## `program_lowering_with`), and it refuses a counted walk whose walked
 ## value isn't known to be an array or a string, which `IterStart` makes an
@@ -47,7 +52,12 @@ import js.Bytecode
 import js.Compile
 import js.Parser
 import js.Successors
+import BuiltinLowering
+import Escapes
+import KnownFunctions
+import LaidOut
 import LoopInvariants
+import LoweringBasics
 import Versioning
 
 CountedWalks :: [].{
@@ -60,23 +70,24 @@ CountedWalks :: [].{
 		steps : List(List(U64)),
 	}
 
-	## The program with each walk whose `IterStart` sets its slot counted.
+	## The program with each walk whose `IterStart` sets its slot counted:
+	## wasm's (wasm/roc/Kinds.roc), which leaves no walk as it was.
 	counted_program : Bytecode.Program -> CountedWalks.Counted
-	counted_program = |program| {
-		var $codes = []
-		var $walks = 0
-		var $steps = []
-		for code in program.codes {
-			done = code_counted(code)
-			$codes = $codes.append(done.code)
-			$walks = $walks + done.walks
-			$steps = $steps.append(done.steps)
-		}
-		{
-			program: { ..program, codes: $codes },
-			walks: $walks,
-			steps: $steps,
-		}
+	counted_program = |program| counted_by(program, |_, _| Err(Unknown))
+
+	## js-x86's counted program: each walk whose `IterStart` sets its slot
+	## counted but one certainly not of an array (`may_walk_an_array`),
+	## whose counted lowering would be refused, `proved` kava's facts
+	## (`LoweringBasics.unannotated` for JavaScript).
+	counted_array_walks : Bytecode.Program, LoweringBasics.Proved -> CountedWalks.Counted
+	counted_array_walks = |program, proved| {
+		known = KnownFunctions.makers_of(program).map_ok(
+			|makers| { program, makers, statics: KnownFunctions.statics_of(program, makers) },
+		)
+		counted_by(
+			program,
+			|code, index| never_array_sources(code, { index, known, proved }),
+		)
 	}
 
 	## Where the instruction at `place` of a code lies once the code's
@@ -131,6 +142,113 @@ CountedWalks :: [].{
 			Ok(SetLocal(slot)) => !code.ops.any(|instruction| walks_slot(instruction, slot))
 			_ => False
 		}
+
+	## Whether a counted walk of a value of `kind` lowers: an array's, or a
+	## string's, which `IterStart` makes an array. The lowering refuses any
+	## other (Lowering's `is_walked_array`).
+	is_walked_kind : LoweringBasics.Kind -> Bool
+	is_walked_kind = |kind|
+		match kind {
+			Array(_) | Numbers | Integers(_) | String => True
+			_ => False
+		}
+
+	## Whether the walk whose `IterStart` is at `at` may be of an array, by
+	## `sources` (Escapes' `sources_of`, its sites the code's `never_arrays`):
+	## it may unless every value it may walk is one of those sites' values,
+	## none a parameter's or one the walk of the code can't follow.
+	may_walk_an_array : Try(Dict(U64, List(Escapes.StackSource)), [Unknown]), U64 -> Bool
+	may_walk_an_array = |sources, at|
+		match sources {
+			Ok(stacks) =>
+				match stacks.get(at) {
+					Ok(stack) =>
+						match stack.last() {
+							Ok(top) => top.unknown or !top.parameters.is_empty() or top.sites.is_empty()
+							Err(_) => True
+						}
+					Err(_) => True
+				}
+			Err(Unknown) => True
+		}
+}
+
+## The program with its walks counted, `sources_of` giving each code's
+## sources of values certainly not arrays (`never_array_sources`), by the
+## code and its index.
+counted_by :
+	Bytecode.Program, (Bytecode.Code, U64 -> Try(Dict(U64, List(Escapes.StackSource)), [Unknown])) -> CountedWalks.Counted
+counted_by = |program, sources_of| {
+	var $codes = []
+	var $walks = 0
+	var $steps = []
+	for (code, index) in program.codes.map_with_index(|code, index| (code, index)) {
+		done = code_counted(code, sources_of(code, index))
+		$codes = $codes.append(done.code)
+		$walks = $walks + done.walks
+		$steps = $steps.append(done.steps)
+	}
+	{
+		program: { ..program, codes: $codes },
+		walks: $walks,
+		steps: $steps,
+	}
+}
+
+## Each stack place's sources in a code (Escapes' `sources_of`), its sites
+## the code's `never_arrays`, or `Unknown` when it has none, holds no walk,
+## or can't be followed.
+never_array_sources : Bytecode.Code,
+{
+	index : U64,
+	known : Try(LoweringBasics.Known, [Refused(Str)]),
+	proved : LoweringBasics.Proved,
+} -> Try(Dict(U64, List(Escapes.StackSource)), [Unknown])
+never_array_sources = |code, { index, known, proved }| {
+	has_walk = code.ops.any(
+		|instruction|
+			match instruction {
+				IterStart(_) => True
+				_ => False
+			},
+	)
+	sites = if has_walk {
+		never_arrays(code, proved)
+	} else {
+		[]
+	}
+	match known {
+		Ok(found) if !sites.is_empty() => Escapes.sources_of(found, { index, sites })
+		_ => Err(Unknown)
+	}
+}
+
+## The places of a code's instructions that certainly give no array and
+## no string, an allow-list: what kava proves is neither; without a proof,
+## an item read (the lowering's item of an array of unknown items is a
+## `Value`, of an array of numbers a number), a `keys`, `values` or
+## `entries` call with no argument (an iterator; `Object.keys(o)` takes
+## one), and a new `Map` or `Set`.
+never_arrays : Bytecode.Code, LoweringBasics.Proved -> List(U64)
+never_arrays = |code, proved| {
+	walked_items = LoweringBasics.proved_items(proved.kinds, code)
+	is_never_array = |instruction|
+		match LaidOut.proved_given(proved, { instruction, walked_items }) {
+			Ok(kind) => !CountedWalks.is_walked_kind(kind)
+			Err(None) =>
+				match instruction {
+					GetIndex(_) => True
+					CallMethod({ name, site }) =>
+						site.count == 0 and BuiltinLowering.iterator_methods.contains(name)
+					Construct({ count: _, callee: Name(name, _, _), at: _ }) =>
+						name == "Map" or name == "Set"
+					_ => False
+				}
+		}
+	code.ops
+		.map_with_index(|instruction, at| (instruction, at))
+		.keep_if(|(instruction, _)| is_never_array(instruction))
+		.map(|(_, at)| at)
 }
 
 ## Whether every write of `slot` in `instructions` is a counted walk's:
@@ -182,16 +300,19 @@ walks_slot = |instruction, slot|
 ## can't keep them steps in line as it was (IndexLowering's
 ## `walk_step_items`), which untags the array once a step where the counted
 ## loop's length and item read untag it twice.
-code_counted : Bytecode.Code -> {
+code_counted : Bytecode.Code,
+Try(Dict(U64, List(Escapes.StackSource)), [Unknown]) -> {
 	code : Bytecode.Code,
 	walks : U64,
 	steps : List(U64),
 }
-code_counted = |code| {
+code_counted = |code, sources| {
+	# A walk certainly not of an array (by `sources`) is left as it was: its
+	# counted loop's lowering would be refused (`may_walk_an_array`).
 	var $starts = []
 	for (instruction, at) in code.ops.map_with_index(|instruction, at| (instruction, at)) {
 		match (instruction, code.ops.get(at + 1)) {
-			(IterStart({ source: _, at: spot }), Ok(SetLocal(slot))) => {
+			(IterStart({ source: _, at: spot }), Ok(SetLocal(slot))) if CountedWalks.may_walk_an_array(sources, at) => {
 				$starts = $starts.append((slot, spot))
 			}
 			_ => {}
@@ -332,4 +453,52 @@ expect {
 		" for (const x of xs) s = s + x; return s; }\n",
 	)
 	places_of("let t = 0; for (const x of [1, 2]) t = t + x;") == 1 and places_of(walked) == 0
+}
+
+## The walks a program's text counts, under `proved`.
+walks_counted : Str, LoweringBasics.Proved -> U64
+walks_counted = |text, proved| {
+	tree = Parser.program_of(text, Core) ?? crash "CountedWalks: a program that parses"
+	program = Compile.program(tree) ?? crash "CountedWalks: a program that compiles"
+	CountedWalks.counted_array_walks(program, proved).walks
+}
+
+## A walk of a Map's `values()` or `keys()`, or of a new Set, is certainly
+## not of an array, so it is left as it was; an array literal's walk and a
+## parameter's are counted (a parameter may hold an array).
+expect {
+	js = LoweringBasics.unannotated
+	walked = |source| walks_counted("let t = 0; for (const x of ${source}) t = t + x;", js)
+	parameter = walks_counted(
+		"function f(xs) { let s = 0; for (const x of xs) s = s + x; return s; }\nf([1]);",
+		js,
+	)
+	walked("new Map().values()") == 0
+		and walked("new Map().keys()") == 0
+		and walked("new Set([1])") == 0
+		and walked("[1, 2]") == 1
+		and parameter == 1
+}
+
+## An item read held in a name is no array in JavaScript, so its walk is
+## left as it was; where kava proves the item an array, it is counted.
+expect {
+	text = "const rows = [[1]]; const r = rows[0]; let t = 0; for (const x of r) t = t + x;"
+	tree = Parser.program_of(text, Core) ?? crash "CountedWalks: a program that parses"
+	program = Compile.program(tree) ?? crash "CountedWalks: a program that compiles"
+	main = program.codes.get(program.main) ?? crash "CountedWalks: main"
+	reads = main.ops.keep_oks(
+		|instruction|
+			match instruction {
+				GetIndex(at) => Ok(at)
+				_ => Err(NotARead)
+			},
+	)
+	read_at = reads.first() ?? crash "CountedWalks: an item read"
+	js = LoweringBasics.unannotated
+	kinds = { ..LoweringBasics.nothing_proved, operations: Dict.single({ node: Index, at: read_at }, Array(Boxed)) }
+	proved = { ..js, kinds }
+	CountedWalks.counted_array_walks(program, js).walks == 0
+		and CountedWalks.counted_array_walks(program, proved).walks == 1
+		and CountedWalks.counted_program(program).walks == 1
 }

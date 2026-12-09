@@ -1301,7 +1301,7 @@ step_of = |context, { at, instruction, walk }| {
 			events = [reads_of(maker), handed].join()
 			onward({
 				taken: count + 1,
-				given: [plain],
+				given: [made],
 				events,
 			})
 		}
