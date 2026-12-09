@@ -358,17 +358,19 @@ statement_names = |statement|
 
 function_names : Ast.FunctionDefinition -> List(Str)
 function_names = |definition| {
-	defaults = match definition.binding {
+	# A parameter's own default is refused (KavaRules.defaults_held); the
+	# defaults inside its pattern are `pattern_names`'.
+	patterned = match definition.binding {
 		Plain => []
 		Patterned({ items, rest }) => {
 			var $names = rest_names(rest)
-			for { pattern, default } in items {
-				$names = joined_names([$names, pattern_names(pattern), default_names(default)])
+			for { pattern, default: _ } in items {
+				$names = joined_names([$names, pattern_names(pattern)])
 			}
 			$names
 		}
 	}
-	statements_names(definition.names.concat(defaults), definition.statements)
+	statements_names(definition.names.concat(patterned), definition.statements)
 }
 
 ## The names the scopes inside a pattern's defaults hold (its own names are

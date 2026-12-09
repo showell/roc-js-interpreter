@@ -406,10 +406,10 @@ KavaRules :: [].{
 	defaults_held : KavaBindings.Bindings -> Try({}, Lexer.Fault)
 	defaults_held = |bindings| match bindings.defaults.first() {
 		Ok({ at, kind: ParameterDefault({ function, parameter }) }) => {
-			function_said = if function == "" {
-				"a function"
-			} else {
-				"`${function}`"
+			function_said = match function {
+				Named(name) => "`${name}`"
+				ConstructorOf(class_name) => "class `${class_name}`'s constructor"
+				Unnamed => "a function"
 			}
 			owner = match parameter {
 				Ok(name) => "${function_said}'s parameter `${name}`"

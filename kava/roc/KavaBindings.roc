@@ -207,7 +207,12 @@ KavaBindings :: [].{
 	Defaulted : {
 		at : Ast.Where,
 		kind : [
-			ParameterDefault({ function : Str, parameter : Try(Str, [NoName]) }),
+			ParameterDefault(
+				{
+					function : [Named(Str), ConstructorOf(Str), Unnamed],
+					parameter : Try(Str, [NoName]),
+				},
+			),
 			PatternDefault,
 		],
 	}
@@ -985,11 +990,41 @@ KavaBindings :: [].{
 				Leaf(ToName(name, _, _)) => Ok(name)
 				_ => Err(NoName)
 			}
-			kind = ParameterDefault({ function: definition.name, parameter: named })
+			owner = if definition.name == "" {
+				Unnamed
+			} else {
+				Named(definition.name)
+			}
+			kind = ParameterDefault({ function: owner, parameter: named })
 			defaults = walk.bindings.defaults.append({ at, kind })
 			{ ..walk, bindings: { ..walk.bindings, defaults } }
 		}
 		NoDefault => walk
+	}
+
+	## The walk with the parameter defaults recorded from index `from` on
+	## named for their class, when the declaration is a class's constructor,
+	## `#construct C` (ClassDesugaring's doc), whose function has no name.
+	constructor_named : KavaBindings.Gather,
+	{
+		pattern : Ast.Pattern,
+		from : U64,
+	} -> KavaBindings.Gather
+	constructor_named = |walk, { pattern: declared, from }| match declared {
+		Leaf(ToName(name, _, _)) if name.starts_with("#construct ") => {
+			class_name = name.drop_prefix("#construct ")
+			defaults = walk.bindings.defaults.map_with_index(
+				|recorded, index| match recorded.kind {
+					ParameterDefault({ function: Unnamed, parameter }) if index >= from => {
+						named = { function: ConstructorOf(class_name), parameter }
+						{ ..recorded, kind: ParameterDefault(named) }
+					}
+					_ => recorded
+				},
+			)
+			{ ..walk, bindings: { ..walk.bindings, defaults } }
+		}
+		_ => walk
 	}
 
 	## The walk with each parameter that is no plain name recorded: a
@@ -1296,6 +1331,7 @@ KavaBindings :: [].{
 			var $walk = walk
 			for declarator in declarators {
 				$walk = { ..$walk, pattern_at: declarator.at }
+				defaults_before = $walk.bindings.defaults.len()
 				site = match (binding, declarator.init) {
 					(Const, Initialized(Name(_, _, _))) => ConstOfName
 					_ => Elsewhere
@@ -1319,6 +1355,10 @@ KavaBindings :: [].{
 						{ pattern: declarator.pattern, write: Bare },
 					)
 				}
+				$walk = KavaBindings.constructor_named(
+					$walk,
+					{ pattern: declarator.pattern, from: defaults_before },
+				)
 			}
 			$walk
 		}

@@ -134,7 +134,6 @@ KavaTypingFunctions :: [].{
 		serial = inside.serial
 		var $walk = inside
 		var $proofs = []
-		var $bindings = []
 		for parameter_name in definition.parameters {
 			index = definition.names.find_first_index(|each| each == parameter_name) ?? 0
 			variable = { scope: serial, index: index }
@@ -163,16 +162,8 @@ KavaTypingFunctions :: [].{
 				_ => $walk
 			}
 			$walk = KavaTypingSweep.bound($walk, { variable, name: parameter_name, binding })
-			$bindings = $bindings.append({ name: parameter_name, binding })
 		}
-		$walk = KavaTypingDeclarations.parameter_defaults_held(
-			$walk,
-			{
-				binding: definition.binding,
-				function_name: name,
-				typed: $bindings,
-			},
-		)
+		$walk = KavaTypingDeclarations.parameter_patterns_held($walk, definition.binding)
 		judged = {
 			name: definition.name,
 			parameters: $proofs,
