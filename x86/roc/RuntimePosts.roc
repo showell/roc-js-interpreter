@@ -661,7 +661,11 @@ segments_from = |unit, from| unit.segments.drop_first(from)
 ## segment kept, so a fit check finds nothing in it and a walk over the
 ## units as they stand adds nothing for it: the checks and walks go over
 ## `kept` and `data_units`, not every unit.
-Standing : { places : List(U64), dropped : List(U64), kept : List(U64) }
+Standing : {
+	places : List(U64),
+	dropped : List(U64),
+	kept : List(U64),
+}
 
 ## The units of data (no code, so always kept), and the units of code, each
 ## in the runtime's order.
@@ -710,11 +714,14 @@ unit_order = |one, other|
 		Same
 	}
 
-## The units of the three lists, in the runtime's order, each once.
-units_merged : List(U64), List(U64), List(U64) -> List(U64)
-units_merged = |first_units, second_units, third_units| {
+## The units in the whole as a phase leaves them, in its order, each once
+## (a unit of data may be passed too): those passed with the program
+## (`passed_order`), the code units done once kept and the units of data. A
+## code unit dropped is in no piece of the whole.
+units_standing : List(U64), Standing -> List(U64)
+units_standing = |passed_order, standing| {
 	var $out = []
-	for at in first_units.concat(second_units).concat(third_units).sort_with(unit_order) {
+	for at in passed_order.concat(standing.kept).concat(data_units).sort_with(unit_order) {
 		repeated = match $out.last() {
 			Ok(before) => before == at
 			Err(_) => False
@@ -725,12 +732,6 @@ units_merged = |first_units, second_units, third_units| {
 	}
 	$out
 }
-
-## The units in the whole as a phase leaves them, in its order: those
-## passed with the program (`passed_order`), the code units done once kept
-## and the units of data. A code unit dropped is in no piece of the whole.
-units_standing : List(U64), Standing -> List(U64)
-units_standing = |passed_order, standing| units_merged(passed_order, standing.kept, data_units)
 
 ## Where a unit stands kept from in a phase (`Standing.places`).
 place_of : Standing, U64 -> U64
@@ -747,7 +748,8 @@ standing_length = |standing, rest| {
 	var $sum = 0
 	for at in standing.kept {
 		unit = units.get(at) ?? crash "RuntimePosts.standing_length: a unit"
-		segment = unit.segments.get(place_of(standing, at)) ?? crash "RuntimePosts.standing_length: a kept segment"
+		place = place_of(standing, at)
+		segment = unit.segments.get(place) ?? crash "RuntimePosts.standing_length: a segment"
 		$sum = $sum + rest(segment)
 	}
 	for at in data_units {
@@ -907,7 +909,11 @@ phase = |
 			}
 		}
 		$own = after
-		$standing = { places: reached.places, dropped: $dropped, kept: reached.kept }
+		$standing = {
+			places: reached.places,
+			dropped: $dropped,
+			kept: reached.kept,
+		}
 		whole = own_length($own) + standing_length($standing, rest)
 		if whole == $length {
 			return phase_left({
@@ -1559,7 +1565,16 @@ first_phase : {
 	named : Set(Str),
 	named_numbers : List(Bool),
 }
-first_phase = |{ order: _, own, gaps, marks, start, first_length }|
+first_phase = |
+	{
+		order: _,
+		own,
+		gaps,
+		marks,
+		start,
+		first_length,
+	},
+|
 	phase({
 		own_statements: own,
 		hops: first_hops,
