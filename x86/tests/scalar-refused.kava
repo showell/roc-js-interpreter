@@ -1,4 +1,4 @@
-// The near misses of x86/tests/scalar-replaced.js: object literals that
+// The near misses of x86/tests/scalar-replaced.kava: object literals that
 // x86/roc/ScalarSites.roc refuses, so each stays allocated, and each of
 // whose refused uses would tell a placeholder from the object. Every line
 // must be node's.

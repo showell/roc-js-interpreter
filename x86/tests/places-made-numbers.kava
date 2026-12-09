@@ -2,7 +2,7 @@
 // `splice` (start and count) that are not numbers: each is made a number
 // as node makes it (ToNumber: a string by its digits, null 0, a boolean 0
 // or 1, undefined NaN, so 0 as a place), as `slice` and `charAt` make
-// theirs (x86/tests/odd-places.js). x86 once stopped on each by name.
+// theirs (x86/tests/odd-places.kava). x86 once stopped on each by name.
 for (const p of ["1", "-1", null, true, false, undefined, " 2 ", ""]) {
   const d = [1, 2, 3, 4];
   const gone = d.splice(p, "2");

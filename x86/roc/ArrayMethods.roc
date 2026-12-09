@@ -950,7 +950,7 @@ search_items = {
 ## times: a comparator that counts, logs or changes something sees it, and
 ## one whose answers are no consistent order may sort otherwise. A
 ## consistent comparator's sorted order is node's, both sorts being stable
-## (x86/tests/sort-sizes.js holds 63, 64, 65 and 130 items). Its frame
+## (x86/tests/sort-sizes.kava holds 63, 64, 65 and 130 items). Its frame
 ## holds the array (`[rbp - 8]`), the
 ## function or `undefined` (16), the count sorted (24), the list read
 ## (32), the list written (40), the run's width (48), its start (56), its

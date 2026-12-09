@@ -21,9 +21,9 @@
 --   (25,50,100,200), each lowered (`stop=lower`) and compiled whole, so a
 --   phase whose time grows faster than the program shows.
 -- - `identity`: x86 byte identity, the check a refactor of js-x86 is held
---   to (it changes no output, byte for byte). Every program in x86/tests/,
---   x86/kernels/ (`.js` and `.kava`), x86/tests/refused/, js/tests/,
---   kava/tests/ (kava mode) and the races compiled; for x86/tests/, the
+--   to (it changes no output, byte for byte). Every program in x86/tests/
+--   and x86/tests/refused/ (`.kava`, kava mode), x86/kernels/ (`.js` and
+--   `.kava`), js/tests/, kava/tests/ (kava mode) and the races compiled; for x86/tests/, the
 --   kernels and the races, its `remarks` and `facts` too. A crash of
 --   js-x86 on any of them fails the run, whatever the base holds; a
 --   program the base lacks is counted, not held. Each output's sha256 and exit code are
@@ -183,10 +183,10 @@ end
 -- held too.
 function identity_programs()
   local out = {}
-  for p in glob("x86/tests/*.js") do push(out, {path = p, deep = true}) end
+  for p in glob("x86/tests/*.kava") do push(out, {path = p, deep = true}) end
   for p in glob("x86/kernels/*.js") do push(out, {path = p, deep = true}) end
   for p in glob("x86/kernels/*.kava") do push(out, {path = p, deep = true}) end
-  for p in glob("x86/tests/refused/*.js") do push(out, {path = p, deep = false}) end
+  for p in glob("x86/tests/refused/*.kava") do push(out, {path = p, deep = false}) end
   for p in glob("js/tests/*.js") do push(out, {path = p, deep = false}) end
   -- kava/tests/ in kava mode: its typed programs reach TypedLowering's
   -- traps, which no program above does (a crash there passed identity).

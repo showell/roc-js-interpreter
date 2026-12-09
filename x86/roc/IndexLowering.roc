@@ -41,7 +41,7 @@
 ## `a.length > i`) fused with its `JumpIfFalse`, `i` an `Integer` of no
 ## negative value, proves `(a, i)` on the way that falls past the jump, as
 ## a loop's own condition does for its body, and nothing on the jump's way
-## (`fall_through_checks`). x86/tests/loop-bounds.js holds it to node.
+## (`fall_through_checks`). x86/tests/loop-bounds.kava holds it to node.
 ##
 ## **A LOOP'S COUNTER IS KNOWN TO HOLD NO FRACTION.** A slot's whole-number
 ## proof means it holds no fraction: a whole number, or an infinity or a
@@ -70,7 +70,7 @@
 ## node; else the item loaded, and the place one more. The item of an array
 ## of numbers is a known number, and the walk only reads it, so walking one
 ## keeps it an array of numbers (Lowering's `numbers_escaping`).
-## x86/tests/array-walks.js holds walks of both kinds of array, empty ones
+## x86/tests/array-walks.kava holds walks of both kinds of array, empty ones
 ## and one that grows as it is walked to node.
 import js.Ast
 import js.Bytecode

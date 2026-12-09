@@ -1,4 +1,7 @@
--- budget: steps=800000000 arena_bytes=200000000 programs=3500 read_bytes=268435456 change_bytes=1000000000 kept_bytes=16000000
+-- budget: steps=800000000 arena_bytes=200000000 programs=4000 read_bytes=268435456 change_bytes=1000000000 kept_bytes=16000000 changes=3000
+-- (changes: node runs each x86/tests/ program's strip build, a file written
+-- for each beside the executables, 2026-12-09; programs went from 3500 to
+-- 4000 then too, for the kava strip run that writes each.)
 -- (programs: a whole run launched 2921 on 2026-12-05, over the 2000 it
 -- had, so a plain run stopped partway; 3500 leaves room to grow. And
 -- change_bytes: each executable written counts its bytes, and the corpus
@@ -12,9 +15,10 @@
 -- It builds js-x86 on the dev backend, then, from one lowering of each
 -- program of x86/tests/ and each race (js-x86's `views`, every view of it
 -- in one run) and one more with `guardsflip`:
---   - each program in x86/tests/ is compiled to a static executable under the
---     build mount and run, and what it printed and its exit code must be
---     node's for the same program, exactly; a program whose first line
+--   - each program in x86/tests/ (a `.kava` file, read by js-x86 in kava
+--     mode) is compiled to a static executable under the build mount and
+--     run, and what it printed and its exit code must be node's for its
+--     strip build (kava strip mode, the prelude's generated_js), exactly; a program whose first line
 --     (a refused one's second) is `// arguments: <words>` runs with those
 --     words as its arguments, the executable and node alike;
 --   - the call sites x86/roc/Inlining.roc puts in line across x86/tests/, and
@@ -81,9 +85,9 @@ const CORPUS = "x86/corpus.txt"
 const REPORT = arg("corpus", "held") == "report"
 -- The sites and instructions inlined across x86/tests/: a commit that moves
 -- it says why.
-const INLINED = "inlined: 60 sites, 1018 instructions" -- held: measured; 57 with x86/tests/negate-zero.js (2 sites, 6 instructions), 59 with top-level-arguments.js (2 sites, 14 instructions), 60 with scalar-replaced.js (1 site, 15 instructions: its `vadd`)
+const INLINED = "inlined: 60 sites, 1018 instructions" -- held: measured; 57 with x86/tests/negate-zero.kava (2 sites, 6 instructions), 59 with top-level-arguments.kava (2 sites, 14 instructions), 60 with scalar-replaced.kava (1 site, 15 instructions: its `vadd`)
 -- The loops versioned across x86/tests/: a commit that moves it says why.
-const VERSIONED = "versioned: 80 loops, 2146 instructions" -- held: measured; 80 with integer-select.js (its addInto loop, 39 instructions); 73 since x86/tests/shared-head-loops.js, 75 with index-strings.js and sort-order.js, 76 with sort-runs.js, 77 with sort-sizes.js (1 loop, 27 instructions), 78 with integer-compared.js (its for..of walk, 16 instructions), 79 with scalar-versioned.js (1 loop, 56 instructions)
+const VERSIONED = "versioned: 80 loops, 2146 instructions" -- held: measured; 80 with integer-select.js (its addInto loop, 39 instructions); 73 since x86/tests/shared-head-loops.kava, 75 with index-strings.kava and sort-order.kava, 76 with sort-runs.kava, 77 with sort-sizes.kava (1 loop, 27 instructions), 78 with integer-compared.kava (its for..of walk, 16 instructions), 79 with scalar-versioned.kava (1 loop, 56 instructions)
 -- Every executable here runs with this first argument: it walks the heap at
 -- its exit and at a stop and checks every block's header, so a header an
 -- allocation wrote wrong stops the program, and its output can't be node's.
@@ -92,7 +96,7 @@ const HEAP_WALK = "heapwalk"
 -- heap is walked after each collection.
 const TORTURE = "gcalways"
 -- The programs too big for it, which run with SAMPLED instead: a collection
--- at each of join.js's 620,000 allocations, over a heap of 335 pages, takes
+-- at each of join.kava's 620,000 allocations, over a heap of 335 pages, takes
 -- minutes, and so do city's 1,124,000 at its small size (3 rounds took
 -- 16.5 s; 30 take 0.3 s with gcsample, and collect 12 times).
 const SAMPLED = "gcsample"
@@ -100,7 +104,7 @@ const SAMPLED = "gcsample"
 -- with HEAP_WALK; `flipped.count` counts those whose bytes differ.
 const FLIP = "guardsflip"
 const flipped = {count = 0}
-const TORTURE_SAMPLED = {"x86/tests/join.js", "x86/tests/lazy-sweep-churn.js", "benchmark_races/city/city.js"}
+const TORTURE_SAMPLED = {"x86/tests/join.kava", "x86/tests/lazy-sweep-churn.kava", "benchmark_races/city/city.js"}
 named_files(WHO, "TORTURE_SAMPLED", TORTURE_SAMPLED)
 -- The heapstat lines of three corpus programs that make garbage, and of one
 -- of x86/tests/ (by its name in its folder), held
@@ -113,7 +117,7 @@ const HEAP_HELD = {
   ["60-many-instances.js"] = "heap: 14160 allocations, 0 collections, 28 pages at most; live at the exit: 191 blocks, 16008 bytes asked, 23840 bytes in blocks, 11 pages", -- held: measured
   -- A printed cycle dropped: console.log's record of the argument's
   -- numbered values must not keep them alive past the print.
-  ["printed-cycle-dropped.js"] = "heap: 32 allocations, 0 collections, 12 pages at most; live at the exit: 3 blocks, 112 bytes asked, 160 bytes in blocks, 2 pages", -- held: measured
+  ["printed-cycle-dropped.kava"] = "heap: 32 allocations, 0 collections, 12 pages at most; live at the exit: 3 blocks, 112 bytes asked, 160 bytes in blocks, 2 pages", -- held: measured
 }
 local heap_paths = {} for n in keys(HEAP_HELD) do push(heap_paths, exists("js/tests/" .. n) and "js/tests/" .. n or "x86/tests/" .. n) end named_files(WHO, "HEAP_HELD", heap_paths)
 -- The races held here, each at a small size: its file, and the `const` line
@@ -128,13 +132,19 @@ const RACES = {
   {path = "benchmark_races/city/city.js", name = "ROUNDS", value = "30"},
 }
 local race_paths = {} for r in RACES do push(race_paths, r.path) end named_files(WHO, "RACES", race_paths)
-function js_files(dir)
+-- kava's executable, built once in main: node runs a `.kava` program's
+-- strip build (the prelude's generated_js).
+const KAVA = {exe = ""}
+
+-- The programs in `dir` whose names end in `ext` (`.kava` for x86/tests/,
+-- `.js` for the corpus), sorted.
+function program_files(dir, ext)
   local out = {}
   for name in ls(dir) do
-    if ends_with(name, ".js") then push(out, dir .. "/" .. name) end
+    if ends_with(name, ext) then push(out, dir .. "/" .. name) end
   end
   sort(out)
-  if #out == 0 then fail(WHO .. ": " .. dir .. " holds no program") end
+  if #out == 0 then fail(WHO .. ": " .. dir .. " holds no " .. ext .. " program") end
   return out
 end
 
@@ -166,7 +176,10 @@ function held_to_node(exe, dir, js_path, made, copy?)
   local path = executable_path(dir, js_path)
   local text = nil
   local node_path = js_path
-  if copy == nil then text = read(js_path) else
+  if copy == nil then
+    text = driver_argument(js_path)
+    node_path = generated_js(WHO, KAVA.exe, js_path)
+  else
     text = copy.text
     node_path = copy.path
   end
@@ -268,7 +281,7 @@ function held_to_refusal(exe, dir, js_path)
   local first = lines(read(js_path))[1]
   local refused = re_find(first, "^// refused: (.+)$")
   local stops = re_find(first, "^// stops: (.+)$")
-  local made = driver_run(exe, read(js_path))
+  local made = driver_run(exe, driver_argument(js_path))
   if hung(made, "js-x86") ~= nil then return hung(made, "js-x86") end
   if refused ~= nil then
     if made.code ~= 1 then return "js-x86 exited " .. made.code .. ", not 1" end
@@ -289,11 +302,11 @@ function held_to_refusal(exe, dir, js_path)
   -- stop that comes after a wrong line hides that line otherwise. Neither
   -- output is trimmed (`lines` drops only a final newline, on both), so a
   -- blank line or an indent counts. node may run on past where the executable
-  -- stops, even forever (interval-forever.js), so its hang guard is no
+  -- stops, even forever (interval-forever.kava), so its hang guard is no
   -- failure here; and when nothing came before the stop there is nothing
   -- to hold, so node isn't run.
   if #said > 1 then
-    local n = node_run(js_path, given)
+    local n = node_run(generated_js(WHO, KAVA.exe, js_path), given)
     local before = join(take(said, #said - 1), "\n")
     local node_first = join(take(lines(n.out), #said - 1), "\n")
     if before ~= node_first then return "before its stop it printed " .. json_write(before) .. ", and node first " .. json_write(node_first) end
@@ -331,7 +344,7 @@ function corpus_check(exe, dir)
   local matched = {}
   local groups = {}
   local names = {}
-  local all = js_files("js/tests")
+  local all = program_files("js/tests", ".js")
   for p in all do
     local why = held_to_node(exe, dir, p, driver_run(exe, read(p)))
     yield()
@@ -361,22 +374,23 @@ end
 
 function main()
   local exe = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
+  KAVA.exe = built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev")
   local dir = executables_dir()
   local wrong = {}
-  local held = js_files("x86/tests")
-  local refused = js_files("x86/tests/refused")
+  local held = program_files("x86/tests", ".kava")
+  local refused = program_files("x86/tests/refused", ".kava")
   local sites = 0
   local instructions = 0
   local loops = 0
   local copied = 0
   for p in held do
-    local views = driver_views(WHO, exe, read(p))
+    local views = driver_views(WHO, exe, driver_argument(p))
     local why = held_to_node(exe, dir, p, views.default)
     if why == nil then why = heap_held_why(dir, p) end
     if why ~= nil then push(wrong, p .. ": " .. why) end
     local counted = inlined_count(views.inlined, p)
     if has_key(counted, "why") then push(wrong, p .. ": " .. counted.why) end
-    local posts = posts_why(exe, read(p), views.posts)
+    local posts = posts_why(exe, driver_argument(p), views.posts)
     if posts ~= nil then push(wrong, p .. ": " .. posts) end
     sites = sites + counted.sites
     instructions = instructions + counted.instructions

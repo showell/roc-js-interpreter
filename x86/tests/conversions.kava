@@ -1,7 +1,7 @@
 // An object made text by join, String, a template or `+`: node calls its
 // toString, or for `+` its valueOf first. An object with neither is
 // [object Object]; one with its own toString or valueOf, or its class's,
-// is refused by name (x86/tests/refused/conversion-*.js).
+// is refused by name (x86/tests/refused/conversion-*.kava).
 const plain = { a: 1 };
 console.log([plain, 2].join("-"), String(plain), `${plain}`, "x" + plain, plain + "y");
 let s = "s:";

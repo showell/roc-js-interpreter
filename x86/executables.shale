@@ -71,7 +71,7 @@ end
 const EXECUTABLE_GUARD_MS = 160000
 -- node's run of a program, the oracle: a minute, the floor; the slowest of
 -- the 240 programs of x86/tests/, js/tests/, wasm/tests/ and kava/tests/
--- took 0.33 s quiet (x86/tests/many-lines.js, 2026-12-05).
+-- took 0.33 s quiet (x86/tests/many-lines.kava, 2026-12-05).
 const NODE_GUARD_MS = 60000
 
 -- The words for a run `r` (one of this file's, which carry `ended` and

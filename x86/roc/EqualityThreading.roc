@@ -29,7 +29,7 @@
 ## A jump is threaded again from where it lands, so a chain of the same
 ## test is crossed at once. Every `JumpIfFalse` goes forward, so each
 ## threading moves its target on, and the chain ends. x86/tests/
-## integer-threading.js holds threaded jumps and near misses (another
+## integer-threading.kava holds threaded jumps and near misses (another
 ## constant, another slot, a write between) to node.
 import js.Bytecode
 import js.Successors

@@ -560,6 +560,30 @@ function kava_text(text, file?)
   return kava_mark() .. file .. "\x00" .. text
 end
 
+-- What `driver_run` takes for the program at `path`: a `.kava` file's text
+-- marked as KavaScript with its file's name (`kava_text`), so js-x86 reads
+-- it in kava mode; any other file's text as it is.
+function driver_argument(path)
+  if ends_with(path, ".kava") then return kava_text(read(path), basename(path)) end
+  return read(path)
+end
+
+-- The one place a `.kava` program becomes the JavaScript node runs: kava's
+-- strip mode (every addition taken out) of the program at `path`, written
+-- to `<name>.generated.js` under the build mount, never committed; its
+-- path. `kava` is kava's executable (`built_roc(who, "kava/roc/Kava.roc",
+-- "kava", "dev")`). Any other file is its own JavaScript, and its path
+-- comes back as it is. A program kava refuses stops the run.
+function generated_js(who, kava, path)
+  if not ends_with(path, ".kava") then return path end
+  local r = run(program_argv(who, {kava, "strip", basename(path)}, read(path)), {timeout_ms = 60000, whole = 4000000, want = "kava: the KavaScript front end, built here"})
+  if r.code ~= 0 then fail(who .. ": kava strip " .. path .. ": " .. trim(r.out)) end
+  local out = "build:roc-js-interpreter/generated/" .. basename(real(".")) .. "/" .. re_replace(sub(path, 1, #path - 5), "/", "-") .. ".generated.js"
+  mkdir(dirname(out))
+  replace(out, r.out)
+  return out
+end
+
 -- A driver's compile's hang guard (x86/executables.shale, "Hang guards",
 -- says how each guard was chosen): 120 s, about five times the slowest
 -- compile measured under it, the dev js-x86 lowering the SAT race (retired

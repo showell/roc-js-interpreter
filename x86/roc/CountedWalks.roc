@@ -40,7 +40,7 @@
 ## of numbers, whose arrays are all one kind, ends every counted lowering
 ## at once (Lowering's `inlined_lowering`), so the program is lowered once
 ## more, with no walk counted. So a walk of anything else is lowered as it
-## was, and counting never refuses a program. x86/tests/counted-walks.js
+## was, and counting never refuses a program. x86/tests/counted-walks.kava
 ## holds walks that push, shorten and hold `undefined` to node.
 import js.Ast
 import js.Bytecode
