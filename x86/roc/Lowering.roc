@@ -3015,24 +3015,23 @@ with_function_kept = |function_kept, loops_kept|
 ## The kept shapes after an instruction (ShapeGuards): a slot written once
 ## guarded after its write, and every shape tested again after an
 ## instruction that may add a key, unless it is a call of a function that
-## adds none (`KnownFunctions.adds_no_key`).
-shapes_after_items : LoweringBasics.Site,
+## adds none (`KnownFunctions.adds_no_key`). `shapes_after_items` emits
+## them.
+shapes_after : LoweringBasics.Site,
 {
 	instruction : Bytecode.Op,
 	before : LoweringBasics.State,
 	after : LoweringBasics.State,
 	planned : ShapeGuards.ShapePlan,
-} -> List(Assembly.Statement)
-shapes_after_items = |site, { instruction, before, after, planned }| {
-	written = match ShapeGuards.plain_write(instruction) {
+} -> ShapesAfter
+shapes_after = |site, { instruction, before, after, planned }| {
+	guards = match ShapeGuards.plain_write(instruction) {
 		Ok(slot) => {
 			kind = match after.slots.get(slot) {
 				Ok(Ready(held)) => held
 				_ => Undefined
 			}
-			ShapeGuards.shape_guards_items(
-				ShapeGuards.written_guards(site, { planned, slot, kind }),
-			)
+			ShapeGuards.written_guards(site, { planned, slot, kind })
 		}
 		Err(NoWrite) => []
 	}
@@ -3047,16 +3046,26 @@ shapes_after_items = |site, { instruction, before, after, planned }| {
 			}
 		_ => LoopInvariants.keeps_facts(instruction)
 	}
-	checked =
+	checks =
 		if harmless {
 			[]
 		} else {
-			ShapeGuards.shape_checks_items(
-				ShapeGuards.shape_checks(site, { shapes: planned.shapes, piece: "after" }),
-			)
+			ShapeGuards.shape_checks(site, { shapes: planned.shapes, piece: "after" })
 		}
-	written.concat(checked)
+	{ guards, checks }
 }
+
+## The kept shapes' guards and tests after an instruction (`shapes_after`).
+ShapesAfter : {
+	guards : List(ShapeGuards.ShapeGuard),
+	checks : List(ShapeGuards.ShapeCheck),
+}
+
+## The statements of the shapes after an instruction: the written slot's
+## guards, then every shape's test.
+shapes_after_items : ShapesAfter -> List(Assembly.Statement)
+shapes_after_items = |{ guards, checks }|
+	ShapeGuards.shape_guards_items(guards).concat(ShapeGuards.shape_checks_items(checks))
 
 ## How a property is read (`PropertyRead`): a known array's or string's
 ## `Length` (the array's `kind` as the inline reads take it, `integer` when
@@ -4382,13 +4391,15 @@ code_walk = |
 				lowered_here = match lowered_base.falls {
 					Falls(next) if emit and !shaped.shapes.is_empty() => {
 						after = shapes_after_items(
-							site,
-							{
-								instruction,
-								before: valued.state,
-								after: next,
-								planned: shaped,
-							},
+							shapes_after(
+								site,
+								{
+									instruction,
+									before: valued.state,
+									after: next,
+									planned: shaped,
+								},
+							),
 						)
 						{ ..lowered_base, statements: lowered_base.statements.concat(after) }
 					}
