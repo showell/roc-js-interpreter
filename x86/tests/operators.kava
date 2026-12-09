@@ -1,4 +1,6 @@
-// `typeof`, `??` and `switch`; `**` is x86/tests/integer-power.kava's.
+// `typeof`, `??` and `switch`. `**` is kava's integer power, refused in an
+// untyped program: kava/tests/integer-power.kava, which x86/kava.shale
+// compiles, holds x86's lowering of it.
 const f = () => 1;
 function g() {
   return 2;

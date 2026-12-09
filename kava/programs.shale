@@ -1,4 +1,6 @@
--- budget: steps=300000000 arena_bytes=1000000000 programs=4600 changes=2000
+-- budget: steps=300000000 arena_bytes=1000000000 programs=5000 changes=2000
+-- (programs: 4600 ran out on 2026-12-09, when six x86/tests/ programs kava
+-- had refused for `**` and `Math` were rewritten to run in every mode.)
 -- (changes: counted's node runs read x86/tests/'s strip builds, each a
 -- file written, 2026-12-09; the default 1000 ran out in kava/tests/.)
 -- kava/programs.shale: KavaScript's front end held to node, its oracle. From
