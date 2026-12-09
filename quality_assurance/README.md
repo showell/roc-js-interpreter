@@ -2,21 +2,38 @@
 
 Every gate of this repository starts here: one script per tier, each run
 with no arguments from the repository's root, each printing a line a check,
-PASS or FAIL with its numbers, and ending with `<script>: N of N passed`. A
-change is done when the default gates pass (CLAUDE.md).
+PASS or FAIL with its numbers, and ending with `<script>: N of N passed`.
+Which gates a change needs depends on what it can break (below); a batch of
+merges is pushed once the default gates have passed on it.
 
 ## The gates
 
 | script | when | about how long |
 |---|---|---|
-| `shale quality_assurance/run_default_gates.shale` | every change, and at every merge | 24 minutes; it takes the heavy lock |
-| `shale quality_assurance/run_canvas_demo_gates.shale` | after every merge, beside the default gates on the merged tree | two minutes of CPU, seven of wall on a busy box |
+| `shale quality_assurance/run_default_gates.shale` | once for a batch of merges, before it is pushed; not for each change | 24 minutes on a quiet box, past 45 under load; it takes the heavy lock |
+| `shale quality_assurance/run_canvas_demo_gates.shale` | before pushing a merge that touches kava/, wasm/ or js/ | two minutes of CPU, seven of wall on a busy box |
 | `shale quality_assurance/run_js_vm_allocation_gates.shale` | a change to js-vm's allocations | two minutes; seconds when both builds are cached |
 | `shale quality_assurance/run_compile_scaling_gates.shale` | before any merge that touches kava/ | past 11 minutes under load |
 | `shale quality_assurance/run_playground_programs_on_x86_gates.shale` | a change to js-x86 or to the playground's programs | half a minute |
 
 Each script's header lists what it runs. `gate_lines.shale` is their shared
 library: a check's line, a script's run and the summary.
+
+## Choosing the gates
+
+Wall time is the scarce thing, so gates are chosen, not run by habit.
+
+- **By risk.** Before gating a change, decide what it could break and run
+  the checks that cover that. A rename or a move gets the build and the
+  existing tests; a change of behavior gets targeted tests and the tier that
+  owns it. Say which gates were skipped and why.
+- **No redundant runs.** A lane runs the targeted checks that give it
+  confidence and leaves the tiers to whoever merges; the two never run the
+  same tier. A gate whose inputs haven't changed since it passed isn't run
+  again. Long tiers run one at a time.
+- **Localize a failure first.** Each static check and each suite runs alone
+  (below); run the one a change most likely broke before rerunning a tier.
+  Keep a tier's whole output, so a failure is named the first time.
 
 ## The static checks and the lints
 
