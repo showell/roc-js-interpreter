@@ -2880,17 +2880,19 @@ power_routine = |scalar|
 ## for any other. The loop holds the base in `r10`, the exponent in `r11`
 ## and the result in `rax`; each product is `imul`, `jo` and the type's
 ## range test (`range_tested_items`), `r8` holding the result while the
-## base is squared in `rax`.
+## base is squared in `rax`. The overflow's text waits in `rsi`, which the
+## loop never writes, so an overflow jumps straight to the trap: a stop's
+## own label after the routine's `ret` would be a stop no declaration
+## names (RuntimeBuilders' `stops_checked`).
 power_routine_items : [Whole32, Whole64], { low : I64, high : I64 } -> List(Assembly.Statement)
 power_routine_items = |scalar, range| {
 	name = power_routine(scalar)
 	label = |what| "${name}_${what}"
-	overflow = label("overflow")
 	trap = |text| [Emit.mov(Rsi, text), Emit.jmp(TypedLowering.trap_routine)]
 	tested = |at| [
-		[Emit.jcc(O, overflow)],
+		[Emit.jcc(O, TypedLowering.trap_routine)],
 		range_tested_items({ scalar, range, label: at }),
-		[Emit.jmp(overflow), Emit.mark(at)],
+		[Emit.jmp(TypedLowering.trap_routine), Emit.mark(at)],
 	].join()
 	steps = IntegerPower.loop_steps.map_with_index(
 		|step, index| {
@@ -2957,11 +2959,11 @@ power_routine_items = |scalar, range| {
 	[
 		[
 			Emit.mark(name),
-			Emit.mov(R9, Rdx),
 			Emit.test(Rsi, Rsi),
 			Emit.jcc(S, label("negative")),
 			Emit.mov(R10, Rdi),
 			Emit.mov(R11, Rsi),
+			Emit.mov(Rsi, Rdx),
 			Emit.imm(Rax, 1),
 		],
 		steps.join(),
@@ -2973,7 +2975,5 @@ power_routine_items = |scalar, range| {
 		base_tests.join(),
 		trap(R8),
 		base_ways.join(),
-		[Emit.mark(overflow)],
-		trap(R9),
 	].join()
 }
