@@ -216,7 +216,16 @@ expect {
 
 ## A trap kava found, with its messages, as `LoweredTrap` has it.
 lowered_trap : KavaFacts.Trapped -> KavaProved.LoweredTrap
-lowered_trap = |{ trap, overflow, zero, negative, before, after }| {
+lowered_trap = |
+	{
+		trap,
+		overflow,
+		zero,
+		negative,
+		before,
+		after,
+	},
+| {
 	kind = match trap.kind {
 		Remainder | Compound("%=") => Remainder
 		Divided | Floored => Divided

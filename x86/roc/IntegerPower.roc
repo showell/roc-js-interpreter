@@ -43,7 +43,11 @@ IntegerPower :: [].{
 	## `base ** exponent` within `range` by `negative_way` and `loop_steps`:
 	## `Err(Overflow)` where a product leaves the range, `Err(Negative)`
 	## where a negative exponent traps.
-	power : { base : I64, exponent : I64, range : { low : I64, high : I64 } } -> Try(I64, [Overflow, Negative])
+	power : {
+		base : I64,
+		exponent : I64,
+		range : { low : I64, high : I64 },
+	} -> Try(I64, [Overflow, Negative])
 	power = |{ base, exponent, range }| {
 		if exponent < 0 {
 			return match IntegerPower.negative_way(base) {
@@ -100,14 +104,46 @@ IntegerPower :: [].{
 expect {
 	i32 = { low: -2147483648, high: 2147483647 }
 	powers = [
-		IntegerPower.power({ base: 2, exponent: 30, range: i32 }),
-		IntegerPower.power({ base: 2, exponent: 31, range: i32 }),
-		IntegerPower.power({ base: -2, exponent: 31, range: i32 }),
-		IntegerPower.power({ base: -2, exponent: 33, range: i32 }),
-		IntegerPower.power({ base: 46340, exponent: 2, range: i32 }),
-		IntegerPower.power({ base: 5, exponent: 0, range: i32 }),
-		IntegerPower.power({ base: 0, exponent: 0, range: i32 }),
-		IntegerPower.power({ base: 7, exponent: 1, range: i32 }),
+		IntegerPower.power({
+			base: 2,
+			exponent: 30,
+			range: i32,
+		}),
+		IntegerPower.power({
+			base: 2,
+			exponent: 31,
+			range: i32,
+		}),
+		IntegerPower.power({
+			base: -2,
+			exponent: 31,
+			range: i32,
+		}),
+		IntegerPower.power({
+			base: -2,
+			exponent: 33,
+			range: i32,
+		}),
+		IntegerPower.power({
+			base: 46340,
+			exponent: 2,
+			range: i32,
+		}),
+		IntegerPower.power({
+			base: 5,
+			exponent: 0,
+			range: i32,
+		}),
+		IntegerPower.power({
+			base: 0,
+			exponent: 0,
+			range: i32,
+		}),
+		IntegerPower.power({
+			base: 7,
+			exponent: 1,
+			range: i32,
+		}),
 	]
 	powers == [
 		Ok(1073741824),
@@ -126,14 +162,46 @@ expect {
 expect {
 	i64 = { low: -9007199254740991, high: 9007199254740991 }
 	powers = [
-		IntegerPower.power({ base: 2, exponent: 52, range: i64 }),
-		IntegerPower.power({ base: 2, exponent: 53, range: i64 }),
-		IntegerPower.power({ base: -3, exponent: 33, range: i64 }),
-		IntegerPower.power({ base: 1, exponent: -7, range: i64 }),
-		IntegerPower.power({ base: -1, exponent: -3, range: i64 }),
-		IntegerPower.power({ base: -1, exponent: -4, range: i64 }),
-		IntegerPower.power({ base: 2, exponent: -1, range: i64 }),
-		IntegerPower.power({ base: 0, exponent: -1, range: i64 }),
+		IntegerPower.power({
+			base: 2,
+			exponent: 52,
+			range: i64,
+		}),
+		IntegerPower.power({
+			base: 2,
+			exponent: 53,
+			range: i64,
+		}),
+		IntegerPower.power({
+			base: -3,
+			exponent: 33,
+			range: i64,
+		}),
+		IntegerPower.power({
+			base: 1,
+			exponent: -7,
+			range: i64,
+		}),
+		IntegerPower.power({
+			base: -1,
+			exponent: -3,
+			range: i64,
+		}),
+		IntegerPower.power({
+			base: -1,
+			exponent: -4,
+			range: i64,
+		}),
+		IntegerPower.power({
+			base: 2,
+			exponent: -1,
+			range: i64,
+		}),
+		IntegerPower.power({
+			base: 0,
+			exponent: -1,
+			range: i64,
+		}),
 	]
 	powers == [
 		Ok(4503599627370496),

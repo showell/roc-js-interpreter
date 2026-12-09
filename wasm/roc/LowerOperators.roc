@@ -128,11 +128,22 @@ LowerOperators :: [].{
 			|step| match step {
 				Done => [LocalGet(exponent), I64Eqz, BrIf(1)]
 				MultiplyIfOdd => List.join([
-					[LocalGet(exponent), I64Const(1), I64And, I32WrapI64, If(Empty)],
+					[
+						LocalGet(exponent),
+						I64Const(1),
+						I64And,
+						I32WrapI64,
+						If(Empty),
+					],
 					multiplied(result, base),
 					[End],
 				])
-				Halve => [LocalGet(exponent), I64Const(1), I64ShrS, LocalSet(exponent)]
+				Halve => [
+					LocalGet(exponent),
+					I64Const(1),
+					I64ShrS,
+					LocalSet(exponent),
+				]
 				Square => multiplied(base, base)
 				Again => [Br(0)]
 			},
@@ -151,18 +162,40 @@ LowerOperators :: [].{
 			Traps => trapped(trap.negative).append(I64Const(0))
 		}
 		negative = List.join([
-			[LocalGet(base), I64Const(1), I64Eq, If(Value(I64))],
+			[
+				LocalGet(base),
+				I64Const(1),
+				I64Eq,
+				If(Value(I64)),
+			],
 			way(1),
-			[Else, LocalGet(base), I64Const(-1), I64Eq, If(Value(I64))],
+			[
+				Else,
+				LocalGet(base),
+				I64Const(-1),
+				I64Eq,
+				If(Value(I64)),
+			],
 			way(-1),
 			[Else],
 			way(2),
 			[End, End],
 		])
 		code = List.join([
-			[LocalGet(exponent), I64Const(0), I64LtS, If(Value(I64))],
+			[
+				LocalGet(exponent),
+				I64Const(0),
+				I64LtS,
+				If(Value(I64)),
+			],
 			negative,
-			[Else, I64Const(1), LocalSet(result), Block(Empty), Loop(Empty)],
+			[
+				Else,
+				I64Const(1),
+				LocalSet(result),
+				Block(Empty),
+				Loop(Empty),
+			],
 			steps,
 			[End, End, LocalGet(result), End],
 		])

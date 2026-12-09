@@ -678,7 +678,10 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 		top = LowerStack.number_at(low, low.stack_entries.len() - 1)
 		LowerOperators.unary_lowered(top, { said: "~", instructions: code })
 	}
-	Binary(Power, place) if LowerTraps.traps_at(context, place).any(|found| found.kind == Powered) =>
+	Binary(Power, place) if LowerTraps.traps_at(
+		context,
+		place,
+	).any(|found| found.kind == Powered) =>
 		match LowerTraps.traps_at(context, place).find_first(|found| found.kind == Powered) {
 			Ok(trap) => LowerOperators.powered_lowered(context, { low, trap })
 			Err(_) => Err("`**` with no power's trap")
