@@ -1,6 +1,6 @@
 // Arrays of whole numbers: an array literal of whole number literals reads
 // its items as Integers within their range, while every write is an Integer
-// within it. Every array here stays one (x86/tests/integer-arrays-missed.js
+// within it. Every array here stays one (x86/tests/integer-arrays-missed.kava
 // holds the near misses), and every line prints what node prints.
 
 // The Nibble machine race's op: places walked, a floored quotient and its

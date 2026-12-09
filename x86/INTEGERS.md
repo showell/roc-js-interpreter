@@ -147,7 +147,7 @@ as a double (`cvttsd2si` and `cvtsi2sd` a step). nibble's
 `for (const place of places)` is one: rung 1, 300 rounds, 1,803,857,878
 to 1,405,534,678 instructions (-22.1%). kava/tests/conversion-walks.kava
 (its facts held by x86/remarks.shale: the two walks planned, the near
-misses not), trap-walk-conversion.kava and x86/tests/conversion-named.js
+misses not), trap-walk-conversion.kava and x86/tests/conversion-named.kava
 (a program's own `divTrunc`, no conversion) hold it.
 
 Then the inlined callee's parameters: Inlining.roc reports the slots each
