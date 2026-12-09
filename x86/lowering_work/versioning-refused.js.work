@@ -1,0 +1,5 @@
+lowering plain: rule number-items kept: 2 passes, 4 walks (4 walked, 0 kept, 0 trailed, 0 carried)
+versioning: 1 loops refused (the function `f`, instruction 19: the property `x` of a number): 1 passes, 2 walks (1 walked, 0 kept, 0 trailed, 1 carried)
+total: 2 setups, 2 runs, 3 passes, 6 walks (5 walked, 0 kept, 0 trailed, 1 carried)
+refused: 1 runs, 1 passes, 2 walks (1 walked, 0 kept, 0 trailed, 1 carried)
+posts: beside (2 tries, 68 units passed with the program, 63 from the start)
