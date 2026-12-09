@@ -8,16 +8,22 @@
 ## which never returns. A store, a `memory.grow` or `memory.copy`, any other
 ## call (a push, a routine's store, a parameter passed on) or an instruction
 ## the list doesn't name keeps every reload. With none, no header changes
-## while the body runs, whoever else holds the array. A parameter the body
-## sets is never read once.
+## while the body runs, whoever else holds the array.
 ##
-## **The reads** are found by following which values are a parameter
-## through straight-line code: its `local.get`, its copies into depth
-## locals, its `i32.wrap_i64`, then the header's `i64.load` of the length or
-## `i32.load` of the items' address. Such a load becomes a `drop` of the
-## address and a read of the local. At every block, loop, branch and end,
-## and after any instruction whose stack this walk doesn't follow, it
-## forgets what it knew, so a value it can't name is never taken for the
+## **Which parameters, an allow-list too:** one sweep over the whole
+## function, nothing path-sensitive. A parameter qualifies only when every
+## instruction that touches its local is a `local.get`, and every local it is
+## copied into is a depth local set only to it. A set or tee of the
+## parameter anywhere, a copy into another parameter, or any other set of a
+## local it was copied into keeps all its reloads.
+##
+## **The reads:** the sweep follows wasm's stack alone (not the locals)
+## to name each value a `local.set` takes and each address a header load
+## reads: a qualified parameter's `local.get` or its copy's, its
+## `i32.wrap_i64`, then the header's `i64.load` of the length or `i32.load`
+## of the items' address, which becomes a `drop` of the address and a read
+## of the local. After any instruction whose stack the sweep doesn't follow
+## it forgets the stack, so a value it can't name is never taken for the
 ## parameter.
 
 import Arrays
@@ -51,11 +57,20 @@ HeaderLocals :: [].{
 		if candidates.is_empty() {
 			return unchanged
 		}
-		# A local every set of which copies one parameter holds it wherever it is
-		# read: the lowering reads a depth local only after setting it.
-		first_walk = header_reads(instructions, { candidates: Set.from_list(candidates), copies: Dict.empty() })
-		copies = first_walk.copied.keep_if(|(local, _)| !first_walk.mixed.contains(local))
-		walked = header_reads(instructions, { candidates: Set.from_list(candidates), copies })
+		# The rule is one sweep over the whole function, nothing path-sensitive:
+		# a parameter is read once only when no instruction sets or tees it, and
+		# none sets or tees a local it was copied into with anything but it. A
+		# copy is a depth local (never a parameter), every set of it the
+		# parameter itself; the lowering reads a depth local only after setting
+		# it, so it holds the parameter wherever it is read.
+		swept = header_reads(instructions, { candidates: Set.from_list(candidates), copies: Dict.empty() })
+		spoiled = swept.copied.to_list().keep_if(|(local, _)| local < parameters or swept.mixed.contains(local)).map(|(_, slot)| slot)
+		kept = candidates.keep_if(|slot| !spoiled.contains(slot))
+		if kept.is_empty() {
+			return unchanged
+		}
+		copies = swept.copied.keep_if(|(local, slot)| kept.contains(slot) and local >= parameters and !swept.mixed.contains(local))
+		walked = header_reads(instructions, { candidates: Set.from_list(kept), copies })
 		if walked.read.is_empty() {
 			return unchanged
 		}
@@ -157,7 +172,6 @@ header_reads : List(Wasm.Instruction),
 	}
 header_reads = |instructions, { candidates, copies }| {
 	var $stack = []
-	var $holds = Dict.empty()
 	var $out = []
 	var $read = Set.empty()
 	var $copied = Dict.empty()
@@ -168,13 +182,9 @@ header_reads = |instructions, { candidates, copies }| {
 				value = if candidates.contains(local) {
 					Whole(local)
 				} else {
-					match $holds.get(local) {
+					match copies.get(local) {
 						Ok(slot) => Whole(slot)
-						Err(_) =>
-							match copies.get(local) {
-								Ok(slot) => Whole(slot)
-								Err(_) => Unnamed
-							}
+						Err(_) => Unnamed
 					}
 				}
 				$stack = $stack.append(value)
@@ -182,10 +192,6 @@ header_reads = |instructions, { candidates, copies }| {
 			}
 			LocalSet(local) | LocalTee(local) => {
 				value = $stack.last() ?? Unnamed
-				$holds = match value {
-					Whole(slot) => $holds.insert(local, slot)
-					_ => $holds.remove(local)
-				}
 				match (value, $copied.get(local)) {
 					(Whole(slot), Ok(before)) if slot == before => {}
 					(Whole(slot), Err(_)) => {
@@ -225,12 +231,6 @@ header_reads = |instructions, { candidates, copies }| {
 				}
 				$stack = $stack.drop_last(1).append(Unnamed)
 				$out = $out.append(made)
-			}
-			# Where paths meet or leave, nothing known holds.
-			Block(_) | Loop(_) | If(_) | Else | End | Br(_) | BrIf(_) | BrTable(_) | Return | Unreachable => {
-				$stack = []
-				$holds = Dict.empty()
-				$out = $out.append(Kept(instruction))
 			}
 			# A stack this walk doesn't follow: what was on it is forgotten.
 			_ => {
@@ -285,6 +285,13 @@ expect {
 	traps = read.concat([Call(9), End])
 	kept = |body| HeaderLocals.read_once({ instructions: body, parameters: 1, first: 1, trap: 9 }).locals.is_empty()
 	kept(stores) and kept(calls) and kept(sets) and !kept(traps)
+}
+
+## A parameter teed from another spoils both: the one set, and the one
+## copied into a parameter.
+expect {
+	body = [LocalGet(0), I32WrapI64, I64Load(Arrays.length_place), Drop, LocalGet(1), LocalTee(0), I32WrapI64, I64Load(Arrays.length_place), Drop, End]
+	HeaderLocals.read_once({ instructions: body, parameters: 2, first: 2, trap: 9 }).locals.is_empty()
 }
 
 ## A depth local set to anything but the parameter too is never taken for
