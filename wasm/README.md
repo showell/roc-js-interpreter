@@ -76,7 +76,7 @@ supervision.
   otherwise. A pass over each function first finds the kinds at each place,
   the variables certainly assigned and what each holds, so a read that may
   come before an assignment, a variable holding a number and a string,
-  a string's `indexOf` and `charCodeAt`, `null`, an array of mixed kinds, a closure
+  `null`, an array of mixed kinds, a closure
   over a variable that changes, a `try` and the rest are refused at compile
   time, naming the construct, its code and its instruction. **A top-level
   variable that functions read and nothing changes** (LowerTypes.roc's
