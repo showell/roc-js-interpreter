@@ -21,7 +21,9 @@
 --   - a jump on a test (`jcc`), a `setcc`, a `jmp`, a mark, a stop
 --     (`stopping_items(`, a `jmp` to RuntimeBuilders.stop), a `ret`;
 --   - a guard helper, `unless_string_items` or `unless_number_items`: one
---     test, whose else is the `label:` its caller hands it;
+--     test, whose else is the `label:` its caller hands it; or
+--     OperatorLowering's `numbers_tested_items` or `tested_items`, the
+--     number tests of their places, whose else is their last argument;
 --   - anything else, which ends a chain.
 -- A chain starts at a load or a test and runs through the tests and their
 -- jumps (and the constants' own compares, which test no tag). Its else is
@@ -105,6 +107,7 @@ const ALLOWED = {
   ["RuntimeBuilders.roc label [no test] -> falls to unless_string_items : { reg : X86.Register, label : Str } -> List(Assembly.Statement)"] = "tag_load_items' own definition: each use is read where it is",
   ["RuntimeBuilders.roc label [string_tag] -> label"] = "unless_string_items' body: its else is each caller's label, read at each call",
   ["RuntimeBuilders.roc unless_number_items [first_tag] -> label"] = "unless_number_items' body: its else is each caller's label, read at each call",
+  ["OperatorLowering.roc way.done [number] -> label"] = "tested_items' body, handing numbers_tested_items its caller's label: each caller's label is read at each call",
   -- The lowering's fast paths: the else is the instruction's slow way, the
   -- general routine (each held here itself).
   ["BuiltinLowering.roc tested [array_tag] -> other_label"] = "`take` of a value that is neither an array nor a Map throws kava's error (runtime_text_take_other)",
@@ -114,6 +117,8 @@ const ALLOWED = {
   ["BuiltinLowering.roc answered [collection_tag] -> slow_label"] = "a collection method's fast path; the slow way is runtime_collection_method",
   ["CallLowering.roc slow_label [function_tag] -> slow_label"] = "a call's fast path; the slow way is the general call, which stops on a value that is no function",
   ["FieldSlots.roc slow_label [object_tag] -> slow_label"] = "the object test is an xor of the tag's bits; any other value takes the slow way, the general property routines",
+  ["OperatorLowering.roc dispatched_items [number] -> way.slow"] = "an operator's in-line way for two numbers (`+`, the orderings, the fused jumps); the slow way is the runtime's routine, which takes any tag",
+  ["OperatorLowering.roc whole [number] -> way.slow"] = "a remainder's fast path; the slow way is runtime_remainder, which stops on a value that is no number",
   ["IndexLowering.roc tested [array_tag] -> slow_label"] = "a length's fast path for an array or a string; the slow way is runtime_get_property",
   ["IndexLowering.roc fates [number] -> label"] = "an index that is no number takes the item read's slow way, the general routine",
   ["IndexLowering.roc receiver_test_items [array_tag] -> label"] = "an item read's receiver test; the slow way is the general item read",
@@ -175,6 +180,26 @@ function balanced_label(text)
   return label
 end
 
+-- The last argument of the call whose arguments start just past `from` in
+-- `call` (its opening parenthesis already read), or nil when the call
+-- doesn't close in the text.
+function last_argument(call, from)
+  local depth = 0
+  local start = from
+  for i = from, #call do
+    local c = sub(call, i, i)
+    if c == "(" or c == "[" or c == "{" then
+      depth = depth + 1
+    elseif c == ")" or c == "]" or c == "}" then
+      if depth == 0 then return trim(sub(call, start, i - 1)) end
+      depth = depth - 1
+    elseif c == "," and depth == 0 then
+      start = i + 1
+    end
+  end
+  return nil
+end
+
 -- One file's events, in order: each {kind, text, line, ...}.
 function events_of(text)
   local t = lines(text)
@@ -184,6 +209,23 @@ function events_of(text)
     local s = trim(t[i])
     if starts_with(s, "#") or starts_with(s, "##") then
       i = i + 1
+      continue
+    end
+    -- A number-tests helper's call (`numbers_tested_items(places, label)`,
+    -- `tested_items(tests, label)`), its arguments perhaps on the lines
+    -- below: its else is its last argument.
+    local tests = re_find(s, "\\b(numbers_)?tested_items\\(")
+    if tests ~= nil and not re_find(s, "tested_items\\s*[:=]") then
+      local call = s
+      local j = i
+      local label = last_argument(call, tests.at + #tests.text)
+      while label == nil and j < i + 6 and j < #t do
+        j = j + 1
+        call = call .. " " .. trim(t[j])
+        label = last_argument(call, tests.at + #tests.text)
+      end
+      push(out, {kind = "helper", tag = "number", target = label or "?", line = i, text = s})
+      i = j + 1
       continue
     end
     -- A guard helper's call, its arguments perhaps on the lines below.
@@ -439,6 +481,10 @@ function plants()
      text = plant("\t\tEmit.shr(Rax, Boxing.tag_shift),\n\t\tEmit.cmp_imm(Rax, Boxing.last_tag),\n\t\tEmit.jcc(A, \"plant_stop\"),\n\t\tEmit.cmp_imm(Rax, Boxing.array_tag),\n\t\tInstruction(Setcc({ condition: E, to: Al })),\n" .. STOPPED)},
     {name = "a guard helper handed a label that is no stop", red = true,
      text = plant("\t]\n\t.concat(RuntimeBuilders.unless_number_items({ reg: Rdi, label: \"plant_other\" }))\n")},
+    {name = "number tests handed a slow way's label, no stop", red = true,
+     text = plant("\t]\n\t.concat(\n\t\ttested_items(\n\t\t\ttests,\n\t\t\tway.slow,\n\t\t),\n\t)\n")},
+    {name = "number tests handed a stop, a near miss", red = false,
+     text = plant("\t]\n\t.concat(numbers_tested_items([place], \"plant_stop\"))\n\t.concat([\n" .. STOPPED)},
     {name = "a guard helper handed a stop", red = false,
      text = plant("\t]\n\t.concat(RuntimeBuilders.unless_number_items({ reg: Rdi, label: \"plant_stop\" }))\n\t.concat([\n" .. STOPPED)},
   }
