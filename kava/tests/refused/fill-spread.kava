@@ -1,4 +1,4 @@
-// refused: type: `an array's fill` takes exactly 1 argument, and a spread passes any number: pass exactly those (line 5, column 8)
+// refused: type: `an array's fill` takes exactly 1 argument, and a spread passes any number: fill the whole array with one value, `fill(v)`, or a part with a loop (line 5, column 8)
 // `ns.fill(...[])` fills every item with `undefined`. The near miss, a
 // `fill` with its value, is holes-p21_fill_range.kava.
 const ns: i64[] = [1, 2];

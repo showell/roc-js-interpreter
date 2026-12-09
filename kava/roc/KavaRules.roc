@@ -25,6 +25,7 @@ import js.Lexer
 import Edits
 import KavaBindings
 import KavaChecks
+import KavaCoercions
 import KavaCost
 import KavaCostSize
 import KavaState
@@ -432,6 +433,31 @@ KavaRules :: [].{
 			}
 			Err(ListWasEmpty) => Ok({})
 		}
+	}
+
+	## The first call of a builtin, by its callee's name, that doesn't pass
+	## its one arity (KavaCoercions.signature), in every program, typed or
+	## not. A typed program's type rules judge its calls first, by each
+	## receiver's type; this rule holds what they don't judge, every call of
+	## a program with no types among them. A method is held by its name
+	## (KavaCoercions.method_arity_fault), unless an object or a class of the
+	## program writes a method of that name, which the call may reach.
+	arity_held : KavaBindings.Bindings -> Try({}, Lexer.Fault)
+	arity_held = |bindings| {
+		for site in bindings.builtin_calls {
+			given = { count: site.count, spread: site.spread }
+			fault = match site.callee {
+				MethodNamed(method) if bindings.written_methods.contains(method) => Ok({})
+				MethodNamed(method) => KavaCoercions.method_arity_fault(method, given)
+				MathNamed(member) => KavaCoercions.arity_fault(OfMath(member), given)
+				GlobalNamed(name) => KavaCoercions.arity_fault(OfGlobal(name), given)
+			}
+			match fault {
+				Ok({}) => {}
+				Err(why) => return Err({ why: "type: ${why}", line: site.at.line, column: site.at.column })
+			}
+		}
+		Ok({})
 	}
 
 	defaults_held : KavaBindings.Bindings -> Try({}, Lexer.Fault)

@@ -1,4 +1,4 @@
-// refused: type: `xs.concat(5)` has no known type (it is a new array with no type), and `joined`'s result is i64[]: annotate where `xs.concat(5)` comes from as `i64[]` (line 5, column 10)
+// refused: type: `xs.concat(5)`: `concat` joins two arrays, and `5` is no array: push one value with `push(v)`, or pass an array, `xs.concat([v])` (line 5, column 19)
 // A scalar argument is appended as an item, so the answer is no typed
 // array: the near miss of concat.kava.
 function joined(xs: i64[]): i64[] {

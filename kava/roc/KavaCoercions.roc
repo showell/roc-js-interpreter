@@ -1,7 +1,7 @@
 ## The implicit conversions typed code may make: JavaScript's coercions,
 ## held to an allow-list. At each site where JavaScript turns a value into
 ## text or a number by itself (a string `+`, a template's slot, a
-## comparison, a computed key, `join` and `sort` without a comparator), the
+## comparison, a computed key, `join`), the
 ## site names the types it takes, and every other value is refused, a
 ## value of no proved type among them. A scalar's text is short and fixed
 ## in kind; an array's, a record's or an instance's is a walk of the whole
@@ -33,8 +33,6 @@ KavaCoercions :: [].{
 		Key,
 		# `xs.join(...)`: the receiver's item
 		Joined,
-		# `xs.sort()` with no comparator: the receiver's item
-		Sorted,
 	]
 
 	## A built-in's parameter: what an argument there may be. `Passed` is
@@ -105,8 +103,6 @@ KavaCoercions :: [].{
 		(Key, Shaped(Whole32)) => True
 		(Key, Shaped(Whole64)) => True
 		(Joined, Shaped(item)) => KavaCoercions.is_scalar(item)
-		# JavaScript sorts by text, so only strings sort right with no comparator.
-		(Sorted, Shaped(Text)) => True
 		_ => False
 	}
 
@@ -237,28 +233,58 @@ KavaCoercions :: [].{
 	## (kava/LANGUAGE.md, "Exactly N parameters"). A spread passes a count
 	## no one can read at the call, so it is refused too.
 	arity_fault : KavaCoercions.BuiltinCall, { count : U64, spread : Bool } -> Try({}, Str)
-	arity_fault = |builtin, { count, spread }|
+	arity_fault = |builtin, given|
 		match KavaCoercions.signature(builtin) {
 			Err(Unlisted) => Ok({})
 			Ok(fixed) => {
 				named = KavaCoercions.builtin_text(builtin)
-				wanted = fixed.len()
-				noun = if (wanted == 1) "argument" else "arguments"
-				said = "`${named}` takes exactly ${wanted.to_str()} ${noun}"
-				if spread {
-					Err("${said}, and a spread passes any number: ${KavaCoercions.arity_fix(builtin)}")
-				} else if count != wanted {
-					Err("${said}, and is given ${count.to_str()}: ${KavaCoercions.arity_fix(builtin)}")
-				} else {
-					Ok({})
-				}
+				KavaCoercions.count_fault({ named, wanted: fixed.len(), instead: KavaCoercions.arity_fix(builtin) }, given)
 			}
 		}
+
+	## `arity_fault` for a method of a receiver of no proved kind, by its
+	## name: the array's arity, or the string's, or the one both share. A
+	## name whose array's and string's arities differ is not held, since the
+	## receiver decides which is meant.
+	method_arity_fault : Str, { count : U64, spread : Bool } -> Try({}, Str)
+	method_arity_fault = |method, given|
+		match (KavaCoercions.signature(OfArray(method)), KavaCoercions.signature(OfText(method))) {
+			(Ok(_), Err(Unlisted)) => KavaCoercions.arity_fault(OfArray(method), given)
+			(Err(Unlisted), Ok(_)) => KavaCoercions.arity_fault(OfText(method), given)
+			(Ok(of_array), Ok(of_text)) if of_array.len() == of_text.len() => {
+				named = "an array's or a string's ${method}"
+				KavaCoercions.count_fault({ named, wanted: of_array.len(), instead: KavaCoercions.arity_fix(OfArray(method)) }, given)
+			}
+			_ => Ok({})
+		}
+
+	## Why a call given `count` arguments (or a spread) doesn't pass the
+	## `wanted` count of the built-in `named`, or nothing.
+	count_fault : { named : Str, wanted : U64, instead : Str }, { count : U64, spread : Bool } -> Try({}, Str)
+	count_fault = |{ named, wanted, instead }, { count, spread }| {
+		noun = if (wanted == 1) "argument" else "arguments"
+		said = "`${named}` takes exactly ${wanted.to_str()} ${noun}"
+		if spread {
+			Err("${said}, and a spread passes any number: ${instead}")
+		} else if count != wanted {
+			Err("${said}, and is given ${count.to_str()}: ${instead}")
+		} else {
+			Ok({})
+		}
+	}
 
 	## What to write instead of a call of another count.
 	arity_fix : KavaCoercions.BuiltinCall -> Str
 	arity_fix = |builtin| match builtin {
 		OfArray("push") => "push one value a call, a loop for many"
+		OfArray("unshift") => "unshift one value a call, a loop for many"
+		OfArray("sort") => "kava's sort wants a comparator, written at the call"
+		OfArray("concat") => "concatenate one array a call, `xs.concat(ys)`"
+		OfArray("fill") => "fill the whole array with one value, `fill(v)`, or a part with a loop"
+		OfArray("splice") => "pass the start and the count to remove; insert by building a new array"
+		OfMath("max") => "compare two at a time, `Math.max(a, Math.max(b, c))`"
+		OfMath("min") => "compare two at a time, `Math.min(a, Math.min(b, c))`"
+		OfGlobal("parseInt") => "pass the text and its radix, `parseInt(s, 10)`"
 		OfArray("slice") => "pass both ends, `slice(start, xs.length)`, or copy with `[...xs]`"
 		OfText("slice") => "pass both ends, `slice(start, s.length)`"
 		OfArray("join") => "pass the separator, `join(\",\")`"
@@ -386,25 +412,12 @@ KavaCoercions :: [].{
 			Argument(parameter) => "${said} is ${KavaCoercions.parameter_text(parameter)}"
 			Key => "${said} is a computed key, which converts it to a string"
 			Joined => "${said} is joined, which converts each item to text"
-			Sorted => "${said} is sorted with no comparator, which compares each item's text"
 		}
 		"${place}, ${KavaCoercions.fix(site, evidence)}"
 	}
 
 	rows_joined : Str
 	rows_joined = "but its items are arrays: join each row in a loop, then join the rows' texts"
-
-	numbers_sorted : Str
-	numbers_sorted = Str.concat(
-		"but JavaScript sorts numbers by their text (`[10, 9, 1]` sorts to `[1, 10, 9]`): ",
-		"pass a comparator, `(a, b) => a - b`",
-	)
-
-	others_sorted : Str
-	others_sorted = Str.concat(
-		"but its items aren't strings, and JavaScript sorts by text: ",
-		"pass a comparator, `(a, b) => ...`",
-	)
 
 	bigint_text : Str
 	bigint_text = "but it is a bigint, whose text grows with its digits: write `.toString()` of it"
@@ -421,9 +434,6 @@ KavaCoercions :: [].{
 	fix = |site, value| match (site, value) {
 		(Joined, Shaped(Items(_))) => KavaCoercions.rows_joined
 		(Joined, _) => "but its items aren't numbers, booleans or strings: build the text in a loop"
-		(Sorted, Shaped(found)) if KavaCoercions.is_number(found) => KavaCoercions.numbers_sorted
-		(Sorted, Shaped(_)) => KavaCoercions.others_sorted
-		(Sorted, _) => "but its items have no known type: type the array where it comes from"
 		(Signed, Shaped(Text)) => "but it is a string: write `Number(s)` of it"
 		(Argument(Number), Shaped(Text)) => "but it is a string: write `Number(s)` of it"
 		(

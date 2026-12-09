@@ -1100,10 +1100,7 @@ KavaTypingExpressions :: [].{
 		# The count is held in every program, typed or not; the parameters'
 		# types only in typed code. `fill`'s second walk (skip 1) was counted
 		# by its first.
-		spread = arguments.any(|argument| match argument {
-			Spread(_, _) => True
-			Single(_) => False
-		})
+		spread = KavaTypingExpressions.has_spread(arguments)
 		counted = if skip != 0 {
 			walk
 		} else {
@@ -1144,6 +1141,29 @@ KavaTypingExpressions :: [].{
 			_ => $walk
 		}
 		{ walk: read, given: $given }
+	}
+
+	## Whether a call's arguments hold a spread, whose count no one can read
+	## at the call.
+	has_spread : List(Ast.Element) -> Bool
+	has_spread = |arguments| arguments.any(
+		|argument| match argument {
+			Spread(_, _) => True
+			Single(_) => False
+		},
+	)
+
+	## A call's count, held for a method of an array kava inferred, as a
+	## typed array's is. A receiver of no proved kind is held by the
+	## method's name, in KavaRules.arity_held.
+	array_counted : KavaTypingSweep.Sweep,
+	{ method : Str, arguments : List(Ast.Element), at : Ast.Where } -> KavaTypingSweep.Sweep
+	array_counted = |walk, { method, arguments, at }| {
+		given = { count: arguments.len(), spread: KavaTypingExpressions.has_spread(arguments) }
+		match KavaCoercions.arity_fault(OfArray(method), given) {
+			Ok({}) => walk
+			Err(why) => KavaTypingSweep.with_refusal(walk, { at, why })
+		}
 	}
 
 	## A binary operation's type, kept by its bytecode's place: an
@@ -2338,22 +2358,18 @@ KavaTypingExpressions :: [].{
 							skip: 0,
 						},
 					)
-					# An inferred array's `join` and `sort` hold its items as a
-					# declared one's do.
+					# An inferred array's `join` holds its items as a declared
+					# one's does, and its call's count is held.
 					Plain(Items(item)) => {
 						place = MethodOf(method)
-						reached = KavaTypingExpressions.untyped_reached(
-							after,
-							{ values: arguments, place },
+						reached = KavaTypingExpressions.array_counted(
+							KavaTypingExpressions.untyped_reached(after, { values: arguments, place }),
+							{ method, arguments, at },
 						)
 						match method {
 							"join" => KavaTypingArguments.item_coerced(
 								reached,
 								{ site: Joined, item, text, at },
-							)
-							"sort" if arguments.is_empty() => KavaTypingArguments.item_coerced(
-								reached,
-								{ site: Sorted, item, text, at },
 							)
 							_ => reached
 						}
@@ -2430,25 +2446,14 @@ KavaTypingExpressions :: [].{
 								}
 							_ => MethodOf(method)
 						}
-						reached = KavaTypingExpressions.untyped_reached(
-							after,
-							{ values: arguments, place },
-						)
-						# A `join` or a comparator-less `sort` of a value with no proved
-						# type converts items whose types aren't known.
+						reached = KavaTypingExpressions.untyped_reached(after, { values: arguments, place })
+						# A `join` of a value with no proved type converts items whose
+						# types aren't known.
 						match method {
 							"join" => KavaTypingArguments.operands_coerced(
 								reached,
 								{
 									site: Joined,
-									operands: [(object, known)],
-									at,
-								},
-							)
-							"sort" if arguments.is_empty() => KavaTypingArguments.operands_coerced(
-								reached,
-								{
-									site: Sorted,
 									operands: [(object, known)],
 									at,
 								},
@@ -2625,20 +2630,7 @@ KavaTypingExpressions :: [].{
 			"slice" => (walked, Declared(Items(item)))
 			"filter" => (walked, Declared(Items(item)))
 			"reverse" => (walked, Declared(Items(item)))
-			"sort" if arguments.is_empty() => (
-				KavaTypingArguments.item_coerced(walked, { site: Sorted, item, text, at }),
-				Declared(Items(item)),
-			)
 			"sort" => (walked, Declared(Items(item)))
-			"splice" if arguments.len() > 2 => {
-				instead = "use `push` or `xs[i] = v`"
-				unproved = "by `splice`, which isn't proved yet"
-				why = "`${text}` stores into a ${array} ${unproved}: ${instead}"
-				(
-					KavaTypingSweep.with_refusal(walked, { at, why }),
-					KavaTypingShapes.unknown(text, Refused),
-				)
-			}
 			"pop" => (walked, KavaTypingShapes.unknown(text, MayBeUndefined))
 			"shift" => (walked, KavaTypingShapes.unknown(text, MayBeUndefined))
 			# A fresh copy of the same type when the items are scalars and every
@@ -2648,7 +2640,29 @@ KavaTypingExpressions :: [].{
 			# share its items.
 			"concat" => {
 				is_same_array = |known| known == Declared(Items(item))
-				if !hands_over and arguments_known.all(is_same_array) {
+				# `concat` joins two arrays: a scalar argument, which JavaScript
+				# appends as an item, is refused.
+				scalar_given = arguments_known.find_first(
+					|known| match known {
+						Declared(Items(_)) | Plain(Items(_)) => False
+						Declared(_) | Plain(_) | Literal => True
+						_ => False
+					},
+				)
+				if scalar_given.is_ok() {
+					argument_text = match arguments {
+						[Single(value)] => KavaTypingSyntax.text_of(value)
+						_ => "its argument"
+					}
+					why = Str.concat(
+						"`${text}`: `concat` joins two arrays, and `${argument_text}` is no array: ",
+						"push one value with `push(v)`, or pass an array, `xs.concat([v])`",
+					)
+					(
+						KavaTypingSweep.with_refusal(walked, { at, why }),
+						KavaTypingShapes.unknown(text, Refused),
+					)
+				} else if !hands_over and arguments_known.all(is_same_array) {
 					(walked, Declared(Items(item)))
 				} else {
 					(walked, KavaTypingShapes.unknown(text, NewUntypedArray))

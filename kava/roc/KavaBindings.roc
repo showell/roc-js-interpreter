@@ -178,6 +178,22 @@ KavaBindings :: [].{
 		counted_tests : Dict(Ast.Where, Ast.Expression),
 		# Each use of the global `Math`, in the order the walk meets them.
 		math_uses : List(KavaBindings.MathUse),
+		# Each call of a builtin by its name, in the order the walk meets them
+		# (KavaRules.arity_held judges their counts).
+		builtin_calls : List(KavaBindings.BuiltinCallSite),
+		# Each key an object literal gives a function, a class's methods
+		# among them: a method of that name may be the program's own.
+		written_methods : Set(Str),
+	}
+
+	## A call kava may judge by its callee's name: a method of any receiver
+	## but a global's (`xs.slice(1)`), a member of `Math`, or a global
+	## function (`parseInt(s)`), with its place and its arguments' count.
+	BuiltinCallSite : {
+		at : Ast.Where,
+		callee : [MethodNamed(Str), MathNamed(Str), GlobalNamed(Str)],
+		count : U64,
+		spread : Bool,
 	}
 
 	## A parameter that is no plain name, or a rest `...r` in a pattern: the
@@ -260,6 +276,8 @@ KavaBindings :: [].{
 			strict_bounds: [],
 			counted_tests: Dict.empty(),
 			math_uses: [],
+			builtin_calls: [],
+			written_methods: Set.empty(),
 		},
 		scopes: [0],
 		serial: 0,
@@ -268,6 +286,37 @@ KavaBindings :: [].{
 		openings: Set.empty(),
 		depths: [0],
 		pattern_at: { line: 1, column: 1 },
+	}
+
+	## The walk with a call judged by its callee's name recorded, when it is
+	## one (`BuiltinCallSite`); a member of another global (`console.log`,
+	## `JSON.stringify`) is the global's own, and recorded by no name.
+	with_builtin_call : KavaBindings.Gather,
+	{ callee : Ast.Expression, arguments : List(Ast.Element), at : Ast.Where } -> KavaBindings.Gather
+	with_builtin_call = |walk, { callee, arguments, at }| {
+		named = match callee {
+			Member(Name("Math", Global(_), _), method, _) => Ok(MathNamed(method))
+			Member(Name(_, Global(_), _), _, _) => Err(Unnamed)
+			Member(Name(_, Undeclared, _), _, _) => Err(Unnamed)
+			Member(_, method, _) => Ok(MethodNamed(method))
+			Name(name, Global(_), _) => Ok(GlobalNamed(name))
+			Name(name, Undeclared, _) => Ok(GlobalNamed(name))
+			_ => Err(Unnamed)
+		}
+		match named {
+			Ok(found) => {
+				spread = arguments.any(
+					|argument| match argument {
+						Spread(_, _) => True
+						Single(_) => False
+					},
+				)
+				site = { at, callee: found, count: arguments.len(), spread }
+				bindings = walk.bindings
+				{ ..walk, bindings: { ..bindings, builtin_calls: bindings.builtin_calls.append(site) } }
+			}
+			Err(Unnamed) => walk
+		}
 	}
 
 	## The bindings of a program's tree, Resolve's slots read once.
@@ -1651,6 +1700,13 @@ KavaBindings :: [].{
 			var $walk = walk
 			for part in parts {
 				$walk = match part {
+					Field({ key, value: Function(_) }) => {
+						bindings = $walk.bindings
+						{ ..$walk, bindings: { ..bindings, written_methods: bindings.written_methods.insert(key) } }
+					}
+					_ => $walk
+				}
+				$walk = match part {
 					Field(property) => KavaBindings.hold_in_literal(
 						KavaBindings.expression($walk, property.value),
 						property.value,
@@ -1748,9 +1804,10 @@ KavaBindings :: [].{
 			KavaBindings.walk_receiver(walk, object),
 			key,
 		)
-		Call(callee, arguments, _) => {
+		Call(callee, arguments, call_at) => {
 			is_bound = KavaBindings.is_callee_bound(walk, callee)
-			called = KavaBindings.elements(KavaBindings.expression(walk, callee), arguments)
+			sited = KavaBindings.with_builtin_call(walk, { callee, arguments, at: call_at })
+			called = KavaBindings.elements(KavaBindings.expression(sited, callee), arguments)
 			match callee {
 				Member(
 					Name(_, slot, at),

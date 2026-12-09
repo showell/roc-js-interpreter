@@ -1,4 +1,4 @@
-// refused: type: `an array's sort` takes exactly 1 argument, and is given 0: pass exactly those (line 3, column 37)
+// refused: type: `an array's sort` takes exactly 1 argument, and is given 0: kava's sort wants a comparator, written at the call (line 3, column 37)
 function f(xs: number[]): number[] {
   return xs.slice(0, xs.length).sort();
 }

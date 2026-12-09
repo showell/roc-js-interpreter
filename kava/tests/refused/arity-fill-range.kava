@@ -1,0 +1,5 @@
+// refused: type: `an array's fill` takes exactly 1 argument, and is given 3: fill the whole array with one value, `fill(v)`, or a part with a loop (line 4, column 8)
+// `fill` fills the whole array; a part is a loop.
+const xs: i64[] = [0, 0, 0];
+xs.fill(7, 1, 2);
+console.log(xs.join(","));

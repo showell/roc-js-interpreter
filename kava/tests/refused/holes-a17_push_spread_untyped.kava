@@ -1,4 +1,4 @@
-// refused: type: `u` has no known type (it is an array written with no type), and this spread is i64[]: annotate where `u` comes from as `i64[]` (line 6, column 14)
+// refused: type: `an array's push` takes exactly 1 argument, and a spread passes any number: push one value a call, a loop for many (line 6, column 10)
 function g(): i64 {
   const u = [];
   u[2] = 1;

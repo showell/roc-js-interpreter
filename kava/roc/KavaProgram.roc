@@ -86,6 +86,9 @@ KavaProgram :: [].{
 		bindings = KavaBindings.of(tree)
 		KavaRules.defaults_held(bindings)?
 		KavaRules.math_held(bindings)?
+		# Judged here, while the bindings are held, and reported once the type
+		# rules have judged the calls they see by their receivers' types.
+		arity = KavaRules.arity_held(bindings)
 		found = KavaOwnership.found_in(reader, tree)?
 		KavaRules.handovers_held(reader, bindings)?
 		program_scope = KavaBindings.program_scope(tree)
@@ -116,6 +119,7 @@ KavaProgram :: [].{
 		} else {
 			{ typing: KavaTypingProved.nothing_proved, required_ranges: Dict.empty() }
 		}
+		arity?
 		typing = contracted_typing.typing
 		# The passes read each `expect` as ordinary code; the compilers' tree
 		# has none, as strip mode writes none, so no compiler meets one.
