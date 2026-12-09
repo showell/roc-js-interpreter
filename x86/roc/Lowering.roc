@@ -3115,23 +3115,7 @@ proved_after : LoweringBasics.Site,
 } -> LoweringBasics.Lowered
 proved_after = |site, { instruction, lowered, walked_items }| {
 	context = site.context
-	proved = context.proved_kinds
-	operation = |node, at| proved.operations.get({ node, at })
-	found = match instruction {
-		Binary(_, at) => operation(Binary, at)
-		Unary(_, at) => operation(Unary, at)
-		UpdateLocal({ slot: _, step }) => operation(Step, step.at)
-		UpdateBoxed(boxed) => operation(Step, boxed.step.at)
-		UpdateProperty({ key: _, step }) => operation(Step, step.at)
-		UpdateIndex(step) => operation(Step, step.at)
-		Call(call) => operation(Call, call.at)
-		CallMethod({ name: _, site: call }) => operation(Call, call.at)
-		GetProperty(_, at) => operation(Member, at)
-		GetIndex(at) => operation(Index, at)
-		LoadBoxed({ slot: _, name, at: _ }) => proved.cells.get(name)
-		IterNext({ slot, exit: _ }) => walked_items.get(slot)
-		_ => Err(KeyNotFound)
-	}
+	found = LoweringBasics.proved_given(context.proved_kinds, { instruction, walked_items })
 	next = match lowered.falls {
 		Falls(after) if !after.stack_kinds.is_empty() => after
 		_ => return lowered
@@ -7920,7 +7904,7 @@ raw_read = |site, { lowering, instruction, state, checked }| {
 raw_item_kind : LoweringBasics.Kind, RawArrays.RawLowering -> LoweringBasics.Kind
 raw_item_kind = |array, lowering|
 	match array {
-		Integers({ low, high, laid: _ }) => Integer({ low, high })
+		Integers(_) => LoweringBasics.item_read_kind(array)
 		_ => lowering.item_kind
 	}
 
@@ -7960,13 +7944,16 @@ raw_written = |site, { lowering, instruction, state, checked }| {
 ## How an item just read from an array of numbers is made, and its kind:
 ## from an array of whole numbers, its double made the `Integer` it is
 ## (`MadeInteger`, exact: every item is a whole number within its range),
-## else kept the known number it is (`KeptDouble`), a `Number`.
+## else kept the known number it is (`KeptDouble`), a `Number`
+## (LoweringBasics' `item_read_kind`).
 item_made : LoweringBasics.Kind -> ([MadeInteger, KeptDouble], LoweringBasics.Kind)
-item_made = |array|
-	match array {
-		Integers({ low, high, laid: _ }) => (MadeInteger, Integer({ low, high }))
-		_ => (KeptDouble, Number)
+item_made = |array| {
+	made = match array {
+		Integers(_) => MadeInteger
+		_ => KeptDouble
 	}
+	(made, LoweringBasics.item_read_kind(array))
+}
 
 ## Whether some code of the program makes an array literal of whole number
 ## literals alone, for which the lowering tries `IntegerItems` first.
@@ -8597,7 +8584,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					),
 				),
 				falls: Falls(
-					LoweringBasics.with_top(LoweringBasics.without_top(state, 2), int32_integer),
+					LoweringBasics.with_top(
+						LoweringBasics.without_top(state, 2),
+						LoweringBasics.item_read_kind(Int32Items),
+					),
 				),
 				branch: Branch({ target: exit.target, state: exit.sent }),
 				result: GivesNothing,
@@ -8694,7 +8684,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 									}),
 								),
 							),
-							LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Value),
+							LoweringBasics.with_top(
+								LoweringBasics.without_top(state, 2),
+								LoweringBasics.item_read_kind(LoweringBasics.kind_below(state, 1)),
+							),
 						),
 					)
 				}
@@ -8880,7 +8873,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				}
 				Err(NotRaw) =>
 					match walked {
-						Array(Boxed) => { step: Boxed(KeptDouble), item: Value }
+						Array(Boxed) => { step: Boxed(KeptDouble), item: LoweringBasics.item_read_kind(walked) }
 						Numbers | Integers(_) => {
 							(made, item) = item_made(walked)
 							{ step: Boxed(made), item }
