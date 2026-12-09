@@ -1097,7 +1097,22 @@ KavaTypingExpressions :: [].{
 				Err(why) => Unlisted(why)
 			}
 		}
-		var $walk = walk
+		# The count is held in every program, typed or not; the parameters'
+		# types only in typed code. `fill`'s second walk (skip 1) was counted
+		# by its first.
+		spread = arguments.any(|argument| match argument {
+			Spread(_, _) => True
+			Single(_) => False
+		})
+		counted = if skip != 0 {
+			walk
+		} else {
+			match KavaCoercions.arity_fault(builtin, { count: arguments.len(), spread }) {
+				Ok({}) => walk
+				Err(why) => KavaTypingSweep.with_refusal(walk, { at, why })
+			}
+		}
+		var $walk = counted
 		var $given = []
 		var $index = skip
 		for argument in arguments.drop_first(skip) {
@@ -2436,12 +2451,13 @@ KavaTypingExpressions :: [].{
 			},
 		)
 		match method {
+			# `read`, so the call's count is held (KavaCoercions.arity_fault).
 			"push" => (
-				KavaTypingExpressions.hold_stores(walk, { item_type: item, arguments }),
+				KavaTypingExpressions.hold_stores(read, { item_type: item, arguments }),
 				Declared(Whole64),
 			)
 			"unshift" => (
-				KavaTypingExpressions.hold_stores(walk, { item_type: item, arguments }),
+				KavaTypingExpressions.hold_stores(read, { item_type: item, arguments }),
 				Declared(Whole64),
 			)
 			"fill" if arguments.is_empty() => {

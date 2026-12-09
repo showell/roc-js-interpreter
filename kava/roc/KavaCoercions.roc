@@ -51,11 +51,9 @@ KavaCoercions :: [].{
 		OfMath(Str),
 	]
 
-	## Its parameters in order, then what any further arguments are.
-	BuiltinSignature : {
-		fixed : List(KavaCoercions.ArgumentRule),
-		more : [Repeats(KavaCoercions.ArgumentRule), NoMore],
-	}
+	## Its parameters in order: a call passes exactly these, one argument
+	## each (kava/LANGUAGE.md, "Exactly N parameters").
+	BuiltinSignature : List(KavaCoercions.ArgumentRule)
 
 	## The evidence of what a value is: the type the rules proved of it, a
 	## whole number written bare, or nothing.
@@ -118,61 +116,71 @@ KavaCoercions :: [].{
 	## allow-list:** a built-in not named here is refused in typed code.
 	signature : KavaCoercions.BuiltinCall -> Try(KavaCoercions.BuiltinSignature, [Unlisted])
 	signature = |builtin| match builtin {
-		OfArray("push") => Ok(KavaCoercions.repeating(Passed))
-		OfArray("unshift") => Ok(KavaCoercions.repeating(Passed))
-		OfArray("pop") => Ok(KavaCoercions.taking([]))
-		OfArray("shift") => Ok(KavaCoercions.taking([]))
-		OfArray("reverse") => Ok(KavaCoercions.taking([]))
-		OfArray("slice") => Ok(KavaCoercions.taking([Index, Index]))
-		OfArray("splice") => Ok({ fixed: [Index, Index], more: Repeats(Passed) })
-		OfArray("fill") => Ok(KavaCoercions.taking([Passed, Index, Index]))
-		OfArray("indexOf") => Ok(KavaCoercions.taking([Passed, Index]))
-		OfArray("lastIndexOf") => Ok(KavaCoercions.taking([Passed, Index]))
-		OfArray("includes") => Ok(KavaCoercions.taking([Passed, Index]))
-		OfArray("join") => Ok(KavaCoercions.taking([Text]))
-		OfArray("sort") => Ok(KavaCoercions.taking([Passed]))
-		OfArray("concat") => Ok(KavaCoercions.repeating(Passed))
-		OfArray("map") => Ok(KavaCoercions.taking([Passed]))
-		OfArray("forEach") => Ok(KavaCoercions.taking([Passed]))
-		OfArray("filter") => Ok(KavaCoercions.taking([Passed]))
-		OfArray("flatMap") => Ok(KavaCoercions.taking([Passed]))
-		OfArray("some") => Ok(KavaCoercions.taking([Passed]))
-		OfArray("every") => Ok(KavaCoercions.taking([Passed]))
-		OfArray("find") => Ok(KavaCoercions.taking([Passed]))
-		OfArray("findIndex") => Ok(KavaCoercions.taking([Passed]))
-		OfArray("reduce") => Ok(KavaCoercions.taking([Passed, Passed]))
-		OfArray("take") => Ok(KavaCoercions.taking([Index]))
-		OfText("slice") => Ok(KavaCoercions.taking([Index, Index]))
-		OfText("substring") => Ok(KavaCoercions.taking([Index, Index]))
-		OfText("charAt") => Ok(KavaCoercions.taking([Index]))
-		OfText("charCodeAt") => Ok(KavaCoercions.taking([Index]))
-		OfText("codePointAt") => Ok(KavaCoercions.taking([Index]))
-		OfText("at") => Ok(KavaCoercions.taking([Index]))
-		OfText("repeat") => Ok(KavaCoercions.taking([Index]))
-		OfText("padStart") => Ok(KavaCoercions.taking([Index, Text]))
-		OfText("padEnd") => Ok(KavaCoercions.taking([Index, Text]))
-		OfText("indexOf") => Ok(KavaCoercions.taking([Text, Index]))
-		OfText("lastIndexOf") => Ok(KavaCoercions.taking([Text, Index]))
-		OfText("includes") => Ok(KavaCoercions.taking([Text, Index]))
-		OfText("startsWith") => Ok(KavaCoercions.taking([Text, Index]))
-		OfText("endsWith") => Ok(KavaCoercions.taking([Text, Index]))
-		OfText("split") => Ok(KavaCoercions.taking([Text]))
+		# One plain argument, never a spread: append many with a loop.
+		OfArray("push") => Ok([Passed])
+		OfArray("unshift") => Ok([Passed])
+		OfArray("pop") => Ok([])
+		OfArray("shift") => Ok([])
+		OfArray("reverse") => Ok([])
+		# Both ends, always: a copy is `[...xs]`.
+		OfArray("slice") => Ok([Index, Index])
+		OfArray("splice") => Ok([Index, Index])
+		OfArray("fill") => Ok([Passed])
+		# No position: a search from one is `indexOfFrom(s, t, start)`.
+		OfArray("indexOf") => Ok([Passed])
+		OfArray("lastIndexOf") => Ok([Passed])
+		OfArray("includes") => Ok([Passed])
+		OfArray("join") => Ok([Text])
+		OfArray("sort") => Ok([Passed])
+		OfArray("concat") => Ok([Passed])
+		OfArray("map") => Ok([Passed])
+		OfArray("forEach") => Ok([Passed])
+		OfArray("filter") => Ok([Passed])
+		OfArray("flatMap") => Ok([Passed])
+		OfArray("some") => Ok([Passed])
+		OfArray("every") => Ok([Passed])
+		OfArray("find") => Ok([Passed])
+		OfArray("findIndex") => Ok([Passed])
+		OfArray("reduce") => Ok([Passed, Passed])
+		OfArray("take") => Ok([Index])
+		OfText("slice") => Ok([Index, Index])
+		OfText("substring") => Ok([Index, Index])
+		OfText("charAt") => Ok([Index])
+		OfText("charCodeAt") => Ok([Index])
+		OfText("codePointAt") => Ok([Index])
+		OfText("at") => Ok([Index])
+		OfText("repeat") => Ok([Index])
+		OfText("padStart") => Ok([Index, Text])
+		OfText("padEnd") => Ok([Index, Text])
+		OfText("indexOf") => Ok([Text])
+		OfText("lastIndexOf") => Ok([Text])
+		OfText("includes") => Ok([Text])
+		OfText("startsWith") => Ok([Text])
+		OfText("endsWith") => Ok([Text])
+		OfText("split") => Ok([Text])
 		# Two strings only: a pattern or a replacer function is refused.
-		OfText("replaceAll") => Ok(KavaCoercions.taking([Text, Text]))
-		OfText("concat") => Ok(KavaCoercions.repeating(Text))
-		OfText("trim") => Ok(KavaCoercions.taking([]))
-		OfText("trimStart") => Ok(KavaCoercions.taking([]))
-		OfText("trimEnd") => Ok(KavaCoercions.taking([]))
-		OfText("toUpperCase") => Ok(KavaCoercions.taking([]))
-		OfText("toLowerCase") => Ok(KavaCoercions.taking([]))
-		OfText("toString") => Ok(KavaCoercions.taking([]))
-		OfGlobal("String") => Ok(KavaCoercions.taking([Convertible]))
-		OfGlobal("Number") => Ok(KavaCoercions.taking([Convertible]))
-		OfGlobal("parseInt") => Ok(KavaCoercions.taking([Text, Index]))
-		OfGlobal("parseFloat") => Ok(KavaCoercions.taking([Text]))
-		OfGlobal("isNaN") => Ok(KavaCoercions.taking([Number]))
-		OfGlobal("isFinite") => Ok(KavaCoercions.taking([Number]))
-		OfMath(_) => Ok(KavaCoercions.repeating(Number))
+		OfText("replaceAll") => Ok([Text, Text])
+		OfText("concat") => Ok([Text])
+		OfText("trim") => Ok([])
+		OfText("trimStart") => Ok([])
+		OfText("trimEnd") => Ok([])
+		OfText("toUpperCase") => Ok([])
+		OfText("toLowerCase") => Ok([])
+		OfText("toString") => Ok([])
+		OfGlobal("String") => Ok([Convertible])
+		OfGlobal("Number") => Ok([Convertible])
+		OfGlobal("parseInt") => Ok([Text, Index])
+		OfGlobal("parseFloat") => Ok([Text])
+		OfGlobal("isNaN") => Ok([Number])
+		OfGlobal("isFinite") => Ok([Number])
+		OfMath("random") => Ok([])
+		OfMath("max") => Ok([Number, Number])
+		OfMath("min") => Ok([Number, Number])
+		OfMath("imul") => Ok([Number, Number])
+		OfMath("atan2") => Ok([Number, Number])
+		OfMath("hypot") => Ok([Number, Number])
+		OfMath("pow") => Ok([Number, Number])
+		OfMath(_) => Ok([Number])
 		_ => Err(Unlisted)
 	}
 
@@ -197,14 +205,9 @@ KavaCoercions :: [].{
 		OfGlobal("clearInterval"),
 	]
 
-	taking : List(KavaCoercions.ArgumentRule) -> KavaCoercions.BuiltinSignature
-	taking = |fixed| { fixed, more: NoMore }
-
-	repeating : KavaCoercions.ArgumentRule -> KavaCoercions.BuiltinSignature
-	repeating = |each| { fixed: [], more: Repeats(each) }
-
 	## Each argument's parameter, for a call of `count` arguments, or why
-	## typed code may not make the call.
+	## typed code may not make the call. A built-in the table doesn't name
+	## is refused here; a named one's count is held by `arity_fault`.
 	parameters : KavaCoercions.BuiltinCall, U64 -> Try(List(KavaCoercions.ArgumentRule), Str)
 	parameters = |builtin, count| {
 		named = KavaCoercions.builtin_text(builtin)
@@ -223,31 +226,45 @@ KavaCoercions :: [].{
 				instead = "write what it does with the built-ins it knows, or out of typed code"
 				Err("kava doesn't know `${named}`'s types yet: ${instead}")
 			}
-			Ok({ fixed, more }) => {
-				var $each = []
-				var $index = 0
-				while $index < count {
-					parameter = match (fixed.get($index), more) {
-						(Ok(found), _) => Ok(found)
-						(Err(OutOfBounds), Repeats(each)) => Ok(each)
-						(Err(OutOfBounds), NoMore) => Err(TooMany)
-					}
-					match parameter {
-						Ok(found) => {
-							$each = $each.append(found)
-						}
-						Err(TooMany) => {
-							most = fixed.len().to_str()
-							given = count.to_str()
-							said = "`${named}` takes at most ${most} arguments"
-							return Err("${said}, and is given ${given}: pass those it takes")
-						}
-					}
-					$index = $index + 1
+			Ok(fixed) => Ok(fixed.take_first(count))
+		}
+	}
+
+	## Why a call of a built-in the table names doesn't pass exactly its
+	## parameters, or nothing: each built-in has one arity, in every program
+	## (kava/LANGUAGE.md, "Exactly N parameters"). A spread passes a count
+	## no one can read at the call, so it is refused too.
+	arity_fault : KavaCoercions.BuiltinCall, { count : U64, spread : Bool } -> Try({}, Str)
+	arity_fault = |builtin, { count, spread }|
+		match KavaCoercions.signature(builtin) {
+			Err(Unlisted) => Ok({})
+			Ok(fixed) => {
+				named = KavaCoercions.builtin_text(builtin)
+				wanted = fixed.len()
+				noun = if (wanted == 1) "argument" else "arguments"
+				said = "`${named}` takes exactly ${wanted.to_str()} ${noun}"
+				if spread {
+					Err("${said}, and a spread passes any number: ${KavaCoercions.arity_fix(builtin)}")
+				} else if count != wanted {
+					Err("${said}, and is given ${count.to_str()}: ${KavaCoercions.arity_fix(builtin)}")
+				} else {
+					Ok({})
 				}
-				Ok($each)
 			}
 		}
+
+	## What to write instead of a call of another count.
+	arity_fix : KavaCoercions.BuiltinCall -> Str
+	arity_fix = |builtin| match builtin {
+		OfArray("push") => "push one value a call, a loop for many"
+		OfArray("slice") => "pass both ends, `slice(start, xs.length)`, or copy with `[...xs]`"
+		OfText("slice") => "pass both ends, `slice(start, s.length)`"
+		OfArray("join") => "pass the separator, `join(\",\")`"
+		OfArray("indexOf") => "search from a position with a loop"
+		OfText("indexOf") => "search from a position with `indexOfFrom(s, t, start)`"
+		OfArray("includes") => "search from a position with a loop"
+		OfText("includes") => "search from a position with `indexOfFrom(s, t, start) >= 0`"
+		_ => "pass exactly those"
 	}
 
 	parameter_text : KavaCoercions.ArgumentRule -> Str

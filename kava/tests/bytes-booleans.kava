@@ -27,7 +27,7 @@ function pairs(flags: boolean[]): i64 {
 }
 function main(): void {
   const empty: boolean[] = [];
-  console.log(empty, empty.length, empty.join());
+  console.log(empty, empty.length, empty.join(","));
   const few: boolean[] = [true, false, true];
   console.log(few, few.length, few[0], few[1], few[2]);
   few[1] = true;

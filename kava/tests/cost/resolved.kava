@@ -12,7 +12,7 @@ function stashed(xs: i64[]): i64 cost linear(xs.length) {
   const m: Map<i64, i64> = new Map();
   const firsts: i64[] = [0];
   const alias = xs;
-  keep.push(xs.slice());
+  keep.push([...xs]);
   m.set(0, xs.length);
   firsts[0] = xs[0];
   note(xs);

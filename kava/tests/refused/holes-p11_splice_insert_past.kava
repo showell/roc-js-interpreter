@@ -1,4 +1,4 @@
-// refused: type: `xs.splice(5, 0, 7)` stores into a i64[] by `splice`, which isn't proved yet: use `push` or `xs[i] = v` (line 4, column 12)
+// refused: type: `an array's splice` takes exactly 2 arguments, and is given 3: pass exactly those (line 4, column 12)
 function g(): i64 {
   const xs: i64[] = [1];
   xs.splice(5, 0, 7);

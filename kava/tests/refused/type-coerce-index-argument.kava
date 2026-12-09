@@ -1,5 +1,5 @@
 // refused: type: `ks` is a built-in's index or count, an i32 or an i64, but it is number[]: pass an i32 or an i64 (line 3, column 19)
 function f(xs: number[], ks: number[]): number[] {
-  return xs.slice(ks);
+  return xs.slice(ks, xs.length);
 }
 console.log(f([1, 2, 3], [1]));
