@@ -745,28 +745,16 @@ dropped_of = |standing, at| standing.dropped.get(at) ?? crash "RuntimePosts.drop
 standing_length : Standing, (Segment -> U64) -> U64
 standing_length = |standing, rest| {
 	var $sum = 0
-	# A while loop, not a `for` over a range, whose every step cost the dev
-	# build thousands of instructions: this walk runs in every phase of
-	# every trial.
-	var $at = 0
-	while $at < units.len() {
-		at = $at
-		$at = $at + 1
+	for at in standing.kept {
 		unit = units.get(at) ?? crash "RuntimePosts.standing_length: a unit"
-		from = if unit.code {
-			place_of(standing, at)
-		} else {
-			0
-		}
-		match unit.segments.get(from) {
+		segment = unit.segments.get(place_of(standing, at)) ?? crash "RuntimePosts.standing_length: a kept segment"
+		$sum = $sum + rest(segment)
+	}
+	for at in data_units {
+		unit = units.get(at) ?? crash "RuntimePosts.standing_length: a unit"
+		match unit.segments.get(0) {
 			Ok(segment) => {
-				$sum = $sum + rest(segment) - (
-					if unit.code {
-						0
-					} else {
-						dropped_of(standing, at)
-					}
-				)
+				$sum = $sum + rest(segment) - dropped_of(standing, at)
 			}
 			Err(_) => {}
 		}
@@ -779,13 +767,16 @@ standing_length = |standing, rest| {
 standing_named : Standing, (Segment -> List(U64)) -> List(Bool)
 standing_named = |standing, names| {
 	var $named = List.repeat(False, label_count)
-	# While loops, not `for`s, whose every step cost the dev build a thousand
-	# instructions and more: this walk runs in every phase of every trial.
+	# While loops, not `for`s over a range, whose every step cost the dev
+	# build a thousand instructions and more: this walk runs in every phase
+	# of every trial.
+	units_kept = standing.kept.concat(data_units)
 	var $at = 0
-	while $at < units.len() {
-		unit = units.get($at) ?? crash "RuntimePosts.standing_named: a unit"
+	while $at < units_kept.len() {
+		at = units_kept.get($at) ?? crash "RuntimePosts.standing_named: a unit kept"
+		unit = units.get(at) ?? crash "RuntimePosts.standing_named: a unit"
 		var $place = if unit.code {
-			place_of(standing, $at)
+			place_of(standing, at)
 		} else {
 			0
 		}
@@ -905,21 +896,14 @@ phase = |
 				},
 		)
 		after = Jumps.round_dropped(ungapped, reached.own)
-		var $dropped = []
-		for at in 0..<units.len() {
+		# A code unit's count is 0 from the start on: only data units' move.
+		var $dropped = dropped_before
+		for at in data_units {
 			unit = units.get(at) ?? crash "RuntimePosts.phase: a unit"
-			if unit.code {
-				$dropped = $dropped.append(0)
-			} else {
-				was_dropped = dropped_before.get(at) ?? crash "RuntimePosts.phase: a unit"
-				now_dropped = opening_dropped(unit, reached.numbers)
-				$dropped = $dropped.append(
-					if now_dropped > was_dropped {
-						now_dropped
-					} else {
-						was_dropped
-					},
-				)
+			was_dropped = dropped_before.get(at) ?? crash "RuntimePosts.phase: a unit"
+			now_dropped = opening_dropped(unit, reached.numbers)
+			if now_dropped > was_dropped {
+				$dropped = $dropped.set(at, now_dropped) ?? crash "RuntimePosts.phase: a unit"
 			}
 		}
 		$own = after
@@ -1026,7 +1010,7 @@ phase_reached = |{ threaded, standing, names, marks }| {
 		walked: start.walked,
 		numbers: List.repeat(False, label_count),
 		numbers_to_walk: [],
-		places: units.map(|unit| if (unit.code) unit.segments.len() else 0),
+		places: places_unreached,
 		kept: [],
 	}
 	for label in start.names {
@@ -1042,12 +1026,11 @@ phase_reached = |{ threaded, standing, names, marks }| {
 		}
 		$at = $at + 1
 	}
-	for unit in units {
-		if !unit.code {
-			for segment in unit.segments {
-				for number in names(segment) {
-					$walk = walk_number($walk, number)
-				}
+	for at in data_units {
+		unit = units.get(at) ?? crash "RuntimePosts.phase_reached: a unit"
+		for segment in unit.segments {
+			for number in names(segment) {
+				$walk = walk_number($walk, number)
 			}
 		}
 	}
@@ -1128,6 +1111,11 @@ unit_walked = |walk, { number, standing, names }|
 		}
 		Err(_) => crash "RuntimePosts.unit_walked: a label's number with no place"
 	}
+
+## Where each unit is kept from before a walk reaches any of it: a code unit
+## past its last segment, a unit of data from its first.
+places_unreached : List(U64)
+places_unreached = units.map(|unit| if (unit.code) unit.segments.len() else 0)
 
 ## Each of the runtime's labels, by its number: its unit and its segment's
 ## place in it.
