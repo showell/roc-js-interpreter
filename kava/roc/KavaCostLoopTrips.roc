@@ -219,7 +219,7 @@ KavaCostLoopTrips :: [].{
 		kind = |offset| KavaState.token_at(reader, update.first + offset).kind
 		length = update.past.minus_saturated(update.first)
 		by = match kind(2) {
-			Number(value) if value >= 1 => Ok(ByNumber)
+			Number(value, _) if value >= 1 => Ok(ByNumber)
 			Name(_) => Ok(ByName(update.first + 2))
 			_ => Err(Unjudged)
 		}
@@ -305,7 +305,7 @@ has_doubling_trips = |judging, body| {
 	) {
 		(
 			Punct("="),
-			Number(start),
+			Number(start, _),
 			Punct(";"),
 		) => start >= 1
 		_ => False
@@ -374,7 +374,7 @@ has_counted_trips = |judging, body| {
 	kind = |offset| KavaState.token_at(reader, keyword + offset).kind
 	close = body.first.minus_saturated(1)
 	is_number = |offset| match kind(offset) {
-		Number(_) => True
+		Number(_, _) => True
 		_ => False
 	}
 	is_declaring = |offset| ["let", "var", "const"].any(|word| kind(offset) == Name(word))

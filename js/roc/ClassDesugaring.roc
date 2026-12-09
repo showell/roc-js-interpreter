@@ -195,7 +195,7 @@ ClassDesugaring :: [].{
 			Punct("[") => refuse(ComputedNames)
 			Punct("*") => refuse(Generators)
 			Punct("{") => refuse(StaticBlocks)
-			Text(_) | Number(_) => refuse(NamedByLiteral)
+			Text(_) | Number(_, _) => refuse(NamedByLiteral)
 			other => {
 				found = ParserBasics.token_text(other)
 				Err(ParserBasics.fault_here(parser, "expected a method's name, found ${found}"))

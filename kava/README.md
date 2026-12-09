@@ -70,7 +70,7 @@ Each stands where today's JavaScript has a syntax error, or where TypeScript wri
 | `slice` | Array, String | the result's length |
 | `get`, `set`, `has`, `delete`; `has`, `add`, `delete` | Map; Set | one (hashed) |
 | `push` (amortized), `pop`, `at`; `at`, `charAt`, `charCodeAt` | Array; String | one |
-| `floor`, `ceil`, `round`, `trunc`, `abs`, `sign`, `sqrt`, `pow`, `min`, `max`, `random` | Math | one |
+| `floor`, `ceil`, `round`, `trunc`, `abs`, `sign`, `sqrt`, `min`, `max`, `random` | Math | one |
 
 Beside it, for the static check alone: kava's conversions `toI32`, `toI64`, `toNumber` and `divTrunc` are constant, `new Set()` and `new Map()` are constant, and `new Set(v)` and `new Map(v)` are linear in `v`'s length. A method is found by its name, whatever its receiver.
 

@@ -210,6 +210,10 @@ KavaTypingTypes :: [].{
 		classes : KavaClasses.Classes,
 		# Each top-level `expect`'s span: its expression is a boolean.
 		expects : List(KavaState.ExpectSpan),
+		# Each `**`'s literal operands as the source writes them, by the
+		# operator's place ("" for a side that is no number literal): a
+		# refusal quotes them, never the double a literal past 2^53 rounds to.
+		power_literals : Dict(Ast.Where, { left : Str, right : Str }),
 	}
 
 	## Each variable's binding, set where the walk meets its declaration.

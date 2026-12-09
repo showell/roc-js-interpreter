@@ -1,0 +1,4 @@
+// refused: the program without its additions is not in the JavaScript subset: `**` takes a whole number spelled as an integer: write `2`, with no decimal point or exponent (line 4, column 13)
+// `2.0 ** k`: the rule holds for either operand.
+const k: i32 = 3;
+console.log(2.0 ** k);

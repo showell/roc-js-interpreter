@@ -105,7 +105,7 @@ KavaOwnershipScopes :: [].{
 					(Typed(declared), _) => Typed(declared)
 					(Untyped, Initialized(Text(_))) => Typed(Text)
 					(Untyped, Initialized(Template(_, _, _))) => Typed(Text)
-					(Untyped, Initialized(Number(_))) => Typed(Number)
+					(Untyped, Initialized(Number(_, _))) => Typed(Number)
 					(Untyped, _) => Untyped
 				}
 				Ok(KavaOwnershipNames.declared_in({ name, slot, mode, shape }, flow))

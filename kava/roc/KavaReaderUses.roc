@@ -81,7 +81,7 @@ KavaReaderUses :: [].{
 		Name("do") => True
 		Punct("]") => before == NewLine
 		Name(_) => before == NewLine
-		Number(_) => before == NewLine
+		Number(_, _) => before == NewLine
 		Text(_) => before == NewLine
 		_ => False
 	}

@@ -652,7 +652,7 @@ KavaCostSyntax :: [].{
 		var $roots = []
 		for term in terms {
 			is_number = match KavaState.token_at(reader, term.first).kind {
-				Number(_) => term.past == term.first + 1
+				Number(_, _) => term.past == term.first + 1
 				_ => False
 			}
 			if !is_number {

@@ -1181,7 +1181,7 @@ parameters_bound = |state, { patterns, packed, at }| {
 expression_compiled : Compile.State, Ast.Expression -> Try(Compile.Compiled, [Unsupported(Str)])
 expression_compiled = |state, tree|
 	match tree {
-		Number(number) => compiled(state, [Do(PushNumber(number))])
+		Number(number, _) => compiled(state, [Do(PushNumber(number))])
 		Text(text) => compiled(state, [Do(PushText(text))])
 		Boolean(truth) => compiled(state, [Do(PushBoolean(truth))])
 		Null => compiled(state, [Do(PushNull)])
@@ -1543,7 +1543,7 @@ is_plain_local = |reached| match reached {
 # nothing, assigns nothing and makes no function.
 is_pure : Ast.Expression -> Bool
 is_pure = |expression| match expression {
-	Number(_) => True
+	Number(_, _) => True
 	Text(_) => True
 	Boolean(_) => True
 	Null => True

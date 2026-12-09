@@ -63,6 +63,25 @@ KavaTypingPatches :: [].{
 					Close(whole.end, whole.size, ", ${said("%", index)})"),
 				]
 			}
+			Powered => {
+				# `a ** b` as `$kava_pow_i32(a, b, ...)`: Roc's square and multiply
+				# (`helpers`), each product checked.
+				first = KavaTypingOperands.left_start(reader, index)
+				last = KavaTypingOperands.right_end(
+					reader,
+					{ index, precedence: KavaTypingOperands.binary_precedence(here.kind) },
+				)
+				whole = span(first, last)
+				[
+					Open(whole.start, whole.size, "$kava_pow_${named}("),
+					Swap({
+						start: here.start,
+						end: here.end,
+						text: ",",
+					}),
+					Close(whole.end, whole.size, ", ${said("**", index)})"),
+				]
+			}
 			Negated => {
 				last = KavaTypingOperands.right_end(reader, { index, precedence: 14 })
 				whole = span(index, last)

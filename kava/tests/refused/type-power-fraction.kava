@@ -1,0 +1,4 @@
+// refused: type: `b ** 0.5` isn't an integer power: `**` takes two i32s or two i64s (an integer literal takes the other side's type); any other power needs a function of your own, with no operator (line 4, column 13)
+// `**` of an i32 and a fraction.
+const b: i32 = 2;
+console.log(b ** 0.5);

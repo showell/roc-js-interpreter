@@ -328,7 +328,7 @@ KavaCostParameterWalks :: [].{
 			return Err(Unjudged)
 		}
 		is_one_or_more = match KavaState.token_at(reader, start.first).kind {
-			Number(value) => value >= 1 and start.past == start.first + 1
+			Number(value, _) => value >= 1 and start.past == start.first + 1
 			_ => False
 		}
 		if step.by == Doubled and !is_one_or_more {

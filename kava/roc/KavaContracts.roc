@@ -40,6 +40,7 @@ import KavaBindings
 import KavaLengths
 import KavaState
 import KavaTypes
+import KavaTypingShapes
 import KavaTypingSyntax
 
 KavaContracts :: [].{
@@ -962,10 +963,8 @@ KavaContracts :: [].{
 	## What an expression's value is known to be.
 	estimate_of : KavaContracts.Knowledge, Ast.Expression -> KavaContracts.Estimate
 	estimate_of = |known, expression| match expression {
-		Number(number) => {
-			limit = 9007199254740991.0
-			is_whole = number.div_trunc_by(1.0) == number and number <= limit and number >= -limit
-			if is_whole {
+		Number(number, spelling) => {
+			if KavaTypingShapes.is_integer_literal(number, spelling) {
 				match number.floor_to_i64_try() {
 					Ok(whole) => KavaContracts.constant(whole)
 					Err(_) => {
@@ -1502,7 +1501,7 @@ KavaContracts :: [].{
 	spelling_of : Ast.Expression -> Str
 	spelling_of = |expression| match expression {
 		Name(name, _, _) => name
-		Number(number) => KavaTypingSyntax.number_text(number)
+		Number(number, _) => KavaTypingSyntax.number_text(number)
 		Binary(operator, left, right, _) => {
 			spelled = KavaTypingSyntax.operator_spelling(operator)
 			"${KavaContracts.spelling_of(left)} ${spelled} ${KavaContracts.spelling_of(right)}"
@@ -1804,7 +1803,7 @@ KavaContracts :: [].{
 
 	is_shrinking : Str, KavaContracts.Quotient -> Bool
 	is_shrinking = |name, { dividend, divisor }| match (dividend, divisor) {
-		(Name(source, _, _), Number(number)) => source == name and number >= 1.0
+		(Name(source, _, _), Number(number, _)) => source == name and number >= 1.0
 		_ => False
 	}
 
@@ -1961,8 +1960,8 @@ KavaContracts :: [].{
 		marked = match expression {
 			Assign(target, operator, assigned, _) => {
 				write = match (operator, assigned) {
-					(Combine(Add), Number(number)) if number >= 0.0 => Up
-					(Combine(Subtract), Number(number)) if number >= 0.0 => Down
+					(Combine(Add), Number(number, _)) if number >= 0.0 => Up
+					(Combine(Subtract), Number(number, _)) if number >= 0.0 => Down
 					(Set, shrunk) if KavaContracts.is_toward_zero(target, shrunk) => TowardZero
 					_ => Any
 				}

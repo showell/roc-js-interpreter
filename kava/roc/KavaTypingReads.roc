@@ -7,6 +7,7 @@ import KavaTypingSweep
 import KavaTypingSyntax
 import KavaTypingTypes
 import js.Ast
+import js.Lexer
 
 KavaTypingReads :: [].{
 
@@ -100,7 +101,7 @@ KavaTypingReads :: [].{
 				_ => Err(NoScalar)
 			}
 			match (element, scalar) {
-				(Single(Number(value)), _) if known == Literal => {
+				(Single(Number(value, _)), _) if known == Literal => {
 					$literals = $literals.append(value)
 				}
 				(Single(_), Ok(shape)) =>
@@ -123,15 +124,29 @@ KavaTypingReads :: [].{
 		}
 	}
 
-	## An integer literal, or a number's.
+	## An integer literal, or a number's. A whole number spelled `2.0`, `2.`
+	## or `2e0` is no integer literal (KavaTypingShapes.is_integer_literal),
+	## and an integer place refuses it, naming the integer to write.
 	literal : KavaTypingSweep.Sweep,
 	{
 		value : F64,
+		spelling : Lexer.Spelling,
 		want : KavaTypingTypes.Want,
 	} -> (KavaTypingSweep.Sweep, KavaTypingTypes.Known)
-	literal = |walk, { value, want }| {
-		if !KavaTypingShapes.is_whole_literal(value) {
-			(walk, Plain(Number))
+	literal = |walk, { value, spelling, want }| {
+		if !KavaTypingShapes.is_integer_literal(value, spelling) {
+			is_whole_decimal = spelling == Decimal and value.div_trunc_by(1.0) == value
+			match want {
+				Want(scalar) if is_whole_decimal and KavaTypingShapes.is_integer(scalar) => {
+					named = KavaTypingShapes.name_of(scalar)
+					whole = KavaTypingSyntax.number_text(value)
+					spelled = "is spelled with a decimal point or an exponent"
+					takes = "an ${named} takes an integer literal"
+					why = "this literal ${spelled}, and ${takes}: write `${whole}`"
+					(KavaTypingSweep.with_refusal(walk, { at: walk.here, why }), Declared(scalar))
+				}
+				_ => (walk, Plain(Number))
+			}
 		} else {
 			is_minus_zero = KavaTypingShapes.is_negative_zero(value)
 			match want {

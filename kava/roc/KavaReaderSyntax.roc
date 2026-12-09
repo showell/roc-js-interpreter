@@ -83,7 +83,7 @@ KavaReaderSyntax :: [].{
 	is_clause_start : Lexer.TokenKind -> Bool
 	is_clause_start = |kind| match kind {
 		Name(word) => !KavaReaderSyntax.is_infix_word(word)
-		Number(_) => True
+		Number(_, _) => True
 		Text(_) => True
 		TemplateWhole(_) => True
 		TemplateHead(_) => True

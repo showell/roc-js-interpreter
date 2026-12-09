@@ -750,7 +750,7 @@ Parser :: [].{
 				key = match current.kind {
 					Name(text) => Ok(text)
 					Text(text) => Ok(text)
-					Number(number) => Ok(NumberText.text_for(number))
+					Number(number, _) => Ok(NumberText.text_for(number))
 					Punct("[") => ParserBasics.refusal_here($onward, ComputedNames)
 					other => Err(
 						ParserBasics.fault_here(
@@ -1536,16 +1536,46 @@ Parser :: [].{
 			Parser.exponent,
 		)
 
-	# `**` binds to the right: `2 ** 3 ** 2` is `2 ** 9`.
+	# `**` binds to the right: `2 ** 3 ** 2` is `2 ** 9`. An operand that
+	# is a whole number spelled with a decimal point or an exponent (`5 **
+	# 2.0`) is refused: `5 ** 2` says it plainly.
 	exponent : ParserBasics.State -> ParserBasics.ParsedExpression
 	exponent = |parser| {
 		base = Parser.unary(parser)?
 		if ParserBasics.is_punct(base.parser, "**") {
 			site = ParserBasics.here(base.parser)
-			power = Parser.exponent(ParserBasics.advance(base.parser))?
+			raised = ParserBasics.advance(base.parser)
+			power = Parser.exponent(raised)?
+			Parser.operand_spelled({ at: parser, operand: base.value })?
+			Parser.operand_spelled({ at: raised, operand: power.value })?
 			Ok({ parser: power.parser, value: Binary(Power, base.value, power.value, site) })
 		} else {
 			Ok(base)
+		}
+	}
+
+	# A `**` operand that is a literal (`2.0`, `(2.0)`, `-2.0`), whose
+	# token, past its `(`s and its sign, is a whole number the lexer saw
+	# spelled `Decimal`, refused; any other operand as it is.
+	operand_spelled : { at : ParserBasics.State, operand : Ast.Expression } -> Try({}, Lexer.Fault)
+	operand_spelled = |{ at, operand }| {
+		is_literal = match operand {
+			Number(_, _) => True
+			Unary(Negate, Number(_, _), _) => True
+			_ => False
+		}
+		var $at = at
+		while ParserBasics.is_punct($at, "(") or ParserBasics.is_punct($at, "-") {
+			$at = ParserBasics.advance($at)
+		}
+		match ParserBasics.token($at).kind {
+			Number(number, Decimal) if is_literal and number.div_floor_by(1.0) == number => {
+				whole = NumberText.text_for(number)
+				asked = "`**` takes a whole number spelled as an integer"
+				why = "${asked}: write `${whole}`, with no decimal point or exponent"
+				Err(ParserBasics.fault_here($at, why))
+			}
+			_ => Ok({})
 		}
 	}
 
@@ -1750,7 +1780,7 @@ Parser :: [].{
 		match current.kind {
 			Name("this") => ClassDesugaring.this_expression(parser)
 			Name("super") => Parser.super_expression(parser)
-			Number(number) => Ok({ parser: after, value: Number(number) })
+			Number(number, spelling) => Ok({ parser: after, value: Number(number, spelling) })
 			Text(text) => Ok({ parser: after, value: Text(text) })
 			TemplateWhole(text) => Ok({ parser: after, value: Template([text], [], []) })
 			TemplateHead(text) => Parser.template_rest(after, { head: text, opens: current.opens })
@@ -1912,7 +1942,7 @@ Parser :: [].{
 				}
 			}
 			Text(text) => Ok(text)
-			Number(number) => Ok(NumberText.text_for(number))
+			Number(number, _) => Ok(NumberText.text_for(number))
 			Punct("[") => ParserBasics.refusal_here(parser, ComputedNames)
 			Punct("*") => ParserBasics.refusal_here(parser, Generators)
 			other => Err(
