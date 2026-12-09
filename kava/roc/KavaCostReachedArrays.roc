@@ -367,7 +367,7 @@ KavaCostReachedArrays :: [].{
 					_ => False
 				}
 				is_start = |write| match write.assigned {
-					Given(Number(_)) => True
+					Given(Number(_, _)) => True
 					_ => False
 				}
 				writes.len() == 2 and writes.any(is_bounded) and writes.any(is_start)
@@ -652,7 +652,7 @@ length_growth = |bindings, { variable, facts }| {
 is_scalar : KavaBindings.VariableFacts -> Bool
 is_scalar = |facts| facts.writes.all(
 	|write| match write.assigned {
-		Given(Number(_)) => True
+		Given(Number(_, _)) => True
 		Given(Text(_)) => True
 		Given(Boolean(_)) => True
 		Given(Binary(_, _, _, _)) => True
@@ -728,7 +728,7 @@ is_numeric : KavaBindings.Bindings,
 	variable : KavaBindings.Variable,
 } -> Bool
 is_numeric = |bindings, { tree, variable }| match tree {
-	Number(_) => True
+	Number(_, _) => True
 	Boolean(_) => True
 	Unary(_, operand, _) => is_numeric(bindings, { tree: operand, variable })
 	Binary(Less, _, _, _) => True
@@ -748,7 +748,7 @@ is_numeric = |bindings, { tree, variable }| match tree {
 		Bound(local) => {
 			writes = KavaBindings.facts_of(bindings, local).writes
 			counts = |write| match write.assigned {
-				Given(Number(_)) => True
+				Given(Number(_, _)) => True
 				Counted(_, _, _) => True
 				_ => False
 			}
@@ -803,18 +803,18 @@ is_number_step = |value, name| match value {
 	Binary(
 		Add,
 		Name(read, _, _),
-		Number(_),
+		Number(_, _),
 		_,
 	) => read == name
 	Binary(
 		Subtract,
 		Name(read, _, _),
-		Number(_),
+		Number(_, _),
 		_,
 	) => read == name
 	Binary(
 		Add,
-		Number(_),
+		Number(_, _),
 		Name(read, _, _),
 		_,
 	) => read == name

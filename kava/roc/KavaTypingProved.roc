@@ -22,6 +22,7 @@ KavaTypingProved :: [].{
 			Kept,
 			Wrapped,
 			Absolute,
+			Powered,
 			Indexed,
 			Stored,
 			Missing,

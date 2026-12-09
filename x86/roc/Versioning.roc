@@ -7,11 +7,17 @@
 ## items of an array held in a slot as a `Value` or an `Array` (sat's
 ## `pool`, `value`, `arena`), unless kava's types prove its items no
 ## numbers (`is_unnumbered`: a `boolean[]`'s, whose header never says Int32
-## while it holds an item, so its guard would only fail). The guard tests
-## each such number, and each
-## variable the loop writes and reads as a number from before (its counters),
-## for a whole number of 32 bits, and each such array for a header that says
-## Int32 (Heap.roc's element kinds); when every test holds, the fast copy
+## while it holds an item, so its guard would only fail) or the loop takes
+## an item it reads as an object, the receiver of a property, a method or an
+## item, at once or through a slot it is stored in (`has_object_item`:
+## `points[j].x`, `grid[r][c]`, `const row = m[r]; row.length`, an
+## `Integer` in the fast copy, where the lowering refuses one,
+## `LoweringBasics.integer_operand_refused`, so the guard would have the
+## whole versioned program refused; a fact of the code, for JavaScript as
+## for kava). The guard tests each such number, and each variable the loop
+## writes and reads as a number from before (its counters), for a whole
+## number of 32 bits, and each such array for a header that says Int32
+## (Heap.roc's element kinds); when every test holds, the fast copy
 ## runs with the numbers as `Integer`s and the arrays as `Int32Items`, whose
 ## items read as `Integer`s. When one fails, the generic copy runs.
 ##
@@ -86,6 +92,9 @@ Versioning :: [].{
 		loops : U64,
 		instructions : U64,
 		placed : List(List(U64)),
+		# Whether each code was left as it was: no loop of it versioned, so
+		# its instructions, frame and versions are the program's own.
+		unchanged : List(Bool),
 	}
 
 	## The program with each loop the rules and the budget allow versioned,
@@ -107,6 +116,7 @@ Versioning :: [].{
 			loops: 0,
 			instructions: 0,
 			placed: program.codes.map(|_| []),
+			unchanged: program.codes.map(|_| True),
 		}
 		if program.codes.any(has_try) {
 			return unversioned
@@ -116,6 +126,7 @@ Versioning :: [].{
 		var $loops = 0
 		var $instructions = 0
 		var $placed = []
+		var $unchanged = []
 		for (code, index) in program.codes.map_with_index(|code, index| (code, index)) {
 			done = code_versioned(
 				code,
@@ -131,6 +142,7 @@ Versioning :: [].{
 			$loops = $loops + done.loops
 			$instructions = $instructions + done.instructions
 			$placed = $placed.append(done.placed)
+			$unchanged = $unchanged.append(done.unchanged)
 		}
 		if $loops == 0 {
 			return unversioned
@@ -141,6 +153,7 @@ Versioning :: [].{
 			loops: $loops,
 			instructions: $instructions,
 			placed: $placed,
+			unchanged: $unchanged,
 		}
 	}
 
@@ -318,6 +331,7 @@ code_versioned : Bytecode.Code,
 	loops : U64,
 	instructions : U64,
 	placed : List(U64),
+	unchanged : Bool,
 }
 code_versioned = |code, { heads, cells, proved, left }| {
 	budget = U64.min(Versioning.most_function_instructions, left)
@@ -365,6 +379,7 @@ code_versioned = |code, { heads, cells, proved, left }| {
 			loops: 0,
 			instructions: 0,
 			placed: [],
+			unchanged: True,
 		}
 	}
 	placed = placed_code(code, $chosen.sort_with(|a, b| place_order(a.head, b.head)))
@@ -374,6 +389,7 @@ code_versioned = |code, { heads, cells, proved, left }| {
 		loops: $chosen.len(),
 		instructions: $used,
 		placed: placed.placed_at,
+		unchanged: False,
 	}
 }
 
@@ -414,7 +430,8 @@ place_order = |one, other|
 ## and, with `scalars`, at least one slot it reads as a number and never
 ## writes that holds a `Value` at its head; without, none such and at least
 ## one slot holding a `Value` or an `Array` whose items it reads or writes,
-## and that kava's types don't prove holds no numbers (`is_unnumbered`). Its
+## that kava's types don't prove holds no numbers (`is_unnumbered`) and
+## whose items the loop doesn't take as objects (`has_object_item`). Its
 ## fast slots start at `frame`.
 loop_choice : Bytecode.Code,
 {
@@ -480,6 +497,7 @@ loop_choice = |
 			!cells.contains(slot)
 				and (kind == Ok(Value) or kind == Ok(Array(Boxed)))
 				and !is_unnumbered(body_instructions, { slot, proved })
+				and !has_object_item(body_instructions, slot)
 		},
 	)
 	chosen_here =
@@ -693,124 +711,595 @@ is_unnumbered = |body_instructions, { slot, proved }| {
 	if proved.is_empty() {
 		return False
 	}
-	for (instruction, at) in body_instructions.map_with_index(|instruction, at| (instruction, at)) {
-		match instruction {
-			LoadLocal(read) if read == slot =>
-				match receiver_access(body_instructions, at) {
-					Ok(GetIndex(read_at)) =>
-						match proved.get({ node: Index, at: read_at }) {
-							Ok(Boolean) | Ok(String) | Ok(Object) | Ok(Array(_)) => return True
-							_ => {}
-						}
-					_ => {}
-				}
-			_ => {}
-		}
-	}
-	False
+	item_reads(body_instructions, slot).any(
+		|place|
+			match body_instructions.get(place) {
+				Ok(GetIndex(read_at)) =>
+					match proved.get({ node: Index, at: read_at }) {
+						Ok(Boolean) | Ok(String) | Ok(Object) | Ok(Array(_)) => True
+						_ => False
+					}
+				_ => False
+			},
+	)
 }
 
+## The places of the item reads (`GetIndex`) whose receiver some `LoadLocal`
+## of `slot` pushes (`receiver_access`).
+item_reads : List(Bytecode.Op), U64 -> List(U64)
+item_reads = |body_instructions, slot|
+	body_instructions
+		.map_with_index(|instruction, at| (instruction, at))
+		.keep_oks(
+			|(instruction, at)|
+				match instruction {
+					LoadLocal(read) if read == slot => {
+						place = receiver_access(body_instructions, at)?
+						match body_instructions.get(place) {
+							Ok(GetIndex(_)) => Ok(place)
+							_ => Err(NoAccess)
+						}
+					}
+					_ => Err(NoAccess)
+				},
+		)
+
+## Whether the loop takes some item it reads of the array in `slot` as an
+## object: the value of an item read whose receiver a `LoadLocal` of the
+## slot pushes (`receiver_access`) is taken, at once or from a slot it is
+## stored in (`slots_holding_items`), where the lowering refuses an
+## `Integer` (`is_object_use`): the receiver of a property, a method or an
+## item. In the fast copy that item is an `Integer`, so a guard on the array
+## would only have the versioned program refused. The verdict leans to
+## "object": a wrong one costs the array's guard, so at most a fast copy
+## that would have run, and a missed one costs the whole versioned program.
+## So every slot an item is stored in is followed, whatever else the loop
+## stores there (two arrays' items in one slot each lose their guard when
+## the slot is taken as an object), and an item passed to a call is not.
+has_object_item : List(Bytecode.Op), U64 -> Bool
+has_object_item = |body_instructions, slot| {
+	reads = item_reads(body_instructions, slot)
+	direct = reads.any(|place| is_object_use(body_instructions, place))
+	direct
+		or slots_holding_items(body_instructions, reads).any(
+			|held| is_loaded_as_object(body_instructions, held),
+		)
+}
+
+## The slots a `StoreLocal` or `SetLocal` stores the value of one of the
+## item reads at `reads` in (`value_taker`): `const row = m[r]`, and a
+## counted `for ... of`'s item, which its step's `UpdateLocal` and `Pop`
+## pass over (CountedWalks' header).
+slots_holding_items : List(Bytecode.Op), List(U64) -> List(U64)
+slots_holding_items = |body_instructions, reads|
+	reads.keep_oks(
+		|place|
+			match value_taker(body_instructions, place) {
+				Ok(
+					{
+						instruction: StoreLocal(held),
+						operand: 0,
+						place: _,
+						plain: _,
+					},
+				) => Ok(held)
+				Ok(
+					{
+						instruction: SetLocal(held),
+						operand: 0,
+						place: _,
+						plain: _,
+					},
+				) => Ok(held)
+				_ => Err(NotStored)
+			},
+	)
+
+## Whether some `LoadLocal` of `held` pushes a value taken as an object
+## (`is_object_use`).
+is_loaded_as_object : List(Bytecode.Op), U64 -> Bool
+is_loaded_as_object = |body_instructions, held|
+	body_instructions
+		.map_with_index(|instruction, at| (instruction, at))
+		.any(
+			|(instruction, at)|
+				match instruction {
+					LoadLocal(read) if read == held => is_object_use(body_instructions, at)
+					_ => False
+				},
+		)
+
+## An item of `a` (slot 0) read, `i` in slot 2, `s` in slot 1, `o` in slot
+## 3: taken as an object by a property read, write or step or a method call,
+## the array is one `has_object_item` names.
+expect {
+	at = { line: 1, column: 1 }
+	item = [
+		LoadLocal(0),
+		LoadLocal(2),
+		GetIndex(at),
+	]
+	# s = s + a[i].pos
+	read = [
+		LoadLocal(1),
+		LoadLocal(0),
+		LoadLocal(2),
+		GetIndex(at),
+		GetProperty("pos", at),
+		Binary(Add, at),
+		SetLocal(1),
+	]
+	# a[i].pos = s
+	written = item.concat([
+		LoadLocal(1),
+		SetProperty("pos", at),
+		Pop,
+	])
+	# a[i].n += 1
+	stepped = item.concat([
+		Duplicate,
+		GetProperty("n", at),
+		PushNumber(1.0),
+		Binary(Add, at),
+		SetProperty("n", at),
+		Pop,
+	])
+	# a[i].go()
+	called = item.concat([
+		MethodLookup("go", at),
+		CallMethod({ name: "go", site: { count: 0, written: "go", at } }),
+		Pop,
+	])
+	# s = s + a[i][1]
+	indexed = [
+		LoadLocal(1),
+		LoadLocal(0),
+		LoadLocal(2),
+		GetIndex(at),
+		PushNumber(1.0),
+		GetIndex(at),
+		Binary(Add, at),
+		SetLocal(1),
+	]
+	# a[i][1] = s
+	item_written = item.concat([
+		PushNumber(1.0),
+		LoadLocal(1),
+		SetIndex(at),
+		Pop,
+	])
+	[
+		read,
+		written,
+		stepped,
+		called,
+		indexed,
+		item_written,
+	].all(|body| has_object_item(body, 0))
+}
+
+## An item of `m` (slot 0) stored in a slot, `const row = m[r]` (`r` in
+## slot 2, `row` in 3, `c` in 4), then read as an object (`row.length`):
+## the array is one `has_object_item` names. So it is when the slot is also
+## written from elsewhere (`row = null`) or read before the item's store (a
+## value from before the loop): every slot an item is stored in is
+## followed, as a wrong "object" costs at most a fast copy and a missed one
+## the whole versioned program. So too for a counted `for (const v of m)`,
+## whose step moves its place (slot 2) on between the read and the store.
+expect {
+	at = { line: 1, column: 1 }
+	step = { delta: 1.0, fixity: Postfix, at }
+	row_held = [
+		LoadLocal(0),
+		LoadLocal(2),
+		GetIndex(at),
+		SetLocal(3),
+		LoadLocal(4),
+		LoadLocal(3),
+		GetProperty("length", at),
+		Binary(Less, at),
+		JumpIfFalse(1),
+	]
+	written_elsewhere = [
+		LoadLocal(0),
+		LoadLocal(2),
+		GetIndex(at),
+		SetLocal(3),
+		LoadLocal(3),
+		GetProperty("length", at),
+		Pop,
+		PushNull,
+		SetLocal(3),
+	]
+	read_before = [
+		LoadLocal(3),
+		GetProperty("length", at),
+		Pop,
+		LoadLocal(0),
+		LoadLocal(2),
+		GetIndex(at),
+		SetLocal(3),
+		LoadLocal(3),
+		GetProperty("length", at),
+		Pop,
+	]
+	walked = [
+		LoadLocal(0),
+		LoadLocal(2),
+		GetIndex(at),
+		UpdateLocal({ slot: 2, step }),
+		Pop,
+		SetLocal(3),
+		LoadLocal(3),
+		GetProperty("x", at),
+		Pop,
+	]
+	[row_held, written_elsewhere, read_before, walked].all(|body| has_object_item(body, 0))
+}
+
+## More shapes of the slot rule and of the walk: a store in one branch only
+## (`if (c) row = m[r]; s = row.length`), a nested loop reading the stored
+## row (`for (c = 0; c < row.length; c++)`), an item step (`m[r][0]++`, an
+## `UpdateIndex`) and a compound item write through a slot (`row[1] += 5`,
+## a `DuplicatePair` of the receiver and the index) each take `m`'s item
+## as an object; a counted walk over numbers (`for (const v of m) s += v`)
+## doesn't, and its array stays guarded.
+expect {
+	at = { line: 1, column: 1 }
+	step = { delta: 1.0, fixity: Postfix, at }
+	branch_only = [
+		LoadLocal(4),
+		JumpIfFalse(4),
+		LoadLocal(0),
+		LoadLocal(2),
+		GetIndex(at),
+		SetLocal(3),
+		LoadLocal(3),
+		GetProperty("length", at),
+		SetLocal(1),
+	]
+	nested = [
+		LoadLocal(0),
+		LoadLocal(2),
+		GetIndex(at),
+		SetLocal(3),
+		PushNumber(0.0),
+		SetLocal(4),
+		LoadLocal(4),
+		LoadLocal(3),
+		GetProperty("length", at),
+		Binary(Less, at),
+		JumpIfFalse(3),
+		UpdateLocal({ slot: 4, step }),
+		Pop,
+		Loop(8),
+	]
+	item_stepped = [
+		LoadLocal(0),
+		LoadLocal(2),
+		GetIndex(at),
+		PushNumber(0.0),
+		UpdateIndex(step),
+		Pop,
+	]
+	compound = [
+		LoadLocal(0),
+		LoadLocal(2),
+		GetIndex(at),
+		SetLocal(3),
+		LoadLocal(3),
+		PushNumber(1.0),
+		DuplicatePair,
+		GetIndex(at),
+		PushNumber(5.0),
+		Binary(Add, at),
+		SetIndex(at),
+		Pop,
+	]
+	walked_numbers = [
+		LoadLocal(0),
+		LoadLocal(2),
+		GetIndex(at),
+		UpdateLocal({ slot: 2, step }),
+		Pop,
+		SetLocal(3),
+		LoadLocal(1),
+		LoadLocal(3),
+		Binary(Add, at),
+		SetLocal(1),
+	]
+	objects = [branch_only, nested, item_stepped, compound].all(|body| has_object_item(body, 0))
+	objects and !has_object_item(walked_numbers, 0)
+}
+
+## Two arrays' items in one slot, `let v = a[i]; s += v; v = b[i]; s +=
+## v.x` (`a` in slot 0, `b` in 5): the slot is taken as an object, so both
+## arrays lose their guard, `a` too, though only `b`'s item reaches `v.x`.
+## Telling them apart would take which store reaches which read; leaning to
+## "object" costs `a` its fast copy, never the versioned program.
+expect {
+	at = { line: 1, column: 1 }
+	shared = [
+		LoadLocal(0),
+		LoadLocal(2),
+		GetIndex(at),
+		SetLocal(3),
+		LoadLocal(1),
+		LoadLocal(3),
+		Binary(Add, at),
+		SetLocal(1),
+		LoadLocal(5),
+		LoadLocal(2),
+		GetIndex(at),
+		SetLocal(3),
+		LoadLocal(1),
+		LoadLocal(3),
+		GetProperty("x", at),
+		Binary(Add, at),
+		SetLocal(1),
+	]
+	has_object_item(shared, 0) and has_object_item(shared, 5)
+}
+
+## An item used as an index (`o[a[i]]`) is not the receiver: the array is
+## left to the guard.
+expect {
+	at = { line: 1, column: 1 }
+	index_of = [
+		LoadLocal(3),
+		LoadLocal(0),
+		LoadLocal(2),
+		GetIndex(at),
+		GetIndex(at),
+		SetLocal(1),
+	]
+	!has_object_item(index_of, 0)
+}
+
+## Near misses: an item taken as a number (`a[i] + 1`), stored in a slot,
+## compared by `===`, or written as a property's value (`o.k = a[i]`) is
+## not taken as an object, so `has_object_item` leaves its array to the
+## guard.
+expect {
+	at = { line: 1, column: 1 }
+	item = [
+		LoadLocal(0),
+		LoadLocal(2),
+		GetIndex(at),
+	]
+	added = item.concat([
+		PushNumber(1.0),
+		Binary(Add, at),
+		SetLocal(1),
+	])
+	stored = item.concat([SetLocal(1)])
+	compared = item.concat([
+		LoadLocal(3),
+		Binary(StrictEqual, at),
+		JumpIfFalse(1),
+	])
+	value_written = [
+		LoadLocal(3),
+		LoadLocal(0),
+		LoadLocal(2),
+		GetIndex(at),
+		SetProperty("k", at),
+		Pop,
+	]
+	[added, stored, compared, value_written].all(|body| !has_object_item(body, 0))
+}
+
+## The instruction that takes the value the instruction at `at` pushes,
+## next in the straight run after it, its place, and which of its operands
+## the value is (`operand`, its depth below the top, 0 the top). The value's
+## depth is followed through each instruction above it by what it takes and
+## gives (`stack_effect`); a `Duplicate` or a `DuplicatePair` of it leaves
+## a copy above, the one followed. `plain` holds when every instruction
+## passed and the one that takes it is one of the first walks' (`basic`),
+## none a copy, so `is_numeric_use` and `receiver_access` answer as they
+## did before the walks were one. An instruction it has no effect for ends
+## the walk.
+value_taker : List(Bytecode.Op),
+U64 -> Try(
+	{
+		instruction : Bytecode.Op,
+		place : U64,
+		operand : U64,
+		plain : Bool,
+	},
+	[NoTaker],
+)
+value_taker = |body_instructions, at| {
+	var $above = 0
+	var $plain = True
+	var $place = at + 1
+	while $place < body_instructions.len() {
+		instruction = body_instructions.get($place) ?? crash "Versioning.value_taker: a place"
+		match instruction {
+			Duplicate => {
+				$plain = False
+				if $above > 0 {
+					$above = $above + 1
+				}
+			}
+			DuplicatePair => {
+				$plain = False
+				if $above > 1 {
+					$above = $above + 2
+				}
+			}
+			_ => {
+				effect = stack_effect(instruction) ?? return Err(NoTaker)
+				if effect.takes > $above {
+					return Ok({
+						instruction,
+						place: $place,
+						operand: $above,
+						plain: $plain and effect.basic,
+					})
+				}
+				$above = $above - effect.takes + effect.gives
+				$plain = $plain and effect.basic
+			}
+		}
+		$place = $place + 1
+	}
+	Err(NoTaker)
+}
+
+## What the instruction takes off the stack and gives back, for
+## `value_taker`, and whether it is `basic`: one the walks followed before
+## they were one (the pushes, the loads, the operators, the property read
+## and the item read and write).
+stack_effect : Bytecode.Op -> Try(
+	{
+		takes : U64,
+		gives : U64,
+		basic : Bool,
+	},
+	[NoEffect],
+)
+stack_effect = |instruction|
+	match instruction {
+		PushNumber(_) | PushText(_) | PushBoolean(_) | PushNull | PushUndefined =>
+			Ok({
+				takes: 0,
+				gives: 1,
+				basic: True,
+			})
+		LoadLocal(_) | LoadBoxed(_) | LoadBuiltin(_) => Ok({
+			takes: 0,
+			gives: 1,
+			basic: True,
+		})
+		Unary(_, _) | GetProperty(_, _) => Ok({
+			takes: 1,
+			gives: 1,
+			basic: True,
+		})
+		Binary(_, _) | GetIndex(_) => Ok({
+			takes: 2,
+			gives: 1,
+			basic: True,
+		})
+		SetIndex(_) => Ok({
+			takes: 3,
+			gives: 1,
+			basic: True,
+		})
+		UpdateProperty(_) | StoreLocal(_) => Ok({
+			takes: 1,
+			gives: 1,
+			basic: False,
+		})
+		SetProperty(_, _) | UpdateIndex(_) => Ok({
+			takes: 2,
+			gives: 1,
+			basic: False,
+		})
+		# The receiver kept, the method above it.
+		MethodLookup(_, _) => Ok({
+			takes: 1,
+			gives: 2,
+			basic: False,
+		})
+		SetLocal(_) | Pop => Ok({
+			takes: 1,
+			gives: 0,
+			basic: False,
+		})
+		UpdateLocal(_) => Ok({
+			takes: 0,
+			gives: 1,
+			basic: False,
+		})
+		_ => Err(NoEffect)
+	}
+
+## Whether the value the instruction at `at` pushes is taken
+## (`value_taker`) as an operand where the lowering refuses an `Integer`
+## (`LoweringBasics.integer_operand_refused`): the receiver of a property,
+## a method or an item, never a number.
+is_object_use : List(Bytecode.Op), U64 -> Bool
+is_object_use = |body_instructions, at|
+	match value_taker(body_instructions, at) {
+		Ok(
+			{
+				instruction,
+				operand,
+				place: _,
+				plain: _,
+			},
+		) =>
+			LoweringBasics.integer_operand_refused(instruction, operand)
+		Err(NoTaker) => False
+	}
+
 ## Whether the value the instruction at `at` pushes is next taken as the
-## receiver of an item read or write, in the straight run after it, as
-## `is_numeric_use` follows it.
+## receiver of an item read or write, in the straight run after it
+## (`receiver_access`).
 is_receiver_use : List(Bytecode.Op), U64 -> Bool
 is_receiver_use = |body_instructions, at| receiver_access(body_instructions, at).is_ok()
 
-## The item read or write that takes the value the instruction at `at`
-## pushes as its receiver, next in the straight run after it
-## (`is_receiver_use`).
-receiver_access : List(Bytecode.Op), U64 -> Try(Bytecode.Op, [NoAccess])
-receiver_access = |body_instructions, at| {
-	var $above = 0
-	var $place = at + 1
-	while $place < body_instructions.len() {
-		instruction = body_instructions.get($place) ?? crash "Versioning.receiver_access: a place"
-		match instruction {
-			Binary(_, _) =>
-				if $above <= 1 {
-					return Err(NoAccess)
-				} else {
-					$above = $above - 1
-				}
-			GetIndex(_) =>
-				if $above == 1 {
-					return Ok(instruction)
-				} else if $above == 0 {
-					return Err(NoAccess)
-				} else {
-					$above = $above - 1
-				}
-			SetIndex(_) =>
-				if $above == 2 {
-					return Ok(instruction)
-				} else if $above <= 1 {
-					return Err(NoAccess)
-				} else {
-					$above = $above - 2
-				}
-			Unary(_, _) | GetProperty(_, _) =>
-				if $above == 0 {
-					return Err(NoAccess)
-				}
-			PushNumber(_) | PushText(_) | PushBoolean(_) | PushNull | PushUndefined => {
-				$above = $above + 1
-			}
-			LoadLocal(_) | LoadBoxed(_) | LoadBuiltin(_) => {
-				$above = $above + 1
-			}
-			_ => return Err(NoAccess)
-		}
-		$place = $place + 1
+## The place of the item read or write that takes the value the
+## instruction at `at` pushes as its receiver, by a plain walk
+## (`value_taker`).
+receiver_access : List(Bytecode.Op), U64 -> Try(U64, [NoAccess])
+receiver_access = |body_instructions, at|
+	match value_taker(body_instructions, at) {
+		Ok(
+			{
+				instruction: GetIndex(_),
+				operand: 1,
+				place,
+				plain: True,
+			},
+		) => Ok(place)
+		Ok(
+			{
+				instruction: SetIndex(_),
+				operand: 2,
+				place,
+				plain: True,
+			},
+		) => Ok(place)
+		_ => Err(NoAccess)
 	}
-	Err(NoAccess)
-}
 
 ## Whether the value the instruction at `at` pushes is next taken as a
-## number, in the straight run after it: an operand of an arithmetic, an
+## number, by a plain walk (`value_taker`): an operand of an arithmetic, an
 ## ordering, an equality or a bitwise operator, or an item read's or write's
-## index. Its depth below the top is followed through the pushes and the
-## operators above it.
+## index.
 is_numeric_use : List(Bytecode.Op), U64 -> Bool
-is_numeric_use = |body_instructions, at| {
-	var $above = 0
-	var $place = at + 1
-	while $place < body_instructions.len() {
-		instruction = body_instructions.get($place) ?? crash "Versioning.is_numeric_use: a place"
-		match instruction {
-			Binary(operator, _) =>
-				if $above <= 1 {
-					return is_numeric_operator(operator)
-				} else {
-					$above = $above - 1
-				}
-			GetIndex(_) =>
-				if $above <= 1 {
-					return $above == 0
-				} else {
-					$above = $above - 1
-				}
-			SetIndex(_) =>
-				if $above <= 2 {
-					return $above == 1
-				} else {
-					$above = $above - 2
-				}
-			Unary(_, _) | GetProperty(_, _) =>
-				if $above == 0 {
-					return False
-				}
-			PushNumber(_) | PushText(_) | PushBoolean(_) | PushNull | PushUndefined => {
-				$above = $above + 1
-			}
-			LoadLocal(_) | LoadBoxed(_) | LoadBuiltin(_) => {
-				$above = $above + 1
-			}
-			_ => return False
-		}
-		$place = $place + 1
+is_numeric_use = |body_instructions, at|
+	match value_taker(body_instructions, at) {
+		Ok(
+			{
+				instruction: Binary(operator, _),
+				operand: _,
+				place: _,
+				plain: True,
+			},
+		) =>
+			is_numeric_operator(operator)
+		Ok(
+			{
+				instruction: GetIndex(_),
+				operand: 0,
+				place: _,
+				plain: True,
+			},
+		) => True
+		Ok(
+			{
+				instruction: SetIndex(_),
+				operand: 1,
+				place: _,
+				plain: True,
+			},
+		) => True
+		_ => False
 	}
-	False
-}
 
 is_numeric_operator : Ast.BinaryOperator -> Bool
 is_numeric_operator = |operator|

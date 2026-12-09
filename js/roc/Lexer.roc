@@ -10,8 +10,15 @@
 ## A NUL byte is refused before lexing starts, so `byte_at` can answer 0 past
 ## the end of the text and mean only that.
 Lexer :: [].{
+
+	## How a number literal is spelled, decided here alone: `Integer` with
+	## digits only (or hexadecimal), `Decimal` with a decimal point or an
+	## exponent (`2.0`, `2.`, `.5`, `2e0`). It is the token's, read where a
+	## rule needs it (Parser.exponent), and no further.
+	Spelling : [Integer, Decimal]
+
 	TokenKind : [
-		Number(F64),
+		Number(F64, Lexer.Spelling),
 		Text(Str),
 		Name(Str),
 		Punct(Str),
@@ -252,10 +259,12 @@ Lexer :: [].{
 			Err(Lexer.fault_at(scanner, "unsupported: an octal or binary number"))
 		} else {
 			var $i = scanner.at
+			var $spelling = Integer
 			while Lexer.is_digit(Lexer.byte_at(src, $i)) {
 				$i = $i + 1
 			}
 			if Lexer.byte_at(src, $i) == '.' {
+				$spelling = Decimal
 				$i = $i + 1
 				while Lexer.is_digit(Lexer.byte_at(src, $i)) {
 					$i = $i + 1
@@ -263,6 +272,7 @@ Lexer :: [].{
 			}
 			exponent_mark = Lexer.byte_at(src, $i)
 			if exponent_mark == 'e' or exponent_mark == 'E' {
+				$spelling = Decimal
 				$i = $i + 1
 				sign = Lexer.byte_at(src, $i)
 				if sign == '+' or sign == '-' {
@@ -290,7 +300,7 @@ Lexer :: [].{
 				}
 				match F64.from_str(spelled) {
 					Ok(number) => Ok({
-						..Lexer.with_token(scanner, Number(number), scanner.at),
+						..Lexer.with_token(scanner, Number(number, $spelling), scanner.at),
 						at: $i,
 					})
 					Err(_) => Err(Lexer.fault_at(scanner, "a number that does not read: ${digits}"))
@@ -310,7 +320,7 @@ Lexer :: [].{
 		if $i == scanner.at + 2 {
 			Err(Lexer.fault_at(scanner, "a hexadecimal number with no digits"))
 		} else {
-			Ok({ ..Lexer.with_token(scanner, Number($value), scanner.at), at: $i })
+			Ok({ ..Lexer.with_token(scanner, Number($value, Integer), scanner.at), at: $i })
 		}
 	}
 

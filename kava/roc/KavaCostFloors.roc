@@ -187,7 +187,7 @@ is_at_least_zero : KavaCostTypes.Judging,
 	seen : Set(Str),
 } -> Bool
 is_at_least_zero = |judging, { owner, term, seen }| match term {
-	Number(number) => number >= 0
+	Number(number, _) => number >= 0
 	Member(_, _, _) => KavaLengths.is_length(judging.flow.lengths, term)
 	Name(name, _, at) => is_name_at_least_zero(
 		judging,

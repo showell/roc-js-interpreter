@@ -1,0 +1,6 @@
+lowering inlined counted: rule integer-items refused (numbers escape): 2 passes, 10 walks (10 walked, 0 kept, 0 trailed, 0 carried)
+lowering inlined counted: rule number-items kept: 3 passes, 15 walks (4 walked, 4 kept, 7 trailed, 0 carried)
+versioning: no loops
+total: 1 setups, 2 runs, 5 passes, 25 walks (14 walked, 4 kept, 7 trailed, 0 carried)
+refused: 1 runs, 2 passes, 10 walks (10 walked, 0 kept, 0 trailed, 0 carried)
+posts: beside (2 tries, 64 units passed with the program, 63 from the start)

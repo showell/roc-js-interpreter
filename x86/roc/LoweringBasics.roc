@@ -385,14 +385,16 @@ LoweringBasics :: [].{
 	## type's range, what it checks, and the message checked mode throws when
 	## it fails
 	## (`overflow` past the range, or an item read's outside its array;
-	## `zero` a divisor's; `before` and `after` a conversion's value).
+	## `zero` a divisor's; `negative` a power's negative exponent; `before`
+	## and `after` a conversion's value).
 	Trap : {
 		at : Ast.Where,
 		scalar : [Whole32, Whole64],
 		range : IntegerSlots.TypeRange,
-		kind : [Arithmetic, Remainder, Divided, Converted, Kept, Indexed, Stored, Missing],
+		kind : [Arithmetic, Remainder, Divided, Powered, Converted, Kept, Indexed, Stored, Missing],
 		overflow : Str,
 		zero : Str,
+		negative : Str,
 		before : Str,
 		after : Str,
 	}
@@ -1524,6 +1526,25 @@ LoweringBasics :: [].{
 			"1 ${noun}"
 		} else {
 			"${count.to_str()} ${noun}s"
+		}
+
+	## Whether the lowering refuses an `Integer` as the operand of the
+	## instruction `depth` places below the top: the receiver of a property
+	## read, write or step, of a method's lookup, or of an item read, write or
+	## step. Each of Lowering's arms for them lowers a list of kinds that
+	## leaves `Integer` out (`GetProperty`'s "the property of", `SetProperty`'s
+	## "written", `property_update_items`, `MethodLookup`'s "the method of",
+	## `GetIndex`'s "an index of", `SetIndex`'s "written", `UpdateIndex`'s "of
+	## an item of"); this is the one list of where, which Versioning reads to
+	## leave unguarded an array whose items a loop takes so (its
+	## `has_object_item`). An arm that comes to take an `Integer` changes it.
+	integer_operand_refused : Bytecode.Op, U64 -> Bool
+	integer_operand_refused = |instruction, depth|
+		match instruction {
+			GetProperty(_, _) | UpdateProperty(_) | MethodLookup(_, _) => depth == 0
+			SetProperty(_, _) | GetIndex(_) | UpdateIndex(_) => depth == 1
+			SetIndex(_) => depth == 2
+			_ => False
 		}
 
 	## A kind's words with their article: `a number`, `an array`.

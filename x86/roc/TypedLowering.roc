@@ -57,6 +57,7 @@ import Emit
 import LoweringBasics
 import MagicDivision
 import QuotientRange
+import IntegerPower
 import Runtime
 import RuntimeBuilders
 import X86
@@ -112,7 +113,7 @@ TypedLowering :: [].{
 	with_trap_texts = |found, traps| {
 		var $found = found
 		for trap in traps {
-			for text in [trap.overflow, trap.zero, trap.before, trap.after] {
+			for text in [trap.overflow, trap.zero, trap.negative, trap.before, trap.after] {
 				if text != "" and !$found.contains(text) {
 					$found = $found.insert(text, $found.len())
 				}
@@ -332,6 +333,8 @@ TypedLowering :: [].{
 					}
 				}
 			}
+			# A power's traps are its routine's (`powered_items`).
+			(Binary(Power, _), Powered) => Ok(lowered)
 			(Binary(_, _), Arithmetic)
 			| (Unary(Negate, _), Arithmetic)
 			| (CallMethod(_), Arithmetic) => {
@@ -1136,6 +1139,53 @@ TypedLowering :: [].{
 			Err(NoTrap) => False
 		}
 
+	## `**` of the two integers on top, kava's `Powered` trap at `at`
+	## (IntegerPower.roc), its answer in the first's place, or `NotPowered`
+	## where kava found no power's trap there: each operand made its int64 (an `Integer` as it is, a
+	## double by `cvttsd2si`, exact, since kava proved it whole), then the
+	## type's power routine (`power_routine_items`), whose answer is an
+	## `Integer` within the type's range.
+	powered_items : LoweringBasics.Site,
+	{
+		state : LoweringBasics.State,
+		at : Ast.Where,
+	} -> Try(LoweringBasics.Lowered, [NotPowered])
+	powered_items = |site, { state, at }| {
+		trap = match trap_at(site, at) {
+			Ok(found) if found.kind == Powered => found
+			_ => return Err(NotPowered)
+		}
+		depth = state.stack_kinds.len()
+		left = LoweringBasics.stack_place(site.code, depth - 2)
+		right = LoweringBasics.stack_place(site.code, depth - 1)
+		loaded = |register, place, kind|
+			if LoweringBasics.is_integer(kind) {
+				[Emit.load(register, place)]
+			} else {
+				[
+					Instruction(MovsdLoad({ to: Xmm0, from: place })),
+					Instruction(Cvttsd2si({ to: register, from: Xmm0 })),
+				]
+			}
+		items = |_| [
+			loaded(Rdi, left, LoweringBasics.kind_below(state, 1)),
+			loaded(Rsi, right, LoweringBasics.kind_below(state, 0)),
+			[
+				Emit.address_of(Rdx, LoweringBasics.text_label(site, trap.overflow)),
+				Emit.address_of(R8, LoweringBasics.text_label(site, trap.negative)),
+				Emit.call(power_routine(trap.scalar)),
+				Emit.store(left, Rax),
+			],
+		].join()
+		kind = Integer({ low: trap.range.low, high: trap.range.high })
+		Ok(
+			LoweringBasics.falling(
+				LoweringBasics.site_items(site, items),
+				LoweringBasics.with_top(LoweringBasics.without_top(state, 2), kind),
+			),
+		)
+	}
+
 	## `+`, `-`, `*` or `%` of the two `Integer`s on top in int64, with the trap kava
 	## found at the operator (`trapped_integer`), its answer in the first's
 	## place: `add`, `sub`, `imul` or `idiv` (a remainder's zero test is
@@ -1267,6 +1317,7 @@ TypedLowering :: [].{
 			kind: Divided,
 			overflow: "kava: i32 overflow: divTrunc(a, b) (f.kava, line 3)",
 			zero: "kava: i32 division by zero: divTrunc(a, b) (f.kava, line 3)",
+			negative: "",
 			before: "",
 			after: "",
 		}
@@ -1283,6 +1334,7 @@ TypedLowering :: [].{
 			kind: Arithmetic,
 			overflow: "kava: i64 overflow: a + b (f.kava, line 3)",
 			zero: "",
+			negative: "",
 			before: "",
 			after: "",
 		}
@@ -1321,6 +1373,8 @@ TypedLowering :: [].{
 			Emit.mov(Rsi, Rax),
 			Emit.jmp(TypedLowering.trap_routine),
 		],
+		power_routine_items(Whole32, { low: -2147483648, high: 2147483647 }),
+		power_routine_items(Whole64, { low: -9007199254740991, high: 9007199254740991 }),
 	].join()
 
 	## **A `divTrunc` AND A `%` OF THE SAME TWO SLOTS SHARE ONE `idiv`.**
@@ -2809,4 +2863,117 @@ is_in_line = |receiver, index| {
 	known = is_known_array(receiver) or LoweringBasics.holds_numbers(receiver)
 	indexed = LoweringBasics.is_integer(index) or index == Number
 	known and indexed
+}
+
+## The power routine of an integer type.
+power_routine : [Whole32, Whole64] -> Str
+power_routine = |scalar|
+	match scalar {
+		Whole32 => "runtime_kava_power_i32"
+		Whole64 => "runtime_kava_power_i64"
+	}
+
+## An integer type's power routine, IntegerPower.roc's steps in its order:
+## the base in `rdi`, the exponent in `rsi`, the overflow message's text at
+## `rdx` and the negative exponent's at `r8`; the answer in `rax`. A
+## negative exponent takes `negative_way` of the bases 1 and -1, and traps
+## for any other. The loop holds the base in `r10`, the exponent in `r11`
+## and the result in `rax`; each product is `imul`, `jo` and the type's
+## range test (`range_tested_items`), `r8` holding the result while the
+## base is squared in `rax`. The overflow's text waits in `rsi`, which the
+## loop never writes, so an overflow jumps straight to the trap: a stop's
+## own label after the routine's `ret` would be a stop no declaration
+## names (RuntimeBuilders' `stops_checked`).
+power_routine_items : [Whole32, Whole64], { low : I64, high : I64 } -> List(Assembly.Statement)
+power_routine_items = |scalar, range| {
+	name = power_routine(scalar)
+	label = |what| "${name}_${what}"
+	trap = |text| [Emit.mov(Rsi, text), Emit.jmp(TypedLowering.trap_routine)]
+	tested = |at| [
+		[Emit.jcc(O, TypedLowering.trap_routine)],
+		range_tested_items({ scalar, range, label: at }),
+		[Emit.jmp(TypedLowering.trap_routine), Emit.mark(at)],
+	].join()
+	steps = IntegerPower.loop_steps.map_with_index(
+		|step, index| {
+			here = label("step_${index.to_str()}")
+			code = match step {
+				Done => [Emit.test(R11, R11), Emit.jcc(E, label("done"))]
+				MultiplyIfOdd => {
+					past = label("odd_${index.to_str()}")
+					[
+						[
+							Emit.mov(Rcx, R11),
+							Emit.bit_and_imm(Rcx, 1),
+							Emit.jcc(E, past),
+							Instruction(Imul({ to: Rax, from: R10 })),
+						],
+						tested(past),
+					].join()
+				}
+				Halve => [Emit.shr(R11, 1)]
+				Square => {
+					past = label("square_${index.to_str()}")
+					[
+						[
+							Emit.mov(R8, Rax),
+							Emit.mov(Rax, R10),
+							Instruction(Imul({ to: Rax, from: Rax })),
+						],
+						tested(past),
+						[Emit.mov(R10, Rax), Emit.mov(Rax, R8)],
+					].join()
+				}
+				Again => [Emit.jmp(label("step_0"))]
+			}
+			[Emit.mark(here)].concat(code)
+		},
+	)
+	bases = IntegerPower.negative_bases
+	base_tests = bases.map_with_index(
+		|listed, index| [
+			Emit.imm(Rcx, listed.base),
+			Emit.cmp(Rdi, Rcx),
+			Emit.jcc(E, label("base_${index.to_str()}")),
+		],
+	)
+	base_ways = bases.map_with_index(
+		|listed, index| {
+			even = label("even_base_${index.to_str()}")
+			way = match listed.way {
+				One => [Emit.imm(Rax, 1), Emit.ret]
+				ByParity => [
+					Emit.imm(Rax, 1),
+					Emit.mov(Rcx, Rsi),
+					Emit.bit_and_imm(Rcx, 1),
+					Emit.jcc(E, even),
+					Emit.imm(Rax, -1),
+					Emit.mark(even),
+					Emit.ret,
+				]
+				Traps => trap(R8)
+			}
+			[Emit.mark(label("base_${index.to_str()}"))].concat(way)
+		},
+	)
+	[
+		[
+			Emit.mark(name),
+			Emit.test(Rsi, Rsi),
+			Emit.jcc(S, label("negative")),
+			Emit.mov(R10, Rdi),
+			Emit.mov(R11, Rsi),
+			Emit.mov(Rsi, Rdx),
+			Emit.imm(Rax, 1),
+		],
+		steps.join(),
+		[
+			Emit.mark(label("done")),
+			Emit.ret,
+			Emit.mark(label("negative")),
+		],
+		base_tests.join(),
+		trap(R8),
+		base_ways.join(),
+	].join()
 }

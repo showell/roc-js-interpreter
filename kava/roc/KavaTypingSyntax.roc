@@ -6,6 +6,14 @@ import js.Ast
 
 KavaTypingSyntax :: [].{
 
+	## What a refused `**` says it takes: the allow-list (LANGUAGE.md, 2.2),
+	## in every program's refusal, typed or not.
+	power_allowed : Str
+	power_allowed = Str.concat(
+		"`**` takes two i32s or two i64s (an integer literal takes the other side's type); ",
+		"any other power needs a function of your own, with no operator",
+	)
+
 	## The value an item read reads from at its root: `xs` of `xs[i][j]`.
 	indexed_root : Ast.Expression -> Ast.Expression
 	indexed_root = |code| match code {
@@ -103,7 +111,7 @@ KavaTypingSyntax :: [].{
 			", ",
 		)
 		match code {
-			Number(value) => KavaTypingSyntax.number_text(value)
+			Number(value, _) => KavaTypingSyntax.number_text(value)
 			Text(text) => KavaChecks.string_literal(text)
 			Template(_, _, _) => "a template"
 			Boolean(True) => "true"

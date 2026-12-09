@@ -217,7 +217,11 @@ LowerInstructions :: [].{
 			Takes(count) => count
 			All => 1
 		}
-		taken = if wanted < size { wanted } else { size }
+		taken = if wanted < size {
+			wanted
+		} else {
+			size
+		}
 		taken_entries = low.stack_entries.drop_first(size - taken)
 		found = taken_entries.find_first(|entry| LowerTypes.is_collection(entry.kind))
 		match found {
@@ -786,6 +790,14 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 		top = LowerStack.number_at(low, low.stack_entries.len() - 1)
 		LowerOperators.unary_lowered(top, { said: "~", instructions: code })
 	}
+	Binary(Power, place) if LowerTraps.traps_at(
+		context,
+		place,
+	).any(|found| found.kind == Powered) =>
+		match LowerTraps.traps_at(context, place).find_first(|found| found.kind == Powered) {
+			Ok(trap) => LowerOperators.powered_lowered(context, { low, trap })
+			Err(_) => Err("`**` with no power's trap")
+		}
 	Binary(operator, place) => {
 		# An `i64` product whose range kava traps may be past 2^63, where
 		# `i64.mul` wraps (`checked_product_instructions`), unless its operands'
@@ -1022,8 +1034,8 @@ expect {
 	on_array = LowerInstructions.map_refusal(low_of([array]), MethodLookup("get", place))
 	under = LowerInstructions.map_refusal(low_of([map]), PushNumber(1.0))
 	looked == Refused("the method `get` of a Map isn't compiled yet")
-	and sized == Refused("`.size` of a Map isn't compiled yet")
-	and walked == Refused("a function returning a Set isn't compiled yet")
-	and on_array == NoCollection
-	and under == NoCollection
+		and sized == Refused("`.size` of a Map isn't compiled yet")
+		and walked == Refused("a function returning a Set isn't compiled yet")
+		and on_array == NoCollection
+		and under == NoCollection
 }

@@ -149,6 +149,12 @@ KavaBindings :: [].{
 		parameters : List(Str),
 	}
 
+	## A use of the global `Math` (its builtin's, never a program's own
+	## `Math`), at its place: a member read `Math.<name>` (`Read(name)`), or
+	## any other use, an alias, a computed member, a pattern's source, an
+	## argument (`Other`). KavaRules.math_held judges them.
+	MathUse : { at : Ast.Where, use : [Read(Str), Other] }
+
 	Bindings : {
 		at : Dict(Ast.Where, KavaBindings.NamePlace),
 		facts : Dict(KavaBindings.Variable, KavaBindings.VariableFacts),
@@ -170,6 +176,8 @@ KavaBindings :: [].{
 		# Each counting `for`'s test, by the place of the one counter its init
 		# declares (`let i = s`): a down-loop's floor is read from it.
 		counted_tests : Dict(Ast.Where, Ast.Expression),
+		# Each use of the global `Math`, in the order the walk meets them.
+		math_uses : List(KavaBindings.MathUse),
 	}
 
 	## A parameter that is no plain name, or a rest `...r` in a pattern: the
@@ -251,6 +259,7 @@ KavaBindings :: [].{
 			defaults: [],
 			strict_bounds: [],
 			counted_tests: Dict.empty(),
+			math_uses: [],
 		},
 		scopes: [0],
 		serial: 0,
@@ -1211,12 +1220,12 @@ KavaBindings :: [].{
 	is_literal_default : Ast.Default -> Bool
 	is_literal_default = |default| match default {
 		NoDefault => True
-		Defaulted(Number(_)) => True
+		Defaulted(Number(_, _)) => True
 		Defaulted(Text(_)) => True
 		Defaulted(Boolean(_)) => True
 		Defaulted(Null) => True
 		Defaulted(Undefined) => True
-		Defaulted(Unary(Negate, Number(_), _)) => True
+		Defaulted(Unary(Negate, Number(_, _), _)) => True
 		Defaulted(_) => False
 	}
 
@@ -1599,7 +1608,7 @@ KavaBindings :: [].{
 
 	expression : KavaBindings.Gather, Ast.Expression -> KavaBindings.Gather
 	expression = |walk, tree| match tree {
-		Number(_) => walk
+		Number(_, _) => walk
 		Text(_) => walk
 		Boolean(_) => walk
 		Null => walk
@@ -1611,7 +1620,10 @@ KavaBindings :: [].{
 				Ok(variable) => KavaBindings.repeated_for(walk, variable) == InFunction
 				Err(Unplaced) => False
 			}
-			placed = KavaBindings.place_name(walk, { name, slot, at })
+			placed = KavaBindings.place_name(
+				KavaBindings.math_met(walk, { name, slot, at }),
+				{ name, slot, at },
+			)
 			if is_captured {
 				KavaBindings.record_holds(
 					placed,
@@ -1711,6 +1723,25 @@ KavaBindings :: [].{
 			}
 			why = "is written by `${spelled}` at line ${at.line.to_str()}"
 			KavaBindings.target(walk, { target: assigned, write: Mixed([], why) })
+		}
+		Member(
+			Name("Math", Global(index), at),
+			key,
+			_,
+		) => {
+			read = { at, use: Read(key) }
+			met = {
+				..walk,
+				bindings: { ..walk.bindings, math_uses: walk.bindings.math_uses.append(read) },
+			}
+			KavaBindings.place_name(
+				met,
+				{
+					name: "Math",
+					slot: Global(index),
+					at,
+				},
+			)
 		}
 		Member(object, _, _) => KavaBindings.walk_receiver(walk, object)
 		Index(object, key, _) => KavaBindings.expression(
@@ -1843,9 +1874,32 @@ KavaBindings :: [].{
 	## counts.
 	walk_receiver : KavaBindings.Gather, Ast.Expression -> KavaBindings.Gather
 	walk_receiver = |walk, object| match object {
-		Name(name, slot, at) => KavaBindings.place_name(walk, { name, slot, at })
+		Name(name, slot, at) => KavaBindings.place_name(
+			KavaBindings.math_met(walk, { name, slot, at }),
+			{ name, slot, at },
+		)
 		_ => KavaBindings.expression(walk, object)
 	}
+
+	## The walk with a use of the global `Math` that is no member read noted
+	## (`MathUse`'s `Other`); any other name leaves it as it was.
+	math_met : KavaBindings.Gather,
+	{
+		name : Str,
+		slot : Ast.Slot,
+		at : Ast.Where,
+	} -> KavaBindings.Gather
+	math_met = |walk, { name, slot, at }|
+		match (name, slot) {
+			("Math", Global(_)) => {
+				other = { at, use: Other }
+				{
+					..walk,
+					bindings: { ..walk.bindings, math_uses: walk.bindings.math_uses.append(other) },
+				}
+			}
+			_ => walk
+		}
 
 	## The walk with what an item of an array or an object written out holds
 	## noted, at the item's own line.
@@ -2061,11 +2115,11 @@ KavaBindings :: [].{
 			other,
 		| Ok(KavaBindings.size_sources(one)?.concat(KavaBindings.size_sources(other)?))
 		is_part = |number| match number {
-			Number(value) => value >= 1
+			Number(value, _) => value >= 1
 			_ => False
 		}
 		match tree {
-			Number(_) => Ok([])
+			Number(_, _) => Ok([])
 			Name(name, _, at) => Ok([{ at, name, lengthed: False }])
 			Member(inner, "length", _) => KavaBindings.length_sources(inner)
 			Call(
@@ -2156,8 +2210,18 @@ KavaBindings :: [].{
 			) if (division == "divTrunc" or division == "divFloor") and is_part(divisor) => {
 				KavaBindings.size_sources(dividend)
 			}
-			Binary(Multiply, left_side, Number(_), _) => KavaBindings.size_sources(left_side)
-			Binary(Multiply, Number(_), right_side, _) => KavaBindings.size_sources(right_side)
+			Binary(
+				Multiply,
+				left_side,
+				Number(_, _),
+				_,
+			) => KavaBindings.size_sources(left_side)
+			Binary(
+				Multiply,
+				Number(_, _),
+				right_side,
+				_,
+			) => KavaBindings.size_sources(right_side)
 			Conditional(_, yes, no) => both(yes, no)
 			_ if KavaBindings.places_in(tree).is_empty() => Ok([])
 			_ => Err(Opaque)

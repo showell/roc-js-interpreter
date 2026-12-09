@@ -5,6 +5,7 @@ import KavaCoercions
 import KavaTypes
 import KavaTypingTypes
 import js.Ast
+import js.Lexer
 
 KavaTypingShapes :: [].{
 	reserved : List(Str)
@@ -128,9 +129,9 @@ KavaTypingShapes :: [].{
 	## type's (a whole one in an integer's range), a string or a boolean.
 	is_default_of : Ast.Expression, KavaTypes.Shape -> Bool
 	is_default_of = |code, shape| match code {
-		Number(_) if shape == Number => True
-		Number(value) => {
-			KavaTypingShapes.is_whole_literal(value) and KavaTypingShapes.is_literal_of(
+		Number(_, _) if shape == Number => True
+		Number(value, spelling) => {
+			KavaTypingShapes.is_integer_literal(value, spelling) and KavaTypingShapes.is_literal_of(
 				value,
 				shape,
 			)
@@ -153,12 +154,14 @@ KavaTypingShapes :: [].{
 		_ => !KavaTypingShapes.is_changeable(item)
 	}
 
-	## Whether a number literal is a safe integer, which an integer type
-	## may hold; one with a fraction or past 2^53 is a `number`.
-	is_whole_literal : F64 -> Bool
-	is_whole_literal = |value| {
+	## Whether a number literal is an integer literal, which an integer type
+	## may hold: spelled as one (the lexer's `Integer`, never `2.0`, `2.` or
+	## `2e0`) and a safe integer. Any other is a `number`. The one home of the
+	## rule; every kava place that asks reads it.
+	is_integer_literal : F64, Lexer.Spelling -> Bool
+	is_integer_literal = |value, spelling| {
 		is_safe = value <= 9007199254740991.0 and value >= -9007199254740991.0
-		value.div_trunc_by(1.0) == value and is_safe
+		spelling == Integer and is_safe
 	}
 
 	## Whether a literal's value is -0, the one 0 whose reciprocal is

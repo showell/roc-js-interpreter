@@ -1234,13 +1234,11 @@ reset_view = |kind| match kind {
 ## A Map, a Set, a walk of one and its entry are pointers to the proof, and
 ## their methods collectors; a number beside them is a value.
 expect {
-	walk = MapWalk(
-		{
-			keyed_by: Text,
-			holding: Number,
-			part: Entries,
-		},
-	)
+	walk = MapWalk({
+		keyed_by: Text,
+		holding: Number,
+		part: Entries,
+	})
 	pointers = [
 		Map(Text, Number),
 		Set(Whole),

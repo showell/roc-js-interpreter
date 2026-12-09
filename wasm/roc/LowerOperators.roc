@@ -5,6 +5,7 @@
 
 import js.Ast
 import x86.ConstantDivisor
+import x86.IntegerPower
 import x86.QuotientRange
 import Printing
 import Strings
@@ -83,6 +84,121 @@ LowerOperators :: [].{
 		right_instructions,
 		[F64ConvertI64S, F64Mul, I64TruncSatF64S, End],
 	])
+
+	## `**` of the two `Integer`s on top, kava's `Powered` trap (x86's
+	## IntegerPower.roc, the one home of the algorithm): a negative exponent
+	## by `negative_way` of the bases 1 and -1, a trap for any other; else
+	## `loop_steps` in a `block` and a `loop`, the base and the exponent in
+	## their depths' `i64` locals, the result in the scratch `i64`, each
+	## product `checked_product_instructions`' and its range trapped. An
+	## `Integer` here is an `i64`, so an i32 is held to its own range.
+	powered_lowered : Context, { low : Low, trap : LoweringBasics.Trap } -> Try(Low, Str)
+	powered_lowered = |context, { low, trap }| {
+		size = low.stack_entries.len()
+		both = size >= 2
+			and low.stack_entries.drop_first(size - 2).all(|entry| entry.kind == Integer)
+		if !both {
+			return Err("`**` of integers held as numbers")
+		}
+		ready = LowerStack.spill(low)
+		base = LowerStack.depth_local(ready, { depth: size - 2, kind: Integer })
+		exponent = LowerStack.depth_local(ready, { depth: size - 1, kind: Integer })
+		result = ready.texts
+		trapped = |message| LowerTraps.trap_call_instructions(context, { low: ready, message })
+		multiplied = |local, by| List.join([
+			checked_product_instructions({
+				left_instructions: [LocalGet(local)],
+				right_instructions: [LocalGet(by)],
+			}),
+			[
+				LocalSet(local),
+				LocalGet(local),
+				I64Const(trap.range.low),
+				I64LtS,
+				LocalGet(local),
+				I64Const(trap.range.high),
+				I64GtS,
+				I32Or,
+				If(Empty),
+			],
+			trapped(trap.overflow),
+			[End],
+		])
+		steps = IntegerPower.loop_steps.join_map(
+			|step| match step {
+				Done => [LocalGet(exponent), I64Eqz, BrIf(1)]
+				MultiplyIfOdd => List.join([
+					[
+						LocalGet(exponent),
+						I64Const(1),
+						I64And,
+						I32WrapI64,
+						If(Empty),
+					],
+					multiplied(result, base),
+					[End],
+				])
+				Halve => [
+					LocalGet(exponent),
+					I64Const(1),
+					I64ShrS,
+					LocalSet(exponent),
+				]
+				Square => multiplied(base, base)
+				Again => [Br(0)]
+			},
+		)
+		way = |negative_way| match negative_way {
+			One => [I64Const(1)]
+			ByParity => [
+				I64Const(1),
+				I64Const(-1),
+				LocalGet(exponent),
+				I64Const(1),
+				I64And,
+				I64Eqz,
+				Select,
+			]
+			Traps => trapped(trap.negative).append(I64Const(0))
+		}
+		# Each of IntegerPower's `negative_bases` tested in turn, its way in
+		# its `if`, and any other base's trap in the last `else`.
+		listed = IntegerPower.negative_bases
+		tested = listed.join_map(
+			|case| List.join([
+				[
+					LocalGet(base),
+					I64Const(case.base),
+					I64Eq,
+					If(Value(I64)),
+				],
+				way(case.way),
+				[Else],
+			]),
+		)
+		closed = List.repeat(End, listed.len())
+		negative = List.join([tested, way(Traps), closed])
+		code = List.join([
+			[
+				LocalGet(exponent),
+				I64Const(0),
+				I64LtS,
+				If(Value(I64)),
+			],
+			negative,
+			[
+				Else,
+				I64Const(1),
+				LocalSet(result),
+				Block(Empty),
+				Loop(Empty),
+			],
+			steps,
+			[End, End, LocalGet(result), End],
+		])
+		rest = { ..ready, stack_entries: ready.stack_entries.take_first(size - 2) }
+		Ok(LowerStack.push(rest, { kind: Integer, instructions: code }))
+	}
 
 	## A binary operator of the two values on top. Of two `Integer`s, `+`, `-`
 	## and the comparisons are `i64`'s, exact within 2^53, the answer's range

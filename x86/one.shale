@@ -3,7 +3,7 @@
 -- each, for a lane's new test without the whole tier. From the
 -- repository's root:
 --
---   shale x86/one.shale program=x86/tests/cycles.js
+--   shale x86/one.shale program=x86/tests/cycles.kava
 --   shale x86/one.shale program=js/tests/26-sort.js vm=false
 --
 -- It builds js-x86 (and js-vm, unless `vm=false`) on the dev backend, runs
@@ -19,13 +19,14 @@
 --     (`stopped_why`, programs.shale's rule too), line for line, neither
 --     side trimmed (`lines` drops only a final newline, on both); node
 --     runs only when a check needs its lines, so a stop with nothing
---     printed before it costs no node run (interval-forever.js's runs on);
+--     printed before it costs no node run (interval-forever.kava's runs on);
 --   - `// refused: <text>` is held to js-x86's refusal when js-x86 refuses
 --     it (js/tests/refused/'s lines are the VM's, which it holds instead);
 --   - the gcalways run must print what the plain run printed, byte for byte;
 --   - js-vm may stop by name (`js: ...`, exit 1) after node's first lines.
--- A program's `// arguments:` line is not read: such a program runs with
--- none. programs.shale stays the gate a merge passes.
+-- A `.kava` program is read by js-x86 in kava mode, and node and js-vm run
+-- its strip build (the prelude's generated_js). A program's `// arguments:`
+-- line is not read: such a program runs with none. programs.shale stays the gate a merge passes.
 
 use("./executables.shale")
 
@@ -38,6 +39,9 @@ const VM_GUARD_MS = 120000
 const diffs = {count = 0}
 -- node's run of PROGRAM, made the first time a check needs it.
 const node_held = {}
+-- The JavaScript node and js-vm run: PROGRAM, or its strip build when it is
+-- a `.kava` file; set in main.
+const JS = {path = ""}
 
 function show(label, r)
   print("---- " .. label .. " (" .. r.ended .. " " .. get(r, "code", -1) .. ")")
@@ -54,7 +58,7 @@ end
 -- `stops` is the program's held stop, or nil.
 function node_of(stops)
   if not has_key(node_held, "run") then
-    local n = node_run(PROGRAM)
+    local n = node_run(JS.path)
     if trim(n.out) == "" or (stops == nil and n.ended ~= "exit") then
       diff("node", "node must run to its end and print something", n)
     else
@@ -101,6 +105,7 @@ end
 function main()
   if PROGRAM == "" then fail(WHO .. ": name the program, program=<path>") end
   local text = read(PROGRAM)
+  JS.path = generated_js(WHO, built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev"), PROGRAM)
   local first = lines(text)[1]
   local stops = nil
   local m = re_find(first, "^// stops: (.+)$")
@@ -110,7 +115,7 @@ function main()
   if stops == nil then node_of(nil) end
   if VM then
     local vm = built_roc(WHO, "js/roc/JsVm.roc", "js-vm", "dev")
-    local v = run({vm, text}, {timeout_ms = VM_GUARD_MS, whole = 4000000, want = WANT_VM})
+    local v = run({vm, read(JS.path)}, {timeout_ms = VM_GUARD_MS, whole = 4000000, want = WANT_VM})
     local said = lines(trim(v.out))
     if refused ~= nil then
       if v.ended == "exit" and v.code == 1 and #said > 0 and said[#said] == "js: " .. refused.group then print("vm: refused as held") else diff("vm", "not the held refusal", v) end
@@ -123,6 +128,7 @@ function main()
       if v.ended == "exit" and v.out == n.out and v.code == n.code then print("vm: SAME as node") else diff("vm", "not node's output and exit code", v) end
     end
   end
+  text = driver_argument(PROGRAM)
   local made = driver_run(exe, text)
   if made.code ~= 0 then
     local said = lines(trim(made.out))

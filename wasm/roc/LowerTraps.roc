@@ -325,7 +325,7 @@ LowerTraps :: [].{
 	with_trap_texts = |texts, traps| {
 		var $texts = texts
 		for trap in traps {
-			for message in [trap.overflow, trap.zero, trap.before, trap.after] {
+			for message in [trap.overflow, trap.zero, trap.negative, trap.before, trap.after] {
 				if message != "" and !$texts.contains(message) {
 					$texts = $texts.append(message)
 				}
@@ -392,6 +392,7 @@ expect {
 		kind: Divided,
 		overflow: "o",
 		zero: "z",
+		negative: "",
 		before: "",
 		after: "",
 	}

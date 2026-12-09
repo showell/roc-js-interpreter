@@ -85,6 +85,7 @@ KavaProgram :: [].{
 		# parameter reaches them.
 		bindings = KavaBindings.of(tree)
 		KavaRules.defaults_held(bindings)?
+		KavaRules.math_held(bindings)?
 		found = KavaOwnership.found_in(reader, tree)?
 		KavaRules.handovers_held(reader, bindings)?
 		program_scope = KavaBindings.program_scope(tree)

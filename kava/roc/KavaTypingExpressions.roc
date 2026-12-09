@@ -386,7 +386,7 @@ KavaTypingExpressions :: [].{
 		KavaTypingTypes.Known,
 	)
 	expression = |walk, { code, want }| match code {
-		Number(value) => KavaTypingReads.literal(walk, { value, want })
+		Number(value, spelling) => KavaTypingReads.literal(walk, { value, spelling, want })
 		Text(_) => (walk, Plain(Text))
 		Template(_, parts, _) => {
 			here = walk.here
@@ -1248,6 +1248,43 @@ KavaTypingExpressions :: [].{
 				(after_right, Plain(Text))
 			}
 		}
+		# An integer beside a whole number spelled `2.0`, `2.` or `2e0`: the
+		# integer literal it means is written as one (decided 2026-12-09).
+		decimal_whole = |code| match code {
+			Number(value, Decimal) if value.div_trunc_by(1.0) == value => Ok(value)
+			Unary(
+				Negate,
+				Number(value, Decimal),
+				_,
+			) if value.div_trunc_by(1.0) == value => Ok(-value)
+			_ => Err(Integer)
+		}
+		integer_of = |known| match known {
+			Declared(scalar) if KavaTypingShapes.is_integer(scalar) => Ok(scalar)
+			_ => Err(NoInteger)
+		}
+		misspelled = match (
+			(integer_of(left_known), decimal_whole(right)),
+			(integer_of(right_known), decimal_whole(left)),
+		) {
+			((Ok(scalar), Ok(value)), _) => Ok((scalar, value))
+			(_, (Ok(scalar), Ok(value))) => Ok((scalar, value))
+			_ => Err(Spelled)
+		}
+		match misspelled {
+			Ok((scalar, value)) => {
+				named = KavaTypingShapes.name_of(scalar)
+				whole = KavaTypingSyntax.number_text(value)
+				decimal = "is spelled with a decimal point or an exponent"
+				takes = "an ${named} takes an integer literal"
+				why = "`${text()}`: a literal ${decimal}, and ${takes}: write `${whole}`"
+				return (
+					KavaTypingSweep.with_refusal(after_right, { at: place(), why }),
+					KavaTypingShapes.unknown(text(), Refused),
+				)
+			}
+			Err(Spelled) => {}
+		}
 		# The operands' one type, each literal side given it.
 		operands = match (
 			KavaTypingShapes.shape_of(left_known),
@@ -1310,11 +1347,110 @@ KavaTypingExpressions :: [].{
 				}
 			_ => Loose
 		}
+		if operator == Power {
+			# `**` is an integer power and nothing else (LANGUAGE.md, 2.2). The
+			# allow-list: two i32s, two i64s, or one of them with an integer
+			# literal that fits its type (or two literals a typed place gives
+			# one of those types).
+			is_power_type = |scalar| scalar == Whole32 or scalar == Whole64
+			allowed = match (
+				KavaTypingShapes.shape_of(left_known),
+				KavaTypingShapes.shape_of(right_known),
+				operands,
+			) {
+				(
+					Shaped(one, True),
+					Shaped(other, True),
+					Settled(scalar, _, given),
+				) if one == other and is_power_type(one) =>
+					Ok((scalar, given))
+				(
+					Shaped(one, True),
+					Literally,
+					Settled(scalar, _, given),
+				) if is_power_type(one) =>
+					Ok((scalar, given))
+				(
+					Literally,
+					Shaped(other, True),
+					Settled(scalar, _, given),
+				) if is_power_type(other) =>
+					Ok((scalar, given))
+				(
+					Literally,
+					Literally,
+					Settled(scalar, _, given),
+				) if is_power_type(scalar) =>
+					Ok((scalar, given))
+				_ => Err(NotAllowed)
+			}
+			refused = |why| (
+				KavaTypingSweep.with_refusal(after_right, { at: place(), why }),
+				KavaTypingShapes.unknown(text(), Refused),
+			)
+			return match (allowed, trap) {
+				(Ok((scalar, given)), Operator) => (
+					KavaTypingSweep.with_trap(given, { at, kind: Powered, scalar }),
+					Declared(scalar),
+				)
+				(Ok((scalar, given)), NoTrap) => (given, Declared(scalar))
+				(Ok(_), _) => refused("`**=` isn't built: write `x = x ** e`")
+				(Err(NotAllowed), _) => {
+					# A literal quoted as the source writes it (`power_literals`):
+					# one past 2^53 is a number whose double rounds it. A whole
+					# number spelled `2.0` never gets here: the parser refuses it
+					# (Parser.operand_spelled).
+					written = walk.facts.power_literals.get(at) ?? { left: "", right: "" }
+					quoted = |code, source| match code {
+						Number(_, _) if source != "" => source
+						_ => KavaTypingSyntax.text_of(code)
+					}
+					power_text = "${quoted(left, written.left)} ** ${quoted(right, written.right)}"
+					# A literal past 2^53 in size, beside an integer: no integer type
+					# holds it (a double that large is a whole number), so it is out
+					# of range, as a literal elsewhere is.
+					is_past = |code| match code {
+						Number(
+							value,
+							_,
+						) => value > 9007199254740991.0 or value < -9007199254740991.0
+						_ => False
+					}
+					out_of_range = match (
+						KavaTypingShapes.shape_of(left_known),
+						KavaTypingShapes.shape_of(right_known),
+					) {
+						(Shaped(scalar, True), _) if is_power_type(scalar) and is_past(right) =>
+							Ok((scalar, quoted(right, written.right)))
+						(_, Shaped(scalar, True)) if is_power_type(scalar) and is_past(left) =>
+							Ok((scalar, quoted(left, written.left)))
+						_ => Err(InRange)
+					}
+					match out_of_range {
+						Ok((scalar, literal)) => {
+							range = if scalar == Whole32 {
+								KavaTypes.integer_range(Whole32)
+							} else {
+								KavaTypes.integer_range(Whole64)
+							}
+							named = KavaTypingShapes.name_of(scalar)
+							bounds = "from ${range.low.to_str()} to ${range.high.to_str()}"
+							none = "no integer type holds it"
+							refused("`${literal}` is out of ${named}'s range, ${bounds}: ${none}")
+						}
+						Err(InRange) => {
+							takes = KavaTypingSyntax.power_allowed
+							refused("`${power_text}` isn't an integer power: ${takes}")
+						}
+					}
+				}
+			}
+		}
 		match operands {
 			Literals =>
 				if KavaTypingSyntax.is_comparison(operator) {
 					(after_right, Plain(Boolean))
-				} else if operator == Divide or operator == Power {
+				} else if operator == Divide {
 					(after_right, Plain(Number))
 				} else {
 					(after_right, Literal)
@@ -1394,10 +1530,9 @@ KavaTypingExpressions :: [].{
 					} else {
 						(given, KavaTypingShapes.unknown(text(), OwnArithmetic))
 					}
-				} else if scalar == Whole32 and (operator == Divide or operator == Power) {
-					# Every i32 is a number exactly, so `/` and `**` on two are
-					# JavaScript's number arithmetic (the wasm ports' and the
-					# campfire's averages and squares).
+				} else if scalar == Whole32 and operator == Divide {
+					# Every i32 is a number exactly, so `/` on two is JavaScript's
+					# number division (the wasm ports' and the campfire's averages).
 					(given, made(Number))
 				} else if KavaTypingShapes.is_integer(scalar) and declared and operator == Divide {
 					left_text = KavaTypingSyntax.text_of(left)
@@ -1407,13 +1542,6 @@ KavaTypingExpressions :: [].{
 					fixes = "write `${divided}`, or convert both (`toNumber`)"
 					why = "`${text()}` divides ${named}s, and ${fraction}: ${fixes}"
 					(KavaTypingSweep.with_refusal(given, { at: place(), why }), Declared(Number))
-				} else if KavaTypingShapes.is_integer(scalar) and declared and operator == Power {
-					unbuilt = "an integer's `**` isn't built yet"
-					why = Str.concat(
-						"`${text()}` raises an ${named}, and ",
-						"${unbuilt}: convert both, `toNumber(...)`",
-					)
-					(KavaTypingSweep.with_refusal(given, { at: place(), why }), Declared(scalar))
 				} else if KavaTypingShapes.is_integer(scalar) and !declared {
 					# JavaScript's own arithmetic on a builtin's answer: no type. The
 					# local the builtin was called on, typed only by its first value,
@@ -1469,7 +1597,10 @@ KavaTypingExpressions :: [].{
 	unary = |walk, { operator, operand: value, at, want }| {
 		here = { ..walk, here: at }
 		match (operator, value) {
-			(Negate, Number(number)) => KavaTypingReads.literal(here, { value: -number, want })
+			(Negate, Number(number, spelling)) => KavaTypingReads.literal(
+				here,
+				{ value: -number, spelling, want },
+			)
 			(Negate, _) => {
 				(after_signed, known) = KavaTypingExpressions.expression(
 					here,
@@ -1951,7 +2082,7 @@ KavaTypingExpressions :: [].{
 						{
 							operator,
 							left: read,
-							right: Number(1.0),
+							right: Number(1.0, Integer),
 							at,
 							want: Want(field),
 							trap,
@@ -1991,7 +2122,7 @@ KavaTypingExpressions :: [].{
 						stepped = |want| {
 							operator,
 							left: Name(name, slot, name_at),
-							right: Number(1.0),
+							right: Number(1.0, Integer),
 							at,
 							want,
 							trap: AsStep(step, fixity, at),

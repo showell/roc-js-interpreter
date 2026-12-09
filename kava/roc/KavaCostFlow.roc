@@ -164,7 +164,7 @@ NumberRead : [Number(List(KavaBindings.Variable)), NotNumber]
 
 number_reads : KavaLengths.Lengths, Ast.Expression -> NumberRead
 number_reads = |lengths, given| match given {
-	Number(_) => Number([])
+	Number(_, _) => Number([])
 	Member(_, _, _) if KavaLengths.is_length(lengths, given) => Number([])
 	Unary(Negate, operand, _) => number_reads(lengths, operand)
 	Binary(Add, left_side, right_side, _) => {

@@ -1,0 +1,104 @@
+-- budget: steps=40000000
+-- x86/lowering_work.shale: the work js-x86's lowering did for a program,
+-- and how much of it was thrown away (x86/README.md, "The lowering's
+-- work"). From the repository's root:
+--
+--   shale x86/lowering_work.shale                                   # the small set, held to its goldens
+--   shale x86/lowering_work.shale freeze=1                          # the small set's goldens written anew
+--   shale x86/lowering_work.shale program=benchmark_races/rocco/rocco.js
+--   shale x86/lowering_work.shale program=benchmark_kava_programs/city.kava count=1
+--
+-- It builds js-x86 on the dev backend and prints, for each program,
+-- `js-x86 "<program>" work` (x86/roc/LoweringWork.roc's `text_of`): a line
+-- for each lowering tried (the program's form: its walks counted, its
+-- calls inlined, its object literals replaced) and each rule for arrays of
+-- numbers it ran, kept or refused and why, with its passes and its codes'
+-- walks (walked anew, kept from the pass before, trailed from the rule
+-- before's, carried from the unversioned lowering); Versioning's line;
+-- the totals and the refused runs' totals; and how the post-passes ran (RuntimePosts). Every count is the
+-- lowering's own and exact. A `.kava` program is compiled in kava mode.
+--
+-- **The small set's goldens.** With no `program=`, each program of SMALL
+-- (one an outcome: a rule kept first try; a rule refused, then the next
+-- kept; Versioning's loops lowered; Versioning's lowering refused;
+-- Versioning's walks carried for the functions it left as they were; a
+-- walk certainly not of an array left uncounted; a replaced program) must
+-- print its golden, x86/lowering_work/<program's file>.work, byte for
+-- byte: a count that moves fails until the golden (and the commit that
+-- moves it, which says why) says so.
+--
+-- `count=1` adds the compile's instructions (`stop=elf`, the executable
+-- made and not printed), counted by cachegrind, the box's one exact
+-- counter (perf is closed to it). Under cachegrind a compile runs some 50
+-- times as long: rocco.js's takes minutes.
+
+const WHO = "x86/lowering_work.shale"
+const PROGRAM = arg("program", "")
+const COUNT = arg("count", false)
+const FREEZE = arg("freeze", false)
+-- The set run with no `program=`, one an outcome: fib (its rule kept first
+-- try, no loop), result-to-parameter (integer-items refused as numbers
+-- escape, number-items kept), index-strings (a loop versioned),
+-- carried-registers (a loop versioned in a program of several functions,
+-- the ones Versioning left as they were carried from the unversioned
+-- lowering: `carried`), collections-big (its Map's walk left uncounted
+-- from the start, CountedWalks' `may_walk_an_array`, so no counted
+-- lowering is tried; the "uncountable walk" refusal is in no small program
+-- now, only in city.js, whose run takes too long for this set),
+-- number-arrays-missed (a scalar-replaced program's
+-- lowering) and versioning-refused (Versioning's lowering refused: an
+-- item read back from an array literal as an object, which Versioning
+-- doesn't follow; no program of x86/tests/ or the races reaches that
+-- outcome as of this commit).
+const SMALL = {
+  "x86/fib.js", "x86/tests/result-to-parameter.kava", "x86/tests/index-strings.kava",
+  "x86/tests/carried-registers.kava", "x86/versioning-refused.js",
+  "x86/tests/collections-big.kava", "x86/tests/number-arrays-missed.kava",
+}
+named_files(WHO, "SMALL", SMALL)
+const GOLDENS = "x86/lowering_work"
+const WANT_COUNT = "lowering-work: cachegrind counts the compile's instructions"
+
+-- The compile's instruction count under cachegrind, or a stop.
+function instructions_of(exe, path, log)
+  local argv = {"valgrind", "--tool=cachegrind", "--cache-sim=no", "--cachegrind-out-file=/dev/null", "--log-file=" .. real(log), exe}
+  if ends_with(path, ".kava") then
+    push(argv, "kava")
+    push(argv, "file=" .. basename(path))
+  end
+  push(argv, read(path))
+  push(argv, "stop=elf")
+  local r = run(argv, {timeout_ms = 1800000, tail = 3, want = WANT_COUNT, nice = 19})
+  if r.code ~= 0 then fail(WHO .. ": " .. path .. " under cachegrind exited " .. r.code .. ": " .. trim(r.out)) end
+  local m = re_find(read(log), "I\\s+refs:\\s+([0-9,]+)")
+  if m == nil then fail(WHO .. ": no instruction count in " .. log) end
+  return re_replace(m.groups[1], ",", "")
+end
+
+local programs = SMALL
+if PROGRAM ~= "" then programs = {PROGRAM} end
+local exe = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
+local scratch = fresh_dir("scratch:", "lowering-work")
+local faults = {}
+if FREEZE then mkdir(GOLDENS) end
+for path in programs do
+  if not exists(path) then fail(WHO .. ": no program " .. path) end
+  print("== " .. path)
+  local r = driver_run(exe, driver_argument(path), "work")
+  if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": js-x86 work of " .. path .. " exited " .. r.code .. ": " .. trim(sub(r.out, 1, 400))) end
+  print(trim(r.out))
+  if PROGRAM == "" then
+    local golden = GOLDENS .. "/" .. basename(path) .. ".work"
+    if FREEZE then
+      replace(golden, r.out)
+    elseif read_or(golden, "") ~= r.out then
+      push(faults, path .. " is not its golden " .. golden)
+    end
+  end
+  if COUNT then
+    print("instructions: " .. instructions_of(exe, path, scratch .. "/" .. basename(path) .. ".log"))
+  end
+end
+for fault in faults do print("FAIL " .. fault) end
+if #faults > 0 then fail(WHO .. ": " .. #faults .. " of " .. #programs .. " programs differ from their goldens") end
+if PROGRAM == "" and not FREEZE then print("PASS " .. #programs .. " programs, each its golden") end

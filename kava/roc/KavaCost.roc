@@ -40,10 +40,23 @@ KavaCost :: [].{
 		One,
 	]
 
+	## A class a builtin method belongs to.
+	BuiltinClass : [Array, String, Map, Set, Math]
+
+	## The class's name, as JavaScript spells it.
+	builtin_class_word : KavaCost.BuiltinClass -> Str
+	builtin_class_word = |class| match class {
+		Array => "Array"
+		String => "String"
+		Map => "Map"
+		Set => "Set"
+		Math => "Math"
+	}
+
 	## A method, the classes whose method of that name it is, and its cost.
 	Builtin : {
 		method : Str,
-		owners : List(Str),
+		owners : List(KavaCost.BuiltinClass),
 		measure : KavaCost.Measure,
 	}
 
@@ -68,9 +81,9 @@ KavaCost :: [].{
 	##   `endsWith` read it whole at most;
 	## - an array's `push` (O(1) amortized) and `pop`, `at`, a string's
 	##   `charAt` and `charCodeAt`, and `Math`'s `floor`, `ceil`, `round`,
-	##   `trunc`, `abs`, `sign`, `sqrt`, `pow`, `min`, `max` and `random` are
-	##   one each (a spread argument, `Math.max(...xs)`, costs its length as
-	##   every spread does).
+	##   `trunc`, `abs`, `sign`, `sqrt`, `min`, `max`, `random`, `fround` and
+	##   `imul` are one each (a spread argument, `Math.max(...xs)`, costs its
+	##   length as every spread does), and so are reads of `PI` and `E`.
 	##
 	## The static check (KavaCostCheck) refuses, in a claimed function and in
 	## whatever its cost depends on, a call of a method this table doesn't
@@ -80,240 +93,264 @@ KavaCost :: [].{
 	builtins = [
 		{
 			method: "includes",
-			owners: ["Array", "String"],
+			owners: [Array, String],
 			measure: ReceiverLength,
 		},
 		{
 			method: "sort",
-			owners: ["Array"],
+			owners: [Array],
 			measure: ReceiverSorted,
 		},
 		{
 			method: "indexOf",
-			owners: ["Array", "String"],
+			owners: [Array, String],
 			measure: ReceiverLength,
 		},
 		{
 			method: "lastIndexOf",
-			owners: ["Array", "String"],
+			owners: [Array, String],
 			measure: ReceiverLength,
 		},
 		{
 			method: "shift",
-			owners: ["Array"],
+			owners: [Array],
 			measure: ReceiverLength,
 		},
 		{
 			method: "join",
-			owners: ["Array"],
+			owners: [Array],
 			measure: ReceiverLength,
 		},
 		{
 			method: "unshift",
-			owners: ["Array"],
+			owners: [Array],
 			measure: ReceiverAndArgumentCount,
 		},
 		{
 			method: "splice",
-			owners: ["Array"],
+			owners: [Array],
 			measure: ReceiverAndArgumentCount,
 		},
 		{
 			method: "concat",
-			owners: ["Array", "String"],
+			owners: [Array, String],
 			measure: ReceiverAndArgumentLengths,
 		},
 		{
 			method: "slice",
-			owners: ["Array", "String"],
+			owners: [Array, String],
 			measure: ResultLength,
 		},
 		{
 			method: "map",
-			owners: ["Array"],
+			owners: [Array],
 			measure: ReceiverLength,
 		},
 		{
 			method: "filter",
-			owners: ["Array"],
+			owners: [Array],
 			measure: ReceiverLength,
 		},
 		{
 			method: "forEach",
-			owners: ["Array"],
+			owners: [Array],
 			measure: ReceiverLength,
 		},
 		{
 			method: "reduce",
-			owners: ["Array"],
+			owners: [Array],
 			measure: ReceiverLength,
 		},
 		{
 			method: "get",
-			owners: ["Map"],
+			owners: [Map],
 			measure: One,
 		},
 		{
 			method: "set",
-			owners: ["Map"],
+			owners: [Map],
 			measure: One,
 		},
 		{
 			method: "has",
-			owners: ["Map", "Set"],
+			owners: [Map, Set],
 			measure: One,
 		},
 		{
 			method: "add",
-			owners: ["Set"],
+			owners: [Set],
 			measure: One,
 		},
 		{
 			method: "delete",
-			owners: ["Map", "Set"],
+			owners: [Map, Set],
 			measure: One,
 		},
 		{
 			method: "some",
-			owners: ["Array"],
+			owners: [Array],
 			measure: ReceiverLength,
 		},
 		{
 			method: "every",
-			owners: ["Array"],
+			owners: [Array],
 			measure: ReceiverLength,
 		},
 		{
 			method: "find",
-			owners: ["Array"],
+			owners: [Array],
 			measure: ReceiverLength,
 		},
 		{
 			method: "findIndex",
-			owners: ["Array"],
+			owners: [Array],
 			measure: ReceiverLength,
 		},
 		{
 			method: "fill",
-			owners: ["Array"],
+			owners: [Array],
 			measure: ReceiverLength,
 		},
 		{
 			method: "reverse",
-			owners: ["Array"],
+			owners: [Array],
 			measure: ReceiverLength,
 		},
 		{
 			method: "toUpperCase",
-			owners: ["String"],
+			owners: [String],
 			measure: ReceiverLength,
 		},
 		{
 			method: "toLowerCase",
-			owners: ["String"],
+			owners: [String],
 			measure: ReceiverLength,
 		},
 		{
 			method: "trim",
-			owners: ["String"],
+			owners: [String],
 			measure: ReceiverLength,
 		},
 		{
 			method: "split",
-			owners: ["String"],
+			owners: [String],
 			measure: ReceiverLength,
 		},
 		{
 			method: "startsWith",
-			owners: ["String"],
+			owners: [String],
 			measure: ReceiverLength,
 		},
 		{
 			method: "endsWith",
-			owners: ["String"],
+			owners: [String],
 			measure: ReceiverLength,
 		},
 		{
 			method: "push",
-			owners: ["Array"],
+			owners: [Array],
 			measure: One,
 		},
 		{
 			method: "pop",
-			owners: ["Array"],
+			owners: [Array],
 			measure: One,
 		},
 		{
 			method: "at",
-			owners: ["Array", "String"],
+			owners: [Array, String],
 			measure: One,
 		},
 		{
 			method: "charAt",
-			owners: ["String"],
+			owners: [String],
 			measure: One,
 		},
 		{
 			method: "charCodeAt",
-			owners: ["String"],
+			owners: [String],
 			measure: One,
 		},
 		{
 			method: "floor",
-			owners: ["Math"],
+			owners: [Math],
 			measure: One,
 		},
 		{
 			method: "ceil",
-			owners: ["Math"],
+			owners: [Math],
 			measure: One,
 		},
 		{
 			method: "round",
-			owners: ["Math"],
+			owners: [Math],
 			measure: One,
 		},
 		{
 			method: "trunc",
-			owners: ["Math"],
+			owners: [Math],
 			measure: One,
 		},
 		{
 			method: "abs",
-			owners: ["Math"],
+			owners: [Math],
 			measure: One,
 		},
 		{
 			method: "sign",
-			owners: ["Math"],
+			owners: [Math],
 			measure: One,
 		},
 		{
 			method: "sqrt",
-			owners: ["Math"],
-			measure: One,
-		},
-		{
-			method: "pow",
-			owners: ["Math"],
+			owners: [Math],
 			measure: One,
 		},
 		{
 			method: "min",
-			owners: ["Math"],
+			owners: [Math],
 			measure: One,
 		},
 		{
 			method: "max",
-			owners: ["Math"],
+			owners: [Math],
 			measure: One,
 		},
 		{
 			method: "random",
-			owners: ["Math"],
+			owners: [Math],
+			measure: One,
+		},
+		{
+			method: "fround",
+			owners: [Math],
+			measure: One,
+		},
+		{
+			method: "imul",
+			owners: [Math],
+			measure: One,
+		},
+		{
+			method: "PI",
+			owners: [Math],
+			measure: One,
+		},
+		{
+			method: "E",
+			owners: [Math],
 			measure: One,
 		},
 	]
+
+	## **THE ALLOW-LIST OF `Math`'S MEMBERS,** read from the cost table: a
+	## program reads `Math` only as `Math.<name>`, `<name>` one of these
+	## (KavaRules.math_held). `pow` is none: `**` is the integer power.
+	math_members : List(Str)
+	math_members = {
+		owned = KavaCost.builtins.keep_if(|builtin| builtin.owners.contains(Math))
+		owned.map(|builtin| builtin.method)
+	}
 
 	## The builtins of the table that call their callback once an item
 	## (`xs.map(f)`): the static check (KavaCostCheck) takes their arguments
@@ -364,7 +401,8 @@ KavaCost :: [].{
 		for builtin in KavaCost.builtins {
 			for owner in builtin.owners {
 				word = KavaCost.measure_word(builtin.measure)
-				$rows = $rows.append("[\"${builtin.method}\", \"${owner}\", \"${word}\"]")
+				class = KavaCost.builtin_class_word(owner)
+				$rows = $rows.append("[\"${builtin.method}\", \"${class}\", \"${word}\"]")
 			}
 		}
 		"[${Str.join_with($rows, ", ")}]"
@@ -817,8 +855,27 @@ KavaCost :: [].{
 		"\n",
 	)
 
-	## The cost table names forty-six methods.
-	expect KavaCost.builtins.map(|builtin| builtin.method).len() == 47
+	## The cost table names fifty methods and members.
+	expect KavaCost.builtins.map(|builtin| builtin.method).len() == 50
+
+	## `Math`'s allowed members are the table's, with no `pow`.
+	expect
+		KavaCost.math_members == [
+			"floor",
+			"ceil",
+			"round",
+			"trunc",
+			"abs",
+			"sign",
+			"sqrt",
+			"min",
+			"max",
+			"random",
+			"fround",
+			"imul",
+			"PI",
+			"E",
+		]
 
 	## Every callback builtin is a method the table counts.
 	expect KavaCost.callback_methods.all(|method| KavaCost.is_costed_method(method))
@@ -829,16 +886,12 @@ KavaCost :: [].{
 		methods.all(|method| methods.keep_if(|other| other == method).len() == 1)
 	}
 
-	## Every method has an owner, each a class the counter knows.
-	expect {
-		known = ["Array", "String", "Map", "Set", "Math"]
-		is_known = |owner| known.contains(owner)
-		KavaCost.builtins.all(|builtin| !builtin.owners.is_empty() and builtin.owners.all(is_known))
-	}
+	## Every method has an owner.
+	expect KavaCost.builtins.all(|builtin| !builtin.owners.is_empty())
 
 	## A Map's and a Set's methods are hashed, one each.
 	expect {
-		is_hashed = |owner| owner == "Map" or owner == "Set"
+		is_hashed = |owner| owner == Map or owner == Set
 		hashed = KavaCost.builtins.keep_if(|builtin| builtin.owners.any(is_hashed))
 		hashed.map(|builtin| builtin.method) == [
 			"get",

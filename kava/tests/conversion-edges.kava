@@ -2,7 +2,7 @@
 // scoped meaning (x86/roc/NumberReading.roc): a sign and up to 15 digits
 // read, text that is no number at all NaN, a radix's digits read up to 2^53.
 // Valid text js-x86 doesn't read (a fraction, `0x` in `Number`) stops
-// there, held by x86/tests/refused/number-*.js, so it isn't here.
+// there, held by x86/tests/refused/number-*.kava, so it isn't here.
 function whole(s: string): void {
   console.log("[" + s + "]", Number(s), isNaN(Number(s)), parseInt(s, 10));
 }

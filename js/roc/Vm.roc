@@ -1185,7 +1185,7 @@ most_short_sorted = 64
 # many times: a comparator that counts, logs or changes something sees it,
 # and one whose answers are no consistent order may sort otherwise. A
 # consistent comparator's sorted order is node's, both sorts being stable
-# (x86/tests/sort-sizes.js holds 63, 64, 65 and 130 items). A comparison
+# (x86/tests/sort-sizes.kava holds 63, 64, 65 and 130 items). A comparison
 # that stops the machine (a throw) ends the sort.
 sort_as_v8! : Canvas.Host, V8Sort => { machine : Machine.Machine, values : List(Heap.Value) }
 sort_as_v8! = |host, { program, machine, unsorted, compare, at }| {

@@ -1,0 +1,5 @@
+// refused: type: `xs[0] ** 2` isn't an integer power: `**` takes two i32s or two i64s (an integer literal takes the other side's type); any other power needs a function of your own, with no operator (line 5, column 16)
+// `**` of a value of no known type, in a typed program.
+const k: i32 = 1;
+const xs = [2, 3];
+console.log(k, xs[0] ** 2);

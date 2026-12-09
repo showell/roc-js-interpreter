@@ -15,12 +15,16 @@
 ## its `Slot`, where its variable sits. The parser lays the scopes out and
 ## leaves each slot `Unresolved`; `Parser.program_of` answers the tree only
 ## after `Resolve.program` has placed them all.
+import Lexer
+
 Ast :: [].{
 	# Where a piece of the program starts, for the messages that point at it.
 	Where : { line : U64, column : U64 }
 
 	Expression := [
-		Number(F64),
+		# A number literal, with its spelling as the lexer saw it (`2` or
+		# `2.0`), which kava's typing reads where an integer type takes it.
+		Number(F64, Lexer.Spelling),
 		Text(Str),
 		# A template's text pieces, one more than its substitutions, and the
 		# place of each substitution's `${`.
@@ -85,7 +89,7 @@ Ast :: [].{
 		## has both. A catch-all would make the new variant unequal to itself.
 		is_eq : Ast.Expression, Ast.Expression -> Bool
 		is_eq = |one, other| match (one, other) {
-			(Number(x), Number(y)) => x == y
+			(Number(x, x_spelling), Number(y, y_spelling)) => x == y and x_spelling == y_spelling
 			(Text(x), Text(y)) => x == y
 			(Template(x1, x2, x3), Template(y1, y2, y3)) => (x1, x2, x3) == (y1, y2, y3)
 			(Boolean(x), Boolean(y)) => x == y
@@ -113,7 +117,7 @@ Ast :: [].{
 			(Instance(x1, x2), Instance(y1, y2)) => (x1, x2) == (y1, y2)
 			(InstanceOf(x1, x2, x3, x4), InstanceOf(y1, y2, y3, y4)) =>
 				(x1, x2, x3, x4) == (y1, y2, y3, y4)
-			(Number(_), _) => False
+			(Number(_, _), _) => False
 			(Text(_), _) => False
 			(Template(_, _, _), _) => False
 			(Boolean(_), _) => False
@@ -703,12 +707,13 @@ expect {
 	sum = |at, right| {
 		slot = Local({ hops: 0, index: 0 })
 		left = Name("a", slot, at)
-		Binary(Add, left, Number(right), at)
+		literal = Number(right, Integer)
+		Binary(Add, left, literal, at)
 	}
 	same = sum(here, 1.0) == sum(here, 1.0)
 	other_operand = sum(here, 1.0) != sum(here, 2.0)
 	other_place = sum(here, 1.0) != sum(elsewhere, 1.0)
-	same and other_operand and other_place and sum(here, 1.0) != Number(1.0)
+	same and other_operand and other_place and sum(here, 1.0) != Number(1.0, Integer)
 }
 
 ## A function literal compares by its definition, its statements included.
@@ -727,8 +732,9 @@ expect {
 		}
 		Function(Box.box(definition))
 	}
-	one = function_of([Return(Number(1.0))])
-	one == function_of([Return(Number(1.0))]) and one != function_of([Return(Number(2.0))])
+	one_literal = Number(1.0, Integer)
+	one = function_of([Return(one_literal)])
+	one == function_of([Return(one_literal)]) and one != function_of([Return(Number(2.0, Integer))])
 }
 
 ## Two patterns are one when their names, places and defaults are equal.
@@ -744,7 +750,7 @@ expect {
 		ObjectPattern([property], NoRest)
 	}
 	same = object_of(NoDefault) == object_of(NoDefault)
-	same and object_of(NoDefault) != object_of(Defaulted(Number(1.0)))
+	same and object_of(NoDefault) != object_of(Defaulted(Number(1.0, Integer)))
 }
 
 ## Two targets are one when their names, slots and places are equal.
@@ -760,8 +766,9 @@ expect {
 expect {
 	test : Ast.Expression
 	test = Boolean(True)
+	returned = Return(Number(1.0, Integer))
 	choice : Ast.Statement -> Ast.Statement
-	choice = |otherwise| If(test, Return(Number(1.0)), otherwise)
+	choice = |otherwise| If(test, returned, otherwise)
 	same = choice(Empty) == choice(Empty)
 	breaks = Break(Unlabelled) != Break(Named(0))
 	same and breaks and choice(Empty) != choice(Break(Unlabelled))

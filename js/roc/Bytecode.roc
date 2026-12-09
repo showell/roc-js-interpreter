@@ -481,9 +481,9 @@ expect {
 	elsewhere = { line: 5, column: 6 }
 	spread : Ast.Expression, Ast.Where -> Bytecode.Op
 	spread = |expression, at| AppendSpread({ source: expression, at })
-	same_tree = spread(Number(1.0), here) == spread(Number(1.0), here)
-	other_tree = spread(Number(1.0), here) != spread(Number(2.0), here)
-	other_place = spread(Number(1.0), here) != spread(Number(1.0), elsewhere)
+	same_tree = spread(Number(1.0, Integer), here) == spread(Number(1.0, Integer), here)
+	other_tree = spread(Number(1.0, Integer), here) != spread(Number(2.0, Integer), here)
+	other_place = spread(Number(1.0, Integer), here) != spread(Number(1.0, Integer), elsewhere)
 	zero : F64
 	zero = 0.0
 	not_a_number = PushNumber(zero / zero)

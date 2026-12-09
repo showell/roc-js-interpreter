@@ -22,12 +22,14 @@ import KavaTypingShapes
 KavaFacts :: [].{
 
 	## A trap with what checked mode throws there: `overflow` past the type's
-	## range, `zero` for a zero divisor (`%` and `divTrunc`), and `before`
+	## range, `zero` for a zero divisor (`%` and `divTrunc`), `negative` for
+	## a negative exponent of a base other than 1 and -1 (`**`), and `before`
 	## and `after` a conversion's value; each "" where the trap has none.
 	Trapped : {
 		trap : KavaTypingProved.Trap,
 		overflow : Str,
 		zero : Str,
+		negative : Str,
 		before : Str,
 		after : Str,
 	}
@@ -53,6 +55,7 @@ KavaFacts :: [].{
 			trap,
 			overflow: "",
 			zero: "",
+			negative: "",
 			before: "",
 			after: "",
 		}
@@ -102,6 +105,13 @@ KavaFacts :: [].{
 					..blank,
 					overflow: message("overflow", "divFloor"),
 					zero: message("division by zero", "divFloor"),
+				}
+			}
+			Powered => {
+				{
+					..blank,
+					overflow: message("overflow", "**"),
+					negative: message("power with a negative exponent", "**"),
 				}
 			}
 			Wrapped => blank
