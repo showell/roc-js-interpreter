@@ -8665,6 +8665,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					# Where kava traps the read and its tests are the trap's, its
 					# slow way is the trap's throw (TypedLowering's `read_throw`).
 					access = item_access(state, { checked, instruction })
+					item = LoweringBasics.item_read_kind(LoweringBasics.kind_below(state, 1))
 					Ok(
 						LoweringBasics.falling(
 							LoweringBasics.site_items(
@@ -8684,10 +8685,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 									}),
 								),
 							),
-							LoweringBasics.with_top(
-								LoweringBasics.without_top(state, 2),
-								LoweringBasics.item_read_kind(LoweringBasics.kind_below(state, 1)),
-							),
+							LoweringBasics.with_top(LoweringBasics.without_top(state, 2), item),
 						),
 					)
 				}
@@ -8873,7 +8871,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				}
 				Err(NotRaw) =>
 					match walked {
-						Array(Boxed) => { step: Boxed(KeptDouble), item: LoweringBasics.item_read_kind(walked) }
+						Array(Boxed) => {
+							step: Boxed(KeptDouble),
+							item: LoweringBasics.item_read_kind(walked),
+						}
 						Numbers | Integers(_) => {
 							(made, item) = item_made(walked)
 							{ step: Boxed(made), item }

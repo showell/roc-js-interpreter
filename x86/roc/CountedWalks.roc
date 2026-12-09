@@ -284,7 +284,11 @@ item_may_be_walked = {
 	read = [
 		Array(Boxed),
 		Numbers,
-		Integers({ low: 0, high: 0, laid: Boxed }),
+		Integers({
+			low: 0,
+			high: 0,
+			laid: Boxed,
+		}),
 		Int32Items,
 		String,
 		Object,
@@ -554,4 +558,60 @@ expect {
 	CountedWalks.counted_array_walks(program, js).walks == 0
 		and CountedWalks.counted_array_walks(program, proved).walks == 1
 		and CountedWalks.counted_program(program).walks == 1
+}
+
+## Near misses of `never_arrays`: `Object.keys(o)` and `Object.values(o)`
+## take an argument, so their walks stay counted; an array's `keys()` and a
+## class's own `values()` match by name and are left as they were (a speed
+## loss, never a wrong answer); a join of an array literal and a Map's
+## `values()` may be an array, so its walk is counted.
+expect {
+	js = LoweringBasics.unannotated
+	walked = |source| walks_counted(
+		"const o = { a: 1 }; let t = 0; for (const x of ${source}) t = t + 1;",
+		js,
+	)
+	classed = walks_counted(
+		Str.concat(
+			"class C { values() { return [1]; } }\nconst c = new C(); let t = 0;",
+			" for (const x of c.values()) t = t + x;",
+		),
+		js,
+	)
+	joined = walks_counted(
+		Str.concat(
+			"const c = 1 > 0; const xs = c ? [1] : new Map().values(); let t = 0;",
+			" for (const x of xs) t = t + 1;",
+		),
+		js,
+	)
+	walked("Object.keys(o)") == 1
+		and walked("Object.values(o)") == 1
+		and walked("[1, 2].keys()") == 0
+		and classed == 0
+		and joined == 1
+}
+
+## A call's result kava proves no array (here a number) is left as it was;
+## without the proof, the call's result may be one, so its walk is counted.
+expect {
+	text = "function f() { return [1]; }\nlet t = 0; for (const x of f()) t = t + x;"
+	tree = Parser.program_of(text, Core) ?? crash "CountedWalks: a program that parses"
+	program = Compile.program(tree) ?? crash "CountedWalks: a program that compiles"
+	main = program.codes.get(program.main) ?? crash "CountedWalks: main"
+	calls = main.ops.keep_oks(
+		|instruction|
+			match instruction {
+				Call(call) => Ok(call.at)
+				_ => Err(NotACall)
+			},
+	)
+	call_at = calls.first() ?? crash "CountedWalks: a call"
+	js = LoweringBasics.unannotated
+	kinds = {
+		..LoweringBasics.nothing_proved,
+		operations: Dict.single({ node: Call, at: call_at }, Number),
+	}
+	CountedWalks.counted_array_walks(program, js).walks == 1
+		and CountedWalks.counted_array_walks(program, { ..js, kinds }).walks == 0
 }
