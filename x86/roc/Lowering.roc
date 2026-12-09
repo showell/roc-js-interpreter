@@ -665,17 +665,17 @@ Lowering :: [].{
 		),
 
 		## A literal of an array laid out as `layout` (LaidOut.roc): made
-		## with room for its `count` items, from the stack's place `base`,
-		## each item, of its kind in `item_kinds`, made its layout's; the
-		## array in the first item's place.
+		## with room for its items, each at its place in `item_places`, of its
+		## kind in `item_kinds`, made its layout's; the array at `place`, the
+		## first item's.
 		## The emitter looks the layout's lowering up (`RawArrays.lowering_of`):
 		## a `RawLowering` holds closures, which a plan, plain data, can't.
 		RawMade(
 			{
 				layout : ItemLayouts.ItemLayout,
-				count : U64,
-				base : U64,
+				item_places : List(X86.Mem),
 				item_kinds : List(LoweringBasics.Kind),
+				place : X86.Mem,
 			},
 		),
 
@@ -1300,18 +1300,23 @@ Lowering :: [].{
 					Emit.store(place, Rax),
 				]
 			}
-			RawMade({ layout, count, base, item_kinds }) => {
+			RawMade({ layout, item_places, item_kinds, place }) => {
 				lowering = RawArrays.lowering_of(layout)
 				var $made = [
-					Emit.imm(Rdi, count.to_i64_wrap()),
+					Emit.imm(Rdi, item_places.len().to_i64_wrap()),
 					Emit.call(lowering.made_label),
 					Emit.mov(Rdi, Rax),
 					Emit.mov(Rdx, Rax),
 				]
 				items_address = Emit.load(R8, Emit.mem(Rdx, 16))
 				$made = $made.concat(RuntimeBuilders.unboxed_items(Rdx)).append(items_address)
-				for (kind, item) in item_kinds.map_with_index(|kind, item| (kind, item)) {
-					loaded = Emit.load(Rax, LoweringBasics.stack_place(site.code, base + item))
+				placed = List.map2(
+					item_places,
+					item_kinds,
+					|item_place, kind| (item_place, kind),
+				)
+				for ((item_place, kind), item) in placed.map_with_index(|pair, item| (pair, item)) {
+					loaded = Emit.load(Rax, item_place)
 					$made = [
 						$made,
 						[loaded],
@@ -1319,7 +1324,7 @@ Lowering :: [].{
 						(lowering.stored)(RawArrays.literal_place(layout, item)),
 					].join()
 				}
-				$made.append(Emit.store(LoweringBasics.stack_place(site.code, base), Rdi))
+				$made.append(Emit.store(place, Rdi))
 			}
 			RawRead(
 				{
@@ -4047,8 +4052,8 @@ code_walk = |
 					if emit {
 						$body = $body.concat(
 							LoopInvariants.kept_loads_items(
-									LoopInvariants.kept_loads(head_site, { kept, piece: "in" }),
-								),
+								LoopInvariants.kept_loads(head_site, { kept, piece: "in" }),
+							),
 						)
 					}
 					$active = $active.append({ ..plan, kept })
@@ -7587,9 +7592,9 @@ raw_made = |site, { lowering, state, count, unconverted }| {
 				site,
 				RawMade({
 					layout: lowering.layout,
-					count,
-					base,
+					item_places: LoweringBasics.stack_places(site, { base, count }),
 					item_kinds: state.stack_kinds.drop_first(base),
+					place: LoweringBasics.stack_place(site.code, base),
 				}),
 			),
 		),
