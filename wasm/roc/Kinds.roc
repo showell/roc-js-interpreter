@@ -78,8 +78,16 @@ Kinds :: [].{
 	## The facts of a compiled program (the header), or why it has none: a
 	## function made at two places, whose captures would differ.
 	facts_of : Bytecode.Program -> Try(Kinds.Facts, Str)
-	facts_of = |compiled| {
-		lowered = lowered_program(compiled)
+	facts_of = |compiled| walked_facts(compiled, { counted: True })
+
+	## The facts of a compiled program, its walks counted or not. With none
+	## counted, it is the program js-x86's lowering takes when the counted one
+	## is refused (x86/roc/Lowering.roc's `inlined_lowering`): a walk of a
+	## string, which a counted step would read by its UTF-16 units, steps by
+	## its characters instead.
+	walked_facts : Bytecode.Program, { counted : Bool } -> Try(Kinds.Facts, Str)
+	walked_facts = |compiled, options| {
+		lowered = lowered_program(compiled, options)
 		program = lowered.program
 		makers = match KnownFunctions.makers_of(program) {
 			Ok(found) => found
@@ -156,13 +164,18 @@ Kinds :: [].{
 ## counted, its calls put in line and its walks counted again; with the
 ## slots the inlined bodies' parameters took (none when no call went in
 ## line).
-lowered_program : Bytecode.Program -> {
+lowered_program : Bytecode.Program,
+{ counted : Bool } -> {
 	program : Bytecode.Program,
 	parameters : List(LoweringBasics.InlinedParameter),
 }
-lowered_program = |compiled| {
+lowered_program = |compiled, { counted: counting }| {
 	threaded = { ..compiled, codes: compiled.codes.map(SkipThreading.threaded_code) }
-	counted = CountedWalks.counted_program(threaded)
+	counted = if counting {
+		CountedWalks.counted_program(threaded)
+	} else {
+		{ program: threaded, walks: 0, steps: [] }
+	}
 	walked = if counted.walks > 0 {
 		counted.program
 	} else {
@@ -172,7 +185,11 @@ lowered_program = |compiled| {
 	if inlining.sites == 0 {
 		return { program: walked, parameters: [] }
 	}
-	recounted = CountedWalks.counted_program(inlining.program)
+	recounted = if counting {
+		CountedWalks.counted_program(inlining.program)
+	} else {
+		{ program: inlining.program, walks: 0, steps: [] }
+	}
 	program = if recounted.walks > 0 {
 		recounted.program
 	} else {

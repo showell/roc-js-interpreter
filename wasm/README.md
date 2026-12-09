@@ -76,7 +76,7 @@ supervision.
   otherwise. A pass over each function first finds the kinds at each place,
   the variables certainly assigned and what each holds, so a read that may
   come before an assignment, a variable holding a number and a string,
-  a string's `indexOf` and `charCodeAt`, `null`, an array of mixed kinds, a closure
+  `null`, an array of mixed kinds, a closure
   over a variable that changes, a `try` and the rest are refused at compile
   time, naming the construct, its code and its instruction. **A top-level
   variable that functions read and nothing changes** (LowerTypes.roc's
@@ -812,6 +812,21 @@ are listed in the order to build them, each with a rough size:
 
 Each group is built as a general feature with wasm tests held to node and
 their typed ports, never as special cases for city's own code.
+
+**Built (lane S2, 2026-12-09): a string's reads.** `charCodeAt`, `indexOf`,
+`includes` and `for...of` over a string are Strings.roc's reads, three
+routines a module gets last, after Arguments.roc's, only when a code calls
+one. Each answer is in UTF-16 units read from UTF-8: `charCodeAt` gives a
+4-byte character's two surrogates, and a walk goes by code point, as
+node's does. A walk of a string is never counted (x86/roc/CountedWalks.roc
+reads an item by its unit); the program refused with its walks counted is
+lowered again with none (Kinds.roc's `walked_facts`), as js-x86 does.
+A lone surrogate never reaches a string: the front end refuses its escape
+(wasm/tests/refused/string-lone-surrogate.js). **A known cost:** each step
+of a string's walk allocates its character as a new string of 1 to 4
+bytes, where Roc's walk of the bytes allocates nothing; city's checksums
+walk every name this way. One-character ASCII strings kept as constants
+would remove most of it, measured first.
 
 ## The reference
 

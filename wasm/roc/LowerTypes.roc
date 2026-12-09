@@ -41,6 +41,9 @@ LowerTypes :: [].{
 		# the receiver under it: neither has a value at run time.
 		ArrayJoin,
 		TextSlice,
+		# A string's `charCodeAt`, `indexOf` or `includes`, by its name, which a
+		# method lookup finds, the receiver under it (Strings.roc's reads).
+		TextRead(Str),
 		# A plain object (wasm/roc/Objects.roc), a NaN-boxed `i64`, by its shape:
 		# the keys its literal writes and what each holds.
 		Object(Fields.Shape),
@@ -222,6 +225,8 @@ LowerTypes :: [].{
 		# Each string constant's address in memory, by its text.
 		constants : Dict(Str, U64),
 		routines : U64,
+		# The first of Strings.roc's reads, the module's last routines.
+		reads : U64,
 		imported : U64,
 		# The top-level constants, by slot.
 		top_constants : Dict(U64, TopConstant),
@@ -404,6 +409,8 @@ LowerTypes :: [].{
 		# Each string constant's address, by its text.
 		constants : Dict(Str, U64),
 		routines : U64,
+		# The first of Strings.roc's reads, after Arguments.roc's routines.
+		reads : U64,
 		# The module's imports' count (`program_module`'s): code k is function
 		# `imported` + k.
 		imported : U64,
@@ -577,6 +584,7 @@ LowerTypes :: [].{
 		ArrayPush => "an array's `push`"
 		ArrayJoin => "an array's `join`"
 		TextSlice => "a string's `slice`"
+		TextRead(name) => "a string's `${name}`"
 		Object(_) | Scalar(_) => "an object"
 		Function(_) => "a function"
 		Console => "console"

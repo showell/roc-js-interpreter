@@ -14,6 +14,7 @@ import Classes
 import Fields
 import Math
 import Objects
+import StringLayout
 import Strings
 import Wasm
 import LowerTypes
@@ -333,6 +334,10 @@ LowerInstructions :: [].{
 				place = slot + 1
 				items = match (LowerStack.held_by(ready, slot), LowerStack.held_by(ready, place)) {
 					(HoldsArray(found), HoldsNumber) => found
+					(HoldsText, HoldsNumber) => {
+						walked = text_step(context, { ready, slot, kinds })
+						return Ok(walked)
+					}
 					_ => return Err("a `for ... of` of a value but an array")
 				}
 				kind = LowerHeap.item_kind(context, items)?
@@ -383,6 +388,65 @@ LowerInstructions :: [].{
 			taken_kinds: taken,
 			fall_kinds: fall,
 		})
+	}
+}
+
+## A `for ... of` of a string's step: the string in `slot`, its place, a
+## count of bytes as a number, in the slot after. Past its last byte the
+## jump is taken; before it, the character there (Strings.roc's
+## `character`, 1 or 2 UTF-16 units, as JavaScript's walk by code point
+## gives) is set into the local of the depth it takes, and the place moved
+## past its bytes.
+text_step : Context,
+{
+	ready : Low,
+	slot : U64,
+	kinds : List(Kind),
+} -> {
+	low : Low,
+	taken_kinds : List(Kind),
+	fall_kinds : List(Kind),
+}
+text_step = |context, { ready, slot, kinds }| {
+	place = slot + 1
+	size = kinds.len()
+	past = LowerStack.depth_local(ready, { depth: size + 1, kind: Boolean })
+	item = LowerStack.depth_local(ready, { depth: size, kind: Text })
+	bytes = { align: 3, offset: StringLayout.bytes_offset }
+	step = [
+		LocalGet(place),
+		LocalGet(slot),
+		I32WrapI64,
+		I64Load(bytes),
+		F64ConvertI64U,
+		F64Ge,
+		LocalTee(past),
+		I32Eqz,
+		If(Empty),
+		LocalGet(slot),
+		LocalGet(place),
+		I32TruncF64U,
+		Call(context.reads + Strings.character_routine),
+		LocalTee(item),
+		I32WrapI64,
+		I64Load(bytes),
+		F64ConvertI64U,
+		LocalGet(place),
+		F64Add,
+		LocalSet(place),
+		End,
+		LocalGet(past),
+	]
+	fall = kinds.append(Text)
+	stack = fall.map(|kind| { kind, held: LowerStack.resting(kind) })
+	{
+		low: {
+			..ready,
+			stack_entries: stack,
+			out: ready.out.concat(step),
+		},
+		taken_kinds: kinds,
+		fall_kinds: fall,
 	}
 }
 
@@ -647,6 +711,9 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 			Ok({ kind: Text, .. }) if name == "slice" => Ok(
 				LowerStack.push(low, { kind: TextSlice, instructions: [] }),
 			)
+			Ok({ kind: Text, .. }) if LowerCalls.is_text_read(name) => Ok(
+				LowerStack.push(low, { kind: TextRead(name), instructions: [] }),
+			)
 			# An instance's method, by its class's table: the instance stays under
 			# it, the call's receiver.
 			Ok({ kind: Object(shape), .. }) =>
@@ -687,6 +754,8 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 			LowerCalls.join_lowered(context, { low, count: site.count })
 		} else if LowerCalls.is_called_kind(low, { count: site.count, kind: TextSlice }) {
 			LowerCalls.slice_lowered(low, { count: site.count })
+		} else if LowerCalls.is_called_kind(low, { count: site.count, kind: TextRead(name) }) {
+			LowerCalls.read_lowered(context, { low, name, count: site.count })
 		} else {
 			LowerCalls.log_values({ low, name, count: site.count })
 		}
@@ -878,6 +947,7 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 	IterStart(_) =>
 		match low.stack_entries.last() {
 			Ok({ kind: Array(_), .. }) => Ok(low)
+			Ok({ kind: Text, .. }) => Ok(low)
 			Ok({ kind, .. }) => Err("a `for ... of` of ${LowerTypes.kind_said(kind)}")
 			Err(_) => crash "LowerInstructions.instruction_lowered: a value to walk"
 		}
