@@ -1153,8 +1153,8 @@ KavaTypingExpressions :: [].{
 		},
 	)
 
-	## A call's count, held for a method of an array kava inferred, as a
-	## typed array's is. A receiver of no proved kind is held by the
+	## A call's count for a method of an array, typed or inferred, held to
+	## the array's arity. A receiver of no proved kind is held by the
 	## method's name, in KavaRules.arity_held.
 	array_counted : KavaTypingSweep.Sweep,
 	{ method : Str, arguments : List(Ast.Element), at : Ast.Where } -> KavaTypingSweep.Sweep
@@ -2587,13 +2587,20 @@ KavaTypingExpressions :: [].{
 			},
 		)
 		match method {
-			# `read`, so the call's count is held (KavaCoercions.arity_fault).
+			# A stored value is held to the item type where it is stored (a record
+			# written there takes the item's type), and the call's count is held.
 			"push" => (
-				KavaTypingExpressions.hold_stores(read, { item_type: item, arguments }),
+				KavaTypingExpressions.hold_stores(
+					KavaTypingExpressions.array_counted(walk, { method, arguments, at }),
+					{ item_type: item, arguments },
+				),
 				Declared(Whole64),
 			)
 			"unshift" => (
-				KavaTypingExpressions.hold_stores(read, { item_type: item, arguments }),
+				KavaTypingExpressions.hold_stores(
+					KavaTypingExpressions.array_counted(walk, { method, arguments, at }),
+					{ item_type: item, arguments },
+				),
 				Declared(Whole64),
 			)
 			# `fill` takes exactly its value (KavaCoercions.arity_fault): with none,

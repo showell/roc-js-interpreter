@@ -576,7 +576,7 @@ layout_program = |used|
 ## and a field read gives one no maker made. (Plants: an allow-list entry
 ## dropped fails the first; a field read let through fails the last.)
 expect {
-	laid = layout_program("  a[1] = a[0];\n  console.log(a.length, a.join(), a);")
+	laid = layout_program("  a[1] = a[0];\n  console.log(a.length, a.join(\",\"), a);")
 	stored = Str.concat("  const o: { f: boolean[] } = { f: a };\n", "  console.log(o.f.length);")
 	layout_miss(laid) == Err(LaidOut)
 		and layout_miss(layout_program("  for (const f of a) console.log(f);")) == Err(LaidOut)

@@ -247,8 +247,8 @@ KavaProgram :: [].{
 
 	## A typed array's copies and a typed literal's readers, the places an
 	## expect below names by line and column: a destructuring's rest, a
-	## Set's source, a spread literal's source (in a literal and in a
-	## `push`), and two literals kept beside them.
+	## Set's source, a spread literal's source, and two literals kept beside
+	## them (a `push` takes one plain value, so it spreads none).
 	proved_copies_program : Str
 	proved_copies_program = Str.join_with(
 		[
@@ -256,7 +256,7 @@ KavaProgram :: [].{
 			"const [first, ...rest] = cells;",
 			"const seen: Set<i32> = new Set([1, 2]);",
 			"const more: boolean[] = [...[false], true];",
-			"more.push(...[true]);",
+			"more.push(true);",
 			"const kept: boolean[] = [false];",
 			"console.log(first, rest, seen.size, more, kept);",
 		],

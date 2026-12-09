@@ -13,7 +13,7 @@ function reads(xs: i64[]): i64 cost quadratic(xs.length) {
   for (let i: i64 = 0; i < xs.length; i++) {
     t += xs[i] + length_of(xs) + measured();
     if (xs.includes(i)) out.push(i);
-    const seen: Set<i64> = new Set([...xs]);
+    const seen: Set<i64> = new Set(xs.slice(0, xs.length));
     t += seen.size;
   }
   return t + out.length;
