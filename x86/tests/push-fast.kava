@@ -30,7 +30,7 @@ console.log(total);
 
 // Doubles past 32 bits, NaN and the infinities into an integer array.
 const wide = [0];
-pushed(wide, 2 ** 31);
+pushed(wide, 2147483648);
 pushed(wide, NaN);
 pushed(wide, -Infinity);
 pushed(wide, undefined);

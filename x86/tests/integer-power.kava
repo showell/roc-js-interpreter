@@ -1,0 +1,10 @@
+// `**`, kava's integer power (kava/LANGUAGE.md, 2.2), as x86 lowers it:
+// its operands typed, two i32s or two i64s, or one with an integer literal.
+// It was operators.kava's, before kava refused `**` in an untyped program.
+const two: i32 = 2;
+const three: i32 = 3;
+const wide: i64 = 2;
+console.log(two ** 10, 2 ** 3 ** two, -(two ** 2), three ** 0, (-three) ** 3, wide ** 52, 0 ** two);
+let n: i32 = 1;
+for (let i: i32 = 0; i < 5; i++) n = n * 2 ** i;
+console.log(n);
