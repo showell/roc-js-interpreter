@@ -68,6 +68,45 @@ import js.Lexer
 KavaTyping :: [].{
 
 	## The program's types judged: the traps found, or the first fault.
+	## The powers every program is held to, typed or not, the rules' one home
+	## for powers read from the tokens (LANGUAGE.md, 2.2): `**` is an
+	## integer power alone, so `Math.pow`, a power of numbers, is refused
+	## everywhere, and so is `**` in a program the type rules don't judge
+	## (`unjudged`): one with no types holds no i32 and no i64, not even a
+	## literal, which takes a type only from a typed place. A judged
+	## program's `**` is the type rules' (KavaTypingExpressions.operation).
+	powers_held : KavaState.State, Bool -> Try({}, Lexer.Fault)
+	powers_held = |reader, unjudged| {
+		allowed = KavaTypingSyntax.power_allowed
+		kind_at = |at| KavaState.token_at(reader, at).kind
+		var $at = 0
+		while $at < reader.tokens.len() {
+			token = KavaState.token_at(reader, $at)
+			is_operator = token.kind == Punct("**") or token.kind == Punct("**=")
+			is_math_pow = token.kind == Name("Math")
+				and $at + 2 < reader.tokens.len()
+				and kind_at($at + 1) == Punct(".")
+				and kind_at($at + 2) == Name("pow")
+			if is_math_pow {
+				return Err({
+					why: "type: `Math.pow` isn't an integer power: ${allowed}",
+					line: token.line,
+					column: token.column,
+				})
+			}
+			if is_operator and unjudged {
+				untyped = "a program with no types holds no i32 or i64"
+				return Err({
+					why: "type: this `**` isn't an integer power, since ${untyped}: ${allowed}",
+					line: token.line,
+					column: token.column,
+				})
+			}
+			$at = $at + 1
+		}
+		Ok({})
+	}
+
 	found_in : KavaState.State, Ast.Program -> Try(KavaTypingProved.Proved, Lexer.Fault)
 	found_in = |reader, tree| {
 		for met in reader.uses {
@@ -83,23 +122,10 @@ KavaTyping :: [].{
 		uses_conversion = reader.uses.any(|met| KavaTypingShapes.reserved.contains(met.name))
 		has_types = !reader.typed_names.is_empty() or !reader.signatures.is_empty()
 		is_untyped = !has_types and reader.typed_fields.is_empty()
-		if is_untyped and !uses_conversion {
-			# `**` is an integer power alone, in every program (LANGUAGE.md,
-			# 2.2): a program with no types holds no i32 and no i64, not even
-			# a literal, which takes a type only from a typed place.
-			is_power = |token| token.kind == Punct("**") or token.kind == Punct("**=")
-			return match reader.tokens.find_first(is_power) {
-				Ok(power) => {
-					untyped = "a program with no types holds no i32 or i64"
-					allowed = KavaTypingSyntax.power_allowed
-					Err({
-						why: "type: this `**` isn't an integer power, since ${untyped}: ${allowed}",
-						line: power.line,
-						column: power.column,
-					})
-				}
-				Err(NotFound) => Ok(KavaTypingProved.nothing_proved)
-			}
+		is_unjudged = is_untyped and !uses_conversion
+		KavaTyping.powers_held(reader, is_unjudged)?
+		if is_unjudged {
+			return Ok(KavaTypingProved.nothing_proved)
 		}
 		placed = |index| {
 			here = KavaState.token_at(reader, index)

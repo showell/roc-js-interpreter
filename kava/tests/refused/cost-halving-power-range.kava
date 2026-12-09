@@ -1,7 +1,7 @@
-// refused: cost: the loop at line 5 walks `toI64(Math.floor(Math.pow(1.004, toNumber(xs.length))))`, so kava can't trace it to a size the claim `xs.length` names: walk a parameter or a local by name (line 5, column 3)
+// refused: cost: the loop at line 5 walks `toI64(Math.floor(Math.exp(toNumber(xs.length) / 250)))`, so kava can't trace it to a size the claim `xs.length` names: walk a parameter or a local by name (line 5, column 3)
 function main(xs: i64[]): i64 cost logarithmic(xs.length) {
   let lo: i64 = 0;
-  let hi: i64 = toI64(Math.floor(Math.pow(1.004, toNumber(xs.length))));
+  let hi: i64 = toI64(Math.floor(Math.exp(toNumber(xs.length) / 250)));
   while (lo < hi) {
     const mid = divTrunc(lo + hi, 2);
     if (mid < 0) hi = mid - 1; else lo = mid + 1;
