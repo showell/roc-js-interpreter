@@ -209,7 +209,11 @@ KavaContracts :: [].{
 	## Each integer parameter's interval at its function's entry that a
 	## proved `requires` narrows (`entry_ranges`), by its function's
 	## definition's place and the parameter's name.
-	Entries : Dict(Ast.Where, Dict(Str, KavaContracts.Bounds))
+	RequiredRanges : Dict(Ast.Where, KavaContracts.ParameterRanges)
+
+	## Each integer parameter's interval at its function's entry, by its
+	## name (`entry_ranges`).
+	ParameterRanges : Dict(Str, KavaContracts.Bounds)
 
 	## Each contract of the program proved, with the intervals its
 	## `requires` give its parameters at entry, or the first refusal.
@@ -217,7 +221,7 @@ KavaContracts :: [].{
 		reader : KavaState.State,
 		tree : Ast.Program,
 		bindings : KavaBindings.Bindings,
-	} -> Try(KavaContracts.Entries, Lexer.Fault)
+	} -> Try(KavaContracts.RequiredRanges, Lexer.Fault)
 	proved_in = |{ reader, tree, bindings }| {
 		if reader.contracted_functions.is_empty() {
 			return Ok(Dict.empty())
@@ -404,20 +408,20 @@ KavaContracts :: [].{
 		}
 		_ = KavaContracts.walk_statements(KavaContracts.knowing_nothing(context), tree.statements)?
 		# Every call of each was proved above, so each entry's interval holds.
-		var $entries = Dict.empty()
+		var $narrowed = Dict.empty()
 		for written in $pending {
 			definition = written.definition
 			match context.by_site.get(KavaContracts.site_key(definition.at)) {
 				Ok(contract) if !contract.required.is_empty() => {
 					ranges = KavaContracts.entry_ranges(context, definition)
 					if !ranges.is_empty() {
-						$entries = $entries.insert(definition.at, ranges)
+						$narrowed = $narrowed.insert(definition.at, ranges)
 					}
 				}
 				_ => {}
 			}
 		}
-		Ok($entries)
+		Ok($narrowed)
 	}
 
 	## Each top-level `const` whose value is one integer, from literals and
@@ -2251,7 +2255,7 @@ KavaContracts :: [].{
 	## (KavaTypes.integer_range), met with that range. A clause that names
 	## two parameters, an `||` or a parameter of no integer type leaves the
 	## type's range, so it gives none.
-	entry_ranges : KavaContracts.Context, Ast.FunctionDefinition -> Dict(Str, KavaContracts.Bounds)
+	entry_ranges : KavaContracts.Context, Ast.FunctionDefinition -> KavaContracts.ParameterRanges
 	entry_ranges = |context, definition| {
 		known = KavaContracts.entry_known(context, definition)
 		key = KavaContracts.site_key(definition.at)

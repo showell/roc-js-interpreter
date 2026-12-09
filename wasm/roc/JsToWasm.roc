@@ -262,9 +262,7 @@ typed_tree = |{ file, text }| {
 					traps: KavaProved.traps(read.traps),
 					integers: LoweringBasics.kava_integers(kinds.bindings),
 					kinds: LoweringBasics.kava_kinds(kinds),
-					signatures: LoweringBasics.kava_signatures(
-						KavaProved.signatures(read.typing, read.entries),
-					),
+					signatures: LoweringBasics.kava_signatures(KavaProved.signatures(read)),
 				},
 				typing: read.typing,
 			})

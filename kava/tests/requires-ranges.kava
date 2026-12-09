@@ -1,6 +1,6 @@
 // A proved `requires` narrows its parameter where js-x86 starts the
 // function's walk (Lowering.roc's `parameter_kind`, reading kava's
-// KavaContracts `entry_ranges`): kava proved it at every call, so the
+// KavaContracts' `entry_ranges`): kava proved it at every call, so the
 // remainders below are done unsigned or narrow from it alone. Each shape is
 // beside a near miss that stays signed, its remark held in the golden
 // beside it (x86/remarks.shale).

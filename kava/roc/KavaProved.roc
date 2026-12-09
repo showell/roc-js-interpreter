@@ -9,6 +9,7 @@
 import js.Ast
 import js.Lexer
 import KavaFacts
+import KavaProgram
 import KavaTypes
 import KavaTypingProved
 
@@ -65,29 +66,29 @@ KavaProved :: [].{
 			{
 				name : Str,
 				kind : Try(KavaProved.Kind, [NoKind]),
-				entry : Try({ low : I64, high : I64 }, [TypeOnly]),
+				required_range : Try({ low : I64, high : I64 }, [TypeOnly]),
 			},
 		),
 	}
 
-	## Each function's signature, as `KindedSignature` places it, with the
-	## entry intervals KavaProgram's Read carries (`entries`).
-	signatures : KavaTypingProved.Proved, Dict(Ast.Where, Dict(Str, { low : I64, high : I64 })) -> List(KavaProved.KindedSignature)
-	signatures = |typing, entries|
-		typing.signatures.to_list().map(
+	## Each function's signature in a program read, as `KindedSignature`
+	## places it, with the entry intervals its `required_ranges` carry.
+	signatures : KavaProgram.Read -> List(KavaProved.KindedSignature)
+	signatures = |read|
+		read.typing.signatures.to_list().map(
 			|(at, { name: _, parameters, result: _ })| {
-				narrowed = entries.get(at) ?? Dict.empty()
+				narrowed = read.required_ranges.get(at) ?? Dict.empty()
 				proved = parameters.map(
 					|{ name, proof }| {
 						kind = match proof {
 							Proved(shape) => kind_of_type(shape)
 							Unknown => Err(NoKind)
 						}
-						entry = match narrowed.get(name) {
+						required_range = match narrowed.get(name) {
 							Ok(range) => Ok(range)
 							Err(_) => Err(TypeOnly)
 						}
-						{ name, kind, entry }
+						{ name, kind, required_range }
 					},
 				)
 				{ at, parameters: proved }

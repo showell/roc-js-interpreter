@@ -2050,8 +2050,11 @@ items_setup = |program, { versions, limits, proved }| {
 	statics = KnownFunctions.statics_of(program, makers)
 	known = { program, makers, statics }
 	methods = MethodTables.method_tables(known)
-	typed_by_code = LoweringBasics.typed_parameters_of(program, proved.signatures)
-	entry_by_code = LoweringBasics.entry_ranges_of(program, proved.signatures)
+	signed_by_code = LoweringBasics.signatures_by_code(program, proved.signatures)
+	typed_by_code = signed_by_code.map(|parameters| parameters.map(|parameter| parameter.kind))
+	entry_by_code = signed_by_code.map(
+		|parameters| parameters.map(|parameter| parameter.required_range),
+	)
 	trying = program.codes.any(
 		|code|
 			code.ops.any(
@@ -2752,7 +2755,7 @@ parameter_kind = |context, slot| {
 	# parameters, its range the type's met with what the calls pass (every
 	# call is direct and passes an `Integer`, `integer_arguments`), and with
 	# the interval a proved `requires` gives it at entry, which kava proved
-	# at every call (LoweringBasics.Signature's `entry`); any other proved
+	# at every call (LoweringBasics.Signature's `required_range`); any other proved
 	# kind narrows a `Value` and meets an array of another layout
 	# (LoweringBasics.proved_parameter).
 	typed = (context.typed_codes.get(context.index) ?? []).get(slot)

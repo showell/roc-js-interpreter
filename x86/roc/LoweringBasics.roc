@@ -167,7 +167,8 @@ LoweringBasics :: [].{
 		# JavaScript, or a code with no signature.
 		typed_codes : List(List(LoweringBasics.Kind)),
 		# Each code's parameters' intervals at entry that a proved `requires`
-		# narrows (`entry_ranges_of`), by the code, as `typed_codes`.
+		# narrows (`Signature`'s `required_range`), by the code, as
+		# `typed_codes`; `Err(TypeOnly)` for each other parameter.
 		entry_codes : List(List(Try(IntegerSlots.TypeRange, [TypeOnly]))),
 		# The kinds kava's types prove of the values operations, cells and
 		# `for ... of` items give (`ProvedKinds`); none for JavaScript.
@@ -327,14 +328,14 @@ LoweringBasics :: [].{
 			|{ at, parameters }| {
 				at,
 				parameters: parameters.map(
-					|{ name, kind, entry }| {
+					|{ name, kind, required_range }| {
 						name,
 						kind: match kind {
 							Ok(Whole(range)) => Integer(range)
 							Ok(named) => kava_kind(named)
 							Err(NoKind) => Value
 						},
-						entry,
+						required_range,
 					},
 				),
 			},
@@ -362,7 +363,7 @@ LoweringBasics :: [].{
 	## where kava's rules proved what a guard would test (Lowering's
 	## `parameter_kind`).
 	##
-	## **A PROVED `requires` NARROWS ITS PARAMETER AT ENTRY** (`entry`, kava's
+	## **A PROVED `requires` NARROWS ITS PARAMETER AT ENTRY** (`required_range`, kava's
 	## KavaContracts' `entry_ranges`): where the parameter holds an
 	## `Integer`, the walk starts it at that interval met with what its calls
 	## pass (Lowering's `parameter_kind`). Its type's range stays the slot's,
@@ -373,7 +374,7 @@ LoweringBasics :: [].{
 			{
 				name : Str,
 				kind : LoweringBasics.Kind,
-				entry : Try(IntegerSlots.TypeRange, [TypeOnly]),
+				required_range : Try(IntegerSlots.TypeRange, [TypeOnly]),
 			},
 		),
 	}
@@ -520,16 +521,6 @@ LoweringBasics :: [].{
 			|parameters| parameters.map(|parameter| parameter.kind),
 		)
 
-	## Each code's parameters' intervals at entry that a proved `requires`
-	## narrows (`Signature`'s `entry`), as `typed_parameters_of` places the
-	## signatures: `Err(TypeOnly)` for each other parameter.
-	entry_ranges_of :
-		Bytecode.Program, List(LoweringBasics.Signature) -> List(List(Try(IntegerSlots.TypeRange, [TypeOnly])))
-	entry_ranges_of = |program, signatures|
-		LoweringBasics.signatures_by_code(program, signatures).map(
-			|parameters| parameters.map(|parameter| parameter.entry),
-		)
-
 	## Each code's signature's parameters, as `typed_parameters_of` says
 	## which code a signature is; none for a code with none.
 	signatures_by_code : Bytecode.Program,
@@ -538,7 +529,7 @@ LoweringBasics :: [].{
 			{
 				name : Str,
 				kind : LoweringBasics.Kind,
-				entry : Try(IntegerSlots.TypeRange, [TypeOnly]),
+				required_range : Try(IntegerSlots.TypeRange, [TypeOnly]),
 			},
 		),
 	)
