@@ -1,0 +1,6 @@
+lowering plain: rule integer-items refused (numbers escape): 3 passes, 9 walks (8 walked, 1 kept, 0 trailed)
+lowering plain: rule number-items kept: 5 passes, 15 walks (7 walked, 5 kept, 3 trailed)
+versioning: no loops
+total: 1 setups, 2 runs, 8 passes, 24 walks (15 walked, 6 kept, 3 trailed)
+refused: 1 runs, 3 passes, 9 walks (8 walked, 1 kept, 0 trailed)
+posts: beside (2 tries, 64 units passed with the program, 63 from the start)

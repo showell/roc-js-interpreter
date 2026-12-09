@@ -1,0 +1,7 @@
+lowering counted: rule integer-items refused (f0: the program, instruction 9: an array of numbers may escape here): 2 passes, 2 walks (2 walked, 0 kept, 0 trailed)
+lowering counted: rule number-items refused (f0: the program, instruction 9: an array of numbers may escape here): 2 passes, 2 walks (2 walked, 0 kept, 0 trailed)
+lowering counted: rule any-items kept: 1 passes, 1 walks (1 walked, 0 kept, 0 trailed)
+versioning: 1 loops kept: 1 passes, 1 walks (1 walked, 0 kept, 0 trailed)
+total: 2 setups, 4 runs, 6 passes, 6 walks (6 walked, 0 kept, 0 trailed)
+refused: 2 runs, 4 passes, 4 walks (4 walked, 0 kept, 0 trailed)
+posts: beside (2 tries, 68 units passed with the program, 63 from the start)

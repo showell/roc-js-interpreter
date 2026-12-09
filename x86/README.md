@@ -187,8 +187,11 @@ Tools no tier runs, by hand from the root (each header says more):
     shale x86/buildtime.shale parts=phases                            # where js-x86's build time goes, phase by phase
     shale x86/loop_heads.shale                                        # the analysis's CPU against a function's loop heads, n = 8 to 64
     shale tools/profile.shale --args-stdin                            # callgrind's profile of a compile, by Roc function name (exe=js-x86, args=, program=, label= on stdin)
+    shale x86/lowering_work.shale program=benchmark_races/rocco/rocco.js   # the lowering's work, kept and thrown away (count=1 adds the compile's instructions)
 
 `tools/profile.shale` says where a compile's instructions go, function by function, named as the Roc source names them (`Lower.lower_expr`): callgrind on js-x86, js-to-wasm or any Roc-built program, self cost exact, inclusive for direction only. Its header has the launches and what to trust.
+
+**The lowering's work.** `js-x86 "<program>" work` (`roc/LoweringWork.roc`) prints, as facts the lowering carries on its result rather than a profiler's guess, each lowering it tried (the program counted, inlined, scalar replaced), each rule for arrays of numbers it ran, kept or refused and why (the refusal as the passes decided it), its passes and its codes' walks (walked anew, kept from the pass before, taken from the rule before's), Versioning's loops and its lowering's outcome, the totals, the refused runs' totals, and how the post-passes ran. `x86/lowering_work.shale` prints it for one program, or holds a small set (one program an outcome) to its goldens in x86/lowering_work/. It is not in `views`: no tier reads it.
 
 The races against Roc live in [benchmark_races/](../benchmark_races/README.md): their scripts, the ladder ([LADDER.md](../benchmark_races/LADDER.md)) and each race's folder; [RACES.md](../RACES.md) says where each stands. The cost tools are in [COST.md](COST.md). How js-x86 allocates less, the lanes built and those left, is [ALLOCATION.md](ALLOCATION.md); the repository's [QUEUE.md](../QUEUE.md) lists all pending compiler work.
 
