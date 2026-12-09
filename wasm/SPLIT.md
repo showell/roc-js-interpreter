@@ -44,6 +44,8 @@ The walk does keep the answer, though. `code_walk` inserts the state at every re
 
 ### The lowering
 
+A dated snapshot, as of master 7a881fc: the modules below have changed since (js-x86's lowering now decides, then emits, 2026-12), so their line numbers and names are history.
+
 | module | lines | class | what is tangled |
 |---|---|---|---|
 | LoweringBasics | 1,346 | mixed | `Kind`, `Slot`, `State`, `Context`, `Versions`, `Kept` (:31 to :186), `met_kind` (:224), and the whole integer-range algebra (`integer_arithmetic` :310, `integer_floor_quotient` :333, `bitwise_kind` :380, `integer_stepped` :409, :1011 to :1226) are pure. `Site` (:434) holds only bytecode facts too. `HoistedArray` (:473) holds `X86.Mem`; `slot_place` (:572) and `stack_place` (:580) fix the frame below `rbp`; `Lowered` (:529) holds `Assembly.Statement`s; `integer_converted_items` (:275), `copy_items`, `constant_items`, `store_items`, `load_items`, `truth_items`, `update_items` and the rest (:620 to :1000) emit. |

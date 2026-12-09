@@ -155,7 +155,7 @@ words reuse that rule, its hull and its retries: no second range analysis.
 laid : [Boxed, Words64] })`. An `i64[]` literal kept as words is
 `Integers({ ..hull, laid: Words64 })` under the IntegerItems rule and
 `Array(Words64)` under a weaker one. Each reader of `Integers` (the
-`holds_numbers` arms, `item_integer`) asks `laid`; a words one reads through
+`holds_numbers` arms, `item_made`) asks `laid`; a words one reads through
 `RawArrays.lowering_of(Words64)`, its item cut to the hull
 (`LoweringBasics.integer_within_type`). What falls back is the rule's own
 (a store or push outside the hull, a parameter at another range): the array

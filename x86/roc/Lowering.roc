@@ -317,18 +317,20 @@ Lowering :: [].{
 			},
 		),
 
-		## A slot's value copied into another as `made` says
-		## (`slot_copy_items`): a guard's copy into its fast slot, or the
-		## top's store into its slot.
-		SlotCopied(ExitCopy),
+		## A value copied into a slot as `made` says (`slot_copy_items`): a
+		## slot's into its fast slot, by a guard, or the stack's top, by a
+		## store.
+		SlotCopied(PlaceCopy),
 
 		## A versioned loop's exit: the fast slots copied back (`copies`),
 		## then the jump to `target`.
-		LoopExited({ copies : List(ExitCopy), target : Str }),
+		LoopExited({ copies : List(PlaceCopy), target : Str }),
 
 		## A `boolean[]`'s byte at `index` of `receiver` tested where it lies,
 		## a zero jumping to `target`; its slow way kava's `trap` throw
 		## (TypedLowering's `read_throw`), or the layout's stop.
+		## The emitter looks the layout's lowering up (`RawArrays.lowering_of`):
+		## a `RawLowering` holds closures, which a plan, plain data, can't.
 		ByteTested(
 			{
 				access : IndexLowering.ItemAccess,
@@ -370,9 +372,9 @@ Lowering :: [].{
 			},
 		),
 
-		## An array literal of the items at `item_places`, made at the element kind
-		## `element_kind` says (`literal_element`), at `place`, the first
-		## item's.
+		## An array literal of the items at `item_places`, made at the
+		## element kind `element_kind` says (`literal_element`), at `place`,
+		## the first item's.
 		ArrayMade(
 			{
 				item_places : List(X86.Mem),
@@ -531,6 +533,8 @@ Lowering :: [].{
 		## `step` says: a raw layout's, a boxed array's (its double
 		## `MadeInteger` from an array of whole numbers), or the runtime's
 		## `Live` walk.
+		## The emitter looks the layout's lowering up (`RawArrays.lowering_of`):
+		## a `RawLowering` holds closures, which a plan, plain data, can't.
 		WalkStepped(
 			{
 				slot : U64,
@@ -584,21 +588,22 @@ Lowering :: [].{
 		CellCopied({ cell : X86.Mem }),
 
 		## `a[i]++` and its kin: the runtime's read, step by the double
-		## `delta`'s bits and write, the index's `conversion` first; `fixity`
-		## 0 for postfix, 1 for prefix; the answer in the receiver's place.
+		## `delta`'s bits and write, the index's `conversion` first, the old
+		## value the answer (`Postfix`) or the new (`Prefix`), in the
+		## receiver's place.
 		IndexUpdated(
 			{
 				receiver : X86.Mem,
 				index : X86.Mem,
 				delta : I64,
-				fixity : I64,
+				fixity : [Postfix, Prefix],
 				conversion : IndexConversion,
 			},
 		),
 
 		## `slot += n` of two known numbers: the sum stored at `slot_place`
 		## and at `top`.
-		NumberAppended({ slot_place : X86.Mem, top : X86.Mem }),
+		NumberAddedToSlot({ slot_place : X86.Mem, top : X86.Mem }),
 
 		## `-` of the `Integer` at `place`, in its place.
 		IntegerNegated({ place : X86.Mem }),
@@ -649,12 +654,12 @@ Lowering :: [].{
 		## A throw of the value at `place`.
 		Thrown({ place : X86.Mem }),
 
-		## A Map or a Set (`collection`, 0 or 1) made of its argument
+		## A Map (`MapMade`) or a Set (`SetMade`) made of its argument
 		## (`Argument`, or `undefined`), at `place`.
 		CollectionMade(
 			{
 				given : [NoArgument, Argument(X86.Mem)],
-				collection : I64,
+				collection : [MapMade, SetMade],
 				place : X86.Mem,
 			},
 		),
@@ -663,6 +668,8 @@ Lowering :: [].{
 		## with room for its `count` items, from the stack's place `base`,
 		## each item, of its kind in `item_kinds`, made its layout's; the
 		## array in the first item's place.
+		## The emitter looks the layout's lowering up (`RawArrays.lowering_of`):
+		## a `RawLowering` holds closures, which a plan, plain data, can't.
 		RawMade(
 			{
 				layout : ItemLayouts.ItemLayout,
@@ -674,6 +681,8 @@ Lowering :: [].{
 
 		## An item of an array laid out as `layout` read in line, its slow
 		## way kava's `trap` throw, or the layout's stop.
+		## The emitter looks the layout's lowering up (`RawArrays.lowering_of`):
+		## a `RawLowering` holds closures, which a plan, plain data, can't.
 		RawRead(
 			{
 				layout : ItemLayouts.ItemLayout,
@@ -689,6 +698,8 @@ Lowering :: [].{
 		## value then in the receiver's place; its slow way kava's store test
 		## (`trap`), the index's `conversion` and the layout's append, which
 		## the loops' kept facts follow (`refresh`).
+		## The emitter looks the layout's lowering up (`RawArrays.lowering_of`):
+		## a `RawLowering` holds closures, which a plan, plain data, can't.
 		RawWritten(
 			{
 				layout : ItemLayouts.ItemLayout,
@@ -1185,16 +1196,22 @@ Lowering :: [].{
 				Emit.call(Runtime.new_cell),
 				Emit.store(cell, Rax),
 			]
-			IndexUpdated({ receiver, index, delta, fixity, conversion }) =>
+			IndexUpdated({ receiver, index, delta, fixity, conversion }) => {
+				# The runtime's number of the fixity.
+				fixity_number = match fixity {
+					Postfix => 0
+					Prefix => 1
+				}
 				index_conversion_items(conversion).concat([
 					Emit.load(Rdi, receiver),
 					Emit.load(Rsi, index),
 					Emit.imm(Rdx, delta),
-					Emit.imm(Rcx, fixity),
+					Emit.imm(Rcx, fixity_number),
 					Emit.call(Runtime.update_index),
 					Emit.store(receiver, Rax),
 				])
-			NumberAppended({ slot_place, top }) => [
+			}
+			NumberAddedToSlot({ slot_place, top }) => [
 				Instruction(MovsdLoad({ to: Xmm0, from: slot_place })),
 				Instruction(MovsdLoad({ to: Xmm1, from: top })),
 				Instruction(
@@ -1271,9 +1288,14 @@ Lowering :: [].{
 					NoArgument => Emit.imm(Rsi, Boxing.undefined_bits)
 					Argument(from) => Emit.load(Rsi, from)
 				}
+				# The runtime's number of the collection.
+				collection_number = match collection {
+					MapMade => 0
+					SetMade => 1
+				}
 				[
 					argument,
-					Emit.imm(Rdi, collection),
+					Emit.imm(Rdi, collection_number),
 					Emit.call(Runtime.new_collection),
 					Emit.store(place, Rax),
 				]
@@ -5019,15 +5041,16 @@ int32_kind_tested_items = |failed|
 SideExit : {
 	label : Str,
 	converted : List(X86.Mem),
-	copies : List(ExitCopy),
+	copies : List(PlaceCopy),
 	target : U64,
 	sent : LoweringBasics.State,
 }
 
-## A fast slot's place copied back to its own (`made`): as it is
-## (`Moved`), its `Integer` made a double (`Doubled`), or a number made the
-## integer an integer slot holds (`Truncated`).
-ExitCopy : {
+## A value at `from` copied to `to` as `made` says: as it is (`Moved`), its
+## `Integer` made a double (`Doubled`), or a number made the integer an
+## integer slot holds (`Truncated`). A side exit's copies are each a fast
+## slot's back to its own.
+PlaceCopy : {
 	from : X86.Mem,
 	to : X86.Mem,
 	made : [Moved, Doubled, Truncated],
@@ -5072,7 +5095,7 @@ side_exit_statements = |exit|
 ExitCode : {
 	label : Str,
 	converted : List(X86.Mem),
-	copies : List(ExitCopy),
+	copies : List(PlaceCopy),
 	target : Str,
 }
 
@@ -5099,7 +5122,7 @@ exit_copies : LoweringBasics.Site,
 	state : LoweringBasics.State,
 	copies : List(LoweringBasics.SlotCopy),
 	generic_integers : List(U64),
-} -> { copies : List(ExitCopy), state : LoweringBasics.State }
+} -> { copies : List(PlaceCopy), state : LoweringBasics.State }
 exit_copies = |site, { state, copies, generic_integers }| {
 	var $made = []
 	var $slots = state.slots
@@ -5162,7 +5185,7 @@ slot_copy_items = |{ from, to, made }|
 	}
 
 ## The code of a side exit's or a loop exit's copies (`exit_copies`).
-exit_copies_items : List(ExitCopy) -> List(Assembly.Statement)
+exit_copies_items : List(PlaceCopy) -> List(Assembly.Statement)
 exit_copies_items = |copies| {
 	var $items = []
 	for copy in copies {
@@ -5296,7 +5319,8 @@ fast_before = |site, { instruction, state, fast }| {
 
 ## The state transfer of `fast_before`: the state after, and the store it
 ## tests (`Tested`): the place of the value stored, whether its tag is
-## tested (`TagTested`) or known (`TagKnown`), and the side exit taken when it isn't an Int32 array.
+## tested (`TagTested`) or known (`TagKnown`), and the side exit taken
+## when it isn't an Int32 array.
 FastBefore : {
 	test : [
 		Tested(
@@ -7644,23 +7668,15 @@ raw_written = |site, { lowering, instruction, state, checked }| {
 	)
 }
 
-## How an item just read from an array of numbers is made: from an array
-## of whole numbers, its double made the `Integer` it is (`MadeInteger`,
-## exact: every item is a whole number within its range), else kept the
-## known number it is (`KeptDouble`).
-item_made : LoweringBasics.Kind -> [MadeInteger, KeptDouble]
+## How an item just read from an array of numbers is made, and its kind:
+## from an array of whole numbers, its double made the `Integer` it is
+## (`MadeInteger`, exact: every item is a whole number within its range),
+## else kept the known number it is (`KeptDouble`), a `Number`.
+item_made : LoweringBasics.Kind -> ([MadeInteger, KeptDouble], LoweringBasics.Kind)
 item_made = |array|
 	match array {
-		Integers(_) => MadeInteger
-		_ => KeptDouble
-	}
-
-## The kind of an item just read from an array of numbers (`item_made`).
-item_number_kind : LoweringBasics.Kind -> LoweringBasics.Kind
-item_number_kind = |array|
-	match array {
-		Integers({ low, high, laid: _ }) => Integer({ low, high })
-		_ => Number
+		Integers({ low, high, laid: _ }) => (MadeInteger, Integer({ low, high }))
+		_ => (KeptDouble, Number)
 	}
 
 ## Whether some code of the program makes an array literal of whole number
@@ -8288,13 +8304,15 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				},
 			)
 			done = LoweringBasics.inner_label(site, "done")
+			# Out of the plan, so `item_access`'s crash fires in an analysis walk too.
+			access = item_access(state, { checked, instruction })
 			Ok({
 				statements: LoweringBasics.site_items(
 					site,
 					|_| Lowering.lowering_items(
 						site,
 						Int32ItemRead({
-							access: item_access(state, { checked, instruction }),
+							access,
 							receiver: top_place(1),
 							index: top_place(0),
 							hoisted: hoisted_receiver(site, { state, down: 1 }),
@@ -8328,16 +8346,14 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				Ok(Integer(range)) => range.low >= -2147483648 and range.high <= 2147483647
 				_ => False
 			}
+			access = IndexLowering.access_of(state, { checked, instruction }).map_err(|_| NoFastWay)
 			Ok({
 				statements: LoweringBasics.site_items(
 					site,
 					|_| Lowering.lowering_items(
 						site,
 						Int32ItemWritten({
-							access: IndexLowering.access_of(
-								state,
-								{ checked, instruction },
-							).map_err(|_| NoFastWay),
+							access,
 							receiver: top_place(2),
 							index: top_place(1),
 							value_place: top_place(0),
@@ -8357,7 +8373,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			# Where kava traps the read and its tests are the trap's, its slow
 			# way is the trap's throw (TypedLowering's `read_throw`).
 			access = item_access(state, { checked, instruction })
-			item = item_number_kind(LoweringBasics.kind_below(state, 1))
+			(made, item) = item_made(LoweringBasics.kind_below(state, 1))
 			Ok(
 				LoweringBasics.falling(
 					LoweringBasics.site_items(
@@ -8370,7 +8386,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 								index: top_place(0),
 								hoisted: hoisted_receiver(site, { state, down: 1 }),
 								trap: TypedLowering.read_throw(site, { instruction, state }),
-								made: item_made(LoweringBasics.kind_below(state, 1)),
+								made,
 							}),
 						),
 					),
@@ -8606,8 +8622,8 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					match walked {
 						Array(Boxed) => { step: Boxed(KeptDouble), item: Value }
 						Numbers | Integers(_) => {
-							step: Boxed(item_made(walked)),
-							item: item_number_kind(walked),
+							(made, item) = item_made(walked)
+							{ step: Boxed(made), item }
 						}
 						_ => { step: Live, item: Value }
 					}
@@ -8933,10 +8949,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 		UpdateIndex(step) =>
 			match LoweringBasics.kind_below(state, 1) {
 				Array(Boxed) | Object | Value | Null | Undefined => {
-					fixity = match step.fixity {
-						Postfix => 0
-						Prefix => 1
-					}
 					Ok(
 						LoweringBasics.falling(
 							LoweringBasics.site_items(
@@ -8947,7 +8959,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 										receiver: top_place(1),
 										index: top_place(0),
 										delta: step.delta.to_bits().to_i64_wrap(),
-										fixity,
+										fixity: step.fixity,
 										conversion: index_conversion(site, { state, down: 0 }),
 									}),
 								),
@@ -9011,7 +9023,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						site,
 						|_| Lowering.lowering_items(
 							site,
-							NumberAppended({
+							NumberAddedToSlot({
 								slot_place: LoweringBasics.slot_place(slot),
 								top: top_place(0),
 							}),
@@ -9343,9 +9355,9 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 							return LoweringBasics.refusal(site, "`new ${name}` of ${phrase}")
 						}
 					collection = if name == "Map" {
-						0
+						MapMade
 					} else {
-						1
+						SetMade
 					}
 					Ok(
 						LoweringBasics.falling(
