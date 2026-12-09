@@ -1,4 +1,4 @@
--- budget: steps=300000000 arena_bytes=1000000000 programs=1500
+-- budget: steps=300000000 arena_bytes=1000000000 programs=1600
 -- x86/kava.shale: js-x86 on KavaScript (`js-x86 kava "<program>"`), held to
 -- node, its oracle. From the repository's root:
 --
@@ -29,6 +29,11 @@
 --
 -- js-x86 is built on the dev backend (the prelude's built_roc), and the
 -- run takes the box's heavy lock (the prelude's `heavy_lock`).
+--
+-- The `programs` budget is a full run's count with a little room: 1534 on
+-- 2026-12-09, over 208 kava/tests and 694 refused, each a few programs. A
+-- corpus that outgrows it stops the run on the budget: raise it then, to
+-- what the full run printed.
 
 use("./executables.shale")
 
@@ -153,13 +158,16 @@ named_files(WHO, "CHECKED", keys(CHECKED))
 -- isn't in the tree js-x86 compiles, and classes.kava's i64 trap on
 -- `this.balance += amount` waits behind it (and the two hole probes that
 -- store through a class's field, and class-override.kava, the override
--- rule's near misses); an array's `fill` isn't compiled yet.
+-- rule's near misses, and literal-integer-spelled.kava, whose field's
+-- `2` is the near miss of refused/literal-field-*.kava, so the field is its
+-- point); an array's `fill` isn't compiled yet.
 const UNCOMPILED = {
   ["kava/tests/class-override.kava"] = "js-x86: kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 7, column 3)",
   ["kava/tests/classes.kava"] = "js-x86: kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 6, column 3)",
   ["kava/tests/holes-a12_this_field_store.kava"] = "js-x86: kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 2, column 3)",
   ["kava/tests/holes-p21_fill_range.kava"] = "js-x86: refused: the function `g`, instruction 4: the method `fill` of an array is not compiled yet",
   ["kava/tests/holes-p25_class_field.kava"] = "js-x86: kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 2, column 3)",
+  ["kava/tests/literal-integer-spelled.kava"] = "js-x86: kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 10, column 3)",
 }
 named_files(WHO, "UNCOMPILED", keys(UNCOMPILED))
 

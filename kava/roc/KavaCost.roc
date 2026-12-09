@@ -41,11 +41,11 @@ KavaCost :: [].{
 	]
 
 	## A class a builtin method belongs to.
-	Owner : [Array, String, Map, Set, Math]
+	BuiltinClass : [Array, String, Map, Set, Math]
 
 	## The class's name, as JavaScript spells it.
-	owner_word : KavaCost.Owner -> Str
-	owner_word = |owner| match owner {
+	builtin_class_word : KavaCost.BuiltinClass -> Str
+	builtin_class_word = |class| match class {
 		Array => "Array"
 		String => "String"
 		Map => "Map"
@@ -56,7 +56,7 @@ KavaCost :: [].{
 	## A method, the classes whose method of that name it is, and its cost.
 	Builtin : {
 		method : Str,
-		owners : List(KavaCost.Owner),
+		owners : List(KavaCost.BuiltinClass),
 		measure : KavaCost.Measure,
 	}
 
@@ -401,7 +401,8 @@ KavaCost :: [].{
 		for builtin in KavaCost.builtins {
 			for owner in builtin.owners {
 				word = KavaCost.measure_word(builtin.measure)
-				$rows = $rows.append("[\"${builtin.method}\", \"${KavaCost.owner_word(owner)}\", \"${word}\"]")
+				class = KavaCost.builtin_class_word(owner)
+				$rows = $rows.append("[\"${builtin.method}\", \"${class}\", \"${word}\"]")
 			}
 		}
 		"[${Str.join_with($rows, ", ")}]"
