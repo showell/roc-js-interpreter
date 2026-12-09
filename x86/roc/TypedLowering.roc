@@ -202,6 +202,8 @@ TypedLowering :: [].{
 			Err(NoPlace) => return Ok(lowered)
 		}
 		depth = state.stack_kinds.len()
+		# The same decisions the item read's and store's plans carry (Lowering's
+		# `trap` fields): worked out here again, as whether they throw.
 		read_throws = TypedLowering.read_throw(site, { instruction, state }).is_ok()
 		store_throws = TypedLowering.store_test(site, { instruction, state }).is_ok()
 		after = match lowered.falls {
