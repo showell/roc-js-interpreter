@@ -1,3 +1,4 @@
+sinking code_3 - direct sink:344 applied:sunk saved=2 budget=- count=-
 inlining code_3_21 35:11 direct inline-call:1 declined:call-not-in-loop saved=0 budget=- count=-
 bounds code_3_41 40:20 direct array-tag missed:receiver-not-array saved=5 budget=- count=-
 bounds code_3_41 40:20 direct whole missed:receiver-not-numbers saved=4 budget=- count=-
@@ -60,8 +61,6 @@ bounds code_5_58 80:7 direct array-tag missed:receiver-not-array saved=5 budget=
 bounds code_5_58 80:7 direct whole applied:by-kind saved=4 budget=- count=-
 bounds code_5_58 80:7 direct in-range missed:receiver-not-numbers saved=3 budget=- count=-
 inlining code_5_72 83:25 direct inline-call:4 applied:within-share saved=0 budget=8/248 count=-
-sinking code_6 - direct sink:384 applied:sunk saved=2 budget=- count=-
-sinking code_6 - direct sink:384 applied:sunk saved=2 budget=- count=-
 inlining code_6_7 95:18 direct inline-call:0 declined:call-not-in-loop saved=0 budget=- count=-
 inlining code_6_12 96:18 direct inline-call:0 declined:call-not-in-loop saved=0 budget=- count=-
 inlining code_6_17 97:17 direct inline-call:0 declined:call-not-in-loop saved=0 budget=- count=-

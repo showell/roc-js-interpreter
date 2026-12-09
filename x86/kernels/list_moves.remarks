@@ -1,3 +1,5 @@
+sinking code_1 - direct sink:0 applied:sunk saved=2 budget=- count=-
+sinking code_1 - direct sink:0 applied:sunk saved=2 budget=- count=-
 bounds code_1_9 24:19 direct array-tag missed:receiver-not-array saved=5 budget=- count=-
 bounds code_1_9 24:19 direct whole missed:receiver-not-numbers saved=4 budget=- count=-
 bounds code_1_9 24:19 direct in-range missed:receiver-not-numbers saved=3 budget=- count=-
