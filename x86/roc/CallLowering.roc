@@ -1,9 +1,8 @@
 ## This module lowers JavaScript's calls and what makes a closure's
 ## pieces: a call of a function known by its code, directly, or of any
 ## other value, through it (`call_items`); a closure record made as the
-## program runs (`record_items`); a captured variable's cell loaded, stored
-## and stepped (`boxed_load_items`, `boxed_store_items`,
-## `cell_update_items`); the spreads and rests (`spread_items`); and a
+## program runs (`record_items`); a captured variable's cell stepped
+## (`cell_update_items`); the spreads and rests (`spread_items`); and a
 ## `try`'s handler pushed (`try_items`).
 ##
 ## It stands apart from Lowering because calls and closures are a family
@@ -14,8 +13,7 @@
 ## Each lowering that hands its code to `site_items` decides, then emits:
 ## it decides what to emit as a `CallPlan` of plain data, and
 ## `call_plan_items` emits that plan, making no decision of its own.
-## `record_items`, `boxed_load_items` and `boxed_store_items` still emit
-## directly.
+## `record_items` still emits directly.
 import Heap
 import js.Bytecode
 import Assembly
@@ -392,54 +390,6 @@ CallLowering :: [].{
 			Emit.store(place, Rax),
 		])
 	}
-
-	## A cell's value pushed, or a plain slot's.
-	boxed_load_items : LoweringBasics.Site,
-	{
-		state : LoweringBasics.State,
-		slot : U64,
-	} -> List(Assembly.Statement)
-	boxed_load_items = |site, { state, slot }|
-		if site.context.cells.contains(slot) {
-			CallLowering.cell_load_items({
-				cell: LoweringBasics.slot_place(slot),
-				to: LoweringBasics.stack_place(site.code, state.stack_kinds.len()),
-			})
-		} else {
-			LoweringBasics.load_items(site, { state, slot })
-		}
-
-	## The value on top of the stack stored in a cell, or in a plain slot.
-	boxed_store_items : LoweringBasics.Site,
-	{
-		state : LoweringBasics.State,
-		slot : U64,
-	} -> List(Assembly.Statement)
-	boxed_store_items = |site, { state, slot }|
-		if site.context.cells.contains(slot) {
-			CallLowering.cell_store_items({
-				cell: LoweringBasics.slot_place(slot),
-				from: LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1),
-			})
-		} else {
-			LoweringBasics.store_items(site, { state, slot })
-		}
-
-	## The value of the cell whose address is at `cell` pushed at `to`.
-	cell_load_items : { cell : X86.Mem, to : X86.Mem } -> List(Assembly.Statement)
-	cell_load_items = |{ cell, to }| [
-		Emit.load(Rax, cell),
-		Emit.load(Rax, Emit.mem(Rax, 0)),
-		Emit.store(to, Rax),
-	]
-
-	## The value at `from` stored in the cell whose address is at `cell`.
-	cell_store_items : { cell : X86.Mem, from : X86.Mem } -> List(Assembly.Statement)
-	cell_store_items = |{ cell, from }| [
-		Emit.load(Rcx, cell),
-		Emit.load(Rax, from),
-		Emit.store(Emit.mem(Rcx, 0), Rax),
-	]
 
 	## `++` or `--` of a cell's value, checked a number: the cell stepped, and
 	## the old value (postfix) or the new (prefix) pushed.

@@ -1187,47 +1187,10 @@ LoweringBasics :: [].{
 		Ok({ ..state, slots })
 	}
 
-	## The value on top of the stack stored in its slot: a number stored in
-	## an integer slot made the integer it is (`cvttsd2si`, exact, since
-	## kava's types prove it whole and in its type's range; a -0 becomes 0,
-	## as an integer holds no -0), anything else copied.
-	store_items : LoweringBasics.Site,
-	{
-		state : LoweringBasics.State,
-		slot : U64,
-	} -> List(Assembly.Statement)
-	store_items = |site, { state, slot }| {
-		from = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)
-		to = LoweringBasics.slot_place(slot)
-		match LoweringBasics.store_made(site, { state, slot }) {
-			Truncated => LoweringBasics.truncated_items({ from, to })
-			Moved => LoweringBasics.copy_items({ from, to })
-		}
-	}
-
-	## How `store_items` stores the top into a slot: an integer slot given a
-	## double's bits takes its truncation (`Truncated`), any other the bits
-	## as they are (`Moved`).
-	store_made : LoweringBasics.Site,
-	{
-		state : LoweringBasics.State,
-		slot : U64,
-	} -> [Truncated, Moved]
-	store_made = |site, { state, slot }| {
-		truncated =
-			LoweringBasics.integer_slot_range(site.context, slot).is_ok()
-				and LoweringBasics.holds_double_bits(LoweringBasics.kind_below(state, 0))
-		if truncated {
-			Truncated
-		} else {
-			Moved
-		}
-	}
-
 	## The kind an integer slot of the type's `range` holds once `given` is
 	## written to it (x86/INTEGERS.md, §2): an `Integer` stays one, its range
 	## cut to the type's; a number, a double's bits, is made the integer it is
-	## (`store_items`); any other kind is held as it is, and the walk demotes the
+	## (Lowering's `slot_stored`); any other kind is held as it is, and the walk demotes the
 	## slot where it meets an `Integer`.
 	integer_stored : LoweringBasics.Kind, IntegerSlots.TypeRange -> LoweringBasics.Kind
 	integer_stored = |given, range|
@@ -1279,17 +1242,6 @@ LoweringBasics :: [].{
 			Ok(whole) => Ok(whole.range)
 			Err(_) => Err(Plain)
 		}
-
-	## A slot's value pushed.
-	load_items : LoweringBasics.Site,
-	{
-		state : LoweringBasics.State,
-		slot : U64,
-	} -> List(Assembly.Statement)
-	load_items = |site, { state, slot }| LoweringBasics.copy_items({
-		from: LoweringBasics.slot_place(slot),
-		to: LoweringBasics.stack_place(site.code, state.stack_kinds.len()),
-	})
 
 	## A jump's target: `skip` instructions on from the next, or back.
 	forward : LoweringBasics.Site, U64 -> U64

@@ -349,7 +349,7 @@ facts themselves still come in through JsToX86.
      those holding a function known before the program runs. A variable
      the compiler boxes because its scope holds a closure, but that no
      closure captures, is no cell: its `SetBoxed` stores to the frame
-     (CallLowering's `boxed_store_items`), so it may be an integer slot.
+     (Lowering's `slot_written`), so it may be an integer slot.
    - wasm's non-`Plain` slots are a function declaration's box (`Known`),
      the program's top-level constants that functions read (`Constant`),
      a class's boxes and a code's captured boxes. wasm refuses a closure
