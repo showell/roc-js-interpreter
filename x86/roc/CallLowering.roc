@@ -351,15 +351,14 @@ CallLowering :: [].{
 
 	## A closure made as the program runs: its record taken from the heap, the
 	## distances to its value entry and its text, and the address of each cell
-	## it captures (0 for a function known before the program runs), boxed at
-	## `place`.
-	record_items : LoweringBasics.Site,
-	{
+	## it captures (0 for a function known before the program runs, a
+	## capture with `NoCell`), boxed at `place`.
+	record_items : {
 		made : U64,
-		captures : List(U64),
+		captures : List([Cell(U64), NoCell]),
 		place : X86.Mem,
 	} -> List(Assembly.Statement)
-	record_items = |site, { made, captures, place }| {
+	record_items = |{ made, captures, place }| {
 		count = captures.len()
 		var $items = [
 			Emit.imm(Rdi, (24 + 8 * count).to_i64_wrap()),
@@ -375,12 +374,10 @@ CallLowering :: [].{
 			Emit.store(Emit.mem(Rax, 16), Rcx),
 		]
 		for (capture, from) in captures.map_with_index(|from, capture| (capture, from)) {
-			held =
-				if site.context.cells.contains(from) {
-					Emit.load(Rcx, LoweringBasics.slot_place(from))
-				} else {
-					Emit.zero(Rcx)
-				}
+			held = match from {
+				Cell(slot) => Emit.load(Rcx, LoweringBasics.slot_place(slot))
+				NoCell => Emit.zero(Rcx)
+			}
 			field = Emit.mem(Rax, (24 + 8 * capture).to_i64_wrap())
 			$items = $items.concat([held, Emit.store(field, Rcx)])
 		}

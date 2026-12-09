@@ -617,18 +617,25 @@ Lowering :: [].{
 
 		## A method's name read of the `receiver_kind` at `receiver` into
 		## `result`: from the instance's class's table where `table` names
-		## its places (MethodTables), else by the runtime's `reader` of the
-		## key (`key_label`, `hash`).
+		## its expected places and its slow way's labels (MethodTables), else
+		## by the runtime's `reader` of the key (`key_label`, `hash`).
 		MethodRead(
 			{
 				receiver : X86.Mem,
 				receiver_kind : LoweringBasics.Kind,
-				key : Str,
 				key_label : Str,
 				hash : I64,
 				reader : Str,
 				result : X86.Mem,
-				table : [Table(List(U64)), NoTable],
+				table : [
+					Table(
+						{
+							guesses : List(FieldSlots.ExpectedPlace),
+							way : { slow : Str, done : Str },
+						},
+					),
+					NoTable,
+				],
 			},
 		),
 
@@ -639,11 +646,11 @@ Lowering :: [].{
 		Finished,
 
 		## The closure record of the code `made`, of the cells of the slots
-		## it `captures`, at `place`.
+		## it `captures` (`NoCell` for a slot that holds none), at `place`.
 		ClosureMade(
 			{
 				made : U64,
-				captures : List(U64),
+				captures : List([Cell(U64), NoCell]),
 				place : X86.Mem,
 			},
 		),
@@ -1235,7 +1242,6 @@ Lowering :: [].{
 				{
 					receiver,
 					receiver_kind,
-					key,
 					key_label,
 					hash,
 					reader,
@@ -1251,18 +1257,16 @@ Lowering :: [].{
 					Emit.store(result, Rax),
 				]
 				match table {
-					Table(places) =>
-						MethodTables.table_read_items(
-							site,
-							{
-								places,
-								receiver,
-								receiver_kind,
-								key,
-								result,
-								slow_items,
-							},
-						)
+					Table({ guesses, way }) =>
+						MethodTables.table_read_items({
+							guesses,
+							way,
+							receiver,
+							receiver_kind,
+							key_label,
+							result,
+							slow_items,
+						})
 					NoTable => slow_items
 				}
 			}
@@ -1273,10 +1277,7 @@ Lowering :: [].{
 				Instruction(Ret),
 			]
 			Finished => [Emit.jmp(Runtime.run_timers)]
-			ClosureMade({ made, captures, place }) => CallLowering.record_items(
-				site,
-				{ made, captures, place },
-			)
+			ClosureMade({ made, captures, place }) => CallLowering.record_items({ made, captures, place })
 			TryLeft => [
 				Emit.load(Rcx, Emit.mem(Rsp, 0)),
 				Emit.store(Runtime.handler_place, Rcx),
@@ -9220,13 +9221,16 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 									MethodRead({
 										receiver: top_place(0),
 										receiver_kind: kind,
-										key: name,
 										key_label: LoweringBasics.text_label(site, name),
 										hash: ObjectTable.key_hash(name),
 										reader,
 										result: next_place,
 										table: match site.context.methods.places.get(name) {
-											Ok(places) if reads_table => Table(places)
+											Ok(places) if reads_table =>
+												Table({
+													guesses: FieldSlots.guesses_of(site, places),
+													way: LoweringBasics.slow_way(site, "method"),
+												})
 											_ => NoTable
 										},
 									}),
@@ -9302,7 +9306,18 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 							site,
 							|_| Lowering.lowering_items(
 								site,
-								ClosureMade({ made, captures, place: next_place }),
+								ClosureMade({
+									made,
+									captures: captures.map(
+										|slot|
+											if site.context.cells.contains(slot) {
+												Cell(slot)
+											} else {
+												NoCell
+											},
+									),
+									place: next_place,
+								}),
 							),
 						),
 						LoweringBasics.with_top(state, Closure(made)),
