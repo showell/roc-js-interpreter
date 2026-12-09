@@ -316,7 +316,8 @@ Webs :: [].{
 		# A dead copy: a load whose register goes only to the store right
 		# after it, into a web no load reads (`mov rax, [a]`, `mov [b], rax`,
 		# `b` never read). Moves drops the dead store and the load with it,
-		# so the load does no work a register would save.
+		# so the load does no work a register would save. A barred place is
+		# read by accesses other than its moves, so its webs are never unread.
 		var $stored_at = Dict.empty()
 		for one in moves {
 			if one.stores {
@@ -326,7 +327,8 @@ Webs :: [].{
 		stored_at = $stored_at
 		var $unread_webs = Set.empty()
 		for (web, one) in webs.to_list() {
-			if !one.loads.any(|load| load_read(statements, load)) {
+			read = one.loads.any(|load| load_read(statements, load))
+			if !read and !barred.contains(one.displacement) {
 				$unread_webs = $unread_webs.insert(web)
 			}
 		}
