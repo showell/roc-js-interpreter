@@ -1109,7 +1109,11 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 		first: parameters + $locals.len(),
 		trap: LowerTypes.printing_routine(shared.routines, Printing.trap_routine),
 	})
-	Ok({ type_index, locals: $locals.concat(once.locals), instructions: once.instructions })
+	Ok({
+		type_index,
+		locals: $locals.concat(once.locals),
+		instructions: once.instructions,
+	})
 }
 
 ## A code as the heap's hand back reads it (wasm/roc/PassReset.roc): each
