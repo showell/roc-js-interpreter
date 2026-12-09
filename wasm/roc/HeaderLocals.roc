@@ -164,12 +164,12 @@ Made : [Kept(Wasm.Instruction), Length(U64), Items(U64)]
 ## (`copied`), and those set to anything else as well (`mixed`). `copies`
 ## are the locals known to hold a parameter wherever they are read.
 header_reads : List(Wasm.Instruction),
-	{ candidates : Set(U64), copies : Dict(U64, U64) } -> {
-		out : List(Made),
-		read : Set(U64),
-		copied : Dict(U64, U64),
-		mixed : Set(U64),
-	}
+{ candidates : Set(U64), copies : Dict(U64, U64) } -> {
+	out : List(Made),
+	read : Set(U64),
+	copied : Dict(U64, U64),
+	mixed : Set(U64),
+}
 header_reads = |instructions, { candidates, copies }| {
 	var $stack = []
 	var $out = []
@@ -263,8 +263,8 @@ expect {
 	body = [LocalGet(0), I32WrapI64, I64Load(Arrays.length_place), Drop, End]
 	made = HeaderLocals.read_once({ instructions: body, parameters: 1, first: 1, trap: 9 })
 	made.locals.len() == 2
-	and header_loads(made.instructions.drop_first(8)) == 0
-	and made.instructions.len() == 8 + body.len() + 1
+		and header_loads(made.instructions.drop_first(8)) == 0
+		and made.instructions.len() == 8 + body.len() + 1
 }
 
 ## Through a depth local, the items' address is read once too.
@@ -272,7 +272,7 @@ expect {
 	body = [LocalGet(0), LocalSet(5), LocalGet(5), I32WrapI64, I32Load(Arrays.items_place), Drop, End]
 	made = HeaderLocals.read_once({ instructions: body, parameters: 1, first: 6, trap: 9 })
 	made.locals.len() == 2
-	and header_loads(made.instructions.drop_first(8)) == 0
+		and header_loads(made.instructions.drop_first(8)) == 0
 }
 
 ## A body that stores, calls a routine that isn't the trap, or sets the
