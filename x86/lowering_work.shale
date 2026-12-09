@@ -21,8 +21,9 @@
 -- **The small set's goldens.** With no `program=`, each program of SMALL
 -- (one an outcome: a rule kept first try; a rule refused, then the next
 -- kept; Versioning's loops lowered; Versioning's lowering refused;
--- Versioning's walks carried for the functions it left as they were; an
--- uncountable walk refused; a replaced program) must print its golden, x86/lowering_work/<program's file>.work, byte for
+-- Versioning's walks carried for the functions it left as they were; a
+-- walk certainly not of an array left uncounted; a replaced program) must
+-- print its golden, x86/lowering_work/<program's file>.work, byte for
 -- byte: a count that moves fails until the golden (and the commit that
 -- moves it, which says why) says so.
 --
@@ -40,8 +41,11 @@ const FREEZE = arg("freeze", false)
 -- escape, number-items kept), index-strings (a loop versioned),
 -- carried-registers (a loop versioned in a program of several functions,
 -- the ones Versioning left as they were carried from the unversioned
--- lowering: `carried`), collections-big (a counted lowering refused for an
--- uncountable walk), number-arrays-missed (a scalar-replaced program's
+-- lowering: `carried`), collections-big (its Map's walk left uncounted
+-- from the start, CountedWalks' `may_walk_an_array`, so no counted
+-- lowering is tried; the "uncountable walk" refusal is in no small program
+-- now, only in city.js, whose run takes too long for this set),
+-- number-arrays-missed (a scalar-replaced program's
 -- lowering) and versioning-refused (Versioning's lowering refused: an
 -- item read back from an array literal as an object, which Versioning
 -- doesn't follow; no program of x86/tests/ or the races reaches that
