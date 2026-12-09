@@ -521,16 +521,18 @@ IndexLowering :: [].{
 	## `length` of the value at `place`, in its place: an array's or a
 	## string's length (the first 8 bytes of either), kept as an integer
 	## (`integer`) or made a double, or `slow_items`, the routine's call, for
-	## any other value.
-	length_items : LoweringBasics.Site,
-	{
+	## any other value. `way` is the slow way's labels, and `array_label`
+	## where a `Value` that is an array goes past the string's test.
+	length_items : {
 		kind : LoweringBasics.Kind,
 		place : X86.Mem,
 		integer : Bool,
 		hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
+		way : { slow : Str, done : Str },
+		array_label : Str,
 		slow_items : List(Assembly.Statement),
 	} -> List(Assembly.Statement)
-	length_items = |site, { kind, place, integer, hoisted, slow_items }| {
+	length_items = |{ kind, place, integer, hoisted, way, array_label, slow_items }| {
 		# The length kept as an `Integer` (a known array's or string's,
 		# whose slow way is never taken), or made a double.
 		stored =
@@ -548,10 +550,8 @@ IndexLowering :: [].{
 				return [Emit.load(Rax, facts.length)].concat(stored)
 			_ => {}
 		}
-		way = LoweringBasics.slow_way(site, "")
 		slow_label = way.slow
 		done_label = way.done
-		array_label = LoweringBasics.inner_label(site, "array")
 		tested = match kind {
 			Array(_) | String => Ok([Emit.load(Rdi, place)])
 			Value => Ok([
@@ -581,28 +581,27 @@ IndexLowering :: [].{
 
 	## `receiver[index]`, in the receiver's place: the item, when the
 	## receiver is an array and the index a whole number below its length,
-	## else `slow_items`, the routine's call.
-	item_read_items : LoweringBasics.Site,
-	{
+	## else `slow_items`, the routine's call, on the slow way `way` names.
+	item_read_items : {
 		kinds : (LoweringBasics.Kind, LoweringBasics.Kind),
 		receiver : X86.Mem,
 		index : X86.Mem,
 		checks : IndexLowering.Checks,
 		hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
+		way : { slow : Str, done : Str },
 		slow_items : List(Assembly.Statement),
 	} -> List(Assembly.Statement)
 	item_read_items = |
-		site,
 		{
 			kinds,
 			receiver,
 			index,
 			checks,
 			hoisted,
+			way,
 			slow_items,
 		},
 	| {
-		way = LoweringBasics.slow_way(site, "")
 		slow_label = way.slow
 		done_label = way.done
 		match item_address_items({
@@ -634,7 +633,7 @@ IndexLowering :: [].{
 	## `JumpIfFalse` after it (`JumpIfZero(target)`, the typed-array design's
 	## slice B2), the byte tested where it lies and the jump taken when it is
 	## 0, with no boolean made. `slow_items` when the index is no whole number
-	## below the length.
+	## below the length, on the slow way `way` names.
 	##
 	## **THE TEST IS ONE `cmp byte [r8+rcx], 0`**, not a `movzx` into `rax`
 	## and a `test`: the `je` reads ZF alone, which both set exactly when
@@ -645,19 +644,19 @@ IndexLowering :: [].{
 	## too while the byte is 0 or 1, as every store here makes it (the
 	## `and rax, 1` before `item_write_items`' byte store): SF, CF and OF
 	## clear, PF the byte's.
-	raw_read_items : LoweringBasics.Site,
-	{
+	raw_read_items : {
 		lowering : RawArrays.RawLowering,
 		kinds : (LoweringBasics.Kind, LoweringBasics.Kind),
 		receiver : X86.Mem,
 		index : X86.Mem,
 		checks : IndexLowering.Checks,
 		hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
+		way : { slow : Str, done : Str },
 		slow_items : List(Assembly.Statement),
 		used : [Valued, JumpIfZero(Str)],
 	} -> List(Assembly.Statement)
-	raw_read_items = |site, read| {
-		way = LoweringBasics.slow_way(site, "")
+	raw_read_items = |read| {
+		way = read.way
 		addressing = {
 			kinds: read.kinds,
 			receiver: read.receiver,
@@ -781,9 +780,9 @@ IndexLowering :: [].{
 	## else `slow_items`, the routine's call (an append among what it does).
 	## The array's element kind is kept true of the item by what it is known
 	## to be (`stored`, `HeapElementKinds.kind_kept_items`); an array laid
-	## out raw makes the value of kind `value_kind` its item.
-	item_write_items : LoweringBasics.Site,
-	{
+	## out raw makes the value of kind `value_kind` its item. `way` is the
+	## slow way's labels, and `item_label` the kind's upkeep's.
+	item_write_items : {
 		kinds : (LoweringBasics.Kind, LoweringBasics.Kind),
 		receiver : X86.Mem,
 		index : X86.Mem,
@@ -792,10 +791,11 @@ IndexLowering :: [].{
 		stored : HeapElementKinds.ItemStored,
 		checks : IndexLowering.Checks,
 		hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
+		way : { slow : Str, done : Str },
+		item_label : Str,
 		slow_items : List(Assembly.Statement),
 	} -> List(Assembly.Statement)
 	item_write_items = |
-		site,
 		{
 			kinds,
 			receiver,
@@ -805,10 +805,11 @@ IndexLowering :: [].{
 			stored,
 			checks,
 			hoisted,
+			way,
+			item_label,
 			slow_items,
 		},
 	| {
-		way = LoweringBasics.slow_way(site, "")
 		slow_label = way.slow
 		done_label = way.done
 		# The kind's upkeep takes the record in `rdi`, which a loop's kept
@@ -847,7 +848,7 @@ IndexLowering :: [].{
 						HeapElementKinds.kind_kept_items({
 							bits: Rax,
 							stored,
-							label: LoweringBasics.inner_label(site, "item"),
+							label: item_label,
 						}),
 					)
 					.concat([Emit.jmp(done_label), Emit.slow_mark(way)])

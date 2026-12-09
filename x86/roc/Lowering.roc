@@ -339,6 +339,7 @@ Lowering :: [].{
 				hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
 				trap : Try(TypedLowering.ReadThrow, [NoTrap]),
 				target : Str,
+				way : { slow : Str, done : Str },
 			},
 		),
 
@@ -476,6 +477,7 @@ Lowering :: [].{
 				hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
 				trap : Try(TypedLowering.ReadThrow, [NoTrap]),
 				made : [MadeInteger, KeptDouble],
+				way : { slow : Str, done : Str },
 			},
 		),
 
@@ -489,6 +491,7 @@ Lowering :: [].{
 				hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
 				trap : Try(TypedLowering.ReadThrow, [NoTrap]),
 				conversion : IndexConversion,
+				way : { slow : Str, done : Str },
 			},
 		),
 
@@ -508,6 +511,8 @@ Lowering :: [].{
 				trap : Try(TypedLowering.BoundsTest, [NoTrap]),
 				conversion : IndexConversion,
 				refresh : LoopInvariants.Refresh,
+				way : { slow : Str, done : Str },
+				item_label : Str,
 			},
 		),
 
@@ -698,6 +703,7 @@ Lowering :: [].{
 				index : X86.Mem,
 				hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
 				trap : Try(TypedLowering.ReadThrow, [NoTrap]),
+				way : { slow : Str, done : Str },
 			},
 		),
 
@@ -719,6 +725,8 @@ Lowering :: [].{
 				trap : Try(TypedLowering.BoundsTest, [NoTrap]),
 				conversion : IndexConversion,
 				refresh : LoopInvariants.Refresh,
+				way : { slow : Str, done : Str },
+				item_label : Str,
 			},
 		),
 
@@ -735,9 +743,9 @@ Lowering :: [].{
 		),
 	]
 
-	## The statements a plan emits at a site.
-	lowering_items : LoweringBasics.Site, Lowering.LoweringPlan -> List(Assembly.Statement)
-	lowering_items = |site, plan|
+	## The statements a plan emits.
+	lowering_items : Lowering.LoweringPlan -> List(Assembly.Statement)
+	lowering_items = |plan|
 		match plan {
 			IntegerTruncated({ place }) => LoweringBasics.truncated_items({
 				from: place,
@@ -779,6 +787,7 @@ Lowering :: [].{
 					hoisted,
 					trap,
 					target,
+					way,
 				},
 			) => {
 				lowering = RawArrays.lowering_of(Bytes)
@@ -787,19 +796,17 @@ Lowering :: [].{
 						Ok(thrown) => TypedLowering.read_throw_items(thrown)
 						Err(NoTrap) => [Emit.jmp(lowering.outside_stop_label)]
 					}
-				IndexLowering.raw_read_items(
-					site,
-					{
-						lowering,
-						kinds: access.kinds,
-						receiver,
-						index,
-						checks: access.checks,
-						hoisted,
-						slow_items,
-						used: JumpIfZero(target),
-					},
-				)
+				IndexLowering.raw_read_items({
+					lowering,
+					kinds: access.kinds,
+					receiver,
+					index,
+					checks: access.checks,
+					hoisted,
+					way,
+					slow_items,
+					used: JumpIfZero(target),
+				})
 			}
 			ConstantPushed({ bits, place }) => LoweringBasics.constant_items({ bits, to: place })
 			TextPushed({ label, place }) => [
@@ -824,17 +831,16 @@ Lowering :: [].{
 					Emit.store(receiver, Rax),
 				]
 				match read {
-					Length({ kind, integer, hoisted }) =>
-						IndexLowering.length_items(
-							site,
-							{
-								kind,
-								place: receiver,
-								integer,
-								hoisted,
-								slow_items: called,
-							},
-						)
+					Length({ kind, integer, hoisted, way, array_label }) =>
+						IndexLowering.length_items({
+							kind,
+							place: receiver,
+							integer,
+							hoisted,
+							way,
+							array_label,
+							slow_items: called,
+						})
 					Field(access) => field_read_items(access, { receiver, slow_items: called })
 					Size({ access, way }) =>
 						BuiltinLowering.collection_size_items({
@@ -1004,6 +1010,7 @@ Lowering :: [].{
 					hoisted,
 					trap,
 					made: item,
+					way,
 				},
 			) => {
 				missed =
@@ -1011,17 +1018,15 @@ Lowering :: [].{
 						Ok(thrown) => TypedLowering.read_throw_items(thrown)
 						Err(NoTrap) => [Emit.jmp(Runtime.numbers_read_not_compiled)]
 					}
-				read = IndexLowering.item_read_items(
-					site,
-					{
-						kinds: access.kinds,
-						receiver,
-						index,
-						checks: access.checks,
-						hoisted,
-						slow_items: missed,
-					},
-				)
+				read = IndexLowering.item_read_items({
+					kinds: access.kinds,
+					receiver,
+					index,
+					checks: access.checks,
+					hoisted,
+					way,
+					slow_items: missed,
+				})
 				made = match item {
 					MadeInteger => LoweringBasics.truncated_items({ from: receiver, to: receiver })
 					KeptDouble => []
@@ -1036,6 +1041,7 @@ Lowering :: [].{
 					hoisted,
 					trap,
 					conversion,
+					way,
 				},
 			) => {
 				called =
@@ -1049,17 +1055,15 @@ Lowering :: [].{
 								Emit.store(receiver, Rax),
 							])
 					}
-				IndexLowering.item_read_items(
-					site,
-					{
-						kinds: access.kinds,
-						receiver,
-						index,
-						checks: access.checks,
-						hoisted,
-						slow_items: called,
-					},
-				)
+				IndexLowering.item_read_items({
+					kinds: access.kinds,
+					receiver,
+					index,
+					checks: access.checks,
+					hoisted,
+					way,
+					slow_items: called,
+				})
 			}
 			ItemWritten(
 				{
@@ -1073,6 +1077,8 @@ Lowering :: [].{
 					trap,
 					conversion,
 					refresh,
+					way,
+					item_label,
 				},
 			) => {
 				called =
@@ -1085,20 +1091,19 @@ Lowering :: [].{
 							Emit.call(Runtime.set_index),
 						])
 						.concat(LoopInvariants.refresh_items(refresh))
-				IndexLowering.item_write_items(
-					site,
-					{
-						kinds: access.kinds,
-						receiver,
-						index,
-						value_place: value,
-						value_kind,
-						stored,
-						hoisted,
-						checks: access.checks,
-						slow_items: called,
-					},
-				).concat(LoweringBasics.copy_items({ from: value, to: receiver }))
+				IndexLowering.item_write_items({
+					kinds: access.kinds,
+					receiver,
+					index,
+					value_place: value,
+					value_kind,
+					stored,
+					hoisted,
+					checks: access.checks,
+					way,
+					item_label,
+					slow_items: called,
+				}).concat(LoweringBasics.copy_items({ from: value, to: receiver }))
 			}
 			ItemsListed({ place }) => [
 				Emit.load(Rdi, place),
@@ -1333,6 +1338,7 @@ Lowering :: [].{
 					index,
 					hoisted,
 					trap,
+					way,
 				},
 			) => {
 				lowering = RawArrays.lowering_of(layout)
@@ -1341,19 +1347,17 @@ Lowering :: [].{
 						Ok(thrown) => TypedLowering.read_throw_items(thrown)
 						Err(NoTrap) => [Emit.jmp(lowering.outside_stop_label)]
 					}
-				IndexLowering.raw_read_items(
-					site,
-					{
-						lowering,
-						kinds: access.kinds,
-						receiver,
-						index,
-						checks: access.checks,
-						hoisted,
-						slow_items: called,
-						used: Valued,
-					},
-				)
+				IndexLowering.raw_read_items({
+					lowering,
+					kinds: access.kinds,
+					receiver,
+					index,
+					checks: access.checks,
+					hoisted,
+					way,
+					slow_items: called,
+					used: Valued,
+				})
 			}
 			RawWritten(
 				{
@@ -1367,6 +1371,8 @@ Lowering :: [].{
 					trap,
 					conversion,
 					refresh,
+					way,
+					item_label,
 				},
 			) => {
 				lowering = RawArrays.lowering_of(layout)
@@ -1383,20 +1389,19 @@ Lowering :: [].{
 					stored_at_end,
 					LoopInvariants.refresh_items(refresh),
 				].join()
-				IndexLowering.item_write_items(
-					site,
-					{
-						kinds: access.kinds,
-						receiver,
-						index,
-						value_place: value,
-						value_kind,
-						stored: NotNumber,
-						hoisted,
-						checks: access.checks,
-						slow_items: called,
-					},
-				).concat(LoweringBasics.copy_items({ from: value, to: receiver }))
+				IndexLowering.item_write_items({
+					kinds: access.kinds,
+					receiver,
+					index,
+					value_place: value,
+					value_kind,
+					stored: NotNumber,
+					hoisted,
+					checks: access.checks,
+					way,
+					item_label,
+					slow_items: called,
+				}).concat(LoweringBasics.copy_items({ from: value, to: receiver }))
 			}
 			FastExited({ retested, flip, done, exit }) => {
 				tests = match retested {
@@ -2871,7 +2876,7 @@ proved_after = |site, { instruction, lowered, walked_items }| {
 				} else {
 					LoweringBasics.site_items(
 						site,
-						|_| Lowering.lowering_items(site, IntegerTruncated({ place: place })),
+						|_| Lowering.lowering_items(IntegerTruncated({ place: place })),
 					)
 				}
 			{
@@ -2979,7 +2984,6 @@ deferred_lookup_items = |site, { state, name }| {
 		LoweringBasics.site_items(
 			site,
 			|_| Lowering.lowering_items(
-				site,
 				LookupDeferred({
 					receiver,
 					held,
@@ -3067,6 +3071,8 @@ PropertyReading : [
 			kind : LoweringBasics.Kind,
 			integer : Bool,
 			hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
+			way : { slow : Str, done : Str },
+			array_label : Str,
 		},
 	),
 	Field(FieldAccess),
@@ -3096,6 +3102,8 @@ property_reading = |site, { key, kind, given, state }|
 			kind: array,
 			integer: LoweringBasics.is_integer(given),
 			hoisted: hoisted_receiver(site, { state, down: 0 }),
+			way: LoweringBasics.slow_way(site, ""),
+			array_label: LoweringBasics.inner_label(site, "array"),
 		})
 	} else if key == "size" and kind == Value {
 		Size({
@@ -4312,7 +4320,6 @@ code_walk = |
 									LoweringBasics.site_items(
 										site,
 										|_| Lowering.lowering_items(
-											site,
 											IntegerPushed({ whole, place }),
 										),
 									),
@@ -4426,7 +4433,6 @@ code_walk = |
 									LoweringBasics.site_items(
 										site,
 										|_| Lowering.lowering_items(
-											site,
 											FastStoreTested({
 												flip: flip_of(site),
 												from: top,
@@ -4924,7 +4930,6 @@ guard_items = |site, { state, guard, demoted }| {
 				LoweringBasics.site_items(
 					site,
 					|_| Lowering.lowering_items(
-						site,
 						GuardTested({
 							from: LoweringBasics.slot_place(from),
 							to: LoweringBasics.slot_place(to),
@@ -4942,7 +4947,7 @@ guard_items = |site, { state, guard, demoted }| {
 			$items = $items.concat(
 				LoweringBasics.site_items(
 					site,
-					|_| Lowering.lowering_items(site, SlotCopied(copy.copy)),
+					|_| Lowering.lowering_items(SlotCopied(copy.copy)),
 				),
 			)
 			$slots = $slots.set(to, copy.kind) ?? crash "Lowering.guard_items: a fast slot"
@@ -4961,7 +4966,6 @@ guard_items = |site, { state, guard, demoted }| {
 					LoweringBasics.site_items(
 						site,
 						|_| Lowering.lowering_items(
-							site,
 							GuardArrayTested({
 								from: LoweringBasics.slot_place(from),
 								tag,
@@ -4981,7 +4985,7 @@ guard_items = |site, { state, guard, demoted }| {
 				$items = $items.concat(
 					LoweringBasics.site_items(
 						site,
-						|_| Lowering.lowering_items(site, SlotCopied(copy.copy)),
+						|_| Lowering.lowering_items(SlotCopied(copy.copy)),
 					),
 				)
 				$slots = $slots.set(to, copy.kind) ?? crash "Lowering.guard_items: a fast slot"
@@ -4993,7 +4997,7 @@ guard_items = |site, { state, guard, demoted }| {
 		$items = $items.concat(
 			LoweringBasics.site_items(
 				site,
-				|_| Lowering.lowering_items(site, SlotCopied(copy.copy)),
+				|_| Lowering.lowering_items(SlotCopied(copy.copy)),
 			),
 		)
 		$slots = $slots.set(to, copy.kind) ?? crash "Lowering.guard_items: a fast slot"
@@ -5430,7 +5434,6 @@ fast_after = |site, { instruction, before, lowered, fast, exit }| {
 			LoweringBasics.site_items(
 				site,
 				|_| Lowering.lowering_items(
-					site,
 					FastExited({
 						retested,
 						flip: flip_of(site),
@@ -5538,7 +5541,6 @@ exit_items = |site, { state, exit, demoted, target, waiting }| {
 		statements: LoweringBasics.site_items(
 			site,
 			|_| Lowering.lowering_items(
-				site,
 				LoopExited({
 					copies: copied.copies,
 					target: LoweringBasics.place_label(site.context, target),
@@ -5648,7 +5650,6 @@ fused_jump = |site, { instruction, joined, joined_at, state, checked }| {
 			statements = LoweringBasics.site_items(
 				site,
 				|_| Lowering.lowering_items(
-					site,
 					ByteTested({
 						access,
 						receiver: LoweringBasics.stack_place(site.code, depth - 2),
@@ -5656,6 +5657,7 @@ fused_jump = |site, { instruction, joined, joined_at, state, checked }| {
 						hoisted: hoisted_receiver(site, { state, down: 1 }),
 						trap: TypedLowering.read_throw(site, { instruction, state }),
 						target: LoweringBasics.place_label(site.context, target),
+						way: LoweringBasics.slow_way(site, ""),
 					}),
 				),
 			)
@@ -7596,7 +7598,6 @@ raw_made = |site, { lowering, state, count, unconverted }| {
 		LoweringBasics.site_items(
 			site,
 			|_| Lowering.lowering_items(
-				site,
 				RawMade({
 					layout: lowering.layout,
 					item_places: LoweringBasics.stack_places(site, { base, count }),
@@ -7623,7 +7624,6 @@ raw_read = |site, { lowering, instruction, state, checked }| {
 		LoweringBasics.site_items(
 			site,
 			|_| Lowering.lowering_items(
-				site,
 				RawRead({
 					layout: lowering.layout,
 					access,
@@ -7631,6 +7631,7 @@ raw_read = |site, { lowering, instruction, state, checked }| {
 					index: top_place(0),
 					hoisted: hoisted_receiver(site, { state, down: 1 }),
 					trap: TypedLowering.read_throw(site, { instruction, state }),
+					way: LoweringBasics.slow_way(site, ""),
 				}),
 			),
 		),
@@ -7661,7 +7662,6 @@ raw_written = |site, { lowering, instruction, state, checked }| {
 		LoweringBasics.site_items(
 			site,
 			|_| Lowering.lowering_items(
-				site,
 				RawWritten({
 					layout: lowering.layout,
 					access,
@@ -7673,6 +7673,8 @@ raw_written = |site, { lowering, instruction, state, checked }| {
 					trap: TypedLowering.store_test(site, { instruction, state }),
 					conversion: index_conversion(site, { state, down: 1 }),
 					refresh: LoopInvariants.refresh(site),
+					way: LoweringBasics.slow_way(site, ""),
+					item_label: LoweringBasics.inner_label(site, "item"),
 				}),
 			),
 		),
@@ -8005,7 +8007,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				LoweringBasics.site_items(
 					site,
 					|_| Lowering.lowering_items(
-						site,
 						ConstantPushed({ bits: number.to_bits(), place: next_place }),
 					),
 				),
@@ -8022,7 +8023,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					LoweringBasics.site_items(
 						site,
 						|_| Lowering.lowering_items(
-							site,
 							ConstantPushed({ bits, place: next_place }),
 						),
 					),
@@ -8035,7 +8035,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				LoweringBasics.site_items(
 					site,
 					|_| Lowering.lowering_items(
-						site,
 						TextPushed({
 							label: LoweringBasics.text_label(site, text),
 							place: next_place,
@@ -8050,7 +8049,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				LoweringBasics.site_items(
 					site,
 					|_| Lowering.lowering_items(
-						site,
 						ConstantPushed({ bits: Boxing.null_bits.to_u64_wrap(), place: next_place }),
 					),
 				),
@@ -8067,7 +8065,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						LoweringBasics.site_items(
 							site,
 							|_| Lowering.lowering_items(
-								site,
 								TemplateJoined({
 									joined: top_place(1),
 									part: top_place(0),
@@ -8113,7 +8110,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 							LoweringBasics.site_items(
 								site,
 								|_| Lowering.lowering_items(
-									site,
 									PropertyRead({
 										receiver: top_place(0),
 										key_label: LoweringBasics.text_label(site, key),
@@ -8145,7 +8141,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					LoweringBasics.site_items(
 						site,
 						|_| Lowering.lowering_items(
-							site,
 							ArrayMade({
 								item_places: LoweringBasics.stack_places(site, { base, count }),
 								place: LoweringBasics.stack_place(site.code, base),
@@ -8169,7 +8164,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					LoweringBasics.site_items(
 						site,
 						|_| Lowering.lowering_items(
-							site,
 							ObjectMade({
 								place: next_place,
 								room: ObjectLiterals.plan_at(site.code.ops, site.at),
@@ -8191,7 +8185,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					LoweringBasics.site_items(
 						site,
 						|_| Lowering.lowering_items(
-							site,
 							InstanceMade({
 								place: next_place,
 								table: top_place(0),
@@ -8217,7 +8210,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						LoweringBasics.site_items(
 							site,
 							|_| Lowering.lowering_items(
-								site,
 								InstanceTested({
 									tested: top_place(1),
 									class_label: LoweringBasics.text_label(site, class_key(name)),
@@ -8232,7 +8224,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			LoweringBasics.falling(
 				LoweringBasics.site_items(
 					site,
-					|_| Lowering.lowering_items(site, EmptyArrayMade({ place: next_place })),
+					|_| Lowering.lowering_items(EmptyArrayMade({ place: next_place })),
 				),
 				LoweringBasics.with_top(state, Array(Boxed)),
 			),
@@ -8253,7 +8245,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					LoweringBasics.site_items(
 						site,
 						|_| Lowering.lowering_items(
-							site,
 							FieldStored({
 								object: top_place(1),
 								value_place: top_place(0),
@@ -8277,7 +8268,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 							LoweringBasics.site_items(
 								site,
 								|_| Lowering.lowering_items(
-									site,
 									PropertyWritten({
 										field: field_access(
 											site,
@@ -8322,7 +8312,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				statements: LoweringBasics.site_items(
 					site,
 					|_| Lowering.lowering_items(
-						site,
 						Int32ItemRead({
 							access,
 							receiver: top_place(1),
@@ -8362,7 +8351,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				statements: LoweringBasics.site_items(
 					site,
 					|_| Lowering.lowering_items(
-						site,
 						Int32ItemWritten({
 							access: IndexLowering.access_of(
 								state,
@@ -8393,7 +8381,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					LoweringBasics.site_items(
 						site,
 						|_| Lowering.lowering_items(
-							site,
 							NumbersItemRead({
 								access,
 								receiver: top_place(1),
@@ -8401,6 +8388,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 								hoisted: hoisted_receiver(site, { state, down: 1 }),
 								trap: TypedLowering.read_throw(site, { instruction, state }),
 								made,
+								way: LoweringBasics.slow_way(site, ""),
 							}),
 						),
 					),
@@ -8419,7 +8407,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 							LoweringBasics.site_items(
 								site,
 								|_| Lowering.lowering_items(
-									site,
 									ItemRead({
 										access,
 										receiver: top_place(1),
@@ -8430,6 +8417,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 											{ instruction, state },
 										),
 										conversion: index_conversion(site, { state, down: 0 }),
+										way: LoweringBasics.slow_way(site, ""),
 									}),
 								),
 							),
@@ -8457,7 +8445,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 							LoweringBasics.site_items(
 								site,
 								|_| Lowering.lowering_items(
-									site,
 									ItemWritten({
 										access,
 										receiver: top_place(2),
@@ -8472,6 +8459,8 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 										),
 										conversion: index_conversion(site, { state, down: 1 }),
 										refresh: LoopInvariants.refresh(site),
+										way: LoweringBasics.slow_way(site, ""),
+										item_label: LoweringBasics.inner_label(site, "item"),
 									}),
 								),
 							),
@@ -8501,7 +8490,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 							LoweringBasics.site_items(
 								site,
 								|_| Lowering.lowering_items(
-									site,
 									ItemsListed({ place: top_place(0) }),
 								),
 							),
@@ -8517,7 +8505,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 							LoweringBasics.site_items(
 								site,
 								|_| Lowering.lowering_items(
-									site,
 									WalkStarted({ place: top_place(0) }),
 								),
 							),
@@ -8538,7 +8525,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 							LoweringBasics.site_items(
 								site,
 								|_| Lowering.lowering_items(
-									site,
 									ItemsListed({ place: top_place(0) }),
 								),
 							),
@@ -8562,7 +8548,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					LoweringBasics.site_items(
 						site,
 						|_| Lowering.lowering_items(
-							site,
 							ItemTaken({ place: top_place(0), position }),
 						),
 					),
@@ -8575,7 +8560,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					LoweringBasics.site_items(
 						site,
 						|_| Lowering.lowering_items(
-							site,
 							ItemsSliced({ place: top_place(0), position }),
 						),
 					),
@@ -8593,7 +8577,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 							LoweringBasics.site_items(
 								site,
 								|_| Lowering.lowering_items(
-									site,
 									DestructurableChecked({ place: top_place(0) }),
 								),
 							),
@@ -8646,7 +8629,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				statements: LoweringBasics.site_items(
 					site,
 					|_| Lowering.lowering_items(
-						site,
 						WalkStepped({
 							slot,
 							item_place: next_place,
@@ -8665,7 +8647,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				LoweringBasics.site_items(
 					site,
 					|_| Lowering.lowering_items(
-						site,
 						ConstantPushed({
 							bits: Boxing.undefined_bits.to_u64_wrap(),
 							place: next_place,
@@ -8681,7 +8662,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				LoweringBasics.site_items(
 					site,
 					|_| Lowering.lowering_items(
-						site,
 						ValueCopied({ from: top_place(0), to: next_place }),
 					),
 				),
@@ -8695,7 +8675,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					LoweringBasics.site_items(
 						site,
 						|_| Lowering.lowering_items(
-							site,
 							PairDuplicated({
 								under: top_place(1),
 								top: top_place(0),
@@ -8713,7 +8692,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				LoweringBasics.site_items(
 					site,
 					|_| Lowering.lowering_items(
-						site,
 						ValueCopied({ from: top_place(0), to: top_place(1) }),
 					),
 				),
@@ -8733,7 +8711,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					LoweringBasics.site_items(
 						site,
 						|_| Lowering.lowering_items(
-							site,
 							Swapped({ under: top_place(1), top: top_place(0) }),
 						),
 					),
@@ -8752,7 +8729,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					LoweringBasics.site_items(
 						site,
 						|_| Lowering.lowering_items(
-							site,
 							Rotated({
 								third: top_place(2),
 								second: top_place(1),
@@ -8774,7 +8750,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					LoweringBasics.site_items(
 						site,
 						|_| Lowering.lowering_items(
-							site,
 							ValueCopied({ from: LoweringBasics.slot_place(slot), to: next_place }),
 						),
 					),
@@ -8793,7 +8768,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 							LoweringBasics.site_items(
 								site,
 								|_| Lowering.lowering_items(
-									site,
 									ConstantPushed({ bits: number.to_bits(), place: next_place }),
 								),
 							),
@@ -8807,7 +8781,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					LoweringBasics.site_items(
 						site,
 						|_| Lowering.lowering_items(
-							site,
 							slot_loaded(site, { slot, to: next_place }),
 						),
 					),
@@ -8822,7 +8795,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					LoweringBasics.site_items(
 						site,
 						|_| Lowering.lowering_items(
-							site,
 							ConstantPushed({
 								bits: Boxing.undefined_bits.to_u64_wrap(),
 								place: next_place,
@@ -8839,7 +8811,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					LoweringBasics.site_items(
 						site,
 						|_| Lowering.lowering_items(
-							site,
 							slot_loaded(site, { slot, to: next_place }),
 						),
 					),
@@ -8853,7 +8824,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				LoweringBasics.falling(
 					LoweringBasics.site_items(
 						site,
-						|_| Lowering.lowering_items(site, slot_stored(site, { state, slot })),
+						|_| Lowering.lowering_items(slot_stored(site, { state, slot })),
 					),
 					after,
 				),
@@ -8865,7 +8836,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				LoweringBasics.falling(
 					LoweringBasics.site_items(
 						site,
-						|_| Lowering.lowering_items(site, slot_written(site, { state, slot })),
+						|_| Lowering.lowering_items(slot_written(site, { state, slot })),
 					),
 					LoweringBasics.without_top(after, 1),
 				),
@@ -8888,7 +8859,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 							LoweringBasics.site_items(
 								site,
 								|_| Lowering.lowering_items(
-									site,
 									slot_written(site, { state, slot }),
 								),
 							),
@@ -8915,7 +8885,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 							LoweringBasics.site_items(
 								site,
 								|_| Lowering.lowering_items(
-									site,
 									CellMade({ cell: LoweringBasics.slot_place(slot) }),
 								),
 							)
@@ -8932,7 +8901,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						LoweringBasics.site_items(
 							site,
 							|_| Lowering.lowering_items(
-								site,
 								CellCopied({ cell: LoweringBasics.slot_place(slot) }),
 							),
 						),
@@ -8968,7 +8936,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 							LoweringBasics.site_items(
 								site,
 								|_| Lowering.lowering_items(
-									site,
 									IndexUpdated({
 										receiver: top_place(1),
 										index: top_place(0),
@@ -9036,7 +9003,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					LoweringBasics.site_items(
 						site,
 						|_| Lowering.lowering_items(
-							site,
 							NumberAddedToSlot({
 								slot_place: LoweringBasics.slot_place(slot),
 								top: top_place(0),
@@ -9059,7 +9025,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 							LoweringBasics.site_items(
 								site,
 								|_| Lowering.lowering_items(
-									site,
 									IntegerNegated({ place: top_place(0) }),
 								),
 							),
@@ -9091,7 +9056,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						LoweringBasics.falling(
 							LoweringBasics.site_items(
 								site,
-								|_| Lowering.lowering_items(site, RemainderMoved({ kept, first })),
+								|_| Lowering.lowering_items(RemainderMoved({ kept, first })),
 							),
 							after,
 						),
@@ -9124,7 +9089,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				statements: LoweringBasics.site_items(
 					site,
 					|_| Lowering.lowering_items(
-						site,
 						Jumped({ target: LoweringBasics.place_label(site.context, target) }),
 					),
 				),
@@ -9139,7 +9103,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				statements: LoweringBasics.site_items(
 					site,
 					|_| Lowering.lowering_items(
-						site,
 						Jumped({ target: LoweringBasics.place_label(site.context, target) }),
 					),
 				),
@@ -9219,7 +9182,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 							LoweringBasics.site_items(
 								site,
 								|_| Lowering.lowering_items(
-									site,
 									MethodRead({
 										receiver: top_place(0),
 										receiver_kind: kind,
@@ -9279,7 +9241,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			Ok({
 				statements: LoweringBasics.site_items(
 					site,
-					|_| Lowering.lowering_items(site, Returned({ place: top_place(0) })),
+					|_| Lowering.lowering_items(Returned({ place: top_place(0) })),
 				),
 				falls: Ends,
 				branch: NoBranch,
@@ -9291,7 +9253,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			Ok({
 				statements: LoweringBasics.site_items(
 					site,
-					|_| Lowering.lowering_items(site, Finished),
+					|_| Lowering.lowering_items(Finished),
 				),
 				falls: Ends,
 				branch: NoBranch,
@@ -9307,7 +9269,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						LoweringBasics.site_items(
 							site,
 							|_| Lowering.lowering_items(
-								site,
 								ClosureMade({
 									made,
 									captures: captures.map(
@@ -9342,7 +9303,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 		LeaveTry =>
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(site, |_| Lowering.lowering_items(site, TryLeft)),
+					LoweringBasics.site_items(site, |_| Lowering.lowering_items(TryLeft)),
 					state,
 				),
 			)
@@ -9357,7 +9318,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			Ok({
 				statements: LoweringBasics.site_items(
 					site,
-					|_| Lowering.lowering_items(site, Thrown({ place: top_place(0) })),
+					|_| Lowering.lowering_items(Thrown({ place: top_place(0) })),
 				),
 				falls: Ends,
 				branch: NoBranch,
@@ -9392,7 +9353,6 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 							LoweringBasics.site_items(
 								site,
 								|_| Lowering.lowering_items(
-									site,
 									CollectionMade({
 										given,
 										collection,
