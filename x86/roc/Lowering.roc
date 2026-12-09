@@ -401,18 +401,19 @@ Lowering :: [].{
 			},
 		),
 
-		## `o.key = v`: the value at `value_place` written to the property `key`
-		## (`key_label`, `hash`) of the `kind` at `receiver`, in line
-		## (`field_write_items`) or by the runtime, then left in the
+		## `o.key = v`: the value at `value_place` written to the property
+		## (`key_label`, `hash`) of the value at `receiver`, in line as
+		## `field` says (`field_write_items`) or by the runtime, whose call
+		## the loops' kept facts follow (`refresh`), then left in the
 		## receiver's place.
 		PropertyWritten(
 			{
-				kind : LoweringBasics.Kind,
-				key : Str,
+				field : FieldAccess,
 				key_label : Str,
 				hash : I64,
 				receiver : X86.Mem,
 				value_place : X86.Mem,
+				refresh : LoopInvariants.Refresh,
 			},
 		),
 
@@ -477,7 +478,8 @@ Lowering :: [].{
 
 		## An item write, the value then in the receiver's place; its slow
 		## way kava's store test (`trap`, TypedLowering's `store_test`), the
-		## index's `conversion` and the runtime's `set_index`.
+		## index's `conversion` and the runtime's `set_index`, whose call the
+		## loops' kept facts follow (`refresh`).
 		ItemWritten(
 			{
 				access : IndexLowering.ItemAccess,
@@ -489,6 +491,7 @@ Lowering :: [].{
 				hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
 				trap : Try(TypedLowering.BoundsTest, [NoTrap]),
 				conversion : IndexConversion,
+				refresh : LoopInvariants.Refresh,
 			},
 		),
 
@@ -670,7 +673,8 @@ Lowering :: [].{
 
 		## An item of an array laid out as `layout` written in line, the
 		## value then in the receiver's place; its slow way kava's store test
-		## (`trap`), the index's `conversion` and the layout's append.
+		## (`trap`), the index's `conversion` and the layout's append, which
+		## the loops' kept facts follow (`refresh`).
 		RawWritten(
 			{
 				layout : ItemLayouts.ItemLayout,
@@ -682,6 +686,7 @@ Lowering :: [].{
 				hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
 				trap : Try(TypedLowering.BoundsTest, [NoTrap]),
 				conversion : IndexConversion,
+				refresh : LoopInvariants.Refresh,
 			},
 		),
 
@@ -794,16 +799,15 @@ Lowering :: [].{
 								slow_items: called,
 							},
 						)
-					Field({ kind, key }) =>
-						field_read_items(site, { kind, key, receiver, slow_items: called })
-					Size({ kind, key }) =>
+					Field(access) => field_read_items(access, { receiver, slow_items: called })
+					Size(access) =>
 						BuiltinLowering.collection_size_items(
 							site,
 							{
 								place: receiver,
 								slow_items: field_read_items(
-									site,
-									{ kind, key, receiver, slow_items: called },
+									access,
+									{ receiver, slow_items: called },
 								),
 							},
 						)
@@ -886,12 +890,12 @@ Lowering :: [].{
 				}
 			PropertyWritten(
 				{
-					kind,
-					key,
+					field,
 					key_label,
 					hash,
 					receiver,
 					value_place: value,
+					refresh,
 				},
 			) => {
 				called = [
@@ -900,17 +904,9 @@ Lowering :: [].{
 					Emit.load(Rdx, value),
 					Emit.imm(R8, hash),
 					Emit.call(ObjectTable.set_property_hashed),
-				].concat(LoopInvariants.refresh_items(site))
-				field_write_items(
-					site,
-					{
-						kind,
-						key,
-						receiver,
-						value_place: value,
-						slow_items: called,
-					},
-				).concat(LoweringBasics.copy_items({ from: value, to: receiver }))
+				].concat(LoopInvariants.refresh_items(refresh))
+				field_write_items(field, { receiver, value_place: value, slow_items: called })
+					.concat(LoweringBasics.copy_items({ from: value, to: receiver }))
 			}
 			Int32ItemRead(
 				{
@@ -1042,6 +1038,7 @@ Lowering :: [].{
 					hoisted,
 					trap,
 					conversion,
+					refresh,
 				},
 			) => {
 				called =
@@ -1053,7 +1050,7 @@ Lowering :: [].{
 							Emit.load(Rdx, value),
 							Emit.call(Runtime.set_index),
 						])
-						.concat(LoopInvariants.refresh_items(site))
+						.concat(LoopInvariants.refresh_items(refresh))
 				IndexLowering.item_write_items(
 					site,
 					{
@@ -1325,6 +1322,7 @@ Lowering :: [].{
 					hoisted,
 					trap,
 					conversion,
+					refresh,
 				},
 			) => {
 				lowering = RawArrays.lowering_of(layout)
@@ -1339,7 +1337,7 @@ Lowering :: [].{
 					kava_store_items(trap),
 					index_conversion_items(conversion),
 					stored_at_end,
-					LoopInvariants.refresh_items(site),
+					LoopInvariants.refresh_items(refresh),
 				].join()
 				IndexLowering.item_write_items(
 					site,
@@ -3003,7 +3001,9 @@ shapes_after_items = |site, { instruction, before, after, planned }| {
 		if harmless {
 			[]
 		} else {
-			ShapeGuards.check_items(site, { shapes: planned.shapes, piece: "after" })
+			ShapeGuards.shape_checks_items(
+				ShapeGuards.shape_checks(site, { shapes: planned.shapes, piece: "after" }),
+			)
 		}
 	written.concat(checked)
 }
@@ -3011,9 +3011,9 @@ shapes_after_items = |site, { instruction, before, after, planned }| {
 ## How a property is read (`PropertyRead`): a known array's or string's
 ## `Length` (the array's `kind` as the inline reads take it, `integer` when
 ## it is an `Integer`, and what its loop keeps hoisted), a `Field` read in
-## line where an instance holds it (`field_read_items`), or a collection's
-## `Size` (BuiltinLowering's `collection_size_items`), the field's read its
-## slow way.
+## line where an instance holds it (`field_read_items`, as its
+## `FieldAccess` says), or a collection's `Size` (BuiltinLowering's
+## `collection_size_items`), the field's read its slow way.
 PropertyReading : [
 	Length(
 		{
@@ -3022,8 +3022,8 @@ PropertyReading : [
 			hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
 		},
 	),
-	Field({ kind : LoweringBasics.Kind, key : Str }),
-	Size({ kind : LoweringBasics.Kind, key : Str }),
+	Field(FieldAccess),
+	Size(FieldAccess),
 ]
 
 ## How `o.key` of the `kind` on top is read (`PropertyReading`), `given`
@@ -3051,92 +3051,124 @@ property_reading = |site, { key, kind, given, state }|
 			hoisted: hoisted_receiver(site, { state, down: 0 }),
 		})
 	} else if key == "size" and kind == Value {
-		Size({ kind, key })
+		Size(field_access(site, { kind, key, down: 0 }))
 	} else {
-		Field({ kind, key })
+		Field(field_access(site, { kind, key, down: 0 }))
 	}
 
-## A property's read, `o.key`, on top: the field read in line at a place
-## an instance is expected to hold it at (FieldSlots' header), the
-## runtime's call `slow_items` when the test misses or no place is known.
-field_read_items : LoweringBasics.Site,
+## How a property's field is reached in line, `o.key` or `o.key = v`
+## (`field_access`).
+FieldAccess : [
+	## At the places an instance is expected to hold the key (FieldSlots'
+	## `guard`), and first through the address of its value a loop keeps
+	## (`kept`, its test's miss going to `full`), when one does.
+	Slotted(
+		{
+			guard : FieldSlots.FieldGuard,
+			kept : Try({ value_address : X86.Mem, full : Str }, [NotKept]),
+		},
+	),
+
+	## No place is known, or the receiver is no object: the runtime's call
+	## alone.
+	Unslotted,
+]
+
+## How `key` of the `kind` `down` places below the top is reached in line
+## (`FieldAccess`): at the places FieldSlots expects an instance to hold
+## it, an `Object`'s or a `Value`'s, else by the runtime alone.
+field_access : LoweringBasics.Site,
 {
 	kind : LoweringBasics.Kind,
 	key : Str,
+	down : U64,
+} -> FieldAccess
+field_access = |site, { kind, key, down }|
+	match (kind, site.context.field_slots.get(key)) {
+		(Object, Ok(slots)) | (Value, Ok(slots)) => {
+			object =
+				if kind == Value {
+					ObjectTested
+				} else {
+					ObjectKnown
+				}
+			guard = {
+				object,
+				guesses: FieldSlots.guesses_of(site, slots),
+				key_label: LoweringBasics.text_label(site, key),
+				way: LoweringBasics.slow_way(site, "field"),
+			}
+			# A loop that keeps the field holds its value's address.
+			held = match LoweringBasics.origin_below(site, { depth: site.origins.len(), down }) {
+				Ok(slot) =>
+					site.kept.fields.find_first(|kept| kept.slot == slot and kept.key == key)
+				Err(NotHoisted) => Err(NotFound)
+			}
+			kept = match held {
+				Ok(field) =>
+					Ok({
+						value_address: LoweringBasics.slot_place(field.value_address),
+						full: LoweringBasics.inner_label(site, "kept_full"),
+					})
+				Err(_) => Err(NotKept)
+			}
+			Slotted({ guard, kept })
+		}
+		_ => Unslotted
+	}
+
+## A property's read, `o.key`, on top: the field read in line as `access`
+## says (FieldSlots' header), the runtime's call `slow_items` when the test
+## misses or no place is known.
+field_read_items : FieldAccess,
+{
 	receiver : X86.Mem,
 	slow_items : List(Assembly.Statement),
 } -> List(Assembly.Statement)
-field_read_items = |site, { kind, key, receiver, slow_items }|
-	match (kind, site.context.field_slots.get(key)) {
-		(Object, Ok(slots)) | (Value, Ok(slots)) => {
-			guarded = FieldSlots.slot_read_items(
-				site,
-				{
-					slots,
-					receiver,
-					receiver_kind: kind,
-					key,
-					slow_items,
-				},
-			)
-			# A loop that keeps the field holds its value's address.
-			match LoweringBasics.field_below(site, { depth: site.origins.len(), down: 0, key }) {
-				Ok(value_address) =>
-					LoopInvariants.field_read_items(
-						site,
-						{
-							value_address,
-							receiver,
-							done: LoweringBasics.slow_way(site, "field").done,
-							guarded,
-						},
-					)
-				Err(NotHoisted) => guarded
+field_read_items = |access, { receiver, slow_items }|
+	match access {
+		Slotted({ guard, kept }) => {
+			guarded = FieldSlots.slot_read_items(guard, { receiver, slow_items })
+			match kept {
+				Ok({ value_address, full }) =>
+					LoopInvariants.field_read_items({
+						value_address,
+						full,
+						receiver,
+						done: guard.way.done,
+						guarded,
+					})
+				Err(NotKept) => guarded
 			}
 		}
-		_ => slow_items
+		Unslotted => slow_items
 	}
 
 ## A property's write, `o.key = v`, the value on top and the object under
 ## it: the field written in line as `field_read_items` reads one.
-field_write_items : LoweringBasics.Site,
+field_write_items : FieldAccess,
 {
-	kind : LoweringBasics.Kind,
-	key : Str,
 	receiver : X86.Mem,
 	value_place : X86.Mem,
 	slow_items : List(Assembly.Statement),
 } -> List(Assembly.Statement)
-field_write_items = |site, { kind, key, receiver, value_place, slow_items }|
-	match (kind, site.context.field_slots.get(key)) {
-		(Object, Ok(slots)) | (Value, Ok(slots)) => {
-			guarded = FieldSlots.slot_write_items(
-				site,
-				{
-					slots,
-					receiver,
-					receiver_kind: kind,
-					key,
-					value_place,
-					slow_items,
-				},
-			)
-			# A loop that keeps the field holds its value's address.
-			match LoweringBasics.field_below(site, { depth: site.origins.len(), down: 1, key }) {
-				Ok(value_address) =>
-					LoopInvariants.field_write_items(
-						site,
-						{
-							value_address,
-							value_place,
-							done: LoweringBasics.slow_way(site, "field").done,
-							guarded,
-						},
-					)
-				Err(NotHoisted) => guarded
+field_write_items = |access, { receiver, value_place, slow_items }|
+	match access {
+		Slotted({ guard, kept }) => {
+			guarded = FieldSlots.slot_write_items(guard, { receiver, value_place, slow_items })
+			match kept {
+				Ok({ value_address, full }) =>
+					LoopInvariants.field_write_items({
+						value_address,
+						full,
+						value_place,
+						done: guard.way.done,
+						guarded,
+					})
+				Err(NotKept) => guarded
 			}
 		}
-		_ => slow_items
+		Unslotted => slow_items
 	}
 
 ## The key that marks an instance of the class `name`: `þ` (bytes 0xC3
@@ -3974,7 +4006,9 @@ code_walk = |
 					}
 					if emit {
 						$body = $body.concat(
-							LoopInvariants.preheader_items(head_site, { kept, piece: "in" }),
+							LoopInvariants.kept_loads_items(
+									LoopInvariants.kept_loads(head_site, { kept, piece: "in" }),
+								),
 						)
 					}
 					$active = $active.append({ ..plan, kept })
@@ -7579,6 +7613,7 @@ raw_written = |site, { lowering, instruction, state, checked }| {
 					hoisted: hoisted_receiver(site, { state, down: 2 }),
 					trap: TypedLowering.store_test(site, { instruction, state }),
 					conversion: index_conversion(site, { state, down: 1 }),
+					refresh: LoopInvariants.refresh(site),
 				}),
 			),
 		),
@@ -8193,12 +8228,19 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 								|_| Lowering.lowering_items(
 									site,
 									PropertyWritten({
-										kind: LoweringBasics.kind_below(state, 1),
-										key,
+										field: field_access(
+											site,
+											{
+												kind: LoweringBasics.kind_below(state, 1),
+												key,
+												down: 1,
+											},
+										),
 										key_label: LoweringBasics.text_label(site, key),
 										hash: ObjectTable.key_hash(key),
 										receiver: top_place(1),
 										value_place: top_place(0),
+										refresh: LoopInvariants.refresh(site),
 									}),
 								),
 							),
@@ -8376,6 +8418,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 											{ instruction, state },
 										),
 										conversion: index_conversion(site, { state, down: 1 }),
+										refresh: LoopInvariants.refresh(site),
 									}),
 								),
 							),

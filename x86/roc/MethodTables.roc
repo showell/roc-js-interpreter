@@ -133,7 +133,12 @@ MethodTables :: [].{
 			Emit.jmp(done_label),
 		]
 		opened
-			.concat(FieldSlots.entry_tests_items(site, { slots: places, hit_items }))
+			.concat(
+				FieldSlots.entry_tests_items({
+					guesses: FieldSlots.guesses_of(site, places),
+					hit_items,
+				}),
+			)
 			.append(Emit.slow_mark(way))
 			.concat(slow_items)
 			.append(Emit.mark(done_label))

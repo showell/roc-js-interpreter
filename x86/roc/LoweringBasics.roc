@@ -996,22 +996,6 @@ LoweringBasics :: [].{
 		}
 	}
 
-	## The place holding the address of `key`'s value in the object `down`
-	## places below the stack's top, or 0, when a loop keeps that field.
-	field_below : LoweringBasics.Site,
-	{
-		depth : U64,
-		down : U64,
-		key : Str,
-	} -> Try(X86.Mem, [NotHoisted])
-	field_below = |site, { depth, down, key }| {
-		slot = LoweringBasics.origin_below(site, { depth, down })?
-		match site.kept.fields.find_first(|kept| kept.slot == slot and kept.key == key) {
-			Ok(kept) => Ok(LoweringBasics.slot_place(kept.value_address))
-			Err(_) => Err(NotHoisted)
-		}
-	}
-
 	## What an instruction lowers to: its machine code, the state after it when
 	## the next instruction follows, and the state at a jump's target.
 	Lowered : {

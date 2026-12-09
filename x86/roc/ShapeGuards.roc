@@ -267,19 +267,40 @@ ShapeGuards :: [].{
 	## After an instruction that may add a key: each shape whose guard held
 	## (its entries' address not 0) and whose entries' address or count
 	## changed since is given up, its addresses 0, for the rest of the call
-	## (the header's rule). `piece` names its labels. It changes `rax`, `rcx`
-	## and `rdi`.
-	check_items : LoweringBasics.Site,
+	## (the header's rule): each shape's `ShapeCheck` at the site, `piece`
+	## naming its labels.
+	shape_checks : LoweringBasics.Site,
 	{
 		shapes : List(LoweringBasics.KeptShape),
 		piece : Str,
-	} -> List(Assembly.Statement)
-	check_items = |site, { shapes, piece }|
-		shapes.map_with_index(|shape, at| (shape, at)).join_map(
-			|(shape, at)| {
+	} -> List(ShapeGuards.ShapeCheck)
+	shape_checks = |site, { shapes, piece }|
+		shapes.map_with_index(
+			|shape, at| {
 				label = "shape_${piece}_${at.to_str()}"
-				same = LoweringBasics.inner_label(site, "${label}_same")
-				again = LoweringBasics.inner_label(site, "${label}_again")
+				{
+					shape,
+					same: LoweringBasics.inner_label(site, "${label}_same"),
+					again: LoweringBasics.inner_label(site, "${label}_again"),
+				}
+			},
+		)
+
+	## The check of a kept `shape` after an instruction that may add a key
+	## (`shape_checks`): its labels where it stays the `same` and where it
+	## changed and is given up (`again`).
+	ShapeCheck : {
+		shape : LoweringBasics.KeptShape,
+		same : Str,
+		again : Str,
+	}
+
+	## The statements of the checks (`shape_checks`). They change `rax`,
+	## `rcx` and `rdi`.
+	shape_checks_items : List(ShapeGuards.ShapeCheck) -> List(Assembly.Statement)
+	shape_checks_items = |checks|
+		checks.join_map(
+			|{ shape, same, again }| {
 				[
 					Emit.load(Rax, LoweringBasics.slot_place(shape.entries_seen)),
 					Emit.test(Rax, Rax),
