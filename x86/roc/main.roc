@@ -5,7 +5,8 @@
 # layout (Boxing), the typed IR both backends write from (Intermediate), the
 # rule for which slots keep a typed integer (IntegerSlots), an integer
 # select's shape (IntegerSelect), what a constant
-# divisor's division becomes (ConstantDivisor), whether an integer
+# divisor's division becomes (ConstantDivisor), how an integer `**` is
+# computed (IntegerPower), whether an integer
 # quotient's range is tested (QuotientRange), how an
 # array's items are laid out by their type (ItemLayouts) and which programs
 # keep a layout (LaidOut), and which object
@@ -21,6 +22,7 @@ package
 		Escapes,
 		Facts,
 		Inlining,
+		IntegerPower,
 		IntegerSelect,
 		IntegerSlots,
 		Intermediate,

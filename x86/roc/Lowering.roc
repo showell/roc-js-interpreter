@@ -9030,6 +9030,14 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 		Binary(operator, _) if is_integer_test(operator) and integers_on_top(state) =>
 			Ok(OperatorLowering.integer_compared_items(site, { state, operator }))
 		Binary(operator, at) => {
+			# An integer `**` is its type's power routine (TypedLowering's
+			# `powered_items`, IntegerPower.roc's steps).
+			if operator == Power {
+				match TypedLowering.powered_items(site, { state, at }) {
+					Ok(powered) => return Ok(powered)
+					Err(NotPowered) => {}
+				}
+			}
 			left = LoweringBasics.kind_below(state, 1)
 			right = LoweringBasics.kind_below(state, 0)
 			# A `%` that shares its `divTrunc`'s `idiv` takes the remainder the
