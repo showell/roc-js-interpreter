@@ -13,6 +13,7 @@ app [main!] {
 #   js-x86 "<program>" inlined    # the sites Inlining put in line
 #   js-x86 "<program>" versioned  # the loops Versioning placed twice
 #   js-x86 "<program>" guardsflip # the executable, every side exit also taken often
+#   js-x86 "<program>" planscheck # the executable, each code's writing walk held to its settled plans
 #   js-x86 "<program>" labels     # each label's offset in the code
 #   js-x86 "<program>" posts      # how the post-passes ran (RuntimePosts)
 #   js-x86 "<program>" counted    # the executable, counting its blocks (Counter)
@@ -98,12 +99,16 @@ main! = |arguments| {
 		(Ok(text), _) => ({ text, dialect: Plain }, arguments.drop_first(1))
 		_ => return write_usage!()
 	}
-	plain = { flip: False }
+	plain = { flip: False, plans: Trusted }
 	match (rest.get(0), rest.get(1)) {
 		(Err(_), _) => write_view!(lowered_view(lowering_of(src, plain), program_view))
 		(Ok("guardsflip"), Err(_)) => {
-			flipped = lowering_of(src, { flip: True })
+			flipped = lowering_of(src, { flip: True, plans: Trusted })
 			write_view!(lowered_view(flipped, program_view))
+		}
+		(Ok("planscheck"), Err(_)) => {
+			checked = lowering_of(src, { flip: False, plans: Checked })
+			write_view!(lowered_view(checked, program_view))
 		}
 		(Ok("views"), Err(_)) => write_views!(src)
 		(Ok(mode), Err(_)) =>
@@ -117,7 +122,7 @@ main! = |arguments| {
 
 write_usage! : () => Try({}, [Exit(I8)])
 write_usage! = || {
-	lowerings = "inlined | versioned | guardsflip | labels | posts | remarks | registers | facts"
+	lowerings = "inlined | versioned | guardsflip | planscheck | labels | posts | remarks | registers | facts"
 	modes = "${lowerings} | counted | countmap | views | stop=<phase>"
 	Echo.write!("usage: js-x86 [kava [file=<name>]] \"<program>\" [${modes}]\n")
 	Err(Exit(2))
@@ -236,25 +241,25 @@ stopped_at = |src, phase| {
 			program = Compile.program(tree).map_err(|Unsupported(why)| why)?
 			Ok(program.codes.len())
 		}
-		"stop=lower" => Ok(lowering_of(src, { flip: False })?.statements.len())
-		"stop=assemble" => Ok(code_of(lowering_of(src, { flip: False })?.statements)?.len())
+		"stop=lower" => Ok(lowering_of(src, { flip: False, plans: Trusted })?.statements.len())
+		"stop=assemble" => Ok(code_of(lowering_of(src, { flip: False, plans: Trusted })?.statements)?.len())
 		"stop=elf" => Ok(
-			Elf.executable(code_of(lowering_of(src, { flip: False })?.statements)?).len(),
+			Elf.executable(code_of(lowering_of(src, { flip: False, plans: Trusted })?.statements)?).len(),
 		)
 		"stop=hex" => Ok(X86.hex_text(executable_of(src)?).count_utf8_bytes())
 		"stop=runtime-assemble" => Ok(code_of(RuntimeCode.items)?.len())
 		"stop=runtime-posts" => Ok(RuntimePosts.posts_of_whole(RuntimeCode.items).len())
 		"stop=jumps-again" => Ok(
-			Jumps.thread_jumps(lowering_of(src, { flip: False })?.statements).len(),
+			Jumps.thread_jumps(lowering_of(src, { flip: False, plans: Trusted })?.statements).len(),
 		)
 		"stop=forwarding-again" => Ok(
-			Forwarding.forward_loads(lowering_of(src, { flip: False })?.statements).len(),
+			Forwarding.forward_loads(lowering_of(src, { flip: False, plans: Trusted })?.statements).len(),
 		)
 		"stop=moves-again" => Ok(
-			Moves.trim_moves(lowering_of(src, { flip: False })?.statements).len(),
+			Moves.trim_moves(lowering_of(src, { flip: False, plans: Trusted })?.statements).len(),
 		)
 		"stop=posts-again" => Ok(
-			RuntimePosts.posts_of_whole(lowering_of(src, { flip: False })?.statements).len(),
+			RuntimePosts.posts_of_whole(lowering_of(src, { flip: False, plans: Trusted })?.statements).len(),
 		)
 		_ => Err("no phase ${phase}")
 	}
@@ -338,7 +343,7 @@ views_of = |lowered| {
 ## with no lowering prints `js-x86: <why>` and exits 1, as every mode does.
 write_views! : Source => Try({}, [Exit(I8)])
 write_views! = |src| {
-	lowered = match lowering_of(src, { flip: False }) {
+	lowered = match lowering_of(src, { flip: False, plans: Trusted }) {
 		Ok(it) => it
 		Err(why) => return write_view!(Err(why))
 	}
@@ -442,7 +447,7 @@ expect {
 	called = "function f(a) { return a + 1; }\n"
 	looped = "let s = 0;\nfor (let i = 0; i < 10; i++) { s = f(s); }\n"
 	src = { text: "${called}${looped}console.log(s);\n", dialect: Plain }
-	match lowering_of(src, { flip: False }) {
+	match lowering_of(src, { flip: False, plans: Trusted }) {
 		Ok(lowered) => {
 			views = views_of(lowered)
 			names = views.map(|(name, _)| name)
@@ -467,7 +472,7 @@ expect {
 						}
 						match alone {
 							Ok(mode) => {
-								printed = lowered_view(lowering_of(src, { flip: False }), mode)
+								printed = lowered_view(lowering_of(src, { flip: False, plans: Trusted }), mode)
 								printed == view and view.is_ok()
 							}
 							Err(NotFound) => False
@@ -482,21 +487,23 @@ expect {
 ## The executable a program compiles to, or why it doesn't.
 executable_of : Source -> Try(List(U8), Str)
 executable_of = |src| {
-	lowered = lowering_of(src, { flip: False })?
+	lowered = lowering_of(src, { flip: False, plans: Trusted })?
 	Ok(Elf.executable(code_of(lowered.statements)?))
 }
 
 ## A program's lowering, its side exits taken often with `flip`
-## (`guardsflip`), or why it has none. KavaScript's owned appends, each
-## by the place of its `+`, are appended in place (OwnedLowering.roc).
-lowering_of : Source, { flip : Bool } -> Try(Lowering.ProgramLowered, Str)
-lowering_of = |src, { flip }| {
+## (`guardsflip`), its writing walks held to their plans with `plans`
+## `Checked` (`planscheck`), or why it has none. KavaScript's owned
+## appends, each by the place of its `+`, are appended in place
+## (OwnedLowering.roc).
+lowering_of : Source, { flip : Bool, plans : [Checked, Trusted] } -> Try(Lowering.ProgramLowered, Str)
+lowering_of = |src, { flip, plans }| {
 	read = read_of(src)?
 	program = match Compile.program(read.tree) {
 		Ok(compiled) => compiled
 		Err(Unsupported(why)) => return Err(why)
 	}
-	match Lowering.program_lowering_with(program, { flip, proved: proved_of(read) }) {
+	match Lowering.program_lowering_with(program, { flip, proved: proved_of(read), plans }) {
 		Ok(lowered) => Ok(lowered)
 		Err(Refused(why)) => Err("refused: ${why}")
 	}

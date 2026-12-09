@@ -29,7 +29,9 @@
 --   program the base lacks is counted, not held. Each output's sha256 and exit code are
 --   written to `save=` (a TSV: path, mode, code, hash), or held to
 --   `against=`'s, each one that differs named, and the run fails if any
---   does. `only=` keeps the programs whose path holds it. A lane saves on
+--   does. Held to `against=`, each executable is written in js-x86's
+--   `planscheck` mode (the same bytes, the writing walks held to their
+--   plans). `only=` keeps the programs whose path holds it. A lane saves on
 --   master's tree (or its base), then runs `against=` in its worktree:
 --     shale x86/buildtime.shale parts=identity build=dev save=build:scratch/<lane>/base.tsv
 --     shale x86/buildtime.shale parts=identity build=dev against=build:scratch/<lane>/base.tsv
@@ -202,10 +204,12 @@ end
 
 -- One output of js-x86, whole (an executable's hex runs to megabytes), as
 -- a TSV row: path, mode (empty for the executable), exit code, sha256.
-function identity_row(exe, path, mode)
+-- `asked` is the mode js-x86 is run in: `mode`, but `planscheck` for the
+-- executable when held to a base (`part_identity`).
+function identity_row(exe, path, mode, asked)
   local argv = {exe, read(path)}
   if ends_with(path, ".kava") then argv = {exe, "kava", "file=" .. basename(path), read(path)} end
-  if mode ~= "" then push(argv, mode) end
+  if asked ~= "" then push(argv, asked) end
   local r = run(argv, {timeout_ms = 300000, whole = 16000000, nice = 19, want = want_x86_driver()})
   local code = -1
   if r.ended == "exit" then code = r.code end
@@ -222,13 +226,19 @@ function part_identity(exe, save, against, only)
   print("## Identity, load " .. load_average())
   local rows = {}
   local programs = 0
+  -- Held to a base, each executable is written in `planscheck` mode, the
+  -- same bytes with each code's writing walk held to its settled walk's
+  -- plans (Lowering.roc's `code_walk`), so a lane's run checks them too. A
+  -- save runs the plain mode, which a master from before the mode knows.
+  local executable_mode = ""
+  if against ~= "" then executable_mode = "planscheck" end
   for g in identity_programs() do
     if only == "" or find(g.path, only) ~= nil then
       programs = programs + 1
-      push(rows, identity_row(exe, g.path, ""))
+      push(rows, identity_row(exe, g.path, "", executable_mode))
       if g.deep then
-        push(rows, identity_row(exe, g.path, "remarks"))
-        push(rows, identity_row(exe, g.path, "facts"))
+        push(rows, identity_row(exe, g.path, "remarks", "remarks"))
+        push(rows, identity_row(exe, g.path, "facts", "facts"))
       end
     end
     yield()

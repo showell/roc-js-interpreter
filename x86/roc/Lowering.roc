@@ -179,7 +179,7 @@ Lowering :: [].{
 	program_lowering : Bytecode.Program -> Try(Lowering.ProgramLowered, [Refused(Str)])
 	program_lowering = |compiled| Lowering.program_lowering_with(
 		compiled,
-		{ flip: False, proved: LoweringBasics.unannotated },
+		{ flip: False, proved: LoweringBasics.unannotated, plans: Trusted },
 	)
 
 	## A function's registers: `Trying` in a program with a `try`, where
@@ -210,14 +210,17 @@ Lowering :: [].{
 	## place of its `appends` an owned append (kava's
 	## `KavaOwnershipTypes.Append`'s `operator`, OwnedLowering.roc), and each
 	## operation at a place of its `traps` trapping as checked mode throws
-	## (TypedLowering.roc): none for JavaScript.
+	## (TypedLowering.roc): none for JavaScript. With `plans` `Checked`
+	## (js-x86's `planscheck`), the walk that writes each code is held to the
+	## plans its settled walk made, and its code to what they emit
+	## (`code_walk`); `Trusted` skips those comparisons, which change no byte.
 	program_lowering_with : Bytecode.Program,
-	{ flip : Bool, proved : LoweringBasics.Proved } -> Try(
+	{ flip : Bool, proved : LoweringBasics.Proved, plans : [Checked, Trusted] } -> Try(
 		Lowering.ProgramLowered,
 		[Refused(Str)],
 	)
-	program_lowering_with = |compiled, { flip, proved }|
-		limited_lowering(compiled, { flip, limits: X86Limits, proved }).map_ok(finished_lowering)
+	program_lowering_with = |compiled, { flip, proved, plans }|
+		limited_lowering(compiled, { flip, limits: X86Limits, proved }).map_ok(|tried| finished_lowering(tried, plans))
 
 	## What the lowering proves of a program, whatever the target, or the
 	## analysis's refusal: the program lowered as `program_lowering` lowers
@@ -1483,9 +1486,9 @@ Tried : {
 }
 
 ## A lowering tried, its code through the post-passes (`finished_code`).
-finished_lowering : Tried -> Lowering.ProgramLowered
-finished_lowering = |tried| {
-	finished = finished_code(tried.unposted)
+finished_lowering : Tried, [Checked, Trusted] -> Lowering.ProgramLowered
+finished_lowering = |tried, plans| {
+	finished = finished_code(tried.unposted, plans)
 	{
 		statements: finished.statements,
 		inlined: tried.inlined,
@@ -1914,7 +1917,7 @@ items_with_numbers = |program, { arrays, versions }| {
 			proved: LoweringBasics.unannotated,
 		},
 	) {
-		Ok(lowered) => Ok({ statements: finished_code(lowered.unposted).statements })
+		Ok(lowered) => Ok({ statements: finished_code(lowered.unposted, Trusted).statements })
 		Err(Refused(why)) => Err(Refused(why))
 		Err(Uncountable) => Err(Refused(uncounted_walk_text))
 	}
@@ -1948,13 +1951,14 @@ Unposted : {
 ## each code's commands, every one `Legacy` for now, at their bytecode places,
 ## with what its last walk settled at attached by place, and what x86 writes
 ## the code with beside them (`WrittenWith`).
-finished_code : Unposted -> {
+finished_code : Unposted,
+[Checked, Trusted] -> {
 	statements : List(Assembly.Statement),
 	posts : Str,
 	registers : List({ index : U64, choice : Lowering.RegistersChosen }),
 	remarks : List(Remarks.Remark),
 }
-finished_code = |{ functions, trying, main_label, tail_statements }| {
+finished_code = |{ functions, trying, main_label, tail_statements }, checked| {
 	codes = functions.map(
 		|{ index, emission, promotion }| {
 			{
@@ -1996,7 +2000,7 @@ finished_code = |{ functions, trying, main_label, tail_statements }| {
 	# A jump to one of the runtime's stops reads none of the frame.
 	stops = |label| RuntimeCode.stop_labels.contains(label)
 	start_items = Runtime.start_items(main_label)
-	written_with = program.codes.map(|code| written_function(code, stops))
+	written_with = program.codes.map(|code| written_function(code, { stops, checked }))
 	written = written_with.map(|{ index, statements, choice: _ }| { index, statements })
 	named = named_outside({ functions: written, others: start_items.concat(tail_statements) })
 	trimmed = functions_trimmed({
@@ -2522,8 +2526,10 @@ Promotion : [Kept, Promote({ frame_bytes : U64, worth_renaming : Bool })]
 ## (`code_items`: a walk restarted at a head goes as one from the start),
 ## writing each instruction's statements as it goes. The analysis's walks
 ## write none. `stops` are the runtime's stops, which read no frame.
+## `checked` says whether the walk is held to its settled walk's plans
+## (`program_lowering_with`).
 written_function : Intermediate.Code(WrittenWith),
-(Str -> Bool) -> {
+{ stops : Str -> Bool, checked : [Checked, Trusted] } -> {
 	index : U64,
 	statements : List(Assembly.Statement),
 	choice : Lowering.RegistersChosen,
@@ -2537,7 +2543,7 @@ written_function = |
 		thresholds,
 		backend,
 	},
-	stops,
+	{ stops, checked },
 | {
 	{ context, frames, setup, promotion, plans } = backend
 	walked = code_walk(
@@ -2545,7 +2551,7 @@ written_function = |
 		{
 			frames,
 			setup,
-			walking: Emitting({ lines, plans }),
+			walking: Emitting({ lines, plans, checked }),
 			demoted,
 			thresholds,
 			from: 0,
@@ -3499,7 +3505,14 @@ Walking : [
 			spent : List(U64),
 		},
 	),
-	Emitting({ lines : List(Intermediate.Line), plans : Dict(U64, InstructionPlans) }),
+	# With the settled walk's plans, held to them when `Checked`.
+	Emitting(
+		{
+			lines : List(Intermediate.Line),
+			plans : Dict(U64, InstructionPlans),
+			checked : [Checked, Trusted],
+		},
+	),
 ]
 
 ## One function's machine code: its entry, which makes its frame and
@@ -4156,7 +4169,7 @@ code_walk = |
 							Ok(head) => Widened(head)
 							Err(_) => Unwidened
 						}
-					Emitting({ lines, plans: _ }) => {
+					Emitting({ lines, plans: _, checked: _ }) => {
 						line = lines.get(at) ?? crash "Lowering.code_walk: a line"
 						line.widened
 					}
@@ -4183,7 +4196,7 @@ code_walk = |
 				$seen = $seen.insert(at, state)
 				instruction = match walking {
 					Analysing(_) => code.ops.get(at) ?? crash "Lowering.code_walk: an instruction"
-					Emitting({ lines, plans: _ }) => {
+					Emitting({ lines, plans: _, checked: _ }) => {
 						line = lines.get(at) ?? crash "Lowering.code_walk: a line"
 						match line.command {
 							Legacy(bytecode) => bytecode
@@ -4228,7 +4241,7 @@ code_walk = |
 									Ok(slots) => slots
 									Err(_) => []
 								}
-							Emitting({ lines, plans: _ }) => {
+							Emitting({ lines, plans: _, checked: _ }) => {
 								line = lines.get(at) ?? crash "Lowering.code_walk: a line"
 								line.doubted
 							}
@@ -4663,7 +4676,7 @@ code_walk = |
 							)?
 							spent = match walking {
 								Analysing(analysing) => analysing.spent.contains(target)
-								Emitting({ lines, plans: _ }) => {
+								Emitting({ lines, plans: _, checked: _ }) => {
 									back = lines.get(target) ?? crash "Lowering.code_walk: a head"
 									back.spent
 								}
@@ -4706,9 +4719,15 @@ code_walk = |
 			# The code the emitters wrote as the walk went is the code the
 			# settled analysis's plans emit (ONE_WALK.md, lane 2).
 			# Neither a statement nor a plan has `==`, so they are held by their
-			# inspected text.
-			if Str.inspect(planned_body(context, { count: code.ops.len(), plans: $plans })) != Str.inspect($body) {
-				crash "Lowering.code_walk: the code written is the code its plans emit"
+			# inspected text, only when `Checked`.
+			match walking {
+				Emitting({ lines: _, plans: settled, checked: Checked }) => {
+					emitted = planned_body(context, { count: code.ops.len(), plans: settled })
+					if Str.inspect(emitted) != Str.inspect($body) {
+						crash "Lowering.code_walk: the code written is the code its plans emit"
+					}
+				}
+				_ => {}
 			}
 			entry_items(context, { code, frame_bytes, entered }).concat($body)
 		} else {
@@ -4765,15 +4784,15 @@ code_walk = |
 
 ## In the walk that writes, the plans of the instruction at `at` held to
 ## those the settled analysis's walk made there: a settled code walks as its
-## last walk did (ONE_WALK.md, lane 2).
+## last walk did (ONE_WALK.md, lane 2). Only when `Checked`.
 settled_plans_held : Walking, { at : U64, plans : InstructionPlans } -> {}
 settled_plans_held = |walking, { at, plans }|
 	match walking {
-		Analysing(_) => {}
-		Emitting({ lines: _, plans: settled }) =>
+		Emitting({ lines: _, plans: settled, checked: Checked }) =>
 			if Str.inspect(settled.get(at)) != Str.inspect(Ok(plans)) {
 				crash "Lowering.code_walk: instruction ${at.to_str()} is planned as the settled walk planned it"
 			}
+		_ => {}
 	}
 
 ## A code's body emitted from its plans alone: each instruction's plans
