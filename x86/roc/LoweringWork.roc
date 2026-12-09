@@ -9,14 +9,17 @@
 ## **WHAT A RUN COUNTS.** A run is one call of Lowering's `items_passes`:
 ## its passes, and each code's walk at each pass, which is walked anew,
 ## kept from the pass before when the kinds it reads are unchanged
-## (`kept`), or taken from the rule before's trail (`trailed`). Each count
+## (`kept`), taken from the rule before's trail (`trailed`), or carried
+## from the unversioned lowering's settled pass, for a code Versioning left
+## as it was (`carried`). Each count
 ## is the lowering's own, counted where the walk is chosen, so the counts
 ## are exact and change no byte of the code.
 ##
 ## **WHY A RUN WAS REFUSED** is decided where the passes decide it
-## (`Refusal`): an array of numbers escaping to a parameter that may hold
+## (`PassesRefusal`): an array of numbers escaping to a parameter that may hold
 ## another value (Lowering's `numbers_escape`), a code's walk refused (the
-## first refused code of the settled pass, with the walk's words), or a
+## first refused code of the settled pass, with the walk's words, which
+## name the function), or a
 ## counted walk over a value not known to be an array.
 
 import LoweringBasics
@@ -58,12 +61,14 @@ LoweringWork :: [].{
 	]
 
 	## A run's passes, and its codes' walks: `walked` anew, `kept` from the
-	## pass before, `trailed` from the rule before's.
+	## pass before, `trailed` from the rule before's, `carried` from the
+	## unversioned lowering's.
 	Passes : {
 		passes : U64,
 		walked : U64,
 		kept : U64,
 		trailed : U64,
+		carried : U64,
 	}
 
 	## No walks yet.
@@ -73,6 +78,7 @@ LoweringWork :: [].{
 		walked: 0,
 		kept: 0,
 		trailed: 0,
+		carried: 0,
 	}
 
 	## Versioning's part: its known functions refused, no loop to place
@@ -197,7 +203,7 @@ LoweringWork :: [].{
 			Kept => "kept"
 			Refused(NumbersEscape) => "refused (numbers escape)"
 			Refused(Uncountable) => "refused (uncountable walk)"
-			Refused(WalkRefused({ function, why })) => "refused (f${function.to_str()}: ${why})"
+			Refused(WalkRefused({ function: _, why })) => "refused (${why})"
 		}
 		"${outcome}: ${LoweringWork.passes_text(run.passes)}"
 	}
@@ -205,9 +211,10 @@ LoweringWork :: [].{
 	## Passes and walks, as one line's words.
 	passes_text : LoweringWork.Passes -> Str
 	passes_text = |counted| {
-		walks = counted.walked + counted.kept + counted.trailed
+		walks = counted.walked + counted.kept + counted.trailed + counted.carried
 		walked = "${counted.walked.to_str()} walked"
-		each = "${walked}, ${counted.kept.to_str()} kept, ${counted.trailed.to_str()} trailed"
+		taken = "${counted.trailed.to_str()} trailed, ${counted.carried.to_str()} carried"
+		each = "${walked}, ${counted.kept.to_str()} kept, ${taken}"
 		"${counted.passes.to_str()} passes, ${walks.to_str()} walks (${each})"
 	}
 
@@ -218,5 +225,6 @@ LoweringWork :: [].{
 		walked: one.walked + other.walked,
 		kept: one.kept + other.kept,
 		trailed: one.trailed + other.trailed,
+		carried: one.carried + other.carried,
 	}
 }

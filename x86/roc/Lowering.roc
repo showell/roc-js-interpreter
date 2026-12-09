@@ -1822,9 +1822,6 @@ versions_tried = |
 	# it was, so its passes start from that lowering's settled kinds: most
 	# settle at the first pass, and a code Versioning left as it was takes
 	# its settled walk when the kinds it reads are those (`Taken`).
-	unchanged = versioning.placed.map_with_index(|placed, index| (placed, index)).keep_if(
-		|(placed, _)| placed.is_empty(),
-	).map(|(_, index)| index)
 	tried = items_unposted(
 		versioning.program,
 		{
@@ -1834,7 +1831,8 @@ versions_tried = |
 			taken: Unversioned({
 				kinds: lowered.settled,
 				walks: lowered.settled_walks,
-				codes: unchanged,
+				contexts: lowered.contexts,
+				unchanged: versioning.unchanged,
 			}),
 			limits,
 			proved,
@@ -1912,9 +1910,11 @@ RulesLowered : {
 	settled : Settled,
 	remarks : List(Remarks.Remark),
 	analysis : Facts.Analysis,
-	# Each code's walk in the settled pass, for the versioned lowering to
-	# take where Versioning left the code as it was (`Taken`).
+	# Each code's walk in the settled pass and its setup's context, for the
+	# versioned lowering to take where Versioning left the code as it was
+	# (`Taken`).
 	settled_walks : List(Walked),
+	contexts : List(LoweringBasics.Context),
 }
 
 ## The kinds a lowering's passes settled at (Facts.Settled, its one home).
@@ -1966,11 +1966,7 @@ rules_items = |program, { limits, proved, steps }| {
 			},
 		)
 		$trail = passed.trail
-		outcome = match passed.answer {
-			Ok(_) => Kept
-			Err(refusal) => Refused(refusal)
-		}
-		$runs = $runs.append({ rule, run: { outcome, passes: passed.passes } })
+		$runs = $runs.append({ rule, run: passed.passes_run })
 		attempt = { steps, setup: Ruled($runs) }
 		match passed.answer {
 			Ok(lowered) => return {
@@ -1982,6 +1978,7 @@ rules_items = |program, { limits, proved, steps }| {
 					remarks: lowered.remarks,
 					analysis: lowered.analysis,
 					settled_walks: lowered.settled_walks,
+					contexts: setup.contexts,
 				}),
 				attempt,
 			}
@@ -2154,14 +2151,7 @@ items_unposted = |
 	match items_setup(program, { versions, limits, proved }) {
 		Ok(setup) => {
 			passed = items_passes(setup, { arrays, seed, taken })
-			outcome = match passed.answer {
-				Ok(_) => Kept
-				Err(refusal) => Refused(refusal)
-			}
-			{
-				answer: passed.answer.map_err(refusal_answer),
-				passes_run: Ran({ outcome, passes: passed.passes }),
-			}
+			{ answer: passed.answer.map_err(refusal_answer), passes_run: Ran(passed.passes_run) }
 		}
 		Err(Refused(why)) => { answer: Err(Refused(why)), passes_run: SetupRefused(why) }
 	}
@@ -2190,15 +2180,20 @@ ItemsLowered : {
 ## held to `reads_unchanged`): the rule before's at the same pass, for a code
 ## that reads no rule (`Trail`); or the unversioned lowering's settled pass
 ## (its kinds and walks), at every pass, for a code Versioning left as it
-## was (`codes`): the versioned program keeps every code's index, and such a
-## code's instructions, versions and slots are the ones it was walked with.
+## was (`unchanged`, Versioning's). The versioned program keeps every code's
+## index and such a code's instructions, but its setup is the versioned
+## program's: a taken walk's code is written later with the unversioned
+## setup's context (`WrittenWith`), so `items_passes` holds each unchanged
+## code's two contexts equal, but for the program and the versions' `flip`
+## (the unversioned lowering's is False), and crashes where they differ.
 Taken : [
 	RuleBefore(Trail),
 	Unversioned(
 		{
 			kinds : Settled,
 			walks : List(Walked),
-			codes : List(U64),
+			contexts : List(LoweringBasics.Context),
+			unchanged : List(Bool),
 		},
 	),
 ]
@@ -2429,9 +2424,9 @@ items_setup = |program, { versions, limits, proved }| {
 
 ## `items_unposted`'s passes over a program's setup under the rule `arrays`,
 ## and each pass's kinds and walks (`Trail`), whose walks the next rule may
-## take; `taken` is the walks it may take instead of walking. `passes` counts its passes
-## and how each code's walk was had (LoweringWork.Passes), and its refusal
-## says why where it is decided (LoweringWork.PassesRefusal).
+## take; `taken` is the walks it may take instead of walking. `passes_run` is how
+## it came out, with its refusal decided here (LoweringWork.PassesRefusal),
+## and its passes and how each code's walk was had (LoweringWork.Passes).
 items_passes : Setup,
 {
 	arrays : LoweringBasics.ArrayRule,
@@ -2447,9 +2442,28 @@ items_passes : Setup,
 		],
 	),
 	trail : Trail,
-	passes : LoweringWork.Passes,
+	passes_run : LoweringWork.PassesRun,
 }
 items_passes = |setup, { arrays, seed, taken }| {
+	match taken {
+		Unversioned(
+			{
+				kinds: _,
+				walks: _,
+				contexts,
+				unchanged,
+			},
+		) =>
+			for (now, index) in setup.contexts.map_with_index(|context, index| (context, index)) {
+				if unchanged.get(index) == Ok(True) {
+					was = contexts.get(index) ?? crash "Lowering.items_passes: a context"
+					if context_compared(now) != context_compared(was) {
+						crash "Lowering.items_passes: an unchanged code's contexts differ"
+					}
+				}
+			}
+		RuleBefore(_) => {}
+	}
 	program = setup.program
 	makers = setup.makers
 	statics = setup.statics
@@ -2532,7 +2546,9 @@ items_passes = |setup, { arrays, seed, taken }| {
 				before_now = match taken {
 					RuleBefore(trail) if setup.rule_free_codes.contains(index) =>
 						trail.get(pass).map_err(|_| Untaken)
-					Unversioned({ kinds, walks, codes }) if codes.contains(index) =>
+					Unversioned(
+						{ kinds, walks, contexts: _, unchanged },
+					) if unchanged.get(index) == Ok(True) =>
 						Ok({ kinds, walks })
 					_ => Err(Untaken)
 				}
@@ -2557,7 +2573,11 @@ items_passes = |setup, { arrays, seed, taken }| {
 			}
 			$counted = match (kept, reused) {
 				(Ok(_), _) => { ..$counted, kept: $counted.kept + 1 }
-				(_, Ok(_)) => { ..$counted, trailed: $counted.trailed + 1 }
+				(_, Ok(_)) =>
+					match taken {
+						RuleBefore(_) => { ..$counted, trailed: $counted.trailed + 1 }
+						Unversioned(_) => { ..$counted, carried: $counted.carried + 1 }
+					}
 				_ => { ..$counted, walked: $counted.walked + 1 }
 			}
 			walk = match reused {
@@ -2641,7 +2661,7 @@ items_passes = |setup, { arrays, seed, taken }| {
 				return {
 					answer: Err(Uncountable),
 					trail: $trail,
-					passes: $counted,
+					passes_run: { outcome: Refused(Uncountable), passes: $counted },
 				}
 			}
 			escaping = numbers_escape({
@@ -2653,7 +2673,7 @@ items_passes = |setup, { arrays, seed, taken }| {
 				return {
 					answer: Err(NumbersEscape),
 					trail: $trail,
-					passes: $counted,
+					passes_run: { outcome: Refused(NumbersEscape), passes: $counted },
 				}
 			}
 			answer = match $first_refusal {
@@ -2693,7 +2713,15 @@ items_passes = |setup, { arrays, seed, taken }| {
 				}
 				Err(refusal) => Err(refusal)
 			}
-			return { answer, trail: $trail, passes: $counted }
+			outcome = match answer {
+				Ok(_) => Kept
+				Err(refusal) => Refused(refusal)
+			}
+			return {
+				answer,
+				trail: $trail,
+				passes_run: { outcome, passes: $counted },
+			}
 		}
 		# Kinds that go round would go round for good, and so would kinds
 		# still moving after `most_passes`: from here on they only rise.
@@ -10016,3 +10044,13 @@ expect x86_alone_refuses("console.log(Math.sin(1) < 1);")
 
 ## A refusal of the analysis's is both's.
 expect !x86_alone_refuses("let a = [1]; a.fill(0); console.log(a[0]);")
+
+## A code's context as `items_passes` holds a taken walk's two contexts
+## equal (`Taken`): the program's codes left out, which versioning changes,
+## and the versions' `flip`, which the unversioned lowering never sets.
+context_compared : LoweringBasics.Context -> LoweringBasics.Context
+context_compared = |context| {
+	..context,
+	program: { ..context.program, codes: [] },
+	versions: { ..context.versions, flip: False },
+}
