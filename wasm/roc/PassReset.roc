@@ -71,13 +71,16 @@ PassReset :: [].{
 	## What the lowering knows of a value on the stack, as far as the proof
 	## reads it: a string, an array or an object (`Pointer`), a number or a
 	## boolean (`Value`), a code a call calls (`Callee`), an array's `push`
-	## (`Pusher`), or something with no value at run time that a call of it
-	## writes nothing through (`Inert`: `console.log`, `Math`, a conversion).
+	## (`Pusher`), a Map's or a Set's method (`Collector`: it may grow the
+	## collection's blocks, so no pass may call it), or something with no
+	## value at run time that a call of it writes nothing through (`Inert`:
+	## `console.log`, `Math`, a conversion).
 	View : [
 		Pointer,
 		Value,
 		Callee(U64),
 		Pusher,
+		Collector,
 		Inert,
 	]
 
@@ -487,7 +490,8 @@ range_allocates = |code, { first, last, allocating }| {
 			Call({ count, .. }) =>
 				match view_below(views, count) {
 					Callee(callee) => allocating.contains(callee)
-					_ => False
+					Collector => True
+					Pointer | Value | Pusher | Inert => False
 				}
 			CallMethod({ site, .. }) =>
 				match view_below(views, site.count) {
@@ -495,7 +499,8 @@ range_allocates = |code, { first, last, allocating }| {
 					Pusher => True
 					# `console.log` makes its number texts; `Math` makes nothing.
 					Inert => True
-					_ => True
+					Collector => True
+					Pointer | Value => True
 				}
 			_ => False
 		}
@@ -659,7 +664,7 @@ write_allowed = |frame, { views, down }|
 			}
 		# A class's table has no value at run time.
 		Inert => Ok({})
-		_ => Err(Refused)
+		Value | Callee(_) | Pusher | Collector => Err(Refused)
 	}
 
 ## Rule 4: a call of a code, clean (or, for a code's own check, kept).
@@ -873,7 +878,7 @@ step = |code, { at, frame, clean, own }| {
 					Ok({ ..done, calls })
 				}
 				Inert => plain(count + 1, unknown_tag, slots)
-				_ => Err(Refused)
+				Pointer | Value | Pusher | Collector => Err(Refused)
 			}
 		CallMethod({ site, .. }) =>
 			match view_below(views, site.count) {
@@ -887,7 +892,9 @@ step = |code, { at, frame, clean, own }| {
 					Ok({ ..done, calls })
 				}
 				Inert => plain(site.count + 2, unknown_tag, slots)
-				_ => Err(Refused)
+				# A Map's or a Set's method may grow its blocks in the pass's heap.
+				Collector => Err(Refused)
+				Pointer | Value => Err(Refused)
 			}
 		# **THE ONE TAG ON A SLOT NOT WRITTEN.** `IterNext` only reads the
 		# array in `slot` (SlotEffects.roc), and its sites stay, so rule O2
@@ -963,4 +970,53 @@ expect {
 		(ThrowConstant({ line: 1, column: 1 }), Ok([11])),
 		(Return, Ok([])),
 	].all(|(instruction, ways)| ways_of(instruction, 10) == ways)
+}
+
+## A Map's or a Set's method (`Collector`) may grow its blocks in the pass's
+## heap: a code calling one walks to no proof and allocates. Its near miss,
+## the same call of an `Inert` method, walks and doesn't.
+expect {
+	code_of = |method| {
+		ops: [
+			PushNumber(1.0),
+			PushNumber(2.0),
+			PushNumber(3.0),
+			CallMethod(
+				{
+					name: "set",
+					site: {
+						count: 1,
+						written: "m.set(k)",
+						at: { line: 0, column: 0 },
+					},
+				},
+			),
+			Pop,
+			Finish,
+		],
+		places: [
+			Reached([]),
+			Reached([Pointer]),
+			Reached([Pointer, method]),
+			Reached([Pointer, method, Value]),
+			Reached([Pointer]),
+			Reached([]),
+		],
+		pointer_slots: Set.empty(),
+		global_slots: Set.empty(),
+		presized: [],
+		frame_size: 0,
+	}
+	collecting = code_of(Collector)
+	inert = code_of(Inert)
+	only_call = {
+		first: 3,
+		last: 4,
+		allocating: Set.empty(),
+	}
+	pushes = { ..only_call, first: 0, last: 3 }
+	refused = PassReset.whole_walk(collecting) == Err(Refused)
+	walked = PassReset.whole_walk(inert).is_ok()
+	allocates = range_allocates(collecting, only_call) and !range_allocates(collecting, pushes)
+	refused and walked and allocates
 }

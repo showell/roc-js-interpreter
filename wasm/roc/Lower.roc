@@ -1118,7 +1118,7 @@ reset_code = |code, { states, slots, presized }| {
 		|(held, slot)|
 			match held {
 				HoldsText | HoldsArray(_) | HoldsObject(_) | HoldsScalar(_) => Ok(slot)
-				_ => Err(NoPointer)
+				Unset | HoldsNumber | HoldsBoolean => Err(NoPointer)
 			},
 	)
 	global_slots = slots.map_with_index(|used, slot| (used, slot)).keep_oks(
@@ -1169,7 +1169,9 @@ reset_states = |program, { index, shared, signatures, settled }|
 
 ## A kind as the heap's hand back reads it: a string, an array or an object
 ## a `Pointer`; a number or a boolean a `Value`; a code a call calls; an
-## array's `push`; anything else, with no value at run time, `Inert`.
+## array's `push`; a Map, a Set, a walk of one and its entry a `Pointer`, and
+## their methods a `Collector`; anything else, with no value at run time,
+## `Inert`. No arm is a catch-all, so a new kind is placed here by hand.
 reset_view : Kind -> PassReset.View
 reset_view = |kind| match kind {
 	# An array of any items, an `i64[]`'s words among them, is its record's
@@ -1180,6 +1182,28 @@ reset_view = |kind| match kind {
 	ArrayPush => Pusher
 	ArrayJoin | TextSlice | Console | Log | Undefined | MathObject | MathMethod(_) => Inert
 	ClassTable(_) | Conversion(_) | Process | NumberFunction => Inert
+	Map(_, _) | Set(_) | MapWalk(_) | MapEntry(_, _) => Pointer
+	MapMethod(_) => Collector
+}
+
+## A Map, a Set, a walk of one and its entry are pointers to the proof, and
+## their methods collectors; a number beside them is a value.
+expect {
+	walk = MapWalk(
+		{
+			keyed_by: Text,
+			holding: Number,
+			part: Entries,
+		},
+	)
+	pointers = [
+		Map(Text, Number),
+		Set(Whole),
+		walk,
+		MapEntry(Whole, Text),
+	]
+	pointed = pointers.all(|kind| reset_view(kind) == Pointer)
+	pointed and reset_view(MapMethod("set")) == Collector and reset_view(Integer) == Value
 }
 
 ## What the body's lowering adds at a planned item for the heap's hand back
