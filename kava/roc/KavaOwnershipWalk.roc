@@ -576,8 +576,10 @@ KavaOwnershipWalk :: [].{
 			Plain => inside
 			Patterned({ items, rest }) => {
 				var $flow = inside
+				# A parameter's own default is refused before these rules run
+				# (KavaRules.defaults_held); its pattern's defaults are walked
+				# with the pattern.
 				for item in items {
-					$flow = KavaOwnershipWalk.default_walked({ code: item.default, flow: $flow })?
 					$flow = KavaOwnershipWalk.pattern_declared({ code: item.pattern, flow: $flow })?
 				}
 				match rest {

@@ -965,8 +965,9 @@ KavaBindings :: [].{
 				$walk = { ..$walk, pattern_at: definition.at }
 				for item in items {
 					$walk = KavaBindings.pattern($walk, { pattern: item.pattern, write: Bare })
+					# Only recorded: the defaults rule refuses it before any rule
+					# reads its value's names.
 					$walk = KavaBindings.parameter_default($walk, { definition, parameter: item })
-					$walk = KavaBindings.walk_default($walk, item.default)
 				}
 				KavaBindings.rest($walk, { rest: rest_of, write: Bare })
 			}
