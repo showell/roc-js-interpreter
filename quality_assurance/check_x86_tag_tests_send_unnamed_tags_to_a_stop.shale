@@ -109,8 +109,8 @@ const ALLOWED = {
   -- general routine (each held here itself).
   ["BuiltinLowering.roc tested [array_tag] -> other_label"] = "`take` of a value that is neither an array nor a Map throws kava's error (runtime_text_take_other)",
   ["BuiltinLowering.roc done_label [collection_tag] -> slow_label"] = "a Map's or a Set's fast path; the slow way is runtime_collection_method",
-  ["BuiltinLowering.roc known_array [array_tag] -> slow_label"] = "push's fast path; the slow way is the general push",
-  ["BuiltinLowering.roc number [object_tag] -> object_label"] = "push on an object calls its own `push`; any other tag goes on to the array test, whose else is the slow way",
+  ["BuiltinLowering.roc tag_tested [array_tag] -> slow_label"] = "push's fast path; the slow way is the general push",
+  ["BuiltinLowering.roc tag_tested [object_tag] -> object_label"] = "push on an object calls its own `push`; any other tag goes on to the array test, whose else is the slow way",
   ["BuiltinLowering.roc answered [collection_tag] -> slow_label"] = "a collection method's fast path; the slow way is runtime_collection_method",
   ["CallLowering.roc slow_label [function_tag] -> slow_label"] = "a call's fast path; the slow way is the general call, which stops on a value that is no function",
   ["FieldSlots.roc slow_label [object_tag] -> slow_label"] = "the object test is an xor of the tag's bits; any other value takes the slow way, the general property routines",
