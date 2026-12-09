@@ -124,6 +124,7 @@ import KnownFunctions
 import LaidOut
 import LoopInvariants
 import LoweringBasics
+import LoweringWork
 import MagicDivision
 import FieldSlots
 import Intermediate
@@ -201,6 +202,9 @@ Lowering :: [].{
 		# What the lowering whose code it is proved of the program, whatever
 		# the target (Facts.roc), which changes no byte of it either.
 		analysis : Facts.Analysis,
+		# Every lowering tried and Versioning's, with what each walked
+		# (LoweringWork.roc), for js-x86's `work` mode; no byte of it either.
+		work : LoweringWork.Work,
 	}
 
 	## The same, with each side exit of a versioned loop's fast copy also
@@ -1433,6 +1437,7 @@ Tried : {
 	versioned : { loops : U64, instructions : U64 },
 	remarks : List(Remarks.Remark),
 	analysis : Facts.Analysis,
+	work : LoweringWork.Work,
 }
 
 ## A lowering tried, its code through the post-passes (`finished_code`).
@@ -1447,6 +1452,7 @@ finished_lowering = |tried| {
 		registers: finished.registers,
 		remarks: tried.remarks.concat(finished.remarks),
 		analysis: tried.analysis,
+		work: tried.work,
 	}
 }
 
@@ -1480,16 +1486,52 @@ laid_lowering = |compiled, { flip, limits, proved }| {
 	# when a counted walk's value isn't known to be an array, or the counted
 	# program is refused.
 	counted = CountedWalks.counted_program(threaded)
+	var $earlier = []
 	if counted.walks > 0 {
-		match inlined_lowering(counted.program, { flip, limits, proved, recount: True }) {
+		tried = inlined_lowering(
+			counted.program,
+			{
+				flip,
+				limits,
+				proved,
+				recount: True,
+				earlier_attempts: [],
+				steps: [Counted],
+			},
+		)
+		match tried.answer {
 			Ok(lowered) => return Ok(lowered)
 			Err(Uncountable) => return as_refused(
-				inlined_lowering(threaded, { flip, limits, proved, recount: False }),
+				inlined_lowering(
+					threaded,
+					{
+						flip,
+						limits,
+						proved,
+						recount: False,
+						earlier_attempts: tried.attempts,
+						steps: [],
+					},
+				).answer,
 			)
-			Err(Refused(_)) => {}
+			Err(Refused(_)) => {
+				$earlier = tried.attempts
+			}
 		}
 	}
-	as_refused(inlined_lowering(threaded, { flip, limits, proved, recount: True }))
+	as_refused(
+		inlined_lowering(
+			threaded,
+			{
+				flip,
+				limits,
+				proved,
+				recount: True,
+				earlier_attempts: $earlier,
+				steps: [],
+			},
+		).answer,
+	)
 }
 
 ## A lowering's answer with an `Uncountable` (of a lowering whose walks were
@@ -1515,15 +1557,35 @@ as_refused = |answer|
 ## refused for it. Only the recounted program's `Uncountable` goes on to the
 ## inlined program, whose walks are the ones counted before inlining, which
 ## may not hold that one.
+##
+## `attempts` is every lowering tried, `earlier_attempts` first
+## (LoweringWork), and a lowering's `Tried` holds them all; `steps` is how
+## its program was made.
 inlined_lowering : Bytecode.Program,
 {
 	flip : Bool,
 	limits : LoweringBasics.Limits,
 	proved : LoweringBasics.Proved,
 	recount : Bool,
-} -> Try(Tried, [Refused(Str), Uncountable])
-inlined_lowering = |threaded, { flip, limits, proved: as_given, recount }| {
+	earlier_attempts : List(LoweringWork.Attempt),
+	steps : List(LoweringWork.ProgramStep),
+} -> {
+	answer : Try(Tried, [Refused(Str), Uncountable]),
+	attempts : List(LoweringWork.Attempt),
+}
+inlined_lowering = |
+	threaded,
+	{
+		flip,
+		limits,
+		proved: as_given,
+		recount,
+		earlier_attempts,
+		steps,
+	},
+| {
 	inlining = Inlining.inlined_program(threaded)
+	var $attempts = earlier_attempts
 	if inlining.sites > 0 {
 		# The inlined bodies' parameters' slots, for `inlined_integers`.
 		proved = { ..as_given, inlined_parameters: inlining.parameters }
@@ -1534,59 +1596,93 @@ inlined_lowering = |threaded, { flip, limits, proved: as_given, recount }| {
 			recounted = CountedWalks.counted_program(inlining.program)
 			if recounted.walks > 0 {
 				counted = counted_remarks(inlining.remarks, recounted.steps)
-				match replaced_rules(recounted.program, { limits, proved, remarks: counted }) {
-					Ok(replaced) => return Ok(
-						versions_tried(
-							replaced.program,
-							{
-								lowered: replaced.lowered,
-								inlined: {
-									sites: inlining.sites,
-									instructions: inlining.instructions,
+				ruled = replaced_rules(
+					recounted.program,
+					{
+						limits,
+						proved,
+						remarks: counted,
+						steps: steps.concat([Inlined, Counted]),
+					},
+				)
+				$attempts = $attempts.concat(ruled.attempts)
+				match ruled.answer {
+					Ok(replaced) => return {
+						answer: Ok(
+							versions_tried(
+								replaced.program,
+								{
+									lowered: replaced.lowered,
+									inlined: {
+										sites: inlining.sites,
+										instructions: inlining.instructions,
+									},
+									inlining_remarks: replaced.remarks,
+									flip,
+									limits,
+									proved,
+									attempts: $attempts,
 								},
-								inlining_remarks: replaced.remarks,
-								flip,
-								limits,
-								proved,
-							},
+							),
 						),
-					)
+						attempts: $attempts,
+					}
 					Err(_) => {}
 				}
 			}
 		}
-		match replaced_rules(inlining.program, { limits, proved, remarks: inlining.remarks }) {
-			Ok(replaced) => return Ok(
-				versions_tried(
-					replaced.program,
-					{
-						lowered: replaced.lowered,
-						inlined: { sites: inlining.sites, instructions: inlining.instructions },
-						inlining_remarks: replaced.remarks,
-						flip,
-						limits,
-						proved,
-					},
+		ruled = replaced_rules(
+			inlining.program,
+			{
+				limits,
+				proved,
+				remarks: inlining.remarks,
+				steps: steps.append(Inlined),
+			},
+		)
+		$attempts = $attempts.concat(ruled.attempts)
+		match ruled.answer {
+			Ok(replaced) => return {
+				answer: Ok(
+					versions_tried(
+						replaced.program,
+						{
+							lowered: replaced.lowered,
+							inlined: { sites: inlining.sites, instructions: inlining.instructions },
+							inlining_remarks: replaced.remarks,
+							flip,
+							limits,
+							proved,
+							attempts: $attempts,
+						},
+					),
 				),
-			)
-			Err(Uncountable) => return Err(Uncountable)
+				attempts: $attempts,
+			}
+			Err(Uncountable) => return { answer: Err(Uncountable), attempts: $attempts }
 			Err(Refused(_)) => {}
 		}
 	}
 	proved = as_given
-	replaced_rules(threaded, { limits, proved, remarks: inlining.plain_remarks }).map_ok(
-		|replaced| versions_tried(
-			replaced.program,
-			{
-				lowered: replaced.lowered,
-				inlined: { sites: 0, instructions: 0 },
-				inlining_remarks: replaced.remarks,
-				flip,
-				limits,
-				proved,
-			},
+	ruled = replaced_rules(threaded, { limits, proved, remarks: inlining.plain_remarks, steps })
+	attempts = $attempts.concat(ruled.attempts)
+	{
+		answer: ruled.answer.map_ok(
+			|replaced| versions_tried(
+				replaced.program,
+				{
+					lowered: replaced.lowered,
+					inlined: { sites: 0, instructions: 0 },
+					inlining_remarks: replaced.remarks,
+					flip,
+					limits,
+					proved,
+					attempts,
+				},
+			),
 		),
-	)
+		attempts,
+	}
 }
 
 ## A program lowered by `rules_items` with its object literals scalar
@@ -1602,25 +1698,41 @@ ReplacedLowered : {
 	remarks : List(Remarks.Remark),
 }
 
+## Each lowering it tried is in `attempts`, in order (LoweringWork), its
+## program made by `steps` and, for the replaced program, `Replaced` after.
 replaced_rules : Bytecode.Program,
 {
 	limits : LoweringBasics.Limits,
 	proved : LoweringBasics.Proved,
 	remarks : List(Remarks.Remark),
-} -> Try(ReplacedLowered, [Refused(Str), Uncountable])
-replaced_rules = |program, { limits, proved, remarks }| {
+	steps : List(LoweringWork.ProgramStep),
+} -> {
+	answer : Try(ReplacedLowered, [Refused(Str), Uncountable]),
+	attempts : List(LoweringWork.Attempt),
+}
+replaced_rules = |program, { limits, proved, remarks, steps }| {
 	replacing = ScalarReplacement.replaced_program(program)
+	var $attempts = []
 	if replacing.sites > 0 {
-		match rules_items(replacing.program, { limits, proved }) {
-			Ok(lowered) => return Ok({
-				program: replacing.program,
-				lowered,
-				remarks: replaced_remarks(remarks, replacing.placed),
-			})
+		ruled = rules_items(replacing.program, { limits, proved, steps: steps.append(Replaced) })
+		$attempts = [ruled.attempt]
+		match ruled.answer {
+			Ok(lowered) => return {
+				answer: Ok({
+					program: replacing.program,
+					lowered,
+					remarks: replaced_remarks(remarks, replacing.placed),
+				}),
+				attempts: $attempts,
+			}
 			Err(_) => {}
 		}
 	}
-	rules_items(program, { limits, proved }).map_ok(|lowered| { program, lowered, remarks })
+	ruled = rules_items(program, { limits, proved, steps })
+	{
+		answer: ruled.answer.map_ok(|lowered| { program, lowered, remarks }),
+		attempts: $attempts.append(ruled.attempt),
+	}
 }
 
 ## Remarks made before the scalar rewrite, each at its place in the
@@ -1647,7 +1759,8 @@ replaced_remarks = |remarks, placed|
 ## versioned where `Versioning` finds some, lowered again by the same rule:
 ## that lowering's code when it lowers, else the program's as it was. The
 ## Inlining remarks of `program` join the lowering's, each moved where
-## versioning placed its call (`placed_remarks`).
+## versioning placed its call (`placed_remarks`). Its work is `attempts`,
+## every lowering tried before (LoweringWork), and Versioning's.
 versions_tried : Bytecode.Program,
 {
 	lowered : RulesLowered,
@@ -1656,6 +1769,7 @@ versions_tried : Bytecode.Program,
 	flip : Bool,
 	limits : LoweringBasics.Limits,
 	proved : LoweringBasics.Proved,
+	attempts : List(LoweringWork.Attempt),
 } -> Tried
 versions_tried = |
 	program,
@@ -1666,20 +1780,22 @@ versions_tried = |
 		flip,
 		limits,
 		proved,
+		attempts,
 	},
 | {
 	# The program's code as it was, when it is the answer: a versioned
 	# lowering that lowers replaces it.
-	unversioned = |{}| {
+	unversioned = |versioning| {
 		unposted: lowered.unposted,
 		inlined,
 		versioned: { loops: 0, instructions: 0 },
 		remarks: lowered.remarks.concat(inlining_remarks),
 		analysis: lowered.analysis,
+		work: { attempts, versioning },
 	}
 	makers = match KnownFunctions.makers_of(program) {
 		Ok(found) => found
-		Err(_) => return unversioned({})
+		Err(Refused(why)) => return unversioned(MakersRefused(why))
 	}
 	known = {
 		program,
@@ -1699,12 +1815,13 @@ versions_tried = |
 		flip,
 	})
 	if versioning.loops == 0 {
-		return unversioned({})
+		return unversioned(NoLoops)
 	}
+	loops = versioning.loops
 	# The versioned program has the codes and parameters of the program as
 	# it was, so its passes start from that lowering's settled kinds: most
 	# settle at the first pass.
-	match items_unposted(
+	tried = items_unposted(
 		versioning.program,
 		{
 			arrays: lowered.rule,
@@ -1713,15 +1830,17 @@ versions_tried = |
 			limits,
 			proved,
 		},
-	) {
+	)
+	match tried.answer {
 		Ok(again) => {
 			unposted: again.unposted,
 			inlined,
-			versioned: { loops: versioning.loops, instructions: versioning.instructions },
+			versioned: { loops, instructions: versioning.instructions },
 			remarks: again.remarks.concat(placed_remarks(inlining_remarks, versioning)),
 			analysis: again.analysis,
+			work: { attempts, versioning: Versioned({ loops, setup: tried.passes_run }) },
 		}
-		Err(_) => unversioned({})
+		Err(_) => unversioned(Versioned({ loops, setup: tried.passes_run }))
 	}
 }
 
@@ -1793,11 +1912,15 @@ Settled : Facts.Settled
 ## that lowers it, or `Uncountable` when its last rule found a counted
 ## walk over a value not known to be an array.
 rules_items : Bytecode.Program,
-{ limits : LoweringBasics.Limits, proved : LoweringBasics.Proved } -> Try(
-	RulesLowered,
-	[Refused(Str), Uncountable],
-)
-rules_items = |program, { limits, proved }| {
+{
+	limits : LoweringBasics.Limits,
+	proved : LoweringBasics.Proved,
+	steps : List(LoweringWork.ProgramStep),
+} -> {
+	answer : Try(RulesLowered, [Refused(Str), Uncountable]),
+	attempt : LoweringWork.Attempt,
+}
+rules_items = |program, { limits, proved, steps }| {
 	# Any refusal with arrays of numbers on may be one of an array of
 	# numbers escaping, or of whole numbers taking another, so the program
 	# is lowered again with fewer of them, and the last answer, a refusal
@@ -1813,10 +1936,14 @@ rules_items = |program, { limits, proved }| {
 	# walk that reads no rule under the same kinds (`Trail`).
 	setup = match items_setup(program, { versions: plain_versions_of(program), limits, proved }) {
 		Ok(found) => found
-		Err(Refused(why)) => return Err(Refused(why))
+		Err(Refused(why)) => return {
+			answer: Err(Refused(why)),
+			attempt: { steps, setup: SetupRefused(why) },
+		}
 	}
 	var $answer = Err(Refused("Lowering.program_items: no rule"))
 	var $trail = []
+	var $runs = []
 	for rule in rules {
 		passed = items_passes(
 			setup,
@@ -1827,22 +1954,31 @@ rules_items = |program, { limits, proved }| {
 			},
 		)
 		$trail = passed.trail
+		outcome = match passed.answer {
+			Ok(_) => Kept
+			Err(refusal) => Refused(refusal)
+		}
+		$runs = $runs.append({ rule, run: { outcome, passes: passed.passes } })
+		attempt = { steps, setup: Ruled($runs) }
 		match passed.answer {
-			Ok(lowered) => return Ok({
-				unposted: lowered.unposted,
-				heads: lowered.heads,
-				rule,
-				settled: lowered.settled,
-				remarks: lowered.remarks,
-				analysis: lowered.analysis,
-			})
-			Err(Uncountable) => return Err(Uncountable)
-			Err(Refused(why)) => {
-				$answer = Err(Refused(why))
+			Ok(lowered) => return {
+				answer: Ok({
+					unposted: lowered.unposted,
+					heads: lowered.heads,
+					rule,
+					settled: lowered.settled,
+					remarks: lowered.remarks,
+					analysis: lowered.analysis,
+				}),
+				attempt,
+			}
+			Err(Uncountable) => return { answer: Err(Uncountable), attempt }
+			Err(refusal) => {
+				$answer = Err(refusal_answer(refusal))
 			}
 		}
 	}
-	$answer
+	{ answer: $answer, attempt: { steps, setup: Ruled($runs) } }
 }
 
 ## No loop of the program's codes placed twice.
@@ -1866,7 +2002,7 @@ items_with_numbers = |program, { arrays, versions }| {
 			limits: X86Limits,
 			proved: LoweringBasics.unannotated,
 		},
-	) {
+	).answer {
 		Ok(lowered) => Ok({ statements: finished_code(lowered.unposted).statements })
 		Err(Refused(why)) => Err(Refused(why))
 		Err(Uncountable) => Err(Refused(uncounted_walk_text))
@@ -1976,7 +2112,8 @@ finished_code = |{ functions, trying, main_label, tail_statements }| {
 ## heads and those its passes settled at, and what the settled pass proved
 ## (Facts.roc). The passes start from `seed`'s
 ## kinds when it has some (`Seeded`), else from every result and parameter
-## a number.
+## a number. `passes_run` is its setup's refusal or its passes' run
+## (LoweringWork).
 items_unposted : Bytecode.Program,
 {
 	arrays : LoweringBasics.ArrayRule,
@@ -1984,11 +2121,34 @@ items_unposted : Bytecode.Program,
 	seed : [Unseeded, Seeded(Settled)],
 	limits : LoweringBasics.Limits,
 	proved : LoweringBasics.Proved,
-} -> Try(ItemsLowered, [Refused(Str), Uncountable])
+} -> {
+	answer : Try(ItemsLowered, [Refused(Str), Uncountable]),
+	passes_run : [SetupRefused(Str), Ran(LoweringWork.PassesRun)],
+}
 items_unposted = |program, { arrays, versions, seed, limits, proved }|
 	match items_setup(program, { versions, limits, proved }) {
-		Ok(setup) => items_passes(setup, { arrays, seed, trail: [] }).answer
-		Err(Refused(why)) => Err(Refused(why))
+		Ok(setup) => {
+			passed = items_passes(setup, { arrays, seed, trail: [] })
+			outcome = match passed.answer {
+				Ok(_) => Kept
+				Err(refusal) => Refused(refusal)
+			}
+			{
+				answer: passed.answer.map_err(refusal_answer),
+				passes_run: Ran({ outcome, passes: passed.passes }),
+			}
+		}
+		Err(Refused(why)) => { answer: Err(Refused(why)), passes_run: SetupRefused(why) }
+	}
+
+## A refusal of the passes (LoweringWork.PassesRefusal) as a lowering's answer
+## holds it: its words, or `Uncountable`.
+refusal_answer : LoweringWork.PassesRefusal -> [Refused(Str), Uncountable]
+refusal_answer = |refusal|
+	match refusal {
+		NumbersEscape => Refused(numbers_escape_text)
+		WalkRefused({ function: _, why }) => Refused(why)
+		Uncountable => Uncountable
 	}
 
 ## A program lowered by `items_unposted`.
@@ -2226,13 +2386,26 @@ items_setup = |program, { versions, limits, proved }| {
 
 ## `items_unposted`'s passes over a program's setup under the rule `arrays`,
 ## and each pass's kinds and walks (`Trail`), whose walks the next rule may
-## take; `trail` is the rule's before, or none.
+## take; `trail` is the rule's before, or none. `passes` counts its passes
+## and how each code's walk was had (LoweringWork.Passes), and its refusal
+## says why where it is decided (LoweringWork.PassesRefusal).
 items_passes : Setup,
 {
 	arrays : LoweringBasics.ArrayRule,
 	seed : [Unseeded, Seeded(Settled)],
 	trail : Trail,
-} -> { answer : Try(ItemsLowered, [Refused(Str), Uncountable]), trail : Trail }
+} -> {
+	answer : Try(
+		ItemsLowered,
+		[
+			NumbersEscape,
+			WalkRefused({ function : U64, why : Str }),
+			Uncountable,
+		],
+	),
+	trail : Trail,
+	passes : LoweringWork.Passes,
+}
 items_passes = |setup, { arrays, seed, trail }| {
 	program = setup.program
 	makers = setup.makers
@@ -2265,7 +2438,10 @@ items_passes = |setup, { arrays, seed, trail }| {
 	var $walked = []
 	# Each pass's kinds and walks, for the next rule (`Trail`).
 	var $trail = []
+	# The passes so far, and how each code's walk was had (LoweringWork).
+	var $counted = LoweringWork.passes_at_start
 	for pass in 0..<(most_passes + most_rises(program)) {
+		$counted = { ..$counted, passes: $counted.passes + 1 }
 		var $functions = []
 		var $found = $returns
 		var $called =
@@ -2328,6 +2504,11 @@ items_passes = |setup, { arrays, seed, trail }| {
 				Ok(walked) => Ok(walked)
 				Err(_) => earlier({})
 			}
+			$counted = match (kept, reused) {
+				(Ok(_), _) => { ..$counted, kept: $counted.kept + 1 }
+				(_, Ok(_)) => { ..$counted, trailed: $counted.trailed + 1 }
+				_ => { ..$counted, walked: $counted.walked + 1 }
+			}
 			walk = match reused {
 				Ok(walked) => walked
 				Err(_) => {
@@ -2382,7 +2563,9 @@ items_passes = |setup, { arrays, seed, trail }| {
 					$refused = $refused.append(index)
 					$uncountable = $uncountable or is_uncounted_walk(refused)
 					if $first_refusal == Ok({}) {
-						$first_refusal = Err(refused)
+						$first_refusal = match refused {
+							Refused(why) => Err(WalkRefused({ function: index, why }))
+						}
 					}
 				}
 			}
@@ -2404,7 +2587,11 @@ items_passes = |setup, { arrays, seed, trail }| {
 			# `Value`), which a later rule's arrays would not: only the last
 			# rule's refusal of a counted walk holds under every rule.
 			if $uncountable and arrays == AnyItems {
-				return { answer: Err(Uncountable), trail: $trail }
+				return {
+					answer: Err(Uncountable),
+					trail: $trail,
+					passes: $counted,
+				}
 			}
 			escaping = numbers_escape({
 				calls: $calls,
@@ -2412,7 +2599,11 @@ items_passes = |setup, { arrays, seed, trail }| {
 				escaped: $escaped_codes,
 			})
 			if escaping {
-				return { answer: Err(Refused(numbers_escape_text)), trail: $trail }
+				return {
+					answer: Err(NumbersEscape),
+					trail: $trail,
+					passes: $counted,
+				}
 			}
 			answer = match $first_refusal {
 				Ok({}) => {
@@ -2448,9 +2639,9 @@ items_passes = |setup, { arrays, seed, trail }| {
 						},
 					})
 				}
-				Err(Refused(why)) => Err(Refused(why))
+				Err(refusal) => Err(refusal)
 			}
-			return { answer, trail: $trail }
+			return { answer, trail: $trail, passes: $counted }
 		}
 		# Kinds that go round would go round for good, and so would kinds
 		# still moving after `most_passes`: from here on they only rise.

@@ -94,7 +94,7 @@ Facts :: [].{
 	text_of : Facts.Analysis -> Str
 	text_of = |analysis| {
 		program_lines = [
-			"rule ${rule_word(analysis.rule)}",
+			"rule ${Facts.rule_word(analysis.rule)}",
 			"main ${analysis.program.main.to_str()}",
 			"statics ${places_text(analysis.statics)}",
 			"escaped ${places_text(analysis.settled.escaped)}",
@@ -185,6 +185,16 @@ Facts :: [].{
 			Static(name) => "static:${name}"
 			StaticMethod({ owner, name }) => "static:${owner}.${name}"
 			Conversion({ name, at: _ }) => "conversion:${name}"
+		}
+
+	## A rule for arrays of numbers's one word, for the facts' `rule` line and
+	## the lowering's work (LoweringWork.roc).
+	rule_word : LoweringBasics.ArrayRule -> Str
+	rule_word = |rule|
+		match rule {
+			AnyItems => "any-items"
+			NumberItems => "number-items"
+			IntegerItems => "integer-items"
 		}
 }
 
@@ -385,14 +395,6 @@ field_text = |field| {
 
 copies_text : List(LoweringBasics.SlotCopy) -> Str
 copies_text = |copies| list_text(copies.map(|copy| "${copy.from.to_str()}>${copy.to.to_str()}"))
-
-rule_word : LoweringBasics.ArrayRule -> Str
-rule_word = |rule|
-	match rule {
-		AnyItems => "any-items"
-		NumberItems => "number-items"
-		IntegerItems => "integer-items"
-	}
 
 ## Places sorted, `,` between, `-` for none.
 places_text : List(U64) -> Str
