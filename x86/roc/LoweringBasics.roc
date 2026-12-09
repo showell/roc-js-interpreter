@@ -1535,30 +1535,32 @@ LoweringBasics :: [].{
 			Conversion({ name, at: _ }) => "`${name}`"
 		}
 
-	## The statements that put an array of `count` values from the stack's
-	## place `base` on, in order, in `rax`: a call's arguments, for a routine
-	## that takes any count of them.
-	arguments_array_items : LoweringBasics.Site,
-	{
-		base : U64,
-		count : U64,
-	} -> List(Assembly.Statement)
-	arguments_array_items = |site, { base, count }|
-		LoweringBasics.array_made_items(site, { base, count, made_by: Runtime.new_array })
+	## The places of the `count` values on the stack from its place `base`:
+	## a call's arguments, or a literal's items.
+	stack_places : LoweringBasics.Site, { base : U64, count : U64 } -> List(X86.Mem)
+	stack_places = |site, { base, count }| {
+		var $places = []
+		for at in 0..<count {
+			$places = $places.append(LoweringBasics.stack_place(site.code, base + at))
+		}
+		$places
+	}
+
+	## The statements that put an array of the values at `places`, in order,
+	## in `rax`: a call's arguments, for a routine that takes any count of
+	## them.
+	arguments_array_items : List(X86.Mem) -> List(Assembly.Statement)
+	arguments_array_items = |places|
+		LoweringBasics.array_made_items({ places, made_by: Runtime.new_array })
 
 	## The same, the array made by the routine `made_by`, `Runtime.new_array`
 	## or another of its shape.
-	array_made_items : LoweringBasics.Site,
-	{
-		base : U64,
-		count : U64,
-		made_by : Str,
-	} -> List(Assembly.Statement)
-	array_made_items = |site, { base, count, made_by }| {
-		var $filled = [Emit.imm(Rdi, count.to_i64_wrap()), Emit.call(made_by)]
-		for item in 0..<count {
+	array_made_items : { places : List(X86.Mem), made_by : Str } -> List(Assembly.Statement)
+	array_made_items = |{ places, made_by }| {
+		var $filled = [Emit.imm(Rdi, places.len().to_i64_wrap()), Emit.call(made_by)]
+		for (place, item) in places.map_with_index(|place, item| (place, item)) {
 			$filled = $filled.concat([
-				Emit.load(Rcx, LoweringBasics.stack_place(site.code, base + item)),
+				Emit.load(Rcx, place),
 				Emit.store(Emit.mem(Rdx, (8 * item).to_i64_wrap()), Rcx),
 			])
 		}

@@ -67,7 +67,7 @@ BuiltinLowering :: [].{
 					},
 				)
 			}
-			builtin_plan_items(site, Logged({ format, arguments: $written }))
+			builtin_plan_items(Logged({ format, arguments: $written }))
 		}
 		Ok(
 			LoweringBasics.falling(
@@ -92,7 +92,6 @@ BuiltinLowering :: [].{
 					LoweringBasics.site_items(
 						site,
 						|_| builtin_plan_items(
-							site,
 							ConstantStored({ bits: 0x7FF8000000000000, to: top }),
 						),
 					),
@@ -104,7 +103,6 @@ BuiltinLowering :: [].{
 					LoweringBasics.site_items(
 						site,
 						|_| builtin_plan_items(
-							site,
 							ConstantStored({ bits: 0x7FF0000000000000, to: top }),
 						),
 					),
@@ -138,7 +136,6 @@ BuiltinLowering :: [].{
 		statements: LoweringBasics.site_items(
 			site,
 			|_| builtin_plan_items(
-				site,
 				ErrorThrown({
 					class_label: Runtime.error_name_label("TypeError"),
 					message_label: Runtime.constant_assigned_text,
@@ -157,7 +154,6 @@ BuiltinLowering :: [].{
 		statements: LoweringBasics.site_items(
 			site,
 			|_| builtin_plan_items(
-				site,
 				ErrorThrown({
 					class_label: Runtime.error_name_label("ReferenceError"),
 					message_label: LoweringBasics.text_label(
@@ -218,7 +214,6 @@ BuiltinLowering :: [].{
 		}
 		taken = |_|
 			builtin_plan_items(
-				site,
 				Took({
 					receiver,
 					argument,
@@ -289,7 +284,7 @@ BuiltinLowering :: [].{
 				way,
 			})
 		if LoweringBasics.kind_below(state, count + 1) == String {
-			called_directly = |_| builtin_plan_items(site, called(Direct(method.routine)))
+			called_directly = |_| builtin_plan_items(called(Direct(method.routine)))
 			Ok(
 				LoweringBasics.falling(
 					LoweringBasics.site_items(site, called_directly),
@@ -299,7 +294,6 @@ BuiltinLowering :: [].{
 		} else if count <= 2 {
 			dispatched = |_|
 				builtin_plan_items(
-					site,
 					called(
 						Dispatched({
 							name_label: LoweringBasics.text_label(site, name),
@@ -311,10 +305,8 @@ BuiltinLowering :: [].{
 		} else {
 			listed = |_|
 				builtin_plan_items(
-					site,
 					StringMethodListed({
-						base,
-						count,
+						arguments: LoweringBasics.stack_places(site, { base, count }),
 						receiver,
 						name_label: LoweringBasics.text_label(site, name),
 						number: number.to_i64_wrap(),
@@ -336,8 +328,10 @@ BuiltinLowering :: [].{
 		base = state.stack_kinds.len() - count
 		added = |_|
 			builtin_plan_items(
-				site,
-				StringConcatenated({ receiver, pieces: argument_places(site, { base, count }) }),
+				StringConcatenated({
+					receiver,
+					pieces: LoweringBasics.stack_places(site, { base, count }),
+				}),
 			)
 		after = LoweringBasics.with_top(LoweringBasics.without_top(state, count + 2), String)
 		LoweringBasics.falling(LoweringBasics.site_items(site, added), after)
@@ -365,7 +359,7 @@ BuiltinLowering :: [].{
 		planned = |plan, kind|
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(site, |_| builtin_plan_items(site, plan({}))),
+					LoweringBasics.site_items(site, |_| builtin_plan_items(plan({}))),
 					after(kind),
 				),
 			)
@@ -405,19 +399,25 @@ BuiltinLowering :: [].{
 			("concat", _) if receiver_kind == String =>
 				Ok(BuiltinLowering.string_concat_items(site, { state, count }))
 			("push", 1) if is_pushed_in_line(receiver_kind) => {
+				# A `Value` may be an object, whose own `push` answers any value.
+				(maybe_object, answer) =
+					if receiver_kind == Value {
+						(MaybeObject, Value)
+					} else {
+						(ArrayOnly, Number)
+					}
 				fast_pushed = |_| {
 					way = LoweringBasics.slow_way(site, "push")
 					FastPushed({
 						receiver,
-						base,
 						pushed: argument(0),
-						array: if receiver_kind == Value {
-							MaybeArray({
-								object_label: LoweringBasics.inner_label(site, "push_object"),
-								name_label: LoweringBasics.text_label(site, "push"),
-							})
-						} else {
-							KnownArray
+						array: match maybe_object {
+							MaybeObject =>
+								MaybeArray({
+									object_label: LoweringBasics.inner_label(site, "push_object"),
+									name_label: LoweringBasics.text_label(site, "push"),
+								})
+							ArrayOnly => KnownArray
 						},
 						stored: if LoweringBasics.kind_below(state, 0) == Number {
 							Number
@@ -428,17 +428,14 @@ BuiltinLowering :: [].{
 						way,
 					})
 				}
-				# An object's own `push` answers any value.
-				answer = if receiver_kind == Value {
-					Value
-				} else {
-					Number
-				}
 				planned(fast_pushed, answer)
 			}
 			("push", given) if given > 0 =>
 				planned(
-					|_| Pushed({ receiver, pushed: argument_places(site, { base, count }) }),
+					|_| Pushed({
+						receiver,
+						pushed: LoweringBasics.stack_places(site, { base, count }),
+					}),
 					Number,
 				)
 			("pop", 0) => planned(|_| Popped(receiver), Value)
@@ -458,14 +455,13 @@ BuiltinLowering :: [].{
 					(_, Array(Boxed)) => (Runtime.slice, Array(Boxed))
 					_ => (Runtime.slice, Value)
 				}
-				reduced_or_sliced = |_|
-					ReducedOrSliced({
+				routine_called = |_|
+					RoutineCalled({
 						receiver,
 						loaded: [(Rsi, argument(0)), (Rdx, argument(1))].take_first(count),
-						count: count.to_i64_wrap(),
 						routine,
 					})
-				planned(reduced_or_sliced, kind)
+				planned(routine_called, kind)
 			}
 			("join", 0) | ("join", 1) => {
 				if count == 1 and LoweringBasics.kind_below(state, 0) != String {
@@ -512,7 +508,6 @@ BuiltinLowering :: [].{
 						} else {
 							Err(NoStart)
 						},
-						count: count.to_i64_wrap(),
 						sought,
 					})
 				planned(index_sought, kind)
@@ -522,7 +517,7 @@ BuiltinLowering :: [].{
 				planned(
 					|_| ArrayConcatenated({
 						receiver,
-						added: argument_places(site, { base, count }),
+						added: LoweringBasics.stack_places(site, { base, count }),
 					}),
 					Array(Boxed),
 				)
@@ -546,18 +541,16 @@ BuiltinLowering :: [].{
 				called = |_|
 					CollectionCalled({
 						receiver,
-						base,
-						count,
+						arguments: LoweringBasics.stack_places(site, { base, count }),
 						name_label: LoweringBasics.text_label(site, name),
 						number: number.to_i64_wrap(),
 						fast: collection_fast_path(name, count).map_ok(
 							|fast| {
 								fast,
 								key: argument(0),
-								mapped: if fast.holds == MapOnly and fast.answer == Receiver {
-									Ok(argument(1))
-								} else {
-									Err(NoValue)
+								mapped: match fast.passes {
+									KeyAndValue => Ok(argument(1))
+									KeyOnly => Err(NoValue)
 								},
 								way: LoweringBasics.slow_way(site, "collection"),
 							},
@@ -565,13 +558,23 @@ BuiltinLowering :: [].{
 					})
 				planned(called, Value)
 			}
-			("splice", _) => planned(|_| Spliced({ receiver, base, count }), Array(Boxed))
+			("splice", _) =>
+				planned(
+					|_| Spliced({
+						receiver,
+						arguments: LoweringBasics.stack_places(site, { base, count }),
+					}),
+					Array(Boxed),
+				)
 			# `shift` and `unshift` as splices at the start: `splice(0, 1)`'s
 			# item, and `splice(0, 0, ...items)` then the length.
 			("shift", 0) => planned(|_| Shifted(receiver), Value)
 			("unshift", _) =>
 				planned(
-					|_| Unshifted({ receiver, prepended: argument_places(site, { base, count }) }),
+					|_| Unshifted({
+						receiver,
+						prepended: LoweringBasics.stack_places(site, { base, count }),
+					}),
 					Number,
 				)
 			("lastIndexOf", 1) =>
@@ -607,10 +610,7 @@ BuiltinLowering :: [].{
 		) ?? crash "BuiltinLowering.appended_items: a slot of the frame"
 		Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_items(
-					site,
-					|_| builtin_plan_items(site, SlotAdded({ slot, top })),
-				),
+				LoweringBasics.site_items(site, |_| builtin_plan_items(SlotAdded({ slot, top }))),
 				LoweringBasics.with_top(LoweringBasics.without_top({ ..state, slots }, 1), kind),
 			),
 		)
@@ -704,7 +704,7 @@ BuiltinLowering :: [].{
 			LoweringBasics.falling(
 				LoweringBasics.site_items(
 					site,
-					|_| builtin_plan_items(site, ConstantStored({ bits, to: top })),
+					|_| builtin_plan_items(ConstantStored({ bits, to: top })),
 				),
 				numbered,
 			),
@@ -718,10 +718,7 @@ BuiltinLowering :: [].{
 			("process", "argv") =>
 				Ok(
 					LoweringBasics.falling(
-						LoweringBasics.site_items(
-							site,
-							|_| builtin_plan_items(site, ArgumentsRead(top)),
-						),
+						LoweringBasics.site_items(site, |_| builtin_plan_items(ArgumentsRead(top))),
 						LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Array(Boxed)),
 					),
 				)
@@ -784,7 +781,7 @@ BuiltinLowering :: [].{
 		planned = |plan, kind|
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(site, |_| builtin_plan_items(site, plan({}))),
+					LoweringBasics.site_items(site, |_| builtin_plan_items(plan({}))),
 					after(kind),
 				),
 			)
@@ -820,7 +817,7 @@ BuiltinLowering :: [].{
 				}
 				numbers = $numbers
 				extreme = |_|
-					Extreme({
+					ExtremeTaken({
 						receiver,
 						start: if name == "max" {
 							0xFFF0000000000000
@@ -865,7 +862,14 @@ BuiltinLowering :: [].{
 					})
 				planned(tested, Boolean)
 			}
-			("Array", "of") => planned(|_| ArrayMade({ receiver, base, count }), Array(Boxed))
+			("Array", "of") =>
+				planned(
+					|_| ArrayMade({
+						receiver,
+						arguments: LoweringBasics.stack_places(site, { base, count }),
+					}),
+					Array(Boxed),
+				)
 			("Array", "from") if count == 1 or count == 2 => {
 				made = |_|
 					ArrayFrom({
@@ -881,9 +885,15 @@ BuiltinLowering :: [].{
 			}
 			# The milliseconds since the epoch, whole; any argument is unread,
 			# as in node.
-			("Date", "now") => planned(|_| DateNow(receiver), Number)
+			("Date", "now") => planned(|_| TimeRead(receiver), Number)
 			("String", "fromCharCode") =>
-				planned(|_| CharCodesMade({ receiver, base, count }), String)
+				planned(
+					|_| CharCodesMade({
+						receiver,
+						codes: LoweringBasics.stack_places(site, { base, count }),
+					}),
+					String,
+				)
 			# Refused by x86 alone (LoweringBasics.Limits): a number, whatever it
 			# is given, which the analysis types as one.
 			("Math", _) if analysis_number(site, name) =>
@@ -938,7 +948,6 @@ BuiltinLowering :: [].{
 			("setTimeout", 1) | ("setTimeout", 2) | ("setInterval", 1) | ("setInterval", 2) => {
 				called = |_|
 					builtin_plan_items(
-						site,
 						TimerSet({
 							callee,
 							function: argument(0),
@@ -967,7 +976,6 @@ BuiltinLowering :: [].{
 			("clearTimeout", _) | ("clearInterval", _) => {
 				cleared = |_|
 					builtin_plan_items(
-						site,
 						TimerCleared({
 							callee,
 							timer: if count == 0 {
@@ -1021,7 +1029,7 @@ BuiltinLowering :: [].{
 				LoweringBasics.falling(
 					LoweringBasics.site_items(
 						site,
-						|_| builtin_plan_items(site, Converted({ callee, conversion })),
+						|_| builtin_plan_items(Converted({ callee, conversion })),
 					),
 					LoweringBasics.with_top(gone, kind),
 				),
@@ -1120,7 +1128,6 @@ BuiltinLowering :: [].{
 			}
 		made = |_|
 			builtin_plan_items(
-				site,
 				ErrorMade({
 					message,
 					class_label: Runtime.error_name_label(name),
@@ -1268,10 +1275,8 @@ is_pushed_in_line = |kind|
 ## a `push` of its own) has its property named `push` called, through
 ## `Runtime.collection_method`'s property path; any other receiver takes
 ## `Runtime.push`, which stops as it always did.
-fast_push_items : LoweringBasics.Site,
-{
+fast_push_items : {
 	receiver : X86.Mem,
-	base : U64,
 	pushed : X86.Mem,
 	array : [KnownArray, MaybeArray({ object_label : Str, name_label : Str })],
 	stored : HeapElementKinds.ItemStored,
@@ -1279,10 +1284,8 @@ fast_push_items : LoweringBasics.Site,
 	way : { slow : Str, done : Str },
 } -> List(Assembly.Statement)
 fast_push_items = |
-	site,
 	{
 		receiver,
-		base,
 		pushed,
 		array,
 		stored,
@@ -1308,7 +1311,7 @@ fast_push_items = |
 					.concat(RuntimeBuilders.tag_load_items(Rdi))
 					.concat([Emit.cmp_imm(Rcx, Boxing.object_tag), Emit.jcc(E, object_label)]),
 				[Emit.mark(object_label)]
-					.concat(LoweringBasics.arguments_array_items(site, { base, count: 1 }))
+					.concat(LoweringBasics.arguments_array_items([pushed]))
 					.concat([
 						Emit.mov(Rdx, Rax),
 						Emit.load(Rdi, receiver),
@@ -1360,12 +1363,14 @@ fast_push_items = |
 
 ## A call site's fast path of a Map's or a Set's method (`collection_fast_items`):
 ## the record's first word it holds for (a Map's 0, a Set's 1, or either),
-## the routine its guard reaches, and whether the call's answer is the
-## routine's or the receiver itself (`set` and `add`).
+## the routine its guard reaches, whether the call's answer is the
+## routine's or the receiver itself (`set` and `add`), and whether the
+## routine is passed the key and a value (`set`) or the key alone.
 CollectionFast : {
 	holds : [MapOnly, SetOnly, MapOrSet],
 	routine : Str,
 	answer : [Routine, Receiver],
+	passes : [KeyAndValue, KeyOnly],
 }
 
 ## The fast path of `name` called with `count` arguments: `get`, `has`,
@@ -1378,26 +1383,31 @@ collection_fast_path = |name, count|
 			holds: MapOnly,
 			routine: Runtime.collection_get,
 			answer: Routine,
+			passes: KeyOnly,
 		})
 		("has", 1) => Ok({
 			holds: MapOrSet,
 			routine: Runtime.collection_has,
 			answer: Routine,
+			passes: KeyOnly,
 		})
 		("delete", 1) => Ok({
 			holds: MapOrSet,
 			routine: Runtime.collection_delete,
 			answer: Routine,
+			passes: KeyOnly,
 		})
 		("set", 2) => Ok({
 			holds: MapOnly,
 			routine: Runtime.collection_put,
 			answer: Receiver,
+			passes: KeyAndValue,
 		})
 		("add", 1) => Ok({
 			holds: SetOnly,
 			routine: Runtime.collection_put,
 			answer: Receiver,
+			passes: KeyOnly,
 		})
 		_ => Err(NoFastPath)
 	}
@@ -1515,12 +1525,11 @@ BuiltinPlan : [
 	),
 
 	## A string method of StringMethods' table called on a value with more
-	## than two arguments, the `count` from `base` in an array, by
+	## than two arguments, those at `arguments` in an array, by
 	## `runtime_string_method_listed`; the answer at `receiver`.
 	StringMethodListed(
 		{
-			base : U64,
-			count : U64,
+			arguments : List(X86.Mem),
 			receiver : X86.Mem,
 			name_label : Str,
 			number : I64,
@@ -1567,7 +1576,6 @@ BuiltinPlan : [
 	FastPushed(
 		{
 			receiver : X86.Mem,
-			base : U64,
 			pushed : X86.Mem,
 			array : [KnownArray, MaybeArray({ object_label : Str, name_label : Str })],
 			stored : HeapElementKinds.ItemStored,
@@ -1593,13 +1601,13 @@ BuiltinPlan : [
 		},
 	),
 
-	## `reduce` or `slice` by `routine`, of its `count` arguments (two at
-	## most), each `loaded` into its register.
-	ReducedOrSliced(
+	## A method by its runtime `routine` (`reduce`'s or `slice`'s), its
+	## arguments (two at most) each `loaded` into its register, and their
+	## count in `rcx`.
+	RoutineCalled(
 		{
 			receiver : X86.Mem,
 			loaded : List((X86.Register, X86.Mem)),
-			count : I64,
 			routine : Str,
 		},
 	),
@@ -1624,13 +1632,13 @@ BuiltinPlan : [
 		},
 	),
 
-	## `indexOf` (`sought` 0) or `includes` (1) of `target`, `from` a start.
+	## `indexOf` (`sought` 0) or `includes` (1) of `target`, `from` a start
+	## when one is given, the count of its arguments in `rcx`.
 	IndexSought(
 		{
 			receiver : X86.Mem,
 			target : X86.Mem,
 			from : Try(X86.Mem, [NoStart]),
-			count : I64,
 			sought : I64,
 		},
 	),
@@ -1643,28 +1651,21 @@ BuiltinPlan : [
 	Reordered({ receiver : X86.Mem, order : [Reversed, Sorted(Argument)] }),
 
 	## A Map's or a Set's method, or an iterator's, by
-	## `runtime_collection_method` with the `count` arguments from `base` in
-	## an array, the name's text and the method's `number`; behind the
-	## guard of its `fast` way when it has one (`collection_fast_items`).
+	## `runtime_collection_method` with the arguments at `arguments` in an
+	## array, the name's text and the method's `number`; behind the guard
+	## of its `fast` way when it has one (`collection_fast_items`).
 	CollectionCalled(
 		{
 			receiver : X86.Mem,
-			base : U64,
-			count : U64,
+			arguments : List(X86.Mem),
 			name_label : Str,
 			number : I64,
 			fast : Try(CollectionFastCall, [NoFastPath]),
 		},
 	),
 
-	## `splice` of the `count` arguments from `base`, in an array.
-	Spliced(
-		{
-			receiver : X86.Mem,
-			base : U64,
-			count : U64,
-		},
-	),
+	## `splice` of the arguments at `arguments`, in an array.
+	Spliced({ receiver : X86.Mem, arguments : List(X86.Mem) }),
 
 	## `shift`: `splice(0, 1)`'s item.
 	Shifted(X86.Mem),
@@ -1684,7 +1685,7 @@ BuiltinPlan : [
 
 	## `Math.max` or `Math.min`: `start`, then each of `numbers` taken by
 	## `routine`.
-	Extreme(
+	ExtremeTaken(
 		{
 			receiver : X86.Mem,
 			start : U64,
@@ -1717,14 +1718,8 @@ BuiltinPlan : [
 	## `Array.isArray` of the value `tested`: `false` with no argument.
 	ArrayTested({ receiver : X86.Mem, tested : Try(X86.Mem, [NoArgument]) }),
 
-	## `Array.of` the `count` arguments from `base`.
-	ArrayMade(
-		{
-			receiver : X86.Mem,
-			base : U64,
-			count : U64,
-		},
-	),
+	## `Array.of` the arguments at `arguments`.
+	ArrayMade({ receiver : X86.Mem, arguments : List(X86.Mem) }),
 
 	## `Array.from` of `source`, mapped by `mapper`.
 	ArrayFrom(
@@ -1735,17 +1730,11 @@ BuiltinPlan : [
 		},
 	),
 
-	## `Date.now()`.
-	DateNow(X86.Mem),
+	## `Date.now()`: the milliseconds since the epoch, at the place.
+	TimeRead(X86.Mem),
 
-	## `String.fromCharCode` of the `count` arguments from `base`.
-	CharCodesMade(
-		{
-			receiver : X86.Mem,
-			base : U64,
-			count : U64,
-		},
-	),
+	## `String.fromCharCode` of the arguments at `codes`.
+	CharCodesMade({ receiver : X86.Mem, codes : List(X86.Mem) }),
 
 	## `Object.keys` (`listed` 0), `values` (1) or `entries` (2) of `object`.
 	ObjectListed(
@@ -1775,7 +1764,10 @@ BuiltinPlan : [
 	Converted({ callee : X86.Mem, conversion : Conversion }),
 
 	## `new Error(message)` and its kin: an error of the class at
-	## `class_label` and the `message`, at `made`.
+	## `class_label` and the `message`, at `made`: none (`NoMessage`, the
+	## empty text), a value known a string (`Text`, its text's address
+	## untagged), or any other value (`Message`, made a message's text by
+	## `runtime_error_message`).
 	ErrorMade(
 		{
 			message : [NoMessage, Text(X86.Mem), Message(X86.Mem)],
@@ -1826,16 +1818,6 @@ CollectionFastCall : {
 ## one missing, `undefined`.
 Argument : [Given(X86.Mem), Missing]
 
-## The places of `count` arguments on the stack from `base`.
-argument_places : LoweringBasics.Site, { base : U64, count : U64 } -> List(X86.Mem)
-argument_places = |site, { base, count }| {
-	var $places = []
-	for at in 0..<count {
-		$places = $places.append(LoweringBasics.stack_place(site.code, base + at))
-	}
-	$places
-}
-
 ## An argument loaded into `register`: `undefined` when it is missing.
 argument_item : X86.Register, Argument -> Assembly.Statement
 argument_item = |register, argument|
@@ -1845,8 +1827,8 @@ argument_item = |register, argument|
 	}
 
 ## The statements that carry out a builtin plan at a site.
-builtin_plan_items : LoweringBasics.Site, BuiltinPlan -> List(Assembly.Statement)
-builtin_plan_items = |site, plan|
+builtin_plan_items : BuiltinPlan -> List(Assembly.Statement)
+builtin_plan_items = |plan|
 	match plan {
 		Logged({ format, arguments }) => {
 			checked = match format {
@@ -1900,8 +1882,8 @@ builtin_plan_items = |site, plan|
 				[Emit.store(receiver, Rax)],
 			].join()
 		}
-		StringMethodListed({ base, count, receiver, name_label, number }) =>
-			LoweringBasics.arguments_array_items(site, { base, count })
+		StringMethodListed({ arguments, receiver, name_label, number }) =>
+			LoweringBasics.arguments_array_items(arguments)
 				.concat([
 					Emit.mov(Rdx, Rax),
 					Emit.load(Rdi, receiver),
@@ -1912,7 +1894,7 @@ builtin_plan_items = |site, plan|
 				])
 		ArgumentsRead(top) => [Emit.call(Runtime.program_arguments), Emit.store(top, Rax)]
 		IntegerKept(copied) => LoweringBasics.copy_items(copied)
-		Extreme({ receiver, start, numbers, routine }) =>
+		ExtremeTaken({ receiver, start, numbers, routine }) =>
 			LoweringBasics.constant_items({ bits: start, to: receiver })
 				.concat(
 					numbers.join_map(
@@ -1953,20 +1935,17 @@ builtin_plan_items = |site, plan|
 			}
 			answered.append(Emit.store(receiver, Rax))
 		}
-		ArrayMade({ receiver, base, count }) =>
-			LoweringBasics.arguments_array_items(
-				site,
-				{ base, count },
-			).append(Emit.store(receiver, Rax))
+		ArrayMade({ receiver, arguments }) =>
+			LoweringBasics.arguments_array_items(arguments).append(Emit.store(receiver, Rax))
 		ArrayFrom({ receiver, source, mapper }) => [
 			Emit.load(Rdi, source),
 			argument_item(Rsi, mapper),
 			Emit.call(Runtime.array_from),
 			Emit.store(receiver, Rax),
 		]
-		DateNow(receiver) => [Emit.call(Runtime.date_now), Emit.store(receiver, Rax)]
-		CharCodesMade({ receiver, base, count }) =>
-			LoweringBasics.arguments_array_items(site, { base, count })
+		TimeRead(receiver) => [Emit.call(Runtime.date_now), Emit.store(receiver, Rax)]
+		CharCodesMade({ receiver, codes }) =>
+			LoweringBasics.arguments_array_items(codes)
 				.concat([
 					Emit.mov(Rdi, Rax),
 					Emit.call(Runtime.from_char_codes),
@@ -2044,7 +2023,7 @@ builtin_plan_items = |site, plan|
 		}
 		Took(took) => took_items(took)
 		RawPushed(raw) => raw_push_items(raw)
-		FastPushed(fast) => fast_push_items(site, fast)
+		FastPushed(fast) => fast_push_items(fast)
 		Pushed({ receiver, pushed }) =>
 			pushed
 				.join_map(
@@ -2066,12 +2045,12 @@ builtin_plan_items = |site, plan|
 			Emit.call(routine),
 			Emit.store(receiver, Rax),
 		]
-		ReducedOrSliced({ receiver, loaded, count, routine }) =>
+		RoutineCalled({ receiver, loaded, routine }) =>
 			[
 				[Emit.load(Rdi, receiver)],
 				loaded.map(|(register, place)| Emit.load(register, place)),
 				[
-					Emit.imm(Rcx, count),
+					Emit.imm(Rcx, loaded.len().to_i64_wrap()),
 					Emit.call(routine),
 					Emit.store(receiver, Rax),
 				],
@@ -2107,10 +2086,10 @@ builtin_plan_items = |site, plan|
 			Emit.call(Runtime.search),
 			Emit.store(receiver, Rax),
 		]
-		IndexSought({ receiver, target, from, count, sought }) => {
-			started = match from {
-				Ok(start) => [Emit.load(Rdx, start)]
-				Err(NoStart) => []
+		IndexSought({ receiver, target, from, sought }) => {
+			(started, count) = match from {
+				Ok(start) => ([Emit.load(Rdx, start)], 2)
+				Err(NoStart) => ([], 1)
 			}
 			[Emit.load(Rdi, receiver), Emit.load(Rsi, target)]
 				.concat(started)
@@ -2149,18 +2128,9 @@ builtin_plan_items = |site, plan|
 				.concat(ordered)
 				.append(Emit.store(receiver, Rax))
 		}
-		CollectionCalled(
-			{
-				receiver,
-				base,
-				count,
-				name_label,
-				number,
-				fast,
-			},
-		) => {
+		CollectionCalled({ receiver, arguments, name_label, number, fast }) => {
 			slow_items =
-				LoweringBasics.arguments_array_items(site, { base, count })
+				LoweringBasics.arguments_array_items(arguments)
 					.concat([
 						Emit.mov(Rdx, Rax),
 						Emit.load(Rdi, receiver),
@@ -2182,8 +2152,8 @@ builtin_plan_items = |site, plan|
 				Err(NoFastPath) => slow_items
 			}
 		}
-		Spliced({ receiver, base, count }) =>
-			LoweringBasics.arguments_array_items(site, { base, count })
+		Spliced({ receiver, arguments }) =>
+			LoweringBasics.arguments_array_items(arguments)
 				.concat([
 					Emit.mov(Rsi, Rax),
 					Emit.load(Rdi, receiver),

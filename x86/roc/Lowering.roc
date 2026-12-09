@@ -370,13 +370,13 @@ Lowering :: [].{
 			},
 		),
 
-		## An array literal of the `count` items from the stack's place
-		## `base`, made at the element kind `element_kind` says
-		## (`literal_element`), in the first item's place.
+		## An array literal of the items at `item_places`, made at the element kind
+		## `element_kind` says (`literal_element`), at `place`, the first
+		## item's.
 		ArrayMade(
 			{
-				base : U64,
-				count : U64,
+				item_places : List(X86.Mem),
+				place : X86.Mem,
 				element_kind : [Int32, Numbers, Values, Found],
 			},
 		),
@@ -831,22 +831,22 @@ Lowering :: [].{
 						)
 				}
 			}
-			ArrayMade({ base, count, element_kind: element }) => {
+			ArrayMade({ item_places, place, element_kind: element }) => {
 				made = match element {
-					Int32 => LoweringBasics.array_made_items(
-						site,
-						{ base, count, made_by: Runtime.new_int32_array },
-					)
-					Numbers => LoweringBasics.array_made_items(
-						site,
-						{ base, count, made_by: Runtime.new_numbers_array },
-					)
-					Values => LoweringBasics.arguments_array_items(site, { base, count })
-					Found => LoweringBasics.arguments_array_items(site, { base, count }).append(
+					Int32 => LoweringBasics.array_made_items({
+						places: item_places,
+						made_by: Runtime.new_int32_array,
+					})
+					Numbers => LoweringBasics.array_made_items({
+						places: item_places,
+						made_by: Runtime.new_numbers_array,
+					})
+					Values => LoweringBasics.arguments_array_items(item_places)
+					Found => LoweringBasics.arguments_array_items(item_places).append(
 						Emit.call(HeapElementKinds.find_element_kind),
 					)
 				}
-				made.append(Emit.store(LoweringBasics.stack_place(site.code, base), Rax))
+				made.append(Emit.store(place, Rax))
 			}
 			ObjectMade({ place, room: entries }) => {
 				grown = match entries {
@@ -8119,8 +8119,8 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						|_| Lowering.lowering_items(
 							site,
 							ArrayMade({
-								base,
-								count,
+								item_places: LoweringBasics.stack_places(site, { base, count }),
+								place: LoweringBasics.stack_place(site.code, base),
 								element_kind: literal_element({
 									made_kind,
 									item_kinds,
