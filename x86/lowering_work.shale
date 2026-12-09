@@ -37,7 +37,7 @@ const PROGRAM = arg("program", "")
 const COUNT = arg("count", false)
 const FREEZE = arg("freeze", false)
 -- The set run with no `program=`, one an outcome: fib (its rule kept first
--- try, no loop), conversion-named (integer-items refused as numbers
+-- try, no loop), result-to-parameter (integer-items refused as numbers
 -- escape, number-items kept), index-strings (a loop versioned),
 -- lazy-sweep-churn (Versioning's lowering refused) and carried-registers
 -- (a loop versioned in a program of several functions, the ones Versioning
@@ -45,20 +45,12 @@ const FREEZE = arg("freeze", false)
 -- collections-big (a counted lowering refused for an uncountable walk) and
 -- number-arrays-missed (a scalar-replaced program's lowering).
 const SMALL = {
-  "x86/fib.js", "x86/tests/conversion-named.js", "x86/tests/index-strings.js",
-  "x86/tests/lazy-sweep-churn.js", "x86/tests/carried-registers.js",
-  "x86/tests/collections-big.js", "x86/tests/number-arrays-missed.js",
+  "x86/fib.js", "x86/tests/result-to-parameter.kava", "x86/tests/index-strings.kava",
+  "x86/tests/lazy-sweep-churn.kava", "x86/tests/carried-registers.kava",
+  "x86/tests/collections-big.kava", "x86/tests/number-arrays-missed.kava",
 }
 const GOLDENS = "x86/lowering_work"
 const WANT_COUNT = "lowering-work: cachegrind counts the compile's instructions"
-
--- The driver's argument for the program at `path`: its text, marked as
--- KavaScript with its file's name for a `.kava` program.
-function argument_of(path)
-  local text = read(path)
-  if ends_with(path, ".kava") then return kava_text(text, basename(path)) end
-  return text
-end
 
 -- The compile's instruction count under cachegrind, or a stop.
 function instructions_of(exe, path, log)
@@ -85,7 +77,7 @@ if FREEZE then mkdir(GOLDENS) end
 for path in programs do
   if not exists(path) then fail(WHO .. ": no program " .. path) end
   print("== " .. path)
-  local r = driver_run(exe, argument_of(path), "work")
+  local r = driver_run(exe, driver_argument(path), "work")
   if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": js-x86 work of " .. path .. " exited " .. r.code .. ": " .. trim(sub(r.out, 1, 400))) end
   print(trim(r.out))
   if PROGRAM == "" then
