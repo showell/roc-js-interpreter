@@ -1145,14 +1145,13 @@ BuiltinLowering :: [].{
 	## A Map's or a Set's `size` read in line, as `runtime_get_size` reads it,
 	## when the value at `place` is a collection whose record's first word is
 	## a Map's or a Set's; anything else (an object's own `size`, an
-	## iterator's) takes `slow_items`.
-	collection_size_items : LoweringBasics.Site,
-	{
+	## iterator's) takes `slow_items`, the slow way `way` names.
+	collection_size_items : {
 		place : X86.Mem,
+		way : { slow : Str, done : Str },
 		slow_items : List(Assembly.Statement),
 	} -> List(Assembly.Statement)
-	collection_size_items = |site, { place, slow_items }| {
-		way = LoweringBasics.slow_way(site, "size")
+	collection_size_items = |{ place, way, slow_items }| {
 		slow_label = way.slow
 		done_label = way.done
 		[Emit.load(Rdi, place)]

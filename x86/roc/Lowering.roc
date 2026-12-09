@@ -836,17 +836,15 @@ Lowering :: [].{
 							},
 						)
 					Field(access) => field_read_items(access, { receiver, slow_items: called })
-					Size(access) =>
-						BuiltinLowering.collection_size_items(
-							site,
-							{
-								place: receiver,
-								slow_items: field_read_items(
-									access,
-									{ receiver, slow_items: called },
-								),
-							},
-						)
+					Size({ access, way }) =>
+						BuiltinLowering.collection_size_items({
+							place: receiver,
+							way,
+							slow_items: field_read_items(
+								access,
+								{ receiver, slow_items: called },
+							),
+						})
 				}
 			}
 			ArrayMade({ item_places, place, element_kind: element }) => {
@@ -3061,7 +3059,8 @@ shapes_after_items = |site, { instruction, before, after, planned }| {
 ## it is an `Integer`, and what its loop keeps hoisted), a `Field` read in
 ## line where an instance holds it (`field_read_items`, as its
 ## `FieldAccess` says), or a collection's `Size` (BuiltinLowering's
-## `collection_size_items`), the field's read its slow way.
+## `collection_size_items`, its slow way's labels `way`), the field's read
+## its slow way.
 PropertyReading : [
 	Length(
 		{
@@ -3071,7 +3070,7 @@ PropertyReading : [
 		},
 	),
 	Field(FieldAccess),
-	Size(FieldAccess),
+	Size({ access : FieldAccess, way : { slow : Str, done : Str } }),
 ]
 
 ## How `o.key` of the `kind` on top is read (`PropertyReading`), `given`
@@ -3099,7 +3098,10 @@ property_reading = |site, { key, kind, given, state }|
 			hoisted: hoisted_receiver(site, { state, down: 0 }),
 		})
 	} else if key == "size" and kind == Value {
-		Size(field_access(site, { kind, key, down: 0 }))
+		Size({
+			access: field_access(site, { kind, key, down: 0 }),
+			way: LoweringBasics.slow_way(site, "size"),
+		})
 	} else {
 		Field(field_access(site, { kind, key, down: 0 }))
 	}
