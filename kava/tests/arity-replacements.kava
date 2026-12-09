@@ -1,0 +1,19 @@
+// Each form kava refuses for its count (kava/tests/refused/arity-*.kava)
+// beside the one it takes: a slice with both ends or a copy by `[...xs]`,
+// one push a call or a loop of them, a join with its separator, and a
+// search from a position by `indexOfFrom` or a loop. kava holds a spread
+// literal only in a typed place, so the copy is named.
+const xs: i64[] = [1, 2, 3, 1];
+const s: string = "abcabc";
+const copy: i64[] = [...xs];
+console.log(copy.join(","), xs.slice(1, xs.length).join(","), s.slice(2, s.length));
+const ys: i64[] = [5, 6];
+const out: i64[] = [];
+out.push(1);
+out.push(2);
+for (const y of ys) out.push(y);
+console.log(out.join(","), out.join("-"));
+console.log(indexOfFrom(s, "b", 2), indexOfFrom(s, "b", 2) >= 0, s.indexOf("c"), s.includes("ca"));
+let found: i64 = -1;
+for (let i: i64 = 1; i < xs.length && found < 0; i++) if (xs[i] === 1) found = i;
+console.log(found, xs.indexOf(3), xs.includes(2));

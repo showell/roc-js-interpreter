@@ -2460,30 +2460,8 @@ KavaTypingExpressions :: [].{
 				KavaTypingExpressions.hold_stores(read, { item_type: item, arguments }),
 				Declared(Whole64),
 			)
-			"fill" if arguments.is_empty() => {
-				item_name = KavaTypingShapes.name_of(item)
-				valued = "fill(<${KavaTypingShapes.articled_name(item)}>)"
-				why = Str.concat(
-					"`${text}` fills each item with `undefined`, and the ${array}'s item is ",
-					"${item_name}: give it the value, `${valued}`",
-				)
-				(
-					KavaTypingSweep.with_refusal(walked, { at, why }),
-					KavaTypingShapes.unknown(text, Refused),
-				)
-			}
-			# A spread may give `fill` no value, which fills with `undefined`.
-			"fill" if KavaTypingSyntax.is_spread_first(arguments) => {
-				valued = "fill(<${KavaTypingShapes.articled_name(item)}>)"
-				why = Str.concat(
-					"a spread can't give `fill` its value, and with none it fills each item ",
-					"with `undefined`: pass the value, `${valued}`",
-				)
-				(
-					KavaTypingSweep.with_refusal(walked, { at, why }),
-					KavaTypingShapes.unknown(text, Refused),
-				)
-			}
+			# `fill` takes exactly its value (KavaCoercions.arity_fault): with none,
+			# or a spread, it is refused before here.
 			"fill" => {
 				# Its value is the first argument; the rest are places.
 				filled = KavaTypingExpressions.hold_stores(
@@ -3088,6 +3066,11 @@ KavaTypingExpressions :: [].{
 		}
 		if name == "wrapI32" {
 			return KavaTypingExpressions.wrap_type(walk, { arguments, at })
+		}
+		# kava's own search from a position: a string's index, or -1.
+		if name == "indexOfFrom" {
+			searched = { builtin: OfGlobal(name), arguments, at, skip: 0 }
+			return (KavaTypingExpressions.builtin_called(walk, searched), Declared(Whole64))
 		}
 		if name == "divTrunc" or name == "divFloor" {
 			rounding = if name == "divTrunc" {

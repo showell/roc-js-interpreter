@@ -96,11 +96,11 @@ size overwritten(n) {
   return [Array.from({ length: n }, (_, i) => i)];
 }
 
-// Spread once, outside any loop (near cost-fresh-push-spread), and read
-// through an alias that grows nothing (near cost-fresh-alias-push).
+// Grown once a trip of one loop, one value a push, and read through an
+// alias that grows nothing (near cost-fresh-alias-push).
 function spread(xs: i64[]): i64 cost linear(xs.length) {
   const b: i64[] = [];
-  b.push(...xs);
+  for (const x of xs) b.push(x);
   const a = b;
   let t: i64 = 0;
   for (const v of a) t += v;

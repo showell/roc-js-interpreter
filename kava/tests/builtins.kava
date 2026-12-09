@@ -4,11 +4,11 @@
 function f(xs: number[], n: i64, s: string, r: number[]): void {
   console.log(xs.slice(0, n).join("-"), xs.indexOf(2), xs.slice(n, xs.length).includes(3));
   console.log(s.slice(1, n), s.padStart(5, "*"), parseInt("12", 10), isNaN(1.5));
-  console.log(r?.[0], [...xs].sort((a, b) => a - b).join(","));
+  console.log(r?.[0], xs.slice(0, xs.length).sort((a, b) => a - b).join(","));
   r[0] = 7;
   xs.forEach(() => console.log("row " + xs.join(",")));
   const g: number[] = [10, 1, 9];
   const words: string[] = ["b", "a"];
-  console.log([...g].sort((a, b) => b - a).join(","), [...words].sort().join(""), r[0]);
+  console.log(g.slice(0, g.length).sort((a, b) => b - a).join(","), words.slice(0, words.length).sort((p, q) => (p < q ? -1 : p > q ? 1 : 0)).join(""), r[0]);
 }
 f([3, 1, 2], 2, "abc", [5, 6]);

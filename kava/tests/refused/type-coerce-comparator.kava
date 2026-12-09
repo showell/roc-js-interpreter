@@ -1,5 +1,5 @@
-// refused: type: a comparator answers a number, which `sort` orders by, and `p > q` isn't one: write `(a, b) => a - b`, or `a < b ? -1 : 1` (line 3, column 36)
+// refused: type: a comparator answers a number, which `sort` orders by, and `p > q` isn't one: write `(a, b) => a - b`, or `a < b ? -1 : 1` (line 3, column 48)
 function f(xs: number[]): string {
-  return [...xs].sort((p, q) => p > q).join(",");
+  return xs.slice(0, xs.length).sort((p, q) => p > q).join(",");
 }
 console.log(f([5, 1, 4]));

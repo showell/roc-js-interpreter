@@ -447,11 +447,4 @@ KavaTypingSyntax :: [].{
 
 	compound_text : Ast.BinaryOperator -> Str
 	compound_text = |operator| "${KavaTypingSyntax.operator_spelling(operator)}="
-
-	## Whether a call's first argument is a spread.
-	is_spread_first : List(Ast.Element) -> Bool
-	is_spread_first = |arguments| match arguments.first() {
-		Ok(Spread(_, _)) => True
-		_ => False
-	}
 }

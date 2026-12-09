@@ -62,7 +62,7 @@ KavaTypingEdits :: [].{
 				_ => {}
 			}
 		}
-		$edits
+		List.concat($edits, KavaTypingEdits.search_edits(reader))
 	}
 
 	## `divTrunc(a, b)` as `Math.trunc((a) / (b))`, and `divFloor(a, b)` as
@@ -102,6 +102,48 @@ KavaTypingEdits :: [].{
 				end: closed.end,
 				text: "))",
 			},
+		]
+	}
+
+	## Each `indexOfFrom(s, t, start)` as `(s).indexOf(t, start)`, in every
+	## build: JavaScript's own search from a position, which reads a negative
+	## start as 0 and one past the end as the end. Each call is found by its
+	## name among the program's uses; a program may not declare the name
+	## (KavaTypingShapes.reserved).
+	search_edits : KavaState.State -> List(Edits.Edit)
+	search_edits = |reader| {
+		var $edits = []
+		for met in reader.uses {
+			if met.name == "indexOfFrom" and met.role != Bound {
+				$edits = List.concat($edits, KavaTypingEdits.searched(reader, met.index))
+			}
+		}
+		$edits
+	}
+
+	## One call's edits: its name and `(` as `(`, its first comma as
+	## `).indexOf(`.
+	searched : KavaState.State, U64 -> List(Edits.Edit)
+	searched = |reader, name_index| {
+		named = KavaState.token_at(reader, name_index)
+		open_index = name_index + 1
+		opened = KavaState.token_at(reader, open_index)
+		close_index = KavaState.past_closing(reader, open_index) - 1
+		var $at = open_index + 1
+		var $comma = open_index
+		while $at < close_index and $comma == open_index {
+			kind = KavaState.token_at(reader, $at).kind
+			if kind == Punct(",") {
+				$comma = $at
+			} else if kind == Punct("(") or kind == Punct("[") or kind == Punct("{") {
+				$at = KavaState.past_closing(reader, $at) - 1
+			}
+			$at = $at + 1
+		}
+		comma = KavaState.token_at(reader, $comma)
+		[
+			{ start: named.start, end: opened.end, text: "(" },
+			{ start: comma.start, end: comma.end, text: ").indexOf(" },
 		]
 	}
 
@@ -189,7 +231,7 @@ KavaTypingEdits :: [].{
 				_ => {}
 			}
 		}
-		$edits
+		List.concat($edits, KavaTypingEdits.search_edits(reader))
 	}
 
 	## The functions a checked build's traps call, after the program. A trap

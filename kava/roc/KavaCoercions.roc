@@ -173,6 +173,8 @@ KavaCoercions :: [].{
 		OfGlobal("parseFloat") => Ok([Text])
 		OfGlobal("isNaN") => Ok([Number])
 		OfGlobal("isFinite") => Ok([Number])
+		# kava's own search from a position (KavaTypingEdits.search_edits).
+		OfGlobal("indexOfFrom") => Ok([Text, Text, Index])
 		OfMath("random") => Ok([])
 		OfMath("max") => Ok([Number, Number])
 		OfMath("min") => Ok([Number, Number])
