@@ -254,8 +254,8 @@ After slice 3, no Map or Set use in city refuses. The remaining blockers are oth
 
 **The hash** (src/builtins/hash.zig): wyhash, with 64-bit multiplies folded to 64 bits from their 128-bit product (`mum`), over the primes `0xa0761d6478bd642f`, `0xe7037ed1a0b428db`, `0x8ebc6af09c88c6e3`, `0x589965cc75374cc3`, `0x1d8e4e27c47d124f`. A key's hash is `hasher_finish(to_hash(key, hasher_start(seed)))`, two wyhash passes:
 
-1. **A string key** (`hasher_write_str`): wyhash, seeded, of one domain byte `0x10`, the byte count as a little-endian `u64`, then the UTF-8 bytes. It reads 32 bytes a round, then the rest by its length (cases 0 to 31).
-2. **An `I64` key** (`hasher_write_i64`): the same, with domain byte `0x0a` and the 8 little-endian bytes (17 bytes in all).
+1. **A string key** (the lowlevel `hasher_write_str`, Zig's `hasher_write_bytes`): wyhash, seeded, of one domain byte `0x10`, the byte count as a little-endian `u64`, then the UTF-8 bytes. It reads 32 bytes a round, then the rest by its length (cases 0 to 31).
+2. **An `I64` key** (the lowlevel `hasher_write_i64`, Zig's `hasher_write_u64`): the same, with domain byte `0x0a` and the 8 little-endian bytes (17 bytes in all).
 3. **The finish** (`hasher_finish`): wyhash, seeded with step 1's or 2's result, of the domain byte `0xff` and a zero `u64` (9 bytes).
 
 **The seed.** `dict_pseudo_seed` is the address of a builtin function with bit 63 set. On wasm it is constant for a build (a table index). `shifts`' high bit selects it (1) or seed 0 (a compile-time constant Dict); an insert into a seed-0 Dict rebuilds its buckets with the runtime seed first. Every insert of a missing key reads the seed once to check the bit (`dict_prepare_for_insert`).
