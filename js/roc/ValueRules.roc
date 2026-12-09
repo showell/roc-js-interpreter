@@ -153,7 +153,7 @@ ValueRules :: [].{
 		OptionalIndex(object, key, _) => "${ValueRules.source_text(object)}?.[${ValueRules.source_text(key)}]"
 		OptionalCall(callee, _, _) => "${ValueRules.source_text(callee)}?.(...)"
 		Chain(chain) => ValueRules.source_text(chain)
-		Number(number) => NumberText.text_for(number)
+		Number(number, _) => NumberText.text_for(number)
 		Text(text) => "\"${text}\""
 		Boolean(truth) => if truth {
 			"true"

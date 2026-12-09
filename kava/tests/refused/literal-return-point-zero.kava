@@ -1,0 +1,6 @@
+// refused: type: this literal is spelled with a decimal point or an exponent, and an i32 takes an integer literal: write `2` (line 3, column 1)
+// A typed place (return) takes `2.0`, a whole number spelled as no integer.
+function g(): i32 {
+  return 2.0;
+}
+console.log(g());

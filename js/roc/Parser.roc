@@ -1560,8 +1560,8 @@ Parser :: [].{
 	operand_spelled : { at : ParserBasics.State, operand : Ast.Expression } -> Try({}, Lexer.Fault)
 	operand_spelled = |{ at, operand }| {
 		is_literal = match operand {
-			Number(_) => True
-			Unary(Negate, Number(_), _) => True
+			Number(_, _) => True
+			Unary(Negate, Number(_, _), _) => True
 			_ => False
 		}
 		var $at = at
@@ -1780,7 +1780,7 @@ Parser :: [].{
 		match current.kind {
 			Name("this") => ClassDesugaring.this_expression(parser)
 			Name("super") => Parser.super_expression(parser)
-			Number(number, _) => Ok({ parser: after, value: Number(number) })
+			Number(number, spelling) => Ok({ parser: after, value: Number(number, spelling) })
 			Text(text) => Ok({ parser: after, value: Text(text) })
 			TemplateWhole(text) => Ok({ parser: after, value: Template([text], [], []) })
 			TemplateHead(text) => Parser.template_rest(after, { head: text, opens: current.opens })

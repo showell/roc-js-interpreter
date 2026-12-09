@@ -37,7 +37,7 @@ KavaOwnershipHandlings :: [].{
 	is_lengthening : Ast.Expression -> Bool
 	is_lengthening = |tree| match tree {
 		Text(text) => !text.is_empty()
-		Number(_) => True
+		Number(_, _) => True
 		_ => False
 	}
 

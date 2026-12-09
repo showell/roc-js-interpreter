@@ -273,7 +273,7 @@ Resolve :: [].{
 	expression = |scopes, tree| {
 		each = |expressions| expressions.map(|x| Resolve.expression(scopes, x))
 		match tree {
-			Number(number) => Number(number)
+			Number(number, spelling) => Number(number, spelling)
 			Text(text) => Text(text)
 			Template(texts, parts, places) => Template(texts, each(parts), places)
 			Boolean(truth) => Boolean(truth)

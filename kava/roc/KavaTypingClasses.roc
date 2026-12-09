@@ -4,6 +4,7 @@ import KavaClasses
 import KavaState
 import KavaTypes
 import KavaTypingShapes
+import KavaTypingSyntax
 import KavaTypingTypes
 import js.Ast
 import js.Lexer
@@ -342,17 +343,22 @@ KavaTypingClasses :: [].{
 		first = KavaState.token_at(reader, field.initializer.first).kind
 		count = field.initializer.past - field.initializer.first
 		second = KavaState.token_at(reader, field.initializer.first + 1).kind
-		is_whole = |value| value.div_trunc_by(1.0) == value
+		# An integer field's literal is spelled as an integer
+		# (KavaTypingShapes.is_integer_literal), after its `-` too.
+		is_integer_token = |kind| match kind {
+			Number(value, spelling) => KavaTypingShapes.is_integer_literal(value, spelling)
+			_ => False
+		}
 		fits = match (field.shape, first) {
 			(Number, Number(_, _)) => count == 1
 			(Number, Punct("-")) => count == 2
-			(Whole32, Number(value, _)) => count == 1 and is_whole(value) and value <= 2147483647.0
-			(Whole32, Punct("-")) => count == 2
 			(
-				Whole64,
+				Whole32,
 				Number(value, _),
-			) => count == 1 and is_whole(value) and value <= 9007199254740991.0
-			(Whole64, Punct("-")) => count == 2
+			) => count == 1 and is_integer_token(first) and value <= 2147483647.0
+			(Whole32, Punct("-")) => count == 2 and is_integer_token(second)
+			(Whole64, Number(_, _)) => count == 1 and is_integer_token(first)
+			(Whole64, Punct("-")) => count == 2 and is_integer_token(second)
 			(Text, Text(_)) => count == 1
 			(Text, TemplateWhole(_)) => count == 1
 			(Boolean, Name("true")) => count == 1
@@ -360,15 +366,43 @@ KavaTypingClasses :: [].{
 			(Items(_), Punct("[")) => count == 2 and second == Punct("]")
 			_ => False
 		}
-		if fits {
-			Ok({})
+		# An integer field's whole number spelled `2.0`: the integer to write.
+		literal_token = if first == Punct("-") {
+			second
 		} else {
-			value_text = KavaState.one_line(reader, field.initializer)
-			owned = "`${field.class_name}`'s field `${name}` is given `${value_text}`"
-			rule = "a declared field's value is a literal of its type"
-			set_it = "set `this.${name} = ${value_text}` in the constructor"
-			fix = "write `${declared} = <a literal>;` and ${set_it}"
-			refused("${owned}, and ${rule}: ${fix}")
+			first
+		}
+		is_integer_field = field.shape == Whole32 or field.shape == Whole64
+		misspelled = match literal_token {
+			Number(
+				value,
+				Decimal,
+			) if is_integer_field and value.div_trunc_by(1.0) == value => Ok(value)
+			_ => Err(Spelled)
+		}
+		match (fits, misspelled) {
+			(True, _) => Ok({})
+			(False, Ok(value)) => {
+				sign = if first == Punct("-") {
+					"-"
+				} else {
+					""
+				}
+				whole = "${sign}${KavaTypingSyntax.number_text(value)}"
+				value_text = KavaState.one_line(reader, field.initializer)
+				named = KavaTypingShapes.name_of(field.shape)
+				spelled = "is spelled with a decimal point or an exponent"
+				takes = "an ${named} takes an integer literal"
+				refused("`${value_text}` ${spelled}, and ${takes}: write `${whole}`")
+			}
+			(False, Err(Spelled)) => {
+				value_text = KavaState.one_line(reader, field.initializer)
+				owned = "`${field.class_name}`'s field `${name}` is given `${value_text}`"
+				rule = "a declared field's value is a literal of its type"
+				set_it = "set `this.${name} = ${value_text}` in the constructor"
+				fix = "write `${declared} = <a literal>;` and ${set_it}"
+				refused("${owned}, and ${rule}: ${fix}")
+			}
 		}
 	}
 }

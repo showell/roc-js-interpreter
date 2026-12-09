@@ -1218,12 +1218,12 @@ KavaBindings :: [].{
 	is_literal_default : Ast.Default -> Bool
 	is_literal_default = |default| match default {
 		NoDefault => True
-		Defaulted(Number(_)) => True
+		Defaulted(Number(_, _)) => True
 		Defaulted(Text(_)) => True
 		Defaulted(Boolean(_)) => True
 		Defaulted(Null) => True
 		Defaulted(Undefined) => True
-		Defaulted(Unary(Negate, Number(_), _)) => True
+		Defaulted(Unary(Negate, Number(_, _), _)) => True
 		Defaulted(_) => False
 	}
 
@@ -1606,7 +1606,7 @@ KavaBindings :: [].{
 
 	expression : KavaBindings.Gather, Ast.Expression -> KavaBindings.Gather
 	expression = |walk, tree| match tree {
-		Number(_) => walk
+		Number(_, _) => walk
 		Text(_) => walk
 		Boolean(_) => walk
 		Null => walk
@@ -2113,11 +2113,11 @@ KavaBindings :: [].{
 			other,
 		| Ok(KavaBindings.size_sources(one)?.concat(KavaBindings.size_sources(other)?))
 		is_part = |number| match number {
-			Number(value) => value >= 1
+			Number(value, _) => value >= 1
 			_ => False
 		}
 		match tree {
-			Number(_) => Ok([])
+			Number(_, _) => Ok([])
 			Name(name, _, at) => Ok([{ at, name, lengthed: False }])
 			Member(inner, "length", _) => KavaBindings.length_sources(inner)
 			Call(
@@ -2208,8 +2208,18 @@ KavaBindings :: [].{
 			) if (division == "divTrunc" or division == "divFloor") and is_part(divisor) => {
 				KavaBindings.size_sources(dividend)
 			}
-			Binary(Multiply, left_side, Number(_), _) => KavaBindings.size_sources(left_side)
-			Binary(Multiply, Number(_), right_side, _) => KavaBindings.size_sources(right_side)
+			Binary(
+				Multiply,
+				left_side,
+				Number(_, _),
+				_,
+			) => KavaBindings.size_sources(left_side)
+			Binary(
+				Multiply,
+				Number(_, _),
+				right_side,
+				_,
+			) => KavaBindings.size_sources(right_side)
 			Conditional(_, yes, no) => both(yes, no)
 			_ if KavaBindings.places_in(tree).is_empty() => Ok([])
 			_ => Err(Opaque)

@@ -1,0 +1,4 @@
+// refused: type: this literal is spelled with a decimal point or an exponent, and an i32 takes an integer literal: write `2` (line 3, column 7)
+// A typed place (item) takes `2.`, a whole number spelled as no integer.
+const xs: i32[] = [1, 2.];
+console.log(xs.length);

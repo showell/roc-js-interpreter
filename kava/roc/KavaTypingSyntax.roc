@@ -111,7 +111,7 @@ KavaTypingSyntax :: [].{
 			", ",
 		)
 		match code {
-			Number(value) => KavaTypingSyntax.number_text(value)
+			Number(value, _) => KavaTypingSyntax.number_text(value)
 			Text(text) => KavaChecks.string_literal(text)
 			Template(_, _, _) => "a template"
 			Boolean(True) => "true"

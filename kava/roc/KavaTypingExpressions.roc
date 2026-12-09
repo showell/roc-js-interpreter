@@ -432,7 +432,7 @@ KavaTypingExpressions :: [].{
 		KavaTypingTypes.Known,
 	)
 	expression = |walk, { code, want }| match code {
-		Number(value) => KavaTypingReads.literal(walk, { value, want })
+		Number(value, spelling) => KavaTypingReads.literal(walk, { value, spelling, want })
 		Text(_) => (walk, Plain(Text))
 		Template(_, parts, _) => {
 			here = walk.here
@@ -1282,6 +1282,43 @@ KavaTypingExpressions :: [].{
 				(after_right, Plain(Text))
 			}
 		}
+		# An integer beside a whole number spelled `2.0`, `2.` or `2e0`: the
+		# integer literal it means is written as one (decided 2026-12-09).
+		decimal_whole = |code| match code {
+			Number(value, Decimal) if value.div_trunc_by(1.0) == value => Ok(value)
+			Unary(
+				Negate,
+				Number(value, Decimal),
+				_,
+			) if value.div_trunc_by(1.0) == value => Ok(-value)
+			_ => Err(Integer)
+		}
+		integer_of = |known| match known {
+			Declared(scalar) if KavaTypingShapes.is_integer(scalar) => Ok(scalar)
+			_ => Err(NoInteger)
+		}
+		misspelled = match (
+			(integer_of(left_known), decimal_whole(right)),
+			(integer_of(right_known), decimal_whole(left)),
+		) {
+			((Ok(scalar), Ok(value)), _) => Ok((scalar, value))
+			(_, (Ok(scalar), Ok(value))) => Ok((scalar, value))
+			_ => Err(Spelled)
+		}
+		match misspelled {
+			Ok((scalar, value)) => {
+				named = KavaTypingShapes.name_of(scalar)
+				whole = KavaTypingSyntax.number_text(value)
+				decimal = "is spelled with a decimal point or an exponent"
+				takes = "an ${named} takes an integer literal"
+				why = "`${text()}`: a literal ${decimal}, and ${takes}: write `${whole}`"
+				return (
+					KavaTypingSweep.with_refusal(after_right, { at: place(), why }),
+					KavaTypingShapes.unknown(text(), Refused),
+				)
+			}
+			Err(Spelled) => {}
+		}
 		# The operands' one type, each literal side given it.
 		operands = match (
 			KavaTypingShapes.shape_of(left_known),
@@ -1399,7 +1436,7 @@ KavaTypingExpressions :: [].{
 					# (Parser.operand_spelled).
 					written = walk.facts.power_literals.get(at) ?? { left: "", right: "" }
 					quoted = |code, source| match code {
-						Number(_) if source != "" => source
+						Number(_, _) if source != "" => source
 						_ => KavaTypingSyntax.text_of(code)
 					}
 					power_text = "${quoted(left, written.left)} ** ${quoted(right, written.right)}"
@@ -1407,7 +1444,10 @@ KavaTypingExpressions :: [].{
 					# holds it (a double that large is a whole number), so it is out
 					# of range, as a literal elsewhere is.
 					is_past = |code| match code {
-						Number(value) => value > 9007199254740991.0 or value < -9007199254740991.0
+						Number(
+							value,
+							_,
+						) => value > 9007199254740991.0 or value < -9007199254740991.0
 						_ => False
 					}
 					out_of_range = match (
@@ -1591,7 +1631,10 @@ KavaTypingExpressions :: [].{
 	unary = |walk, { operator, operand: value, at, want }| {
 		here = { ..walk, here: at }
 		match (operator, value) {
-			(Negate, Number(number)) => KavaTypingReads.literal(here, { value: -number, want })
+			(Negate, Number(number, spelling)) => KavaTypingReads.literal(
+				here,
+				{ value: -number, spelling, want },
+			)
 			(Negate, _) => {
 				(after_signed, known) = KavaTypingExpressions.expression(
 					here,
@@ -2073,7 +2116,7 @@ KavaTypingExpressions :: [].{
 						{
 							operator,
 							left: read,
-							right: Number(1.0),
+							right: Number(1.0, Integer),
 							at,
 							want: Want(field),
 							trap,
@@ -2113,7 +2156,7 @@ KavaTypingExpressions :: [].{
 						stepped = |want| {
 							operator,
 							left: Name(name, slot, name_at),
-							right: Number(1.0),
+							right: Number(1.0, Integer),
 							at,
 							want,
 							trap: AsStep(step, fixity, at),
