@@ -1,0 +1,268 @@
+## This module is the wasm lowering's array headers read once
+## (wasm/roc/Lower.roc): in a function whose body can change no array's
+## header, each read of a parameter's array length or items address is a
+## read of a local instead, set once at the function's entry (`read_once`).
+##
+## **The one fact, `steady_body`:** every instruction of the body is on an
+## allow-list that writes no memory, and its one call is the trap routine,
+## which never returns. A store, a `memory.grow` or `memory.copy`, any other
+## call (a push, a routine's store, a parameter passed on) or an instruction
+## the list doesn't name keeps every reload. With none, no header changes
+## while the body runs, whoever else holds the array. A parameter the body
+## sets is never read once.
+##
+## **The reads** are found by following which values are a parameter
+## through straight-line code: its `local.get`, its copies into depth
+## locals, its `i32.wrap_i64`, then the header's `i64.load` of the length or
+## `i32.load` of the items' address. Such a load becomes a `drop` of the
+## address and a read of the local. At every block, loop, branch and end,
+## and after any instruction whose stack this walk doesn't follow, it
+## forgets what it knew, so a value it can't name is never taken for the
+## parameter.
+
+import Arrays
+import Wasm
+
+HeaderLocals :: [].{
+
+	## The body with its header reads made reads of locals, and the locals
+	## added for them, after `first` (each parameter read: an `i64` length,
+	## then an `i32` items' address), set at entry. A body that isn't steady,
+	## or reads no header, comes back as it was, with no local.
+	read_once : {
+		instructions : List(Wasm.Instruction),
+		parameters : U64,
+		first : U64,
+		trap : U64,
+	} -> { instructions : List(Wasm.Instruction), locals : List(Wasm.ValueType) }
+	read_once = |{ instructions, parameters, first, trap }| {
+		unchanged = { instructions, locals: [] }
+		if !steady_body(instructions, trap) {
+			return unchanged
+		}
+		set = set_locals(instructions)
+		var $candidates = []
+		for slot in 0..<parameters {
+			if !set.contains(slot) {
+				$candidates = $candidates.append(slot)
+			}
+		}
+		candidates = $candidates
+		if candidates.is_empty() {
+			return unchanged
+		}
+		walked = header_reads(instructions, Set.from_list(candidates))
+		if walked.read.is_empty() {
+			return unchanged
+		}
+		read = walked.read.to_list()
+		places = read.map_with_index(
+			|slot, k| { slot, length: first + 2 * k, items: first + 2 * k + 1 },
+		)
+		entry = places.join_map(
+			|place| [
+				LocalGet(place.slot),
+				I32WrapI64,
+				I64Load(Arrays.length_place),
+				LocalSet(place.length),
+				LocalGet(place.slot),
+				I32WrapI64,
+				I32Load(Arrays.items_place),
+				LocalSet(place.items),
+			],
+		)
+		body = walked.out.join_map(
+			|made| match made {
+				Kept(instruction) => [instruction]
+				Length(slot) => [Drop, LocalGet(local_of(places, slot).length)]
+				Items(slot) => [Drop, LocalGet(local_of(places, slot).items)]
+			},
+		)
+		{
+			instructions: entry.concat(body),
+			locals: places.join_map(|_| [I64, I32]),
+		}
+	}
+
+	## Whether a body can change no array's header: each instruction on the
+	## allow-list below, its only call the trap routine `trap`.
+	steady_body : List(Wasm.Instruction), U64 -> Bool
+	steady_body = |instructions, trap| instructions.all(|instruction| is_steady(instruction, trap))
+}
+
+## The allow-list: the instructions that write no memory and call nothing
+## but the trap routine. Every other one (the stores, `memory.grow`,
+## `memory.copy`, `call_indirect`, any other call) is refused.
+is_steady : Wasm.Instruction, U64 -> Bool
+is_steady = |instruction, trap| match instruction {
+	Call(index) => index == trap
+	Unreachable | Nop | Block(_) | Loop(_) | If(_) | Else | End => True
+	Br(_) | BrIf(_) | BrTable(_) | Return | Drop | Select => True
+	LocalGet(_) | LocalSet(_) | LocalTee(_) | GlobalGet(_) => True
+	I32Load(_) | I64Load(_) | F64Load(_) | I32Load8U(_) | MemorySize => True
+	I32Const(_) | I64Const(_) | F64Const(_) => True
+	I32Eqz | I32Eq | I32Ne | I32LtS | I32LtU | I32GtS | I32GtU | I32LeS | I32LeU | I32GeS | I32GeU => True
+	I64Eqz | I64Eq | I64Ne | I64LtS | I64LtU | I64GtS | I64GtU | I64LeS | I64LeU | I64GeS | I64GeU => True
+	F64Eq | F64Ne | F64Lt | F64Gt | F64Le | F64Ge => True
+	I32Clz | I32Ctz | I32Popcnt | I32Add | I32Sub | I32Mul | I32DivS | I32DivU | I32RemS | I32RemU => True
+	I32And | I32Or | I32Xor | I32Shl | I32ShrS | I32ShrU | I32Rotl | I32Rotr => True
+	I64Clz | I64Ctz | I64Popcnt | I64Add | I64Sub | I64Mul | I64DivS | I64DivU | I64RemS | I64RemU => True
+	I64And | I64Or | I64Xor | I64Shl | I64ShrS | I64ShrU | I64Rotl | I64Rotr => True
+	F64Abs | F64Neg | F64Ceil | F64Floor | F64Trunc | F64Nearest | F64Sqrt => True
+	F64Add | F64Sub | F64Mul | F64Div | F64Min | F64Max | F64Copysign => True
+	I32WrapI64 | I32TruncF64S | I32TruncF64U | I64ExtendI32S | I64ExtendI32U => True
+	I64TruncF64S | I64TruncF64U | F64ConvertI32S | F64ConvertI32U | F64ConvertI64S | F64ConvertI64U => True
+	I64ReinterpretF64 | F64ReinterpretI64 | F32DemoteF64 | F64PromoteF32 => True
+	I32TruncSatF64S | I32TruncSatF64U | I64TruncSatF64S | I64TruncSatF64U => True
+	_ => False
+}
+
+## The locals a body sets or tees.
+set_locals : List(Wasm.Instruction) -> Set(U64)
+set_locals = |instructions| {
+	var $set = Set.empty()
+	for instruction in instructions {
+		match instruction {
+			LocalSet(local) | LocalTee(local) => {
+				$set = $set.insert(local)
+			}
+			_ => {}
+		}
+	}
+	$set
+}
+
+## A value the walk follows: a parameter's (`I64` of it), its address
+## wrapped to `i32`, or one it can't name.
+Followed : [Whole(U64), Address(U64), Unnamed]
+
+## An instruction of the body as the walk leaves it: kept, or a header
+## load of a parameter's array, its length or its items' address.
+Made : [Kept(Wasm.Instruction), Length(U64), Items(U64)]
+
+## The walk over a body: each instruction made, and the parameters whose
+## headers it reads.
+header_reads : List(Wasm.Instruction), Set(U64) -> { out : List(Made), read : Set(U64) }
+header_reads = |instructions, candidates| {
+	var $stack = []
+	var $holds = Dict.empty()
+	var $out = []
+	var $read = Set.empty()
+	for instruction in instructions {
+		match instruction {
+			LocalGet(local) => {
+				value = if candidates.contains(local) {
+					Whole(local)
+				} else {
+					match $holds.get(local) {
+						Ok(slot) => Whole(slot)
+						Err(_) => Unnamed
+					}
+				}
+				$stack = $stack.append(value)
+				$out = $out.append(Kept(instruction))
+			}
+			LocalSet(local) | LocalTee(local) => {
+				value = $stack.last() ?? Unnamed
+				$holds = match value {
+					Whole(slot) => $holds.insert(local, slot)
+					_ => $holds.remove(local)
+				}
+				$stack = match instruction {
+					LocalTee(_) => $stack
+					_ => $stack.drop_last(1)
+				}
+				$out = $out.append(Kept(instruction))
+			}
+			I32WrapI64 => {
+				value = $stack.last() ?? Unnamed
+				wrapped = match value {
+					Whole(slot) => Address(slot)
+					_ => Unnamed
+				}
+				$stack = $stack.drop_last(1).append(wrapped)
+				$out = $out.append(Kept(instruction))
+			}
+			I64Load(argument) | I32Load(argument) => {
+				value = $stack.last() ?? Unnamed
+				made = match (instruction, value) {
+					(I64Load(_), Address(slot)) if argument == Arrays.length_place => Length(slot)
+					(I32Load(_), Address(slot)) if argument == Arrays.items_place => Items(slot)
+					_ => Kept(instruction)
+				}
+				match made {
+					Length(slot) | Items(slot) => {
+						$read = $read.insert(slot)
+					}
+					Kept(_) => {}
+				}
+				$stack = $stack.drop_last(1).append(Unnamed)
+				$out = $out.append(made)
+			}
+			# Where paths meet or leave, nothing known holds.
+			Block(_) | Loop(_) | If(_) | Else | End | Br(_) | BrIf(_) | BrTable(_) | Return | Unreachable => {
+				$stack = []
+				$holds = Dict.empty()
+				$out = $out.append(Kept(instruction))
+			}
+			# A stack this walk doesn't follow: what was on it is forgotten.
+			_ => {
+				$stack = []
+				$out = $out.append(Kept(instruction))
+			}
+		}
+	}
+	{ out: $out, read: $read }
+}
+
+## A read parameter's two locals.
+local_of : List({ slot : U64, length : U64, items : U64 }), U64 -> { slot : U64, length : U64, items : U64 }
+local_of = |places, slot|
+	places.find_first(|place| place.slot == slot) ?? crash "HeaderLocals.local_of: a read parameter has its locals"
+
+## The header loads of a list of instructions.
+header_loads : List(Wasm.Instruction) -> U64
+header_loads = |instructions|
+	instructions.keep_if(
+		|instruction|
+			match instruction {
+				I64Load(_) | I32Load(_) => True
+				_ => False
+			},
+	).len()
+
+## A steady body's length read becomes its local's, at entry.
+expect {
+	body = [LocalGet(0), I32WrapI64, I64Load(Arrays.length_place), Drop, End]
+	made = HeaderLocals.read_once({ instructions: body, parameters: 1, first: 1, trap: 9 })
+	made.locals.len() == 2
+	and header_loads(made.instructions.drop_first(8)) == 0
+	and made.instructions.len() == 8 + body.len() + 1
+}
+
+## Through a depth local, the items' address is read once too.
+expect {
+	body = [LocalGet(0), LocalSet(5), LocalGet(5), I32WrapI64, I32Load(Arrays.items_place), Drop, End]
+	made = HeaderLocals.read_once({ instructions: body, parameters: 1, first: 6, trap: 9 })
+	made.locals.len() == 2
+	and header_loads(made.instructions.drop_first(8)) == 0
+}
+
+## A body that stores, calls a routine that isn't the trap, or sets the
+## parameter keeps its reloads.
+expect {
+	read = [LocalGet(0), I32WrapI64, I64Load(Arrays.length_place), Drop]
+	stores = read.concat([I32Const(0), I32Const(1), I32Store8({ align: 0, offset: 0 }), End])
+	calls = read.concat([LocalGet(0), Call(3), Drop, End])
+	sets = read.concat([I64Const(8), LocalSet(0), End])
+	traps = read.concat([Call(9), End])
+	kept = |body| HeaderLocals.read_once({ instructions: body, parameters: 1, first: 1, trap: 9 }).locals.is_empty()
+	kept(stores) and kept(calls) and kept(sets) and !kept(traps)
+}
+
+## A value the walk can't name, after a branch, is never taken for the
+## parameter.
+expect {
+	body = [LocalGet(0), LocalSet(5), Block(Empty), LocalGet(5), I32WrapI64, I64Load(Arrays.length_place), Drop, End, End]
+	HeaderLocals.read_once({ instructions: body, parameters: 1, first: 6, trap: 9 }).locals.is_empty()
+}
