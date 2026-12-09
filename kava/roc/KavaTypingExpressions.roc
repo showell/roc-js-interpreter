@@ -1377,9 +1377,7 @@ KavaTypingExpressions :: [].{
 				(Ok((scalar, given)), NoTrap) => (given, Declared(scalar))
 				(Ok(_), _) => refused("`**=` isn't built: write `x = x ** e`")
 				(Err(NotAllowed), _) => {
-					takes = "`**` takes two i32s or two i64s (an integer literal takes the other side's type)"
-					yours = "any other power needs a function of your own, with no operator"
-					refused("`${text()}` isn't an integer power: ${takes}; ${yours}")
+					refused("`${text()}` isn't an integer power: ${KavaTypingSyntax.power_allowed}")
 				}
 			}
 		}

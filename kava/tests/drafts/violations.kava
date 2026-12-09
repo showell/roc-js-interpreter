@@ -59,6 +59,6 @@ attempt("number parameter", () => withdraw("10", 5));
 attempt("record shape", () => named({ first: "Ada", last: "Lovelace", born: 1815 }));
 attempt("record field", () => named({ first: "Ada", last: 7 }));
 attempt("declared type", () => {
-  const big: i32 = 2 ** 40;
+  const big: i32 = Math.pow(2, 40);
   return big;
 });

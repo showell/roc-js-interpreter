@@ -60,6 +60,7 @@ import KavaTypingLocals
 import KavaTypingProved
 import KavaTypingShapes
 import KavaTypingSweep
+import KavaTypingSyntax
 import KavaTypingTypes
 import js.Ast
 import js.Lexer
@@ -83,7 +84,21 @@ KavaTyping :: [].{
 		has_types = !reader.typed_names.is_empty() or !reader.signatures.is_empty()
 		is_untyped = !has_types and reader.typed_fields.is_empty()
 		if is_untyped and !uses_conversion {
-			return Ok(KavaTypingProved.nothing_proved)
+			# `**` is an integer power alone, in every program (LANGUAGE.md,
+			# 2.2): a program with no types holds no i32 and no i64, not even
+			# a literal, which takes a type only from a typed place.
+			is_power = |token| token.kind == Punct("**") or token.kind == Punct("**=")
+			return match reader.tokens.find_first(is_power) {
+				Ok(power) => {
+					untyped = "a program with no types holds no i32 or i64"
+					Err({
+						why: "type: this `**` isn't an integer power, since ${untyped}: ${KavaTypingSyntax.power_allowed}",
+						line: power.line,
+						column: power.column,
+					})
+				}
+				Err(NotFound) => Ok(KavaTypingProved.nothing_proved)
+			}
 		}
 		placed = |index| {
 			here = KavaState.token_at(reader, index)
