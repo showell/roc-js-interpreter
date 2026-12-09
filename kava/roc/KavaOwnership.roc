@@ -1,6 +1,6 @@
 ## This module holds KavaScript's ownership rules, judged on the program's
 ## tree: the subset's own parse of the program with every addition blanked
-## out (`found_in`), each byte where it was, so a name's line and column are
+## out (`tree_in`), each byte where it was, so a name's line and column are
 ## the ones the reader saw. The reader's facts (KavaOwnershipTypes.Facts)
 ## say where the annotations stood; the rules follow every value they touch.
 ##
@@ -63,7 +63,7 @@
 ## write as kava's method (KavaChecks.take_method).
 ##
 ## **THE PARTS.** This module reads the program and judges it
-## (`found_in`, `findings`); its parts, lowest first:
+## (`tree_in`, `found_in`, `findings`); its parts, lowest first:
 ## - KavaOwnershipTypes.roc: the shared types, and a place's small facts;
 ## - KavaOwnershipPaths.roc: a path's variables, ways joined, a loop's head;
 ## - KavaOwnershipNames.roc: a name's variable, its uses judged, a fault;
@@ -123,13 +123,10 @@ KavaOwnership :: [].{
 
 	## The program a reader read, as the compiler reads it: the subset's
 	## parse of its text with every addition blanked out (each byte where it
-	## was, so the reader's tokens place the facts), and its ownership rules
-	## judged.
-	found_in : KavaState.State -> Try(
-		{ tree : Ast.Program, found : KavaOwnership.Found },
-		Lexer.Fault,
-	)
-	found_in = |reader| {
+	## was, so the reader's tokens place the facts), each `expect` held to
+	## reading only.
+	tree_in : KavaState.State -> Try(Ast.Program, Lexer.Fault)
+	tree_in = |reader| {
 		# An `expect` is read as ordinary code of the top level: its keyword
 		# alone is blanked out.
 		words = reader.expects.map(
@@ -147,6 +144,13 @@ KavaOwnership :: [].{
 		)
 		tree = KavaOwnership.tree_of(reader, words)?
 		KavaOwnershipExpects.expects_read_only(reader)?
+		Ok(tree)
+	}
+
+	## The ownership rules judged on a reader's tree (`tree_in`), the
+	## reader's facts placed by its tokens.
+	found_in : KavaState.State, Ast.Program -> Try(KavaOwnership.Found, Lexer.Fault)
+	found_in = |reader, tree| {
 		placed = |index| {
 			here = KavaState.token_at(reader, index)
 			{ line: here.line, column: here.column }
@@ -203,8 +207,7 @@ KavaOwnership :: [].{
 				},
 			),
 		}
-		found = KavaOwnership.findings(tree, facts)?
-		Ok({ tree: tree, found: found })
+		KavaOwnership.findings(tree, facts)
 	}
 
 	## The program's ownership rules judged: what they found, or the first

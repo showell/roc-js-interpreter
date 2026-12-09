@@ -76,13 +76,16 @@ KavaProgram :: [].{
 			KavaRules.claims_measured(reader)?
 		}
 		KavaRules.ghosts_kept_apart(reader)?
-		judged = KavaOwnership.found_in(reader)?
+		tree = KavaOwnership.tree_in(reader)?
 		# The rules that resolve a name find its variable here, read once from
-		# the tree the ownership pass made.
-		bindings = KavaBindings.of(judged.tree)
+		# the tree. The defaults rule reads them before the ownership rules
+		# run, so no program it refuses pays for those, and no default of a
+		# parameter reaches them.
+		bindings = KavaBindings.of(tree)
 		KavaRules.defaults_held(bindings)?
+		found = KavaOwnership.found_in(reader, tree)?
 		KavaRules.handovers_held(reader, bindings)?
-		program_scope = KavaBindings.program_scope(judged.tree)
+		program_scope = KavaBindings.program_scope(tree)
 		KavaRules.block_functions_held(bindings, program_scope)?
 		KavaRules.early_calls_held(reader, { bindings, program_scope })?
 		if claims == Checked {
@@ -101,11 +104,11 @@ KavaProgram :: [].{
 			} else {
 				Contracted(bindings)
 			}
-			proved = KavaTyping.found_in(reader, judged.tree)?
+			proved = KavaTyping.found_in(reader, tree)?
 			required_ranges = match contracted {
 				Contracted(kept) => KavaContracts.proved_in({
 					reader,
-					tree: judged.tree,
+					tree,
 					bindings: kept,
 				})?
 				Uncontracted => Dict.empty()
@@ -118,7 +121,7 @@ KavaProgram :: [].{
 		# The passes read each `expect` as ordinary code; the compilers' tree
 		# has none, as strip mode writes none, so no compiler meets one.
 		compiled = if reader.expects.is_empty() {
-			judged.tree
+			tree
 		} else {
 			KavaOwnership.tree_of(reader, KavaState.expect_statements(reader))?
 		}
@@ -128,7 +131,7 @@ KavaProgram :: [].{
 		Ok({
 			reader: reader,
 			tree: compiled,
-			found: judged.found,
+			found: found,
 			typing: typing,
 			traps: typing.traps.drop_if(is_stated).map(
 				|trap| KavaFacts.trap_messages(reader, trap),

@@ -181,7 +181,7 @@ KavaState :: [].{
 
 	## A top-level `expect e;`: its keyword's token, the token past its `;`,
 	## and its span. The passes read `e;` in its place
-	## (KavaOwnership.found_in), strip and checked modes erase it whole
+	## (KavaOwnership.tree_in), strip and checked modes erase it whole
 	## (`expect_statements`), and so do the compilers' trees.
 	Expected : {
 		keyword : U64,

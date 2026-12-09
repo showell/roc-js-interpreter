@@ -65,7 +65,7 @@ KavaReader :: [].{
 	}
 
 	## `expect e;` at the top level: the passes read `e;` in its place, as
-	## ordinary code of the top level (KavaOwnership.found_in), and strip,
+	## ordinary code of the top level (KavaOwnership.tree_in), and strip,
 	## checked and counted modes erase it whole. An expression that starts
 	## with `(`, `[` or `-` follows a `;`, so the statement before can't run
 	## on into it once `expect` is blanked out, and the expect ends with its
