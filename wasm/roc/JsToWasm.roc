@@ -142,14 +142,19 @@ write_module! = |given, finish| {
 				Ok(compiled) => {
 					runtime = finished.functions.len() - compiled.codes.len()
 					extra = runtime - Printing.routine_names.len()
+					# Strings.roc's reads come last, where a code calls one.
+					reads = Strings.reads_names.len()
+					arguments = if extra >= reads { extra - reads } else { extra }
+					read_names = if extra >= reads { Strings.reads_names } else { [] }
 					Names.section(
 						compiled,
 						{
 							first: finished.function_imports.len(),
-							routines: List.concat(
+							routines: List.join([
 								Printing.routine_names,
-								Arguments.routine_names.take_first(extra),
-							),
+								Arguments.routine_names.take_first(arguments),
+								read_names,
+							]),
 						},
 					)
 				}

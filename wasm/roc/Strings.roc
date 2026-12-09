@@ -292,6 +292,51 @@ Strings :: [].{
 			},
 		]
 	}
+
+	## **The reads**, a group of routines a module gets last, after
+	## wasm/roc/Arguments.roc's, and only when its codes call one, so a module
+	## that calls none is what it was before them, byte for byte. Each reads a
+	## string's UTF-8 bytes by JavaScript's UTF-16 units.
+	##
+	## `char_code_at(s, index)`: JavaScript's `s.charCodeAt(index)`, an `f64`:
+	## NaN past either end, a surrogate pair's two halves from its one 4-byte
+	## character (`char_code_at_instructions`).
+	char_code_at_routine : U64
+	char_code_at_routine = 0
+
+	## `index_of(s, sought, from)`: JavaScript's `s.indexOf(sought, from)`, an
+	## `i64` count of units, -1 when absent (`index_of_instructions`).
+	index_of_routine : U64
+	index_of_routine = 1
+
+	## `character(s, place)`: the one character starting at byte `place`
+	## (an `i32`) of s, a new string, boxed: a `for ... of` step's.
+	character_routine : U64
+	character_routine = 2
+
+	## The reads' names, in order, for the name section (Names.roc).
+	reads_names : List(Str)
+	reads_names = ["string_char_code_at", "string_index_of", "string_character"]
+
+	## The reads, given `allocate`'s function index.
+	reads_routines : U64 -> List(Strings.Routine)
+	reads_routines = |allocate| [
+		{
+			signature: { parameters: [I64, F64], results: [F64] },
+			locals: List.repeat(I32, 6),
+			instructions: char_code_at_instructions,
+		},
+		{
+			signature: { parameters: [I64, I64, F64], results: [I64] },
+			locals: List.repeat(I32, 9),
+			instructions: index_of_instructions,
+		},
+		{
+			signature: { parameters: [I64, I32], results: [I64] },
+			locals: List.repeat(I32, 4),
+			instructions: character_instructions(allocate),
+		},
+	]
 }
 
 string_tag : I64
@@ -1271,6 +1316,382 @@ handed_instructions = |{ write, separator }| {
 			I32Const(1),
 			Call(write),
 		])
+}
+
+## The byte `k` past byte `place` of the text at `text`, an `i32`.
+byte_at : { text : U64, place : U64, k : U64 } -> List(Wasm.Instruction)
+byte_at = |{ text, place, k }| [
+	LocalGet(text),
+	LocalGet(place),
+	I32Add,
+	I32Load8U({ align: 0, offset: StringLayout.text_offset + k }),
+]
+
+## The step past the character whose lead byte is in `lead`: `seen` its
+## UTF-16 units on (1, 2 from a lead 0xF0), and `place` its bytes (1, 2
+## from 0xC0, 3 from 0xE0, 4 from 0xF0), `slice`'s walk.
+stepped : { lead : U64, seen : U64, place : U64 } -> List(Wasm.Instruction)
+stepped = |{ lead, seen, place }| [
+	LocalGet(seen),
+	I32Const(1),
+	I32Add,
+	LocalGet(lead),
+	I32Const(0xF0),
+	I32GeU,
+	I32Add,
+	LocalSet(seen),
+	LocalGet(place),
+	I32Const(1),
+	I32Add,
+	LocalGet(lead),
+	I32Const(0xC0),
+	I32GeU,
+	I32Add,
+	LocalGet(lead),
+	I32Const(0xE0),
+	I32GeU,
+	I32Add,
+	LocalGet(lead),
+	I32Const(0xF0),
+	I32GeU,
+	I32Add,
+	LocalSet(place),
+]
+
+## `char_code_at(s, index)`: the index NaN 0, else truncated; outside 0 to
+## s's units, NaN. A string of only ASCII (its two counts the same) is its
+## byte there; any other is walked a character at a time to the one holding
+## the unit, then decoded from UTF-8: a character past U+FFFF answers its
+## high surrogate at its first unit and its low at its second, as
+## JavaScript's two units of it.
+char_code_at_instructions : List(Wasm.Instruction)
+char_code_at_instructions = {
+	index = 1
+	text = 2
+	unit = 3
+	place = 4
+	seen = 5
+	lead = 6
+	next = 7
+	low6 = |k| byte_at({ text, place, k }).concat([I32Const(0x3F), I32And])
+	List.join([
+		[
+			LocalGet(0),
+			I32WrapI64,
+			LocalSet(text),
+			LocalGet(index),
+			F64Trunc,
+			F64Const(0.0),
+			LocalGet(index),
+			LocalGet(index),
+			F64Eq,
+			Select,
+			LocalTee(index),
+			F64Const(0.0),
+			F64Lt,
+			LocalGet(index),
+			LocalGet(text),
+			I64Load(units_word),
+			F64ConvertI64U,
+			F64Ge,
+			I32Or,
+			If(Empty),
+			F64Const(0.0 / 0.0),
+			Return,
+			End,
+			LocalGet(index),
+			I32TruncF64U,
+			LocalSet(unit),
+			# ASCII: a byte a unit.
+			LocalGet(text),
+			I64Load(length_word),
+			LocalGet(text),
+			I64Load(units_word),
+			I64Eq,
+			If(Empty),
+			LocalGet(text),
+			LocalGet(unit),
+			I32Add,
+			I32Load8U(text_byte),
+			F64ConvertI32U,
+			Return,
+			End,
+			# The walk to the character holding the unit.
+			Block(Empty),
+			Loop(Empty),
+		],
+		byte_at({ text, place, k: 0 }),
+		[
+			LocalSet(lead),
+			LocalGet(seen),
+			I32Const(1),
+			I32Add,
+			LocalGet(lead),
+			I32Const(0xF0),
+			I32GeU,
+			I32Add,
+			LocalTee(next),
+			LocalGet(unit),
+			I32GtU,
+			BrIf(1),
+		],
+		stepped({ lead, seen, place }),
+		[
+			Br(0),
+			End,
+			End,
+			LocalGet(lead),
+			I32Const(0x80),
+			I32LtU,
+			If(Empty),
+			LocalGet(lead),
+			F64ConvertI32U,
+			Return,
+			End,
+			LocalGet(lead),
+			I32Const(0xE0),
+			I32LtU,
+			If(Empty),
+			LocalGet(lead),
+			I32Const(0x1F),
+			I32And,
+			I32Const(6),
+			I32Shl,
+		],
+		low6(1),
+		[
+			I32Or,
+			F64ConvertI32U,
+			Return,
+			End,
+			LocalGet(lead),
+			I32Const(0xF0),
+			I32LtU,
+			If(Empty),
+			LocalGet(lead),
+			I32Const(0x0F),
+			I32And,
+			I32Const(12),
+			I32Shl,
+		],
+		low6(1),
+		[I32Const(6), I32Shl, I32Or],
+		low6(2),
+		[
+			I32Or,
+			F64ConvertI32U,
+			Return,
+			End,
+			# Past U+FFFF: the code point less 0x10000, in `next`.
+			LocalGet(lead),
+			I32Const(0x07),
+			I32And,
+			I32Const(18),
+			I32Shl,
+		],
+		low6(1),
+		[I32Const(12), I32Shl, I32Or],
+		low6(2),
+		[I32Const(6), I32Shl, I32Or],
+		low6(3),
+		[
+			I32Or,
+			I32Const(0x10000),
+			I32Sub,
+			LocalSet(next),
+			LocalGet(unit),
+			LocalGet(seen),
+			I32Eq,
+			If(Empty),
+			LocalGet(next),
+			I32Const(10),
+			I32ShrU,
+			I32Const(0xD800),
+			I32Add,
+			F64ConvertI32U,
+			Return,
+			End,
+			LocalGet(next),
+			I32Const(0x3FF),
+			I32And,
+			I32Const(0xDC00),
+			I32Add,
+			F64ConvertI32U,
+		],
+	])
+}
+
+## `index_of(s, sought, from)`: `from` NaN 0, else truncated and held to 0
+## to s's units. An empty `sought` is `from`. Else s is walked a character
+## at a time, its units counted, and at each character at or past `from`
+## sought's bytes are compared with s's there; the first whole match
+## answers its count of units, and a walk past the last place sought fits
+## answers -1. A `from` between a surrogate pair's two units starts at the
+## character after it, where JavaScript's first match can be too, since
+## sought, UTF-8, starts with a character.
+index_of_instructions : List(Wasm.Instruction)
+index_of_instructions = {
+	from = 2
+	text = 3
+	sought = 4
+	count = 5
+	size = 6
+	place = 7
+	seen = 8
+	lead = 9
+	k = 10
+	start = 11
+	List.join([
+		[
+			LocalGet(0),
+			I32WrapI64,
+			LocalTee(text),
+			I32Load(word),
+			LocalSet(size),
+			LocalGet(1),
+			I32WrapI64,
+			LocalTee(sought),
+			I32Load(word),
+			LocalSet(count),
+			LocalGet(from),
+			F64Trunc,
+			F64Const(0.0),
+			LocalGet(from),
+			LocalGet(from),
+			F64Eq,
+			Select,
+			F64Const(0.0),
+			F64Max,
+			LocalGet(text),
+			I64Load(units_word),
+			F64ConvertI64U,
+			F64Min,
+			I32TruncF64U,
+			LocalSet(start),
+			LocalGet(count),
+			I32Eqz,
+			If(Empty),
+			LocalGet(start),
+			I64ExtendI32U,
+			Return,
+			End,
+			Block(Empty),
+			Loop(Empty),
+			LocalGet(place),
+			LocalGet(count),
+			I32Add,
+			LocalGet(size),
+			I32GtU,
+			BrIf(1),
+		],
+		byte_at({ text, place, k: 0 }),
+		[
+			LocalSet(lead),
+			LocalGet(seen),
+			LocalGet(start),
+			I32GeU,
+			If(Empty),
+			I32Const(0),
+			LocalSet(k),
+			Block(Empty),
+			Loop(Empty),
+			LocalGet(k),
+			LocalGet(count),
+			I32GeU,
+			If(Empty),
+			LocalGet(seen),
+			I64ExtendI32U,
+			Return,
+			End,
+			LocalGet(text),
+			LocalGet(place),
+			I32Add,
+			LocalGet(k),
+			I32Add,
+			I32Load8U(text_byte),
+			LocalGet(sought),
+			LocalGet(k),
+			I32Add,
+			I32Load8U(text_byte),
+			I32Ne,
+			BrIf(1),
+			LocalGet(k),
+			I32Const(1),
+			I32Add,
+			LocalSet(k),
+			Br(0),
+			End,
+			End,
+			End,
+		],
+		stepped({ lead, seen, place }),
+		[
+			Br(0),
+			End,
+			End,
+			I64Const(-1),
+		],
+	])
+}
+
+## `character(s, place)`: the character whose lead byte is at byte `place`
+## of s, 1 to 4 bytes (1, 2 from 0xC0, 3 from 0xE0, 4 from 0xF0) and 1 or 2
+## units (2 from 0xF0), copied to a new string sized to its class
+## (`block_size_instructions`), boxed.
+character_instructions : U64 -> List(Wasm.Instruction)
+character_instructions = |allocate| {
+	place = 1
+	text = 2
+	lead = 3
+	count = 4
+	made = 5
+	List.join([
+		[LocalGet(0), I32WrapI64, LocalSet(text)],
+		byte_at({ text, place, k: 0 }),
+		[
+			LocalTee(lead),
+			I32Const(0xC0),
+			I32GeU,
+			I32Const(1),
+			I32Add,
+			LocalGet(lead),
+			I32Const(0xE0),
+			I32GeU,
+			I32Add,
+			LocalGet(lead),
+			I32Const(0xF0),
+			I32GeU,
+			I32Add,
+			LocalSet(count),
+		],
+		Strings.block_size_instructions([LocalGet(count)]),
+		[
+			Call(allocate),
+			LocalTee(made),
+			LocalGet(count),
+			I64ExtendI32U,
+			I64Store(length_word),
+			LocalGet(made),
+			LocalGet(lead),
+			I32Const(0xF0),
+			I32GeU,
+			I32Const(1),
+			I32Add,
+			I64ExtendI32U,
+			I64Store(units_word),
+			LocalGet(made),
+			text_start,
+			I32Add,
+			LocalGet(text),
+			text_start,
+			I32Add,
+			LocalGet(place),
+			I32Add,
+			LocalGet(count),
+			MemoryCopy,
+		],
+		boxed_instructions(made),
+	])
 }
 
 ## The constants are laid out from address 8, each at a multiple of 8, in

@@ -403,6 +403,9 @@ program_module = |facts, given| {
 	}
 	routines = imported + program.codes.len()
 	heap = !constants.places.is_empty() or makes_blocks(program) or uses.arguments
+	# Strings.roc's reads follow Arguments.roc's two, where the module has them.
+	arguments_count = if uses.arguments or uses.numbers { 2 } else { 0 }
+	reads = routines + Printing.first_offset + Printing.own_routines_count + arguments_count
 	# The traps by place, each place's in kava's order, so an instruction's
 	# traps are a lookup, not a scan of every trap (QUADRATIC.md, entry 14).
 	var $by_place = Dict.empty()
@@ -418,6 +421,7 @@ program_module = |facts, given| {
 			{ key: |each| each.text, value: |each| each.at },
 		),
 		routines,
+		reads,
 		imported,
 		heap,
 		top_constants: [],
@@ -682,7 +686,12 @@ program_module = |facts, given| {
 			),
 		),
 	})
-	for routine in runtime.routines.concat(arguments_routines) {
+	# Strings.roc's reads, last, only where a code calls one.
+	read_routines = Strings.reads_routines(routines + Strings.allocate_routine)
+	read_end = reads + read_routines.len()
+	reads_called = Printing.calls_of($functions).any(|index| index >= reads and index < read_end)
+	last_routines = if reads_called { read_routines } else { [] }
+	for routine in runtime.routines.concat(arguments_routines).concat(last_routines) {
 		made = {
 			type_index: $types.len(),
 			locals: routine.locals,
@@ -1178,7 +1187,7 @@ reset_view = |kind| match kind {
 	Number | Integer | Boolean => Value
 	Function(code) | MethodOf(code) => Callee(code)
 	ArrayPush => Pusher
-	ArrayJoin | TextSlice | Console | Log | Undefined | MathObject | MathMethod(_) => Inert
+	ArrayJoin | TextSlice | TextRead(_) | Console | Log | Undefined | MathObject | MathMethod(_) => Inert
 	ClassTable(_) | Conversion(_) | Process | NumberFunction => Inert
 }
 

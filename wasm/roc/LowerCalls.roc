@@ -458,6 +458,50 @@ LowerCalls :: [].{
 		Ok(LowerStack.push(taken.low, { kind: Text, instructions: missing.append(sliced) }))
 	}
 
+	## Whether a string's method `name` is one of Strings.roc's reads.
+	is_text_read : Str -> Bool
+	is_text_read = |name| ["charCodeAt", "indexOf", "includes"].contains(name)
+
+	## `s.charCodeAt(i)`, `s.indexOf(t, from)` and `s.includes(t, from)` of a
+	## string, Strings.roc's reads: each index a double, as `slice`'s, a
+	## missing one 0. `charCodeAt` answers a number (NaN past the end, as
+	## kava's types have it), `indexOf` an `Integer` (kava's `i64`), and
+	## `includes` whether `indexOf` found it.
+	read_lowered : Context, { low : Low, name : Str, count : U64 } -> Try(Low, Str)
+	read_lowered = |context, { low, name, count }| {
+		texts = if name == "charCodeAt" { 0 } else { 1 }
+		if count < texts or count > texts + 1 {
+			given = "${count.to_str()} arguments"
+			return Err("`${name}` of ${given} isn't compiled yet")
+		}
+		size = low.stack_entries.len()
+		var $ready = low
+		for depth in (size - count + texts)..<size {
+			$ready = LowerStack.number_at($ready, depth)
+		}
+		taken = LowerStack.operands($ready, count + 2)
+		for kind in taken.kinds.drop_first(2).take_first(texts) {
+			if kind != Text {
+				said = LowerTypes.kind_said(kind)
+				return Err("`${name}` of ${said} isn't compiled yet: only `${name}` of a string is")
+			}
+		}
+		for kind in taken.kinds.drop_first(2 + texts) {
+			if kind != Number {
+				said = LowerTypes.kind_said(kind)
+				return Err("`${name}` of an index that is ${said} isn't compiled yet")
+			}
+		}
+		missing = if count == texts { [F64Const(0.0)] } else { [] }
+		(called, kind, after) = match name {
+			"charCodeAt" => (Strings.char_code_at_routine, Number, [])
+			"indexOf" => (Strings.index_of_routine, Integer, [])
+			_ => (Strings.index_of_routine, Boolean, [I64Const(0), I64GeS])
+		}
+		code = missing.append(Call(context.reads + called)).concat(after)
+		Ok(LowerStack.push(taken.low, { kind, instructions: code }))
+	}
+
 	## `console.log` of `count` numbers, strings and booleans: each but the
 	## last written with a space after it, the last with a newline, by the
 	## runtime.
