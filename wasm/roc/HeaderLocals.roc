@@ -71,8 +71,8 @@ HeaderLocals :: [].{
 		# a parameter is read once only when no instruction sets or tees it, and
 		# none sets or tees a local it was copied into with anything but it. A
 		# copy is a depth local (never a parameter), every set of it the
-		# parameter itself; the lowering reads a depth local only after setting
-		# it, so it holds the parameter wherever it is read.
+		# parameter itself, and the first instruction that touches it, in
+		# order, a set: one read before it would read the local's 0.
 		swept = header_reads(
 			instructions,
 			{ candidates: Set.from_list(candidates), copies: Dict.empty() },
@@ -80,7 +80,7 @@ HeaderLocals :: [].{
 		spoiled = swept.copied.to_list().keep_if(
 			|
 				(local, _),
-			| local < parameters or swept.mixed.contains(local),
+			| local < parameters or swept.mixed.contains(local) or swept.early.contains(local),
 		).map(|(_, slot)| slot)
 		kept = candidates.keep_if(|slot| !spoiled.contains(slot))
 		if kept.is_empty() {
@@ -103,17 +103,46 @@ HeaderLocals :: [].{
 				items: first + 2 * place + 1,
 			},
 		)
+		# Each header word is read at entry only if the body reads it, so the
+		# entry reads nothing the body didn't.
+		lengths = walked.out.keep_oks(
+			|made|
+				match made {
+					Length(slot) => Ok(slot)
+					_ => Err(NotLength)
+				},
+		)
+		items_read = walked.out.keep_oks(
+			|made|
+				match made {
+					Items(slot) => Ok(slot)
+					_ => Err(NotItems)
+				},
+		)
 		entry = places.join_map(
-			|place| [
-				LocalGet(place.slot),
-				I32WrapI64,
-				I64Load(Arrays.length_place),
-				LocalSet(place.length),
-				LocalGet(place.slot),
-				I32WrapI64,
-				I32Load(Arrays.items_place),
-				LocalSet(place.items),
-			],
+			|place| {
+				length = if lengths.contains(place.slot) {
+					[
+						LocalGet(place.slot),
+						I32WrapI64,
+						I64Load(Arrays.length_place),
+						LocalSet(place.length),
+					]
+				} else {
+					[]
+				}
+				items = if items_read.contains(place.slot) {
+					[
+						LocalGet(place.slot),
+						I32WrapI64,
+						I32Load(Arrays.items_place),
+						LocalSet(place.items),
+					]
+				} else {
+					[]
+				}
+				length.concat(items)
+			},
 		)
 		body = walked.out.join_map(
 			|made| match made {
@@ -173,14 +202,16 @@ Made : [
 
 ## The walk over a body: each instruction made, the parameters whose
 ## headers it reads, the locals it saw set to a parameter's copy
-## (`copied`), and those set to anything else as well (`mixed`). `copies`
-## are the locals known to hold a parameter wherever they are read.
+## (`copied`), those set to anything else as well (`mixed`), and those
+## whose first instruction, in order, reads them (`early`). `copies` are the
+## locals known to hold a parameter wherever they are read.
 header_reads : List(Wasm.Instruction),
 { candidates : Set(U64), copies : Dict(U64, U64) } -> {
 	out : List(Made),
 	read : Set(U64),
 	copied : Dict(U64, U64),
 	mixed : Set(U64),
+	early : Set(U64),
 }
 header_reads = |instructions, { candidates, copies }| {
 	var $stack = []
@@ -188,9 +219,15 @@ header_reads = |instructions, { candidates, copies }| {
 	var $read = Set.empty()
 	var $copied = Dict.empty()
 	var $mixed = Set.empty()
+	var $touched = Set.empty()
+	var $early = Set.empty()
 	for instruction in instructions {
 		match instruction {
 			LocalGet(local) => {
+				if !$touched.contains(local) {
+					$early = $early.insert(local)
+				}
+				$touched = $touched.insert(local)
 				value = if candidates.contains(local) {
 					Whole(local)
 				} else {
@@ -203,6 +240,7 @@ header_reads = |instructions, { candidates, copies }| {
 				$out = $out.append(Kept(instruction))
 			}
 			LocalSet(local) | LocalTee(local) => {
+				$touched = $touched.insert(local)
 				value = $stack.last() ?? Unnamed
 				match (value, $copied.get(local)) {
 					(Whole(slot), Ok(before)) if slot == before => {}
@@ -256,6 +294,7 @@ header_reads = |instructions, { candidates, copies }| {
 		read: $read,
 		copied: $copied,
 		mixed: $mixed,
+		early: $early,
 	}
 }
 
@@ -303,8 +342,8 @@ expect {
 		trap: 9,
 	})
 	made.locals.len() == 2
-		and header_loads(made.instructions.drop_first(8)) == 0
-		and made.instructions.len() == 8 + body.len() + 1
+		and header_loads(made.instructions.drop_first(4)) == 0
+		and made.instructions.len() == 4 + body.len() + 1
 }
 
 ## Through a depth local, the items' address is read once too.
@@ -325,7 +364,7 @@ expect {
 		trap: 9,
 	})
 	made.locals.len() == 2
-		and header_loads(made.instructions.drop_first(8)) == 0
+		and header_loads(made.instructions.drop_first(4)) == 0
 }
 
 ## A body that stores, calls a routine that isn't the trap, or sets the
@@ -358,6 +397,46 @@ expect {
 		trap: 9,
 	}).locals.is_empty()
 	kept(stores) and kept(calls) and kept(sets) and !kept(traps)
+}
+
+## A depth local read before it is first set from the parameter would read
+## its 0, so the parameter keeps its reloads; set first, it is read once.
+expect {
+	tail = [
+		LocalGet(0),
+		LocalSet(5),
+		LocalGet(5),
+		I32WrapI64,
+		I64Load(Arrays.length_place),
+		Drop,
+		End,
+	]
+	early = [LocalGet(5), Drop].concat(tail)
+	locals_of = |body| HeaderLocals.read_once({
+		instructions: body,
+		parameters: 1,
+		first: 6,
+		trap: 9,
+	}).locals
+	locals_of(early).is_empty() and locals_of(tail).len() == 2
+}
+
+## The entry reads only the header word the body reads: a length alone.
+expect {
+	body = [
+		LocalGet(0),
+		I32WrapI64,
+		I64Load(Arrays.length_place),
+		Drop,
+		End,
+	]
+	made = HeaderLocals.read_once({
+		instructions: body,
+		parameters: 1,
+		first: 1,
+		trap: 9,
+	})
+	header_loads(made.instructions) == 1
 }
 
 ## A parameter teed from another spoils both: the one set, and the one
