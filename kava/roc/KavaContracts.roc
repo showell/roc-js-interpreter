@@ -206,15 +206,21 @@ KavaContracts :: [].{
 
 	# ---- the entry -------------------------------------------------------------
 
-	## Each contract of the program proved, or the first refusal.
+	## Each integer parameter's interval at its function's entry that a
+	## proved `requires` narrows (`entry_ranges`), by its function's
+	## definition's place and the parameter's name.
+	Entries : Dict(Ast.Where, Dict(Str, KavaContracts.Bounds))
+
+	## Each contract of the program proved, with the intervals its
+	## `requires` give its parameters at entry, or the first refusal.
 	proved_in : {
 		reader : KavaState.State,
 		tree : Ast.Program,
 		bindings : KavaBindings.Bindings,
-	} -> Try({}, Lexer.Fault)
+	} -> Try(KavaContracts.Entries, Lexer.Fault)
 	proved_in = |{ reader, tree, bindings }| {
 		if reader.contracted_functions.is_empty() {
-			return Ok({})
+			return Ok(Dict.empty())
 		}
 		placed = |index| {
 			here = KavaState.token_at(reader, index)
@@ -397,7 +403,21 @@ KavaContracts :: [].{
 			constants: KavaContracts.constants_of(unconstant, tree.statements),
 		}
 		_ = KavaContracts.walk_statements(KavaContracts.knowing_nothing(context), tree.statements)?
-		Ok({})
+		# Every call of each was proved above, so each entry's interval holds.
+		var $entries = Dict.empty()
+		for written in $pending {
+			definition = written.definition
+			match context.by_site.get(KavaContracts.site_key(definition.at)) {
+				Ok(contract) if !contract.required.is_empty() => {
+					ranges = KavaContracts.entry_ranges(context, definition)
+					if !ranges.is_empty() {
+						$entries = $entries.insert(definition.at, ranges)
+					}
+				}
+				_ => {}
+			}
+		}
+		Ok($entries)
 	}
 
 	## Each top-level `const` whose value is one integer, from literals and
@@ -2114,6 +2134,30 @@ KavaContracts :: [].{
 	## Each function's body proved from what its entry knows.
 	function_proved : KavaContracts.Context, Ast.FunctionDefinition -> Try({}, Lexer.Fault)
 	function_proved = |context, definition| {
+		known = KavaContracts.entry_known(context, definition)
+		name = known.context.current
+		reach = KavaContracts.walk_statements(known, definition.statements)?
+		match (reach, known.context.ensured.first()) {
+			(Falls(_), Ok(clause)) => {
+				fix = "end each way out with a `return`"
+				unproved = "where `ensures ${clause.text}` goes unproved"
+				Err({
+					why: "`${name}` can reach its end with no `return`, ${unproved}: ${fix}",
+					line: clause.line,
+					column: clause.column,
+				})
+			}
+			_ => Ok({})
+		}
+	}
+
+	## What a function's entry knows, its context the function's own: each
+	## typed parameter's type range, the top-level constants it doesn't
+	## shadow, and, for a function with a contract, its `requires` assumed.
+	## It is the one home of that fact: the body's proof starts from it, and
+	## `entry_ranges` hands its parameters' intervals to the backends.
+	entry_known : KavaContracts.Context, Ast.FunctionDefinition -> KavaContracts.Knowledge
+	entry_known = |context, definition| {
 		key = KavaContracts.site_key(definition.at)
 		var $typed = Dict.empty()
 		var $lengthed = Set.empty()
@@ -2198,19 +2242,48 @@ KavaContracts :: [].{
 			}
 			Err(KeyNotFound) => {}
 		}
-		reach = KavaContracts.walk_statements($known, definition.statements)?
-		match (reach, ensured.first()) {
-			(Falls(_), Ok(clause)) => {
-				fix = "end each way out with a `return`"
-				unproved = "where `ensures ${clause.text}` goes unproved"
-				Err({
-					why: "`${name}` can reach its end with no `return`, ${unproved}: ${fix}",
-					line: clause.line,
-					column: clause.column,
-				})
+		$known
+	}
+
+	## Each integer parameter's interval at a contracted function's entry
+	## (`entry_known`, its `requires` assumed), by name, where it is
+	## narrower than its type's range as the backends hold it
+	## (KavaTypes.integer_range), met with that range. A clause that names
+	## two parameters, an `||` or a parameter of no integer type leaves the
+	## type's range, so it gives none.
+	entry_ranges : KavaContracts.Context, Ast.FunctionDefinition -> Dict(Str, KavaContracts.Bounds)
+	entry_ranges = |context, definition| {
+		known = KavaContracts.entry_known(context, definition)
+		key = KavaContracts.site_key(definition.at)
+		var $ranges = Dict.empty()
+		for parameter in context.signatures.get(key) ?? [] {
+			typed = match parameter.shape {
+				Typed(Whole32, _) => Ok(KavaTypes.integer_range(Whole32))
+				Typed(Whole64, _) => Ok(KavaTypes.integer_range(Whole64))
+				_ => Err(NotWhole)
 			}
-			_ => Ok({})
+			match (typed, known.ranges.get(parameter.name)) {
+				(Ok(range), Ok(held)) => {
+					met = {
+						low: if held.low > range.low {
+							held.low
+						} else {
+							range.low
+						},
+						high: if held.high < range.high {
+							held.high
+						} else {
+							range.high
+						},
+					}
+					if met != range and met.low <= met.high {
+						$ranges = $ranges.insert(parameter.name, met)
+					}
+				}
+				_ => {}
+			}
 		}
+		$ranges
 	}
 
 	walk_statements : KavaContracts.Knowledge,

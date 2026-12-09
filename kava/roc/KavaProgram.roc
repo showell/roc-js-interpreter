@@ -35,6 +35,9 @@ KavaProgram :: [].{
 		# Each trap the type rules found, with the messages checked mode
 		# throws there (KavaFacts), for js-x86.
 		traps : List(KavaFacts.Trapped),
+		# Each integer parameter's interval at entry that a proved `requires`
+		# narrows (KavaContracts' `entry_ranges`), for the backends.
+		entries : KavaContracts.Entries,
 	}
 
 	## A program's text and the file it came from; whether an addition whose
@@ -86,7 +89,7 @@ KavaProgram :: [].{
 		}
 		# The type rules prove scalar types alone; a draft's other types are
 		# never proved, so the drafts harness writes them unjudged.
-		typing = if additions == EnforcedOnly {
+		contracted_typing = if additions == EnforcedOnly {
 			KavaRules.enforced_only(reader)?
 			# Contracts find each call's callee by its binding. A program with
 			# none lets the bindings go here, before the type rules run, so
@@ -98,18 +101,19 @@ KavaProgram :: [].{
 				Contracted(bindings)
 			}
 			proved = KavaTyping.found_in(reader, judged.tree)?
-			match contracted {
+			entries = match contracted {
 				Contracted(kept) => KavaContracts.proved_in({
 					reader,
 					tree: judged.tree,
 					bindings: kept,
 				})?
-				Uncontracted => {}
+				Uncontracted => Dict.empty()
 			}
-			proved
+			{ typing: proved, entries }
 		} else {
-			KavaTypingProved.nothing_proved
+			{ typing: KavaTypingProved.nothing_proved, entries: Dict.empty() }
 		}
+		typing = contracted_typing.typing
 		# The passes read each `expect` as ordinary code; the compilers' tree
 		# has none, as strip mode writes none, so no compiler meets one.
 		compiled = if reader.expects.is_empty() {
@@ -128,6 +132,7 @@ KavaProgram :: [].{
 			traps: typing.traps.drop_if(is_stated).map(
 				|trap| KavaFacts.trap_messages(reader, trap),
 			),
+			entries: contracted_typing.entries,
 		})
 	}
 
@@ -364,6 +369,82 @@ KavaProgram :: [].{
 		read_of(Str.concat(callee, proved)).is_ok() and read_of(
 			Str.concat(callee, unproved),
 		).is_err()
+	}
+
+	## The intervals a proved `requires` gives a function's integer
+	## parameters at entry (KavaContracts' `entry_ranges`), by name, for a
+	## function whose definition starts the program.
+	entry_ranges_of : Str -> List((Str, { low : I64, high : I64 }))
+	entry_ranges_of = |text| match KavaProgram.read({
+		file: "e.kava",
+		text,
+		claims: Checked,
+		additions: EnforcedOnly,
+	}) {
+		Ok(program) =>
+			match program.entries.get({ line: 1, column: 1 }) {
+				Ok(ranges) => ranges.to_list()
+				Err(_) => []
+			}
+		Err(fault) => crash "KavaProgram.entry_ranges_of: refused: ${fault.why}"
+	}
+
+	## `f(x, y)` with `clause` as its `requires`, called once, as its
+	## entry's intervals give them.
+	entry_of : Str -> List((Str, { low : I64, high : I64 }))
+	entry_of = |clause| KavaProgram.entry_ranges_of(
+		Str.join_with(
+			[
+				"function f(x: i64, y: i64): i64 requires ${clause} {",
+				"  return x;",
+				"}",
+				"const N: i64 = 10;",
+				"console.log(f(1, 2));",
+			],
+			"\n",
+		),
+	)
+
+	## Each accepted shape bounds its parameter at entry, met with its type's
+	## range (KavaTypes.integer_range: an `i64` is a safe integer): below
+	## (`0 <= x`, `x > 0`), above by a constant (`x < 10`, a top-level
+	## `const`), and both (`&&`), which leaves `y` alone.
+	expect {
+		safe = 9007199254740991
+		KavaProgram.entry_of("0 <= x") == [("x", { low: 0, high: safe })]
+			and KavaProgram.entry_of("x > 0") == [("x", { low: 1, high: safe })]
+			and KavaProgram.entry_of("x < 10") == [("x", { low: -safe, high: 9 })]
+			and KavaProgram.entry_of("x < N") == [("x", { low: -safe, high: 9 })]
+			and KavaProgram.entry_of("0 <= x && x < 10") == [("x", { low: 0, high: 9 })]
+			and KavaProgram.entry_of("0 <= x && 0 <= y") == [("x", { low: 0, high: safe }), ("y", { low: 0, high: safe })]
+	}
+
+	## Each near miss gives no interval: two parameters compared (no
+	## interval past the type's), an `||` (its two sides joined), and a
+	## `number` parameter or an untyped one (no integer type).
+	expect {
+		untyped = Str.join_with(
+			[
+				"function f(x) requires 0 <= x {",
+				"  return x;",
+				"}",
+				"console.log(f(1));",
+			],
+			"\n",
+		)
+		number = Str.join_with(
+			[
+				"function f(x: number): number requires 0 <= x {",
+				"  return x;",
+				"}",
+				"console.log(f(1));",
+			],
+			"\n",
+		)
+		KavaProgram.entry_of("x < y") == []
+			and KavaProgram.entry_of("0 <= x || x < -5") == []
+			and KavaProgram.entry_ranges_of(number) == []
+			and KavaProgram.entry_ranges_of(untyped) == []
 	}
 
 	## Whether the static cost check alone refuses a program: refused with
