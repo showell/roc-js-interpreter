@@ -1327,9 +1327,7 @@ Lowering :: [].{
 				Instruction(Ret),
 			]
 			Finished => [Emit.jmp(Runtime.run_timers)]
-			ClosureMade(
-				{ made, captures, place },
-			) => CallLowering.record_items({ made, captures, place })
+			ClosureMade(closure) => CallLowering.record_items(closure)
 			TryLeft => [
 				Emit.load(Rcx, Emit.mem(Rsp, 0)),
 				Emit.store(Runtime.handler_place, Rcx),

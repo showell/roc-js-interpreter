@@ -1167,9 +1167,9 @@ TypedLowering :: [].{
 			{ dividend: dividend_kind, divisor: nonzero_divisor(divisor_kind) },
 		)
 		# The overflow text is numbered only where a test is: a `%`'s trap has
-		# none (`LoweringBasics.text_label`), so the plan's thunk asks for it.
-		test = |_| {
-			overflow = |_| LoweringBasics.text_label(site, answer.trap.overflow)
+		# none (`LoweringBasics.text_label`), so only a test asks for it.
+		overflow = |_| LoweringBasics.text_label(site, answer.trap.overflow)
+		test =
 			if is_moved(site, { state, operator, answer, kept }) {
 				Untested
 			} else if is_compared(site, state) {
@@ -1187,7 +1187,6 @@ TypedLowering :: [].{
 			} else {
 				Untested
 			}
-		}
 		kept_place = match kept {
 			Ok(product) => Ok(LoweringBasics.slot_place(product.slot))
 			Err(NotKept) => Err(NotKept)
@@ -1203,7 +1202,7 @@ TypedLowering :: [].{
 					constant_divisor: constant_by(divisor_kind),
 					dividend_signed,
 					narrow,
-					test: test({}),
+					test,
 					trap: answer.trap,
 					label,
 					fail,
