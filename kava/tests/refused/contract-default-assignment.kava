@@ -1,0 +1,7 @@
+// refused: `q`'s `requires 0 <= x` isn't proved at this call (it passes `-7` for `x`): here `0` is known only as 0..0: add an `if` before the call, or an `ensures` to what the value comes from (line 6, column 7)
+function q(x: i64): i64 requires 0 <= x {
+  return x % 4;
+}
+let a = 0;
+[a = q(-7)] = [];
+console.log(a);

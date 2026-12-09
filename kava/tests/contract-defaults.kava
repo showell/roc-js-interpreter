@@ -1,0 +1,38 @@
+// Each `requires` proved at a call written in a default: a parameter's,
+// a declaration's pattern's, an assignment's pattern's, an arrow's and a
+// `for ... of` head's (each refused with `q(-7)` in kava/tests/refused/,
+// contract-default-*.kava). A default may read an earlier parameter, which
+// the function's own `requires` bounds.
+function q(x: i64): i64 requires 0 <= x {
+  return x % 4;
+}
+function h(a = q(7)) {
+  return a;
+}
+console.log(h());
+console.log(h(-3));
+const [b = q(7)] = [];
+console.log(b);
+const { c = q(7) } = {};
+console.log(c);
+let d = 0;
+[d = q(7)] = [];
+console.log(d);
+const k = (e = q(7)) => e;
+console.log(k());
+for (const [f = q(7)] of [[]]) {
+  console.log(f);
+}
+function m(n: i64, g = q(n)): void requires 0 <= n {
+  console.log(g);
+}
+m(6);
+// A default that writes a parameter leaves nothing the `requires` said of
+// it: the body tests it again.
+function w(n: i64, g = (n = -1)): i64 requires 0 <= n {
+  if (n < 0) {
+    return 0;
+  }
+  return q(n);
+}
+console.log(w(6));
