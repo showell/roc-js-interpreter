@@ -22,10 +22,11 @@
 ## 2. **Weights.** Each store, and each load whose register is read before
 ##    it is written (a load Moves would drop as dead weighs nothing),
 ##    weighs 8 to the power of its loop depth. A dead copy weighs nothing
-##    too: a load read only by the store right after it, into a web no load
-##    reads, which Moves drops with the store (squares' inner loop has four
-##    such copies of its array, and they won the array `rbx` over values
-##    every step reads). A web whose store is read
+##    too: a load read only by the store right after it, a store to a place
+##    no way loads back (FrameValues' live sets), which FrameValues'
+##    `drop_dead_stores` takes out after Registers, and Moves the load with
+##    it (squares' inner loop has four such copies of its array, and they
+##    won the array `rbx` over values every step reads). A web whose store is read
 ##    on one way of the first branch after it, and by no deeper loop,
 ##    weighs nothing (in the frame,
 ##    Sinking computes it on that way alone). A web an innermost loop
@@ -313,11 +314,17 @@ Webs :: [].{
 		}
 		place_moves_of = $place_moves
 		depth_at = |at| depths.get(at) ?? crash "Webs.coloring: a statement's depth"
-		# A dead copy: a load whose register goes only to the store right
-		# after it, into a web no load reads (`mov rax, [a]`, `mov [b], rax`,
-		# `b` never read). Moves drops the dead store and the load with it,
-		# so the load does no work a register would save. A barred place is
-		# read by accesses other than its moves, so its webs are never unread.
+		# A dead store: one to a place no way loads back before storing it
+		# again (FrameValues' live sets, whose `drop_dead_stores` takes it out
+		# after Registers). A dead copy: a load whose register goes only to a
+		# dead store right after it (`mov rax, [a]`, `mov [b], rax`, `b` never
+		# loaded back, `rax` written before it is read again), which does no
+		# work a register would save.
+		dead_store = |store|
+			match live.get(store.at) {
+				Ok(set) => !FrameValues.may_be_live(set, store.displacement)
+				Err(_) => False
+			}
 		var $stored_at = Dict.empty()
 		for one in moves {
 			if one.stores {
@@ -325,19 +332,11 @@ Webs :: [].{
 			}
 		}
 		stored_at = $stored_at
-		var $unread_webs = Set.empty()
-		for (web, one) in webs.to_list() {
-			read = one.loads.any(|load| load_read(statements, load))
-			if !read and !barred.contains(one.displacement) {
-				$unread_webs = $unread_webs.insert(web)
-			}
-		}
-		unread_webs = $unread_webs
 		dead_copy = |load|
 			match stored_at.get(load.at + 1) {
 				Ok(store) =>
 					same_unit(store.moved, load.moved)
-						and unread_webs.contains(root_of(parents, store.at))
+						and dead_store(store)
 						and !load_read(statements, store)
 				Err(_) => False
 			}
