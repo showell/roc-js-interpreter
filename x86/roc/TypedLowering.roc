@@ -1267,6 +1267,7 @@ TypedLowering :: [].{
 			kind: Divided,
 			overflow: "kava: i32 overflow: divTrunc(a, b) (f.kava, line 3)",
 			zero: "kava: i32 division by zero: divTrunc(a, b) (f.kava, line 3)",
+			negative: "",
 			before: "",
 			after: "",
 		}
@@ -1283,6 +1284,7 @@ TypedLowering :: [].{
 			kind: Arithmetic,
 			overflow: "kava: i64 overflow: a + b (f.kava, line 3)",
 			zero: "",
+			negative: "",
 			before: "",
 			after: "",
 		}

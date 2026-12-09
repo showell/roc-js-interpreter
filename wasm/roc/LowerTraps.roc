@@ -392,6 +392,7 @@ expect {
 		kind: Divided,
 		overflow: "o",
 		zero: "z",
+		negative: "",
 		before: "",
 		after: "",
 	}

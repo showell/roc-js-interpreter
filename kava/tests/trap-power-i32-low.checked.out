@@ -1,0 +1,3 @@
+-2147483648
+kava: i32 overflow: `**` (trap-power-i32-low.kava, line 4, column 11)
+[exit 1]

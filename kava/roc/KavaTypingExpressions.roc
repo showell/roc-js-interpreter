@@ -1344,11 +1344,50 @@ KavaTypingExpressions :: [].{
 				}
 			_ => Loose
 		}
+		if operator == Power {
+			# `**` is an integer power and nothing else (LANGUAGE.md, 2.2). The
+			# allow-list: two i32s, two i64s, or one of them with an integer
+			# literal that fits its type (or two literals a typed place gives
+			# one of those types).
+			is_power_type = |scalar| scalar == Whole32 or scalar == Whole64
+			allowed = match (
+				KavaTypingShapes.shape_of(left_known),
+				KavaTypingShapes.shape_of(right_known),
+				operands,
+			) {
+				(Shaped(one, True), Shaped(other, True), Settled(scalar, _, given)) if one == other and is_power_type(one) =>
+					Ok((scalar, given))
+				(Shaped(one, True), Literally, Settled(scalar, _, given)) if is_power_type(one) =>
+					Ok((scalar, given))
+				(Literally, Shaped(other, True), Settled(scalar, _, given)) if is_power_type(other) =>
+					Ok((scalar, given))
+				(Literally, Literally, Settled(scalar, _, given)) if is_power_type(scalar) =>
+					Ok((scalar, given))
+				_ => Err(NotAllowed)
+			}
+			refused = |why| (
+				KavaTypingSweep.with_refusal(after_right, { at: place(), why }),
+				KavaTypingShapes.unknown(text(), Refused),
+			)
+			return match (allowed, trap) {
+				(Ok((scalar, given)), Operator) => (
+					KavaTypingSweep.with_trap(given, { at, kind: Powered, scalar }),
+					Declared(scalar),
+				)
+				(Ok((scalar, given)), NoTrap) => (given, Declared(scalar))
+				(Ok(_), _) => refused("`**=` isn't built: write `x = x ** e`")
+				(Err(NotAllowed), _) => {
+					takes = "`**` takes two i32s or two i64s (an integer literal takes the other side's type)"
+					yours = "any other power needs a function of your own, with no operator"
+					refused("`${text()}` isn't an integer power: ${takes}; ${yours}")
+				}
+			}
+		}
 		match operands {
 			Literals =>
 				if KavaTypingSyntax.is_comparison(operator) {
 					(after_right, Plain(Boolean))
-				} else if operator == Divide or operator == Power {
+				} else if operator == Divide {
 					(after_right, Plain(Number))
 				} else {
 					(after_right, Literal)
@@ -1428,10 +1467,9 @@ KavaTypingExpressions :: [].{
 					} else {
 						(given, KavaTypingShapes.unknown(text(), OwnArithmetic))
 					}
-				} else if scalar == Whole32 and (operator == Divide or operator == Power) {
-					# Every i32 is a number exactly, so `/` and `**` on two are
-					# JavaScript's number arithmetic (the wasm ports' and the
-					# campfire's averages and squares).
+				} else if scalar == Whole32 and operator == Divide {
+					# Every i32 is a number exactly, so `/` on two is JavaScript's
+					# number division (the wasm ports' and the campfire's averages).
 					(given, made(Number))
 				} else if KavaTypingShapes.is_integer(scalar) and declared and operator == Divide {
 					left_text = KavaTypingSyntax.text_of(left)
@@ -1441,13 +1479,6 @@ KavaTypingExpressions :: [].{
 					fixes = "write `${divided}`, or convert both (`toNumber`)"
 					why = "`${text()}` divides ${named}s, and ${fraction}: ${fixes}"
 					(KavaTypingSweep.with_refusal(given, { at: place(), why }), Declared(Number))
-				} else if KavaTypingShapes.is_integer(scalar) and declared and operator == Power {
-					unbuilt = "an integer's `**` isn't built yet"
-					why = Str.concat(
-						"`${text()}` raises an ${named}, and ",
-						"${unbuilt}: convert both, `toNumber(...)`",
-					)
-					(KavaTypingSweep.with_refusal(given, { at: place(), why }), Declared(scalar))
 				} else if KavaTypingShapes.is_integer(scalar) and !declared {
 					# JavaScript's own arithmetic on a builtin's answer: no type. The
 					# local the builtin was called on, typed only by its first value,

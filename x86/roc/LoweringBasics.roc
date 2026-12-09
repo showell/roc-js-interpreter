@@ -385,14 +385,16 @@ LoweringBasics :: [].{
 	## type's range, what it checks, and the message checked mode throws when
 	## it fails
 	## (`overflow` past the range, or an item read's outside its array;
-	## `zero` a divisor's; `before` and `after` a conversion's value).
+	## `zero` a divisor's; `negative` a power's negative exponent; `before`
+	## and `after` a conversion's value).
 	Trap : {
 		at : Ast.Where,
 		scalar : [Whole32, Whole64],
 		range : IntegerSlots.TypeRange,
-		kind : [Arithmetic, Remainder, Divided, Converted, Kept, Indexed, Stored, Missing],
+		kind : [Arithmetic, Remainder, Divided, Powered, Converted, Kept, Indexed, Stored, Missing],
 		overflow : Str,
 		zero : Str,
+		negative : Str,
 		before : Str,
 		after : Str,
 	}

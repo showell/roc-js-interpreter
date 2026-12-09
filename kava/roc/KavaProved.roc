@@ -42,9 +42,10 @@ KavaProved :: [].{
 		at : Ast.Where,
 		scalar : [Whole32, Whole64],
 		range : { low : I64, high : I64 },
-		kind : [Arithmetic, Remainder, Divided, Converted, Kept, Indexed, Stored, Missing],
+		kind : [Arithmetic, Remainder, Divided, Powered, Converted, Kept, Indexed, Stored, Missing],
 		overflow : Str,
 		zero : Str,
+		negative : Str,
 		before : Str,
 		after : Str,
 	}
@@ -215,10 +216,11 @@ expect {
 
 ## A trap kava found, with its messages, as `LoweredTrap` has it.
 lowered_trap : KavaFacts.Trapped -> KavaProved.LoweredTrap
-lowered_trap = |{ trap, overflow, zero, before, after }| {
+lowered_trap = |{ trap, overflow, zero, negative, before, after }| {
 	kind = match trap.kind {
 		Remainder | Compound("%=") => Remainder
 		Divided | Floored => Divided
+		Powered => Powered
 		Converted(_) => Converted
 		Kept | Wrapped => Kept
 		Indexed => Indexed
@@ -240,6 +242,7 @@ lowered_trap = |{ trap, overflow, zero, before, after }| {
 		kind,
 		overflow,
 		zero,
+		negative,
 		before,
 		after,
 	}
