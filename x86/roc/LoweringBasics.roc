@@ -1256,7 +1256,7 @@ LoweringBasics :: [].{
 			LoweringBasics.falling(
 				LoweringBasics.site_items(
 					site,
-					|_| LoweringBasics.step_items(site, SlotStepped({ kind, slot, step, pushed })),
+					|_| LoweringBasics.step_items(SlotStepped({ kind, slot, step, pushed })),
 				),
 				LoweringBasics.with_top(numbered, Number),
 			),
@@ -1292,8 +1292,13 @@ LoweringBasics :: [].{
 				LoweringBasics.site_items(
 					site,
 					|_| LoweringBasics.step_items(
-						site,
-						PropertyStepped({ receiver, key, delta: step.delta, fixity }),
+						PropertyStepped({
+							receiver,
+							key_label: LoweringBasics.text_label(site, key),
+							hash: ObjectTable.key_hash(key),
+							delta: step.delta,
+							fixity,
+						}),
 					),
 				),
 				LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Number),
@@ -1315,22 +1320,23 @@ LoweringBasics :: [].{
 			},
 		),
 
-		## The property `key` of the receiver at `receiver` stepped by `delta`
-		## in the runtime, its old number (`fixity` 0) or its new (1) in the
-		## receiver's place.
+		## A property of the receiver at `receiver`, its key's literal at
+		## `key_label` and its `hash`, stepped by `delta` in the runtime, its
+		## old number (`fixity` 0) or its new (1) in the receiver's place.
 		PropertyStepped(
 			{
 				receiver : X86.Mem,
-				key : Str,
+				key_label : Str,
+				hash : I64,
 				delta : F64,
 				fixity : I64,
 			},
 		),
 	]
 
-	## The statements that carry out a step plan at a site.
-	step_items : LoweringBasics.Site, LoweringBasics.StepPlan -> List(Assembly.Statement)
-	step_items = |site, plan|
+	## The statements that carry out a step plan.
+	step_items : LoweringBasics.StepPlan -> List(Assembly.Statement)
+	step_items = |plan|
 		match plan {
 			SlotStepped({ kind, slot, step, pushed }) => {
 				checked = LoweringBasics.number_check_items({
@@ -1359,10 +1365,10 @@ LoweringBasics :: [].{
 				}
 				checked.concat(pushing)
 			}
-			PropertyStepped({ receiver, key, delta, fixity }) => [
+			PropertyStepped({ receiver, key_label, hash, delta, fixity }) => [
 				Emit.load(Rdi, receiver),
-				Emit.address_of(Rsi, LoweringBasics.text_label(site, key)),
-				Emit.imm(R8, ObjectTable.key_hash(key)),
+				Emit.address_of(Rsi, key_label),
+				Emit.imm(R8, hash),
 				Emit.imm(Rdx, delta.to_bits().to_i64_wrap()),
 				Emit.imm(Rcx, fixity),
 				Emit.call(ObjectTable.update_property_hashed),
