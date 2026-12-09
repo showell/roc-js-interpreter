@@ -119,6 +119,7 @@ import ConstantDivisor
 import Emit
 import FrameValues
 import IntegerSelect
+import ItemLayouts
 import KnownFunctions
 import LaidOut
 import LoopInvariants
@@ -254,211 +255,459 @@ Lowering :: [].{
 			{ flip: False, limits: AnalysisLimits, proved },
 		).map_ok(|lowered| lowered.analysis)
 
-	## The plans of this module's `site_items` closures, a tag each, its
-	## payload the closure's captures (cookbook's turn_closures_into_tags).
+	## What this module's lowerings decided to emit for an instruction, a
+	## versioned loop's guard or exit, or a fast copy's side exit, as plain
+	## data: `lowering_items` emits it.
 	LoweringPlan : [
-		ProvedAfter({ place : X86.Mem }),
-		DeferredLookupItemsItems(
+		## A proved integer's double at `place` truncated where it lies.
+		IntegerTruncated({ place : X86.Mem }),
+
+		## A builtin method's lookup on the `Value` at `receiver` put off to
+		## its call: `undefined` and `null` alone read by the property
+		## `reader` (the key's `key_label` and `hash`), which throws; any
+		## other value goes on at `held`.
+		LookupDeferred(
 			{
 				receiver : X86.Mem,
 				held : Str,
-				name : Str,
+				key_label : Str,
+				hash : I64,
+				reader : Str,
 			},
 		),
-		CodeWalk({ whole : I64, place : X86.Mem }),
-		GuardItems(
+
+		## A whole number literal's `Integer` stored at `place`.
+		IntegerPushed({ whole : I64, place : X86.Mem }),
+
+		## A guard's test of the value or number at `from` for a whole number
+		## of 32 bits, stored at the fast slot `to`; a jump to `failed` when
+		## it isn't one (`int32_tested_items`).
+		GuardTested(
 			{
-				from : U64,
-				to : U64,
+				from : X86.Mem,
+				to : X86.Mem,
 				failed : Str,
 			},
 		),
-		GuardItems2({ copy : GuardCopy }),
-		GuardItems3(
+
+		## A guard's test of the value at `from` for an array whose header
+		## says Int32, its tag `TagTested` (a `Value`'s) or `TagKnown` (an
+		## `Array`'s), stored at the fast slot `to`; a jump to `failed` when
+		## it isn't one (`int32_array_tested_items`).
+		GuardArrayTested(
 			{
-				from : U64,
-				tag : Bool,
+				from : X86.Mem,
+				tag : [TagTested, TagKnown],
 				failed : Str,
-				to : U64,
+				to : X86.Mem,
 			},
 		),
-		GuardItems4({ copy : GuardCopy }),
-		GuardItems5({ copy : GuardCopy }),
-		ExitItems(
-			{ copied : { copies : List(ExitCopy), state : LoweringBasics.State }, target : U64 },
-		),
-		Statements(
+
+		## A slot's value copied into another as `made` says
+		## (`slot_copy_items`): a guard's copy into its fast slot, or the
+		## top's store into its slot.
+		SlotCopied(ExitCopy),
+
+		## A versioned loop's exit: the fast slots copied back (`copies`),
+		## then the jump to `target`.
+		LoopExited({ copies : List(ExitCopy), target : Str }),
+
+		## A `boolean[]`'s byte at `index` of `receiver` tested where it lies,
+		## a zero jumping to `target`; its slow way kava's trap at `trapped`,
+		## or the layout's stop.
+		ByteTested(
 			{
 				access : IndexLowering.ItemAccess,
-				depth : U64,
-				state : LoweringBasics.State,
-				instruction : Bytecode.Op,
-				target : U64,
+				receiver : X86.Mem,
+				index : X86.Mem,
+				hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
+				trapped : Trapped,
+				target : Str,
 			},
 		),
-		PlainInstructionItems({ number : F64, next_place : X86.Mem }),
-		PlainInstructionItems2({ bits : U64, next_place : X86.Mem }),
-		PlainInstructionItems3({ text : Str, next_place : X86.Mem }),
-		PlainInstructionItems4({ next_place : X86.Mem }),
-		PlainInstructionItems5({ depth : U64, piece : Str }),
-		PlainInstructionItems6(
+
+		## A constant's `bits` stored at `place`: a number, a boolean, `null`
+		## or `undefined`.
+		ConstantPushed({ bits : U64, place : X86.Mem }),
+
+		## The string whose text is at `label` stored at `place`.
+		TextPushed({ label : Str, place : X86.Mem }),
+
+		## A template's string so far (`joined`) and its substitution
+		## (`part`) joined with the piece after it (`piece_label`), in the
+		## string's place.
+		TemplateJoined(
 			{
-				key : Str,
-				kind : LoweringBasics.Kind,
-				depth : U64,
-				given : LoweringBasics.Kind,
-				state : LoweringBasics.State,
+				joined : X86.Mem,
+				part : X86.Mem,
+				piece_label : Str,
 			},
 		),
-		PlainInstructionItemsMade(
+
+		## A property of the value at `receiver` read as `read` says, its slow
+		## way the runtime's `reader` of the key (`key_label`, `hash`).
+		PropertyRead(
 			{
-				made_kind : LoweringBasics.Kind,
-				item_kinds : List(LoweringBasics.Kind),
-				made_of : {
-					item_kinds : List(LoweringBasics.Kind),
-					unconverted : List(LoweringBasics.Kind),
-				},
+				receiver : X86.Mem,
+				key_label : Str,
+				hash : I64,
+				reader : Str,
+				read : PropertyReading,
+			},
+		),
+
+		## An array literal of the `count` items from the stack's place
+		## `base`, made at the element kind `element` says
+		## (`literal_element`), in the first item's place.
+		ArrayMade(
+			{
 				base : U64,
 				count : U64,
+				element : [Int32, Numbers, Values, Found],
 			},
 		),
-		PlainInstructionItems7({ next_place : X86.Mem }),
-		PlainInstructionItems8(
+
+		## An object made at `place`, the room of its literal's entries made
+		## now when `entries` is `InLine` (ObjectLiterals).
+		ObjectMade({ place : X86.Mem, entries : [InLine(U64), General] }),
+
+		## A class's instance made at `place` and put in the place of its
+		## class's `table`: its mark holding the table, then a key for each
+		## class it is (`class_labels`).
+		InstanceMade(
 			{
-				next_place : X86.Mem,
-				depth : U64,
-				classes : List(Str),
+				place : X86.Mem,
+				table : X86.Mem,
+				class_labels : List(Str),
 			},
 		),
-		PlainInstructionItems9({ depth : U64, name : Str }),
-		PlainInstructionItems10({ next_place : X86.Mem }),
-		Stored({ depth : U64, key_label : Str }),
-		PlainInstructionItems11(
+
+		## `instanceof` of the value at `value` and the class whose key is at
+		## `class_label`, the boolean in the value's place.
+		InstanceTested({ value : X86.Mem, class_label : Str }),
+
+		## An empty array made at `place`.
+		EmptyArrayMade({ place : X86.Mem }),
+
+		## An object literal's entry written: the value at `value` stored in
+		## the `object` at its key (`key_label`), in the room the literal
+		## made (`Entry`) or by the runtime (`General`).
+		FieldStored(
 			{
-				depth : U64,
-				key : Str,
-				state : LoweringBasics.State,
+				object : X86.Mem,
+				value : X86.Mem,
+				key_label : Str,
+				entry : [Entry({ place : U64, count : U64 }), General],
 			},
 		),
-		PlainInstructionItems12(
+
+		## `o.key = v`: the value at `value` written to the property `key`
+		## (`key_label`, `hash`) of the `kind` at `receiver`, in line
+		## (`field_write_items`) or by the runtime, then left in the
+		## receiver's place.
+		PropertyWritten(
 			{
-				exit : SideExit,
-				state : LoweringBasics.State,
-				checked : IndexLowering.Checked,
-				instruction : Bytecode.Op,
-				depth : U64,
-				done : Str,
-			},
-		),
-		PlainInstructionItems13(
-			{
-				exit : SideExit,
-				state : LoweringBasics.State,
-				checked : IndexLowering.Checked,
-				instruction : Bytecode.Op,
-				depth : U64,
-				int32 : Bool,
-				done : Str,
-			},
-		),
-		PlainInstructionItems14(
-			{
-				access : IndexLowering.ItemAccess,
-				depth : U64,
-				state : LoweringBasics.State,
-				instruction : Bytecode.Op,
-			},
-		),
-		PlainInstructionItems15(
-			{
-				access : IndexLowering.ItemAccess,
-				depth : U64,
-				state : LoweringBasics.State,
-				instruction : Bytecode.Op,
-			},
-		),
-		PlainInstructionItems16(
-			{
-				access : IndexLowering.ItemAccess,
-				depth : U64,
-				value : LoweringBasics.Kind,
-				written : LoweringBasics.Kind,
-				state : LoweringBasics.State,
-				instruction : Bytecode.Op,
-			},
-		),
-		PlainInstructionItems17({ depth : U64 }),
-		PlainInstructionItems18({ depth : U64 }),
-		PlainInstructionItems19({ depth : U64 }),
-		PlainInstructionItems20({ depth : U64, position : U64 }),
-		PlainInstructionItems21({ depth : U64, position : U64 }),
-		PlainInstructionItems22({ depth : U64 }),
-		PlainInstructionItems23(
-			{
-				walked : LoweringBasics.Kind,
-				slot : U64,
-				next_place : X86.Mem,
-				exit_label : Str,
-			},
-		),
-		PlainInstructionItems24({ next_place : X86.Mem }),
-		PlainInstructionItems25({ depth : U64, next_place : X86.Mem }),
-		PlainInstructionItemsItems({ depth : U64, next_place : X86.Mem }),
-		PlainInstructionItems26({ depth : U64 }),
-		PlainInstructionItemsItems2({ depth : U64 }),
-		PlainInstructionItemsItems3({ depth : U64 }),
-		PlainInstructionItems27({ state : LoweringBasics.State, slot : U64 }),
-		PlainInstructionItems28({ number : F64, next_place : X86.Mem }),
-		PlainInstructionItems29({ state : LoweringBasics.State, slot : U64 }),
-		PlainInstructionItems30({ next_place : X86.Mem }),
-		PlainInstructionItems31({ state : LoweringBasics.State, slot : U64 }),
-		PlainInstructionItems32({ state : LoweringBasics.State, slot : U64 }),
-		PlainInstructionItems33({ state : LoweringBasics.State, slot : U64 }),
-		PlainInstructionItems34({ state : LoweringBasics.State, slot : U64 }),
-		PlainInstructionItemsMade2({ slot : U64 }),
-		Copied({ slot : U64 }),
-		PlainInstructionItemsItems4(
-			{
-				state : LoweringBasics.State,
-				depth : U64,
-				step : Bytecode.Update,
-				fixity : I64,
-			},
-		),
-		PlainInstructionItemsItems5({ slot : U64, depth : U64 }),
-		PlainInstructionItemsItems6({ depth : U64 }),
-		PlainInstructionItemsItems7({ kept : X86.Mem, first : X86.Mem }),
-		PlainInstructionItems35({ target : U64 }),
-		PlainInstructionItems36({ target : U64 }),
-		PlainInstructionItemsItems8(
-			{
-				depth : U64,
-				name : Str,
-				reader : Str,
-				next_place : X86.Mem,
-				reads_table : Bool,
 				kind : LoweringBasics.Kind,
+				key : Str,
+				key_label : Str,
+				hash : I64,
+				receiver : X86.Mem,
+				value : X86.Mem,
 			},
 		),
-		PlainInstructionItemsItems9({ depth : U64 }),
-		PlainInstructionItemsItems10,
-		PlainInstructionItems37(
+
+		## An item read of an `Int32Items` array in a fast copy, a side
+		## `exit` where it can't be (flipped as `flip` says), then on at
+		## `done`.
+		Int32ItemRead(
+			{
+				access : IndexLowering.ItemAccess,
+				receiver : X86.Mem,
+				index : X86.Mem,
+				hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
+				flip : Flip,
+				exit : ExitCode,
+				done : Str,
+			},
+		),
+
+		## An item write of an `Int32Items` array in a fast copy, of an
+		## `int32` value or not, the value then in the receiver's place; a
+		## side `exit` where it can't be, or always with `NoFastWay`; then on
+		## at `done`.
+		Int32ItemWritten(
+			{
+				access : Try(IndexLowering.ItemAccess, [NoFastWay]),
+				receiver : X86.Mem,
+				index : X86.Mem,
+				value : X86.Mem,
+				int32 : Bool,
+				flip : Flip,
+				exit : ExitCode,
+				done : Str,
+			},
+		),
+
+		## An item read of an array of numbers, its double `MadeInteger`
+		## from an array of whole numbers; the slow way kava's trap at
+		## `trapped`, or the runtime's stop.
+		NumbersItemRead(
+			{
+				access : IndexLowering.ItemAccess,
+				receiver : X86.Mem,
+				index : X86.Mem,
+				hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
+				trapped : Trapped,
+				item : [MadeInteger, KeptDouble],
+			},
+		),
+
+		## An item read of any other value, its slow way kava's trap at
+		## `trapped`, or the runtime's `get_index` after the index's
+		## `conversion`.
+		ItemRead(
+			{
+				access : IndexLowering.ItemAccess,
+				receiver : X86.Mem,
+				index : X86.Mem,
+				hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
+				trapped : Trapped,
+				conversion : IndexConversion,
+			},
+		),
+
+		## An item write, the value then in the receiver's place; its slow
+		## way kava's store test at `trapped`, the index's `conversion` and
+		## the runtime's `set_index`.
+		ItemWritten(
+			{
+				access : IndexLowering.ItemAccess,
+				receiver : X86.Mem,
+				index : X86.Mem,
+				value : X86.Mem,
+				value_kind : LoweringBasics.Kind,
+				stored : HeapElementKinds.ItemStored,
+				hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
+				trapped : Trapped,
+				conversion : IndexConversion,
+			},
+		),
+
+		## The value at `place` made an array of its items, in its place.
+		ItemsListed({ place : X86.Mem }),
+
+		## A walk of the value at `place` begun by the runtime, its iterator
+		## in its place.
+		WalkStarted({ place : X86.Mem }),
+
+		## The item at `position` of the value at `place`, in its place.
+		ItemTaken({ place : X86.Mem, position : U64 }),
+
+		## The items from `position` of the value at `place`, an array in its
+		## place.
+		ItemsSliced({ place : X86.Mem, position : U64 }),
+
+		## The value at `place` checked for one a pattern can take apart.
+		DestructurableChecked({ place : X86.Mem }),
+
+		## A `for ... of` step over the walk in `slot`: the next item stored
+		## at `item_place`, or a jump to `exit_label` past the last; read as
+		## `step` says: a raw layout's, a boxed array's (its double
+		## `MadeInteger` from an array of whole numbers), or the runtime's
+		## `Live` walk.
+		WalkStepped(
+			{
+				slot : U64,
+				item_place : X86.Mem,
+				exit_label : Str,
+				step : [
+					Raw(ItemLayouts.ItemLayout),
+					Boxed([MadeInteger, KeptDouble]),
+					Live,
+				],
+			},
+		),
+
+		## The value at `from` copied to `to`.
+		ValueCopied({ from : X86.Mem, to : X86.Mem }),
+
+		## The two values on top (`under`, `top`) pushed again, at `next` and
+		## `above`.
+		PairDuplicated(
+			{
+				under : X86.Mem,
+				top : X86.Mem,
+				next : X86.Mem,
+				above : X86.Mem,
+			},
+		),
+
+		## The two values on top swapped.
+		Swapped({ under : X86.Mem, top : X86.Mem }),
+
+		## The three values on top turned: the third to the top.
+		Rotated(
+			{
+				third : X86.Mem,
+				second : X86.Mem,
+				top : X86.Mem,
+			},
+		),
+
+		## The value of the cell whose address is at `cell` pushed at `to`.
+		CellLoaded({ cell : X86.Mem, to : X86.Mem }),
+
+		## The value at `from` stored in the cell whose address is at `cell`.
+		CellStored({ cell : X86.Mem, from : X86.Mem }),
+
+		## A new cell, holding `undefined`, its address at `cell`.
+		CellMade({ cell : X86.Mem }),
+
+		## The cell whose address is at `cell` copied to a new one, its
+		## address there.
+		CellCopied({ cell : X86.Mem }),
+
+		## `a[i]++` and its kin: the runtime's read, step by the double
+		## `delta`'s bits and write, the index's `conversion` first; `fixity`
+		## 0 for postfix, 1 for prefix; the answer in the receiver's place.
+		IndexUpdated(
+			{
+				receiver : X86.Mem,
+				index : X86.Mem,
+				delta : I64,
+				fixity : I64,
+				conversion : IndexConversion,
+			},
+		),
+
+		## `slot += n` of two known numbers: the sum stored at `slot_place`
+		## and at `top`.
+		NumberAppended({ slot_place : X86.Mem, top : X86.Mem }),
+
+		## `-` of the `Integer` at `place`, in its place.
+		IntegerNegated({ place : X86.Mem }),
+
+		## A `%` that shares its `divTrunc`'s `idiv`: the remainder the call
+		## `kept` moved into the `first` operand's place.
+		RemainderMoved({ kept : X86.Mem, first : X86.Mem }),
+
+		## A jump to `target`.
+		Jumped({ target : Str }),
+
+		## A method's name read of the `receiver_kind` at `receiver` into
+		## `result`: from the instance's class's table where `table` names
+		## its places (MethodTables), else by the runtime's `reader` of the
+		## key (`key_label`, `hash`).
+		MethodRead(
+			{
+				receiver : X86.Mem,
+				receiver_kind : LoweringBasics.Kind,
+				key : Str,
+				key_label : Str,
+				hash : I64,
+				reader : Str,
+				result : X86.Mem,
+				table : [Table(List(U64)), NoTable],
+			},
+		),
+
+		## A return of the value at `place`.
+		Returned({ place : X86.Mem }),
+
+		## The jump to the timers, once the program's own code is done.
+		Finished,
+
+		## The closure record of the code `made`, of the cells of the slots
+		## it `captures`, at `place`.
+		ClosureMade(
 			{
 				made : U64,
 				captures : List(U64),
-				next_place : X86.Mem,
+				place : X86.Mem,
 			},
 		),
-		PlainInstructionItems38,
-		PlainInstructionItems39({ depth : U64 }),
+
+		## A `try`'s handler taken off the stack.
+		TryLeft,
+
+		## A throw of the value at `place`.
+		Thrown({ place : X86.Mem }),
+
+		## A Map or a Set (`collection`, 0 or 1) made of its argument
+		## (`Argument`, or `undefined`), at `place`.
+		CollectionMade(
+			{
+				given : [NoArgument, Argument(X86.Mem)],
+				collection : I64,
+				place : X86.Mem,
+			},
+		),
+
+		## A literal of an array laid out as `layout` (LaidOut.roc): made
+		## with room for its `count` items, from the stack's place `base`,
+		## each item, of its kind in `item_kinds`, made its layout's; the
+		## array in the first item's place.
+		RawMade(
+			{
+				layout : ItemLayouts.ItemLayout,
+				count : U64,
+				base : U64,
+				item_kinds : List(LoweringBasics.Kind),
+			},
+		),
+
+		## An item of an array laid out as `layout` read in line, its slow
+		## way kava's trap at `trapped`, or the layout's stop.
+		RawRead(
+			{
+				layout : ItemLayouts.ItemLayout,
+				access : IndexLowering.ItemAccess,
+				receiver : X86.Mem,
+				index : X86.Mem,
+				hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
+				trapped : Trapped,
+			},
+		),
+
+		## An item of an array laid out as `layout` written in line, the
+		## value then in the receiver's place; its slow way kava's store test
+		## at `trapped`, the index's `conversion` and the layout's append.
+		RawWritten(
+			{
+				layout : ItemLayouts.ItemLayout,
+				access : IndexLowering.ItemAccess,
+				receiver : X86.Mem,
+				index : X86.Mem,
+				value : X86.Mem,
+				value_kind : LoweringBasics.Kind,
+				hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
+				trapped : Trapped,
+				conversion : IndexConversion,
+			},
+		),
+
+		## After an instruction of a fast copy: the slots `Retested` for
+		## `Int32Items` (a side exit to `label` where one isn't, flipped as
+		## `flip` says), the jump to `done`, and the side `exit` out of line.
+		FastExited(
+			{
+				retested : [Retested({ label : Str, slots : List(X86.Mem) }), Untested],
+				flip : Flip,
+				done : Str,
+				exit : ExitCode,
+			},
+		),
 	]
 
-	## The statements a plan emits at a site: each arm a closure's old body.
+	## The statements a plan emits at a site.
 	lowering_items : LoweringBasics.Site, Lowering.LoweringPlan -> List(Assembly.Statement)
 	lowering_items = |site, plan|
 		match plan {
-			ProvedAfter({ place }) => LoweringBasics.truncated_items({ from: place, to: place })
-			DeferredLookupItemsItems({ receiver, held, name }) => [
+			IntegerTruncated({ place }) => LoweringBasics.truncated_items({
+				from: place,
+				to: place,
+			})
+			LookupDeferred({ receiver, held, key_label, hash, reader }) => [
 				Emit.load(Rax, receiver),
 				Instruction(
 					AluImm({
@@ -471,361 +720,331 @@ Lowering :: [].{
 				Emit.cmp(Rax, Rcx),
 				Emit.jcc(Ne, held),
 				Emit.load(Rdi, receiver),
-				Emit.address_of(Rsi, LoweringBasics.text_label(site, name)),
-				Emit.imm(R8, ObjectTable.key_hash(name)),
-				Emit.call(property_reader(site, name)),
+				Emit.address_of(Rsi, key_label),
+				Emit.imm(R8, hash),
+				Emit.call(reader),
 				Emit.mark(held),
 			]
-			CodeWalk({ whole, place }) => [Emit.imm(Rax, whole), Emit.store(place, Rax)]
-			GuardItems({ from, to, failed }) => int32_tested_items({
-				from: LoweringBasics.slot_place(from),
-				to: LoweringBasics.slot_place(to),
-				failed,
-			})
-			GuardItems2({ copy }) => guard_copy_items(copy)
-			GuardItems3({ from, tag, failed, to }) => int32_array_tested_items({
-				from: LoweringBasics.slot_place(from),
-				tagged: tag,
-				failed,
-			}).append(Emit.store(LoweringBasics.slot_place(to), Rax))
-			GuardItems4({ copy }) => guard_copy_items(copy)
-			GuardItems5({ copy }) => guard_copy_items(copy)
-			ExitItems({ copied, target }) => exit_copies_items(copied.copies).append(
-				JmpTo(LoweringBasics.place_label(site.context, target)),
-			)
-			Statements({ access, depth, state, instruction, target }) => {
-				slow_items : {} -> List(Assembly.Statement)
-				slow_items = |_|
-					match TypedLowering.indexed_throw_items(site, { instruction, state }) {
+			IntegerPushed({ whole, place }) => [Emit.imm(Rax, whole), Emit.store(place, Rax)]
+			GuardTested({ from, to, failed }) => int32_tested_items({ from, to, failed })
+			GuardArrayTested({ from, tag, failed, to }) =>
+				int32_array_tested_items({ from, tagged: tag, failed }).append(Emit.store(to, Rax))
+			SlotCopied(copy) => slot_copy_items(copy)
+			LoopExited({ copies, target }) => exit_copies_items(copies).append(JmpTo(target))
+			ByteTested(
+				{
+					access,
+					receiver,
+					index,
+					hoisted,
+					trapped,
+					target,
+				},
+			) => {
+				lowering = RawArrays.lowering_of(Bytes)
+				slow_items =
+					match TypedLowering.indexed_throw_items(site, trapped) {
 						Ok(thrown) => thrown
-						Err(NoTrap) => [Emit.jmp(RawArrays.lowering_of(Bytes).outside_stop_label)]
+						Err(NoTrap) => [Emit.jmp(lowering.outside_stop_label)]
 					}
 				IndexLowering.raw_read_items(
 					site,
 					{
-						lowering: RawArrays.lowering_of(Bytes),
+						lowering,
 						kinds: access.kinds,
-						receiver: LoweringBasics.stack_place(site.code, depth - 2),
-						index: LoweringBasics.stack_place(site.code, depth - 1),
+						receiver,
+						index,
 						checks: access.checks,
-						hoisted: hoisted_receiver(site, { state, down: 1 }),
-						slow_items: slow_items({}),
-						used: JumpIfZero(LoweringBasics.place_label(site.context, target)),
+						hoisted,
+						slow_items,
+						used: JumpIfZero(target),
 					},
 				)
 			}
-			PlainInstructionItems({ number, next_place }) => LoweringBasics.constant_items({
-				bits: number.to_bits(),
-				to: next_place,
-			})
-			PlainInstructionItems2({ bits, next_place }) => LoweringBasics.constant_items({
-				bits,
-				to: next_place,
-			})
-			PlainInstructionItems3({ text, next_place }) => [
-				Emit.address_of(Rax, LoweringBasics.text_label(site, text)),
+			ConstantPushed({ bits, place }) => LoweringBasics.constant_items({ bits, to: place })
+			TextPushed({ label, place }) => [
+				Emit.address_of(Rax, label),
 				Emit.imm(Rcx, Boxing.tag_bits(Boxing.string_tag)),
 				Emit.plus(Rax, Rcx),
-				Emit.store(next_place, Rax),
+				Emit.store(place, Rax),
 			]
-			PlainInstructionItems4({ next_place }) => LoweringBasics.constant_items({
-				bits: Boxing.null_bits.to_u64_wrap(),
-				to: next_place,
-			})
-			PlainInstructionItems5({ depth, piece }) => {
-				top_place : U64 -> X86.Mem
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				[
-					Emit.load(Rdi, top_place(1)),
-					Emit.load(Rsi, top_place(0)),
-					Emit.address_of(Rdx, LoweringBasics.text_label(site, piece)),
-					Emit.call(Runtime.template),
-					Emit.store(top_place(1), Rax),
+			TemplateJoined({ joined, part, piece_label }) => [
+				Emit.load(Rdi, joined),
+				Emit.load(Rsi, part),
+				Emit.address_of(Rdx, piece_label),
+				Emit.call(Runtime.template),
+				Emit.store(joined, Rax),
+			]
+			PropertyRead({ receiver, key_label, hash, reader, read }) => {
+				called = [
+					Emit.load(Rdi, receiver),
+					Emit.address_of(Rsi, key_label),
+					Emit.imm(R8, hash),
+					Emit.call(reader),
+					Emit.store(receiver, Rax),
 				]
-			}
-			PlainInstructionItems6({ key, kind, depth, given, state }) => {
-				top_place : U64 -> X86.Mem
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				called : {} -> List(Assembly.Statement)
-				called = |_| [
-					Emit.load(Rdi, top_place(0)),
-					Emit.address_of(Rsi, LoweringBasics.text_label(site, key)),
-					Emit.imm(R8, ObjectTable.key_hash(key)),
-					Emit.call(property_reader(site, key)),
-					Emit.store(top_place(0), Rax),
-				]
-				if key == "length" {
-					IndexLowering.length_items(
-						site,
-						{
-							kind: array_kind(kind),
-							place: top_place(0),
-							integer: LoweringBasics.is_integer(given),
-							hoisted: hoisted_receiver(site, { state, down: 0 }),
-							slow_items: called({}),
-						},
-					)
-				} else {
-					read = field_read_items(
-						site,
-						{
-							kind,
-							key,
-							receiver: top_place(0),
-							slow_items: called({}),
-						},
-					)
-					if key == "size" and kind == Value {
+				match read {
+					Length({ kind, integer, hoisted }) =>
+						IndexLowering.length_items(
+							site,
+							{
+								kind,
+								place: receiver,
+								integer,
+								hoisted,
+								slow_items: called,
+							},
+						)
+					Field({ kind, key }) =>
+						field_read_items(site, { kind, key, receiver, slow_items: called })
+					Size({ kind, key }) =>
 						BuiltinLowering.collection_size_items(
 							site,
-							{ place: top_place(0), slow_items: read },
+							{
+								place: receiver,
+								slow_items: field_read_items(
+									site,
+									{ kind, key, receiver, slow_items: called },
+								),
+							},
 						)
-					} else {
-						read
-					}
 				}
 			}
-			PlainInstructionItemsMade({ made_kind, item_kinds, made_of, base, count }) => {
-				kinded : {} -> List(Assembly.Statement)
-				kinded = |_|
-					match literal_element({
-						made_kind,
-						item_kinds,
-						unconverted: made_of.unconverted,
-					}) {
-						Int32 => LoweringBasics.array_made_items(
-							site,
-							{ base, count, made_by: Runtime.new_int32_array },
-						)
-						Numbers => LoweringBasics.array_made_items(
-							site,
-							{ base, count, made_by: Runtime.new_numbers_array },
-						)
-						Values => LoweringBasics.arguments_array_items(site, { base, count })
-						Found => LoweringBasics.arguments_array_items(site, { base, count }).append(
-							Emit.call(HeapElementKinds.find_element_kind),
-						)
-					}
-				kinded({}).append(Emit.store(LoweringBasics.stack_place(site.code, base), Rax))
+			ArrayMade({ base, count, element }) => {
+				made = match element {
+					Int32 => LoweringBasics.array_made_items(
+						site,
+						{ base, count, made_by: Runtime.new_int32_array },
+					)
+					Numbers => LoweringBasics.array_made_items(
+						site,
+						{ base, count, made_by: Runtime.new_numbers_array },
+					)
+					Values => LoweringBasics.arguments_array_items(site, { base, count })
+					Found => LoweringBasics.arguments_array_items(site, { base, count }).append(
+						Emit.call(HeapElementKinds.find_element_kind),
+					)
+				}
+				made.append(Emit.store(LoweringBasics.stack_place(site.code, base), Rax))
 			}
-			PlainInstructionItems7({ next_place }) => {
-				grown : {} -> List(Assembly.Statement)
-				grown = |_|
-					match ObjectLiterals.plan_at(site.code.ops, site.at) {
-						InLine(count) => ObjectLiterals.made_items({ count, place: next_place })
-						General => []
-					}
-				[Emit.call(Runtime.new_object), Emit.store(next_place, Rax)].concat(grown({}))
+			ObjectMade({ place, entries }) => {
+				grown = match entries {
+					InLine(count) => ObjectLiterals.made_items({ count, place })
+					General => []
+				}
+				[Emit.call(Runtime.new_object), Emit.store(place, Rax)].concat(grown)
 			}
-			PlainInstructionItems8({ next_place, depth, classes }) => {
-				top_place : U64 -> X86.Mem
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
+			InstanceMade({ place, table, class_labels }) => {
 				marked : { key : Str, value : Assembly.Statement } -> List(Assembly.Statement)
 				marked = |{ key, value }| [
-					Emit.load(Rdi, next_place),
+					Emit.load(Rdi, place),
 					Emit.address_of(Rsi, key),
 					value,
 					Emit.call(Runtime.set_property),
 				]
 				keys = List.concat(
-					[{ key: RuntimeBuilders.instance_mark, value: Emit.load(Rdx, top_place(0)) }],
-					classes.map(
-						|name| {
-							key: LoweringBasics.text_label(site, class_key(name)),
-							value: Emit.imm(Rdx, Boxing.true_bits),
-						},
+					[{ key: RuntimeBuilders.instance_mark, value: Emit.load(Rdx, table) }],
+					class_labels.map(
+						|label| { key: label, value: Emit.imm(Rdx, Boxing.true_bits) },
 					),
 				)
-				[Emit.call(Runtime.new_object), Emit.store(next_place, Rax)]
+				[Emit.call(Runtime.new_object), Emit.store(place, Rax)]
 					.concat(keys.map(marked).join())
-					.concat([Emit.load(Rax, next_place), Emit.store(top_place(0), Rax)])
+					.concat([Emit.load(Rax, place), Emit.store(table, Rax)])
 			}
-			PlainInstructionItems9({ depth, name }) => {
-				top_place : U64 -> X86.Mem
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				[
-					Emit.load(Rdi, top_place(1)),
-					Emit.address_of(Rsi, LoweringBasics.text_label(site, class_key(name))),
-					Emit.call(Runtime.instance_of),
-					Emit.store(top_place(1), Rax),
-				]
-			}
-			PlainInstructionItems10({ next_place }) => [
+			InstanceTested({ value, class_label }) => [
+				Emit.load(Rdi, value),
+				Emit.address_of(Rsi, class_label),
+				Emit.call(Runtime.instance_of),
+				Emit.store(value, Rax),
+			]
+			EmptyArrayMade({ place }) => [
 				Emit.zero(Rdi),
 				Emit.call(Runtime.new_int32_array),
-				Emit.store(next_place, Rax),
+				Emit.store(place, Rax),
 			]
-			Stored({ depth, key_label }) => {
-				top_place : U64 -> X86.Mem
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				match ObjectLiterals.entry_at(site.code.ops, site.at) {
+			FieldStored({ object, value, key_label, entry }) =>
+				match entry {
 					Entry(written) => ObjectLiterals.stored_items({
 						written,
-						object: top_place(1),
-						value_place: top_place(0),
+						object,
+						value_place: value,
 						key_label,
 					})
 					General => [
-						Emit.load(Rdi, top_place(1)),
+						Emit.load(Rdi, object),
 						Emit.address_of(Rsi, key_label),
-						Emit.load(Rdx, top_place(0)),
+						Emit.load(Rdx, value),
 						Emit.call(Runtime.set_property),
 					]
 				}
-			}
-			PlainInstructionItems11({ depth, key, state }) => {
-				top_place : U64 -> X86.Mem
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				written : {} -> List(Assembly.Statement)
-				written = |_| {
-					called = [
-						Emit.load(Rdi, top_place(1)),
-						Emit.address_of(Rsi, LoweringBasics.text_label(site, key)),
-						Emit.load(Rdx, top_place(0)),
-						Emit.imm(R8, ObjectTable.key_hash(key)),
-						Emit.call(ObjectTable.set_property_hashed),
-					].concat(LoopInvariants.refresh_items(site))
-					field_write_items(
-						site,
-						{
-							kind: LoweringBasics.kind_below(state, 1),
-							key,
-							receiver: top_place(1),
-							value_place: top_place(0),
-							slow_items: called,
-						},
-					)
-				}
-				written({}).concat(
-					LoweringBasics.copy_items({ from: top_place(0), to: top_place(1) }),
-				)
-			}
-			PlainInstructionItems12(
+			PropertyWritten(
 				{
+					kind,
+					key,
+					key_label,
+					hash,
+					receiver,
+					value,
+				},
+			) => {
+				called = [
+					Emit.load(Rdi, receiver),
+					Emit.address_of(Rsi, key_label),
+					Emit.load(Rdx, value),
+					Emit.imm(R8, hash),
+					Emit.call(ObjectTable.set_property_hashed),
+				].concat(LoopInvariants.refresh_items(site))
+				field_write_items(
+					site,
+					{
+						kind,
+						key,
+						receiver,
+						value_place: value,
+						slow_items: called,
+					},
+				).concat(LoweringBasics.copy_items({ from: value, to: receiver }))
+			}
+			Int32ItemRead(
+				{
+					access,
+					receiver,
+					index,
+					hoisted,
+					flip,
 					exit,
-					state,
-					checked,
-					instruction,
-					depth,
 					done,
 				},
 			) => {
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
 				read = IndexLowering.int32_read_items({
-					access: item_access(state, { checked, instruction }),
-					receiver: top_place(1),
-					index: top_place(0),
-					hoisted: hoisted_receiver(site, { state, down: 1 }),
+					access,
+					receiver,
+					index,
+					hoisted,
 					exit: exit.label,
 				})
-				flip_items(site, exit.label)
+				flip_items(flip, exit.label)
 					.concat(read)
 					.append(Emit.jmp(done))
-					.concat(side_exit_statements(site, exit))
+					.concat(side_exit_statements(exit))
 					.append(Emit.mark(done))
 			}
-			PlainInstructionItems13(
+			Int32ItemWritten(
 				{
-					exit,
-					state,
-					checked,
-					instruction,
-					depth,
+					access,
+					receiver,
+					index,
+					value,
 					int32,
+					flip,
+					exit,
 					done,
 				},
 			) => {
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				written = match IndexLowering.access_of(state, { checked, instruction }) {
-					Ok(access) =>
+				written = match access {
+					Ok(accessed) =>
 						IndexLowering.int32_write_items({
-							access,
-							receiver: top_place(2),
-							index: top_place(1),
-							value_place: top_place(0),
+							access: accessed,
+							receiver,
+							index,
+							value_place: value,
 							int32,
 							exit: exit.label,
-						}).concat(
-							LoweringBasics.copy_items({ from: top_place(0), to: top_place(2) }),
-						)
-					Err(_) => [Emit.jmp(exit.label)]
+						}).concat(LoweringBasics.copy_items({ from: value, to: receiver }))
+					Err(NoFastWay) => [Emit.jmp(exit.label)]
 				}
-				flip_items(site, exit.label)
+				flip_items(flip, exit.label)
 					.concat(written)
 					.append(Emit.jmp(done))
-					.concat(side_exit_statements(site, exit))
+					.concat(side_exit_statements(exit))
 					.append(Emit.mark(done))
 			}
-			PlainInstructionItems14({ access, depth, state, instruction }) => {
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				missed = |_|
-					match TypedLowering.indexed_throw_items(site, { instruction, state }) {
+			NumbersItemRead(
+				{
+					access,
+					receiver,
+					index,
+					hoisted,
+					trapped,
+					item,
+				},
+			) => {
+				missed =
+					match TypedLowering.indexed_throw_items(site, trapped) {
 						Ok(thrown) => thrown
 						Err(NoTrap) => [Emit.jmp(Runtime.numbers_read_not_compiled)]
 					}
-				read : {} -> List(Assembly.Statement)
-				read = |_|
-					IndexLowering.item_read_items(
-						site,
-						{
-							kinds: access.kinds,
-							receiver: top_place(1),
-							index: top_place(0),
-							checks: access.checks,
-							hoisted: hoisted_receiver(site, { state, down: 1 }),
-							slow_items: missed({}),
-						},
-					)
-				item = item_integer(LoweringBasics.kind_below(state, 1), top_place(1))
-				read({}).concat(item.statements)
+				read = IndexLowering.item_read_items(
+					site,
+					{
+						kinds: access.kinds,
+						receiver,
+						index,
+						checks: access.checks,
+						hoisted,
+						slow_items: missed,
+					},
+				)
+				made = match item {
+					MadeInteger => LoweringBasics.truncated_items({ from: receiver, to: receiver })
+					KeptDouble => []
+				}
+				read.concat(made)
 			}
-			PlainInstructionItems15({ access, depth, state, instruction }) => {
-				top_place : U64 -> X86.Mem
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				called : {} -> List(Assembly.Statement)
-				called = |_|
-					match TypedLowering.indexed_throw_items(site, { instruction, state }) {
+			ItemRead(
+				{
+					access,
+					receiver,
+					index,
+					hoisted,
+					trapped,
+					conversion,
+				},
+			) => {
+				called =
+					match TypedLowering.indexed_throw_items(site, trapped) {
 						Ok(thrown) => thrown
 						Err(NoTrap) =>
-							index_double_items(site, { state, down: 0 }).concat([
-								Emit.load(Rdi, top_place(1)),
-								Emit.load(Rsi, top_place(0)),
+							index_conversion_items(conversion).concat([
+								Emit.load(Rdi, receiver),
+								Emit.load(Rsi, index),
 								Emit.call(Runtime.get_index),
-								Emit.store(top_place(1), Rax),
+								Emit.store(receiver, Rax),
 							])
 					}
 				IndexLowering.item_read_items(
 					site,
 					{
 						kinds: access.kinds,
-						receiver: top_place(1),
-						index: top_place(0),
+						receiver,
+						index,
 						checks: access.checks,
-						hoisted: hoisted_receiver(site, { state, down: 1 }),
-						slow_items: called({}),
+						hoisted,
+						slow_items: called,
 					},
 				)
 			}
-			PlainInstructionItems16(
+			ItemWritten(
 				{
 					access,
-					depth,
+					receiver,
+					index,
 					value,
-					written,
-					state,
-					instruction,
+					value_kind,
+					stored,
+					hoisted,
+					trapped,
+					conversion,
 				},
 			) => {
-				top_place : U64 -> X86.Mem
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				called : {} -> List(Assembly.Statement)
-				called = |_|
-					kava_store_items(site, { instruction, state })
-						.concat(index_double_items(site, { state, down: 1 }))
+				called =
+					kava_store_items(site, trapped)
+						.concat(index_conversion_items(conversion))
 						.concat([
-							Emit.load(Rdi, top_place(2)),
-							Emit.load(Rsi, top_place(1)),
-							Emit.load(Rdx, top_place(0)),
+							Emit.load(Rdi, receiver),
+							Emit.load(Rsi, index),
+							Emit.load(Rdx, value),
 							Emit.call(Runtime.set_index),
 						])
 						.concat(LoopInvariants.refresh_items(site))
@@ -833,322 +1052,313 @@ Lowering :: [].{
 					site,
 					{
 						kinds: access.kinds,
-						receiver: top_place(2),
-						index: top_place(1),
-						value_place: top_place(0),
-						value_kind: value,
-						stored: item_stored({ array: written, stored: value }),
-						hoisted: hoisted_receiver(site, { state, down: 2 }),
+						receiver,
+						index,
+						value_place: value,
+						value_kind,
+						stored,
+						hoisted,
 						checks: access.checks,
-						slow_items: called({}),
+						slow_items: called,
 					},
-				).concat(LoweringBasics.copy_items({ from: top_place(0), to: top_place(2) }))
+				).concat(LoweringBasics.copy_items({ from: value, to: receiver }))
 			}
-			PlainInstructionItems17({ depth }) => {
-				top_place : U64 -> X86.Mem
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				[
-					Emit.load(Rdi, top_place(0)),
-					Emit.call(Runtime.items_of),
-					Emit.store(top_place(0), Rax),
-				]
-			}
-			PlainInstructionItems18({ depth }) => {
-				top_place : U64 -> X86.Mem
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				[
-					Emit.load(Rdi, top_place(0)),
-					Emit.call(Runtime.iter_start),
-					Emit.store(top_place(0), Rax),
-				]
-			}
-			PlainInstructionItems19({ depth }) => {
-				top_place : U64 -> X86.Mem
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				[
-					Emit.load(Rdi, top_place(0)),
-					Emit.call(Runtime.items_of),
-					Emit.store(top_place(0), Rax),
-				]
-			}
-			PlainInstructionItems20({ depth, position }) => {
-				top_place : U64 -> X86.Mem
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				[
-					Emit.load(Rdi, top_place(0)),
-					Emit.imm(Rsi, position.to_f64().to_bits().to_i64_wrap()),
-					Emit.call(Runtime.get_index),
-					Emit.store(top_place(0), Rax),
-				]
-			}
-			PlainInstructionItems21({ depth, position }) => {
-				top_place : U64 -> X86.Mem
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				[
-					Emit.load(Rdi, top_place(0)),
-					Emit.imm(Rsi, position.to_f64().to_bits().to_i64_wrap()),
-					Emit.imm(Rcx, 1),
-					Emit.call(Runtime.slice),
-					Emit.store(top_place(0), Rax),
-				]
-			}
-			PlainInstructionItems22({ depth }) => {
-				top_place : U64 -> X86.Mem
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				[Emit.load(Rax, top_place(0)), Emit.call(Runtime.check_destructurable)]
-			}
-			PlainInstructionItems23({ walked, slot, next_place, exit_label }) => {
-				{ stepped, item: _ } = match RawArrays.of_kind(walked) {
-					# An array laid out raw: its item read by its layout's lowering, a
-					# value of its item's kind (within the array's range where the
-					# lowering knows one, `raw_item_kind`).
-					Ok(lowering) => {
-						stepped: IndexLowering.walk_step_items({
+			ItemsListed({ place }) => [
+				Emit.load(Rdi, place),
+				Emit.call(Runtime.items_of),
+				Emit.store(place, Rax),
+			]
+			WalkStarted({ place }) => [
+				Emit.load(Rdi, place),
+				Emit.call(Runtime.iter_start),
+				Emit.store(place, Rax),
+			]
+			ItemTaken({ place, position }) => [
+				Emit.load(Rdi, place),
+				Emit.imm(Rsi, position.to_f64().to_bits().to_i64_wrap()),
+				Emit.call(Runtime.get_index),
+				Emit.store(place, Rax),
+			]
+			ItemsSliced({ place, position }) => [
+				Emit.load(Rdi, place),
+				Emit.imm(Rsi, position.to_f64().to_bits().to_i64_wrap()),
+				Emit.imm(Rcx, 1),
+				Emit.call(Runtime.slice),
+				Emit.store(place, Rax),
+			]
+			DestructurableChecked({ place }) => [
+				Emit.load(Rax, place),
+				Emit.call(Runtime.check_destructurable),
+			]
+			WalkStepped({ slot, item_place, exit_label, step }) =>
+				match step {
+					Raw(layout) =>
+						IndexLowering.walk_step_items({
 							slot,
-							stored: next_place,
+							stored: item_place,
 							exit: exit_label,
-							laid: Raw(lowering),
-						}),
-						item: raw_item_kind(walked, lowering),
-					}
-					Err(NotRaw) =>
-						match walked {
-							Array(Boxed) | Numbers | Integers(_) => {
-								boxed = walked == Array(Boxed)
-								read = item_integer(walked, next_place)
-								item_kind =
-									if boxed {
-										Value
-									} else {
-										read.kind
-									}
-								{
-									stepped: IndexLowering.walk_step_items({
-										slot,
-										stored: next_place,
-										exit: exit_label,
-										laid: Boxed,
-									}).concat(read.statements),
-									item: item_kind,
-								}
-							}
-							_ => {
-								called = [
-									Emit.load(Rdi, LoweringBasics.slot_place(slot)),
-									Emit.load(Rsi, LoweringBasics.slot_place(slot + 1)),
-									Emit.call(Runtime.next_item),
-									Emit.test(Rdx, Rdx),
-									Emit.jcc(E, exit_label),
-									Emit.store(next_place, Rax),
-									Emit.store(LoweringBasics.slot_place(slot + 1), Rcx),
-								]
-								{ stepped: called, item: Value }
-							}
+							laid: Raw(RawArrays.lowering_of(layout)),
+						})
+					Boxed(item) => {
+						made = match item {
+							MadeInteger => LoweringBasics.truncated_items({
+								from: item_place,
+								to: item_place,
+							})
+							KeptDouble => []
 						}
+						IndexLowering.walk_step_items({
+							slot,
+							stored: item_place,
+							exit: exit_label,
+							laid: Boxed,
+						}).concat(made)
+					}
+					Live => [
+						Emit.load(Rdi, LoweringBasics.slot_place(slot)),
+						Emit.load(Rsi, LoweringBasics.slot_place(slot + 1)),
+						Emit.call(Runtime.next_item),
+						Emit.test(Rdx, Rdx),
+						Emit.jcc(E, exit_label),
+						Emit.store(item_place, Rax),
+						Emit.store(LoweringBasics.slot_place(slot + 1), Rcx),
+					]
 				}
-				stepped
-			}
-			PlainInstructionItems24({ next_place }) => LoweringBasics.constant_items({
-				bits: Boxing.undefined_bits.to_u64_wrap(),
-				to: next_place,
-			})
-			PlainInstructionItems25({ depth, next_place }) => {
-				top_place : U64 -> X86.Mem
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				LoweringBasics.copy_items({ from: top_place(0), to: next_place })
-			}
-			PlainInstructionItemsItems({ depth, next_place }) => {
-				top_place : U64 -> X86.Mem
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				LoweringBasics.copy_items({ from: top_place(1), to: next_place }).concat(
-					LoweringBasics.copy_items({
-						from: top_place(0),
-						to: LoweringBasics.stack_place(site.code, depth + 1),
-					}),
+			ValueCopied({ from, to }) => LoweringBasics.copy_items({ from, to })
+			PairDuplicated({ under, top, next, above }) =>
+				LoweringBasics.copy_items({ from: under, to: next }).concat(
+					LoweringBasics.copy_items({ from: top, to: above }),
 				)
-			}
-			PlainInstructionItems26({ depth }) => {
-				top_place : U64 -> X86.Mem
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				LoweringBasics.copy_items({ from: top_place(0), to: top_place(1) })
-			}
-			PlainInstructionItemsItems2({ depth }) => {
-				top_place : U64 -> X86.Mem
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				[
-					Instruction(MovRegMem({ to: Rax, from: top_place(1) })),
-					Instruction(MovRegMem({ to: Rcx, from: top_place(0) })),
-					Instruction(MovMemReg({ to: top_place(1), from: Rcx })),
-					Instruction(MovMemReg({ to: top_place(0), from: Rax })),
-				]
-			}
-			PlainInstructionItemsItems3({ depth }) => {
-				top_place : U64 -> X86.Mem
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				[
-					Instruction(MovRegMem({ to: Rax, from: top_place(2) })),
-					Instruction(MovRegMem({ to: Rcx, from: top_place(1) })),
-					Instruction(MovRegMem({ to: Rdx, from: top_place(0) })),
-					Instruction(MovMemReg({ to: top_place(2), from: Rcx })),
-					Instruction(MovMemReg({ to: top_place(1), from: Rdx })),
-					Instruction(MovMemReg({ to: top_place(0), from: Rax })),
-				]
-			}
-			PlainInstructionItems27({ state, slot }) => LoweringBasics.load_items(
-				site,
-				{ state, slot },
-			)
-			PlainInstructionItems28({ number, next_place }) => LoweringBasics.constant_items({
-				bits: number.to_bits(),
-				to: next_place,
-			})
-			PlainInstructionItems29({ state, slot }) => CallLowering.boxed_load_items(
-				site,
-				{ state, slot },
-			)
-			PlainInstructionItems30({ next_place }) => LoweringBasics.constant_items({
-				bits: Boxing.undefined_bits.to_u64_wrap(),
-				to: next_place,
-			})
-			PlainInstructionItems31({ state, slot }) => CallLowering.boxed_load_items(
-				site,
-				{ state, slot },
-			)
-			PlainInstructionItems32({ state, slot }) => LoweringBasics.store_items(
-				site,
-				{ state, slot },
-			)
-			PlainInstructionItems33({ state, slot }) => CallLowering.boxed_store_items(
-				site,
-				{ state, slot },
-			)
-			PlainInstructionItems34({ state, slot }) => CallLowering.boxed_store_items(
-				site,
-				{ state, slot },
-			)
-			PlainInstructionItemsMade2({ slot }) => if site.context.cells.contains(slot) {
-				[
-					Emit.imm(Rsi, Boxing.undefined_bits),
-					Emit.call(Runtime.new_cell),
-					Emit.store(LoweringBasics.slot_place(slot), Rax),
-				]
-			} else {
-				[]
-			}
-			Copied({ slot }) => [
-				Emit.load(Rax, LoweringBasics.slot_place(slot)),
+			Swapped({ under, top }) => [
+				Instruction(MovRegMem({ to: Rax, from: under })),
+				Instruction(MovRegMem({ to: Rcx, from: top })),
+				Instruction(MovMemReg({ to: under, from: Rcx })),
+				Instruction(MovMemReg({ to: top, from: Rax })),
+			]
+			Rotated({ third, second, top }) => [
+				Instruction(MovRegMem({ to: Rax, from: third })),
+				Instruction(MovRegMem({ to: Rcx, from: second })),
+				Instruction(MovRegMem({ to: Rdx, from: top })),
+				Instruction(MovMemReg({ to: third, from: Rcx })),
+				Instruction(MovMemReg({ to: second, from: Rdx })),
+				Instruction(MovMemReg({ to: top, from: Rax })),
+			]
+			CellLoaded({ cell, to }) => CallLowering.cell_load_items({ cell, to })
+			CellStored({ cell, from }) => CallLowering.cell_store_items({ cell, from })
+			CellMade({ cell }) => [
+				Emit.imm(Rsi, Boxing.undefined_bits),
+				Emit.call(Runtime.new_cell),
+				Emit.store(cell, Rax),
+			]
+			CellCopied({ cell }) => [
+				Emit.load(Rax, cell),
 				Emit.load(Rsi, Emit.mem(Rax, 0)),
 				Emit.call(Runtime.new_cell),
-				Emit.store(LoweringBasics.slot_place(slot), Rax),
+				Emit.store(cell, Rax),
 			]
-			PlainInstructionItemsItems4({ state, depth, step, fixity }) => {
-				top_place : U64 -> X86.Mem
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				index_double_items(site, { state, down: 0 }).concat([
-					Emit.load(Rdi, top_place(1)),
-					Emit.load(Rsi, top_place(0)),
-					Emit.imm(Rdx, step.delta.to_bits().to_i64_wrap()),
+			IndexUpdated({ receiver, index, delta, fixity, conversion }) =>
+				index_conversion_items(conversion).concat([
+					Emit.load(Rdi, receiver),
+					Emit.load(Rsi, index),
+					Emit.imm(Rdx, delta),
 					Emit.imm(Rcx, fixity),
 					Emit.call(Runtime.update_index),
-					Emit.store(top_place(1), Rax),
+					Emit.store(receiver, Rax),
 				])
-			}
-			PlainInstructionItemsItems5({ slot, depth }) => {
-				top_place : U64 -> X86.Mem
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				[
-					Instruction(MovsdLoad({ to: Xmm0, from: LoweringBasics.slot_place(slot) })),
-					Instruction(MovsdLoad({ to: Xmm1, from: top_place(0) })),
-					Instruction(
-						Sse({
-							operation: Addsd,
-							to: Xmm0,
-							from: Xmm1,
-						}),
-					),
-					Instruction(MovsdStore({ to: LoweringBasics.slot_place(slot), from: Xmm0 })),
-					Instruction(MovsdStore({ to: top_place(0), from: Xmm0 })),
-				]
-			}
-			PlainInstructionItemsItems6({ depth }) => {
-				top_place : U64 -> X86.Mem
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				[
-					Emit.load(Rax, top_place(0)),
-					Instruction(Neg(Rax)),
-					Emit.store(top_place(0), Rax),
-				]
-			}
-			PlainInstructionItemsItems7({ kept, first }) => [
-				Emit.load(Rax, kept),
-				Emit.store(first, Rax),
+			NumberAppended({ slot_place, top }) => [
+				Instruction(MovsdLoad({ to: Xmm0, from: slot_place })),
+				Instruction(MovsdLoad({ to: Xmm1, from: top })),
+				Instruction(
+					Sse({
+						operation: Addsd,
+						to: Xmm0,
+						from: Xmm1,
+					}),
+				),
+				Instruction(MovsdStore({ to: slot_place, from: Xmm0 })),
+				Instruction(MovsdStore({ to: top, from: Xmm0 })),
 			]
-			PlainInstructionItems35({ target }) => [
-				JmpTo(LoweringBasics.place_label(site.context, target)),
+			IntegerNegated({ place }) => [
+				Emit.load(Rax, place),
+				Instruction(Neg(Rax)),
+				Emit.store(place, Rax),
 			]
-			PlainInstructionItems36({ target }) => [
-				JmpTo(LoweringBasics.place_label(site.context, target)),
-			]
-			PlainInstructionItemsItems8(
+			RemainderMoved({ kept, first }) => [Emit.load(Rax, kept), Emit.store(first, Rax)]
+			Jumped({ target }) => [JmpTo(target)]
+			MethodRead(
 				{
-					depth,
-					name,
+					receiver,
+					receiver_kind,
+					key,
+					key_label,
+					hash,
 					reader,
-					next_place,
-					reads_table,
-					kind,
+					result,
+					table,
 				},
 			) => {
-				top_place : U64 -> X86.Mem
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-
 				slow_items = [
-					Emit.load(Rdi, top_place(0)),
-					Emit.address_of(Rsi, LoweringBasics.text_label(site, name)),
-					Emit.imm(R8, ObjectTable.key_hash(name)),
+					Emit.load(Rdi, receiver),
+					Emit.address_of(Rsi, key_label),
+					Emit.imm(R8, hash),
 					Emit.call(reader),
-					Emit.store(next_place, Rax),
+					Emit.store(result, Rax),
 				]
-				match site.context.methods.places.get(name) {
-					Ok(places) if reads_table =>
+				match table {
+					Table(places) =>
 						MethodTables.table_read_items(
 							site,
 							{
 								places,
-								receiver: top_place(0),
-								receiver_kind: kind,
-								key: name,
-								result: next_place,
+								receiver,
+								receiver_kind,
+								key,
+								result,
 								slow_items,
 							},
 						)
-					_ => slow_items
+					NoTable => slow_items
 				}
 			}
-			PlainInstructionItemsItems9({ depth }) => {
-				top_place : U64 -> X86.Mem
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				[
-					Instruction(MovRegMem({ to: Rax, from: top_place(0) })),
-					Instruction(MovRegReg({ to: Rsp, from: Rbp })),
-					Instruction(Pop(Rbp)),
-					Instruction(Ret),
-				]
-			}
-			PlainInstructionItemsItems10 => [Emit.jmp(Runtime.run_timers)]
-			PlainInstructionItems37({ made, captures, next_place }) => CallLowering.record_items(
+			Returned({ place }) => [
+				Instruction(MovRegMem({ to: Rax, from: place })),
+				Instruction(MovRegReg({ to: Rsp, from: Rbp })),
+				Instruction(Pop(Rbp)),
+				Instruction(Ret),
+			]
+			Finished => [Emit.jmp(Runtime.run_timers)]
+			ClosureMade({ made, captures, place }) => CallLowering.record_items(
 				site,
-				{ made, captures, place: next_place },
+				{ made, captures, place },
 			)
-			PlainInstructionItems38 => [
+			TryLeft => [
 				Emit.load(Rcx, Emit.mem(Rsp, 0)),
 				Emit.store(Runtime.handler_place, Rcx),
 				Emit.plus_imm(Rsp, 24),
 			]
-			PlainInstructionItems39({ depth }) => {
-				top_place : U64 -> X86.Mem
-				top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-				[Emit.load(Rax, top_place(0)), Emit.jmp(Runtime.throw)]
+			Thrown({ place }) => [Emit.load(Rax, place), Emit.jmp(Runtime.throw)]
+			CollectionMade({ given, collection, place }) => {
+				argument = match given {
+					NoArgument => Emit.imm(Rsi, Boxing.undefined_bits)
+					Argument(from) => Emit.load(Rsi, from)
+				}
+				[
+					argument,
+					Emit.imm(Rdi, collection),
+					Emit.call(Runtime.new_collection),
+					Emit.store(place, Rax),
+				]
+			}
+			RawMade({ layout, count, base, item_kinds }) => {
+				lowering = RawArrays.lowering_of(layout)
+				var $made = [
+					Emit.imm(Rdi, count.to_i64_wrap()),
+					Emit.call(lowering.made_label),
+					Emit.mov(Rdi, Rax),
+					Emit.mov(Rdx, Rax),
+				]
+				items_address = Emit.load(R8, Emit.mem(Rdx, 16))
+				$made = $made.concat(RuntimeBuilders.unboxed_items(Rdx)).append(items_address)
+				for (kind, item) in item_kinds.map_with_index(|kind, item| (kind, item)) {
+					loaded = Emit.load(Rax, LoweringBasics.stack_place(site.code, base + item))
+					$made = [
+						$made,
+						[loaded],
+						(lowering.prepared)({ register: Rax, kind }),
+						(lowering.stored)(RawArrays.literal_place(layout, item)),
+					].join()
+				}
+				$made.append(Emit.store(LoweringBasics.stack_place(site.code, base), Rdi))
+			}
+			RawRead(
+				{
+					layout,
+					access,
+					receiver,
+					index,
+					hoisted,
+					trapped,
+				},
+			) => {
+				lowering = RawArrays.lowering_of(layout)
+				called =
+					match TypedLowering.indexed_throw_items(site, trapped) {
+						Ok(thrown) => thrown
+						Err(NoTrap) => [Emit.jmp(lowering.outside_stop_label)]
+					}
+				IndexLowering.raw_read_items(
+					site,
+					{
+						lowering,
+						kinds: access.kinds,
+						receiver,
+						index,
+						checks: access.checks,
+						hoisted,
+						slow_items: called,
+						used: Valued,
+					},
+				)
+			}
+			RawWritten(
+				{
+					layout,
+					access,
+					receiver,
+					index,
+					value,
+					value_kind,
+					hoisted,
+					trapped,
+					conversion,
+				},
+			) => {
+				lowering = RawArrays.lowering_of(layout)
+				stored_at_end = [
+					[Emit.load(Rdi, receiver), Emit.load(Rsi, value)],
+					(lowering.prepared)({ register: Rsi, kind: value_kind }),
+					[Emit.load(Rdx, index), Emit.call(lowering.stored_at_end_label)],
+				].join()
+				# Where kava traps the store, its test runs first on the slow way
+				# (TypedLowering's `stored_throw_items`).
+				called = [
+					kava_store_items(site, trapped),
+					index_conversion_items(conversion),
+					stored_at_end,
+					LoopInvariants.refresh_items(site),
+				].join()
+				IndexLowering.item_write_items(
+					site,
+					{
+						kinds: access.kinds,
+						receiver,
+						index,
+						value_place: value,
+						value_kind,
+						stored: NotNumber,
+						hoisted,
+						checks: access.checks,
+						slow_items: called,
+					},
+				).concat(LoweringBasics.copy_items({ from: value, to: receiver }))
+			}
+			FastExited({ retested, flip, done, exit }) => {
+				tests = match retested {
+					Retested({ label, slots }) => {
+						var $items = flip_items(flip, label)
+						for place in slots {
+							$items = $items.append(
+								Emit.load(Rax, place),
+							).concat(int32_kind_tested_items(label))
+						}
+						$items
+					}
+					Untested => []
+				}
+				tests
+					.append(Emit.jmp(done))
+					.concat(side_exit_statements(exit))
+					.append(Emit.mark(done))
 			}
 		}
 }
@@ -2605,7 +2815,7 @@ proved_after = |site, { instruction, lowered, walked_items }| {
 				} else {
 					LoweringBasics.site_items(
 						site,
-						|_| Lowering.lowering_items(site, ProvedAfter({ place: place })),
+						|_| Lowering.lowering_items(site, IntegerTruncated({ place: place })),
 					)
 				}
 			{
@@ -2712,7 +2922,16 @@ deferred_lookup_items = |site, { state, name }| {
 	LoweringBasics.falling(
 		LoweringBasics.site_items(
 			site,
-			|_| Lowering.lowering_items(site, DeferredLookupItemsItems({ receiver, held, name })),
+			|_| Lowering.lowering_items(
+				site,
+				LookupDeferred({
+					receiver,
+					held,
+					key_label: LoweringBasics.text_label(site, name),
+					hash: ObjectTable.key_hash(name),
+					reader: property_reader(site, name),
+				}),
+			),
 		),
 		LoweringBasics.with_top(state, Method(name)),
 	)
@@ -2774,6 +2993,47 @@ shapes_after_items = |site, { instruction, before, after, planned }| {
 		}
 	written.concat(checked)
 }
+
+## How a property is read (`PropertyRead`): a known array's or string's
+## `Length` (the array's `kind` as the inline reads take it, `integer` when
+## it is an `Integer`, and what its loop keeps hoisted), a `Field` read in
+## line where an instance holds it (`field_read_items`), or a collection's
+## `Size` (BuiltinLowering's `collection_size_items`), the field's read its
+## slow way.
+PropertyReading : [
+	Length(
+		{
+			kind : LoweringBasics.Kind,
+			integer : Bool,
+			hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
+		},
+	),
+	Field({ kind : LoweringBasics.Kind, key : Str }),
+	Size({ kind : LoweringBasics.Kind, key : Str }),
+]
+
+## How `o.key` of the `kind` on top is read (`PropertyReading`), `given`
+## the kind the read gives: its `length` by `IndexLowering.length_items`,
+## a `Value`'s `size` by a collection's way first, any other as a field.
+property_reading : LoweringBasics.Site,
+{
+	key : Str,
+	kind : LoweringBasics.Kind,
+	given : LoweringBasics.Kind,
+	state : LoweringBasics.State,
+} -> PropertyReading
+property_reading = |site, { key, kind, given, state }|
+	if key == "length" {
+		Length({
+			kind: array_kind(kind),
+			integer: LoweringBasics.is_integer(given),
+			hoisted: hoisted_receiver(site, { state, down: 0 }),
+		})
+	} else if key == "size" and kind == Value {
+		Size({ kind, key })
+	} else {
+		Field({ kind, key })
+	}
 
 ## A property's read, `o.key`, on top: the field read in line at a place
 ## an instance is expected to hold it at (FieldSlots' header), the
@@ -3946,7 +4206,7 @@ code_walk = |
 										site,
 										|_| Lowering.lowering_items(
 											site,
-											CodeWalk({ whole, place }),
+											IntegerPushed({ whole, place }),
 										),
 									),
 									LoweringBasics.with_top(valued.state, kind),
@@ -4056,7 +4316,7 @@ code_walk = |
 							# A fast copy's test of a store (`fast_before`).
 							match valued.before.test {
 								Tested({ top, tagged, exit }) =>
-									flip_items(site, exit.label).concat(
+									flip_items(flip_of(site), exit.label).concat(
 										int32_array_tested_items({
 											from: top,
 											tagged,
@@ -4520,6 +4780,14 @@ guard_items = |site, { state, guard, demoted }| {
 	failed = LoweringBasics.place_label(site.context, guard.generic)
 	held = |slot| state.slots.get(slot) ?? crash "Lowering.guard_items: a slot of the frame"
 	typed_at = |slot| LoweringBasics.integer_slot_range(site.context, slot)
+	copied = |{ from, to, kind }|
+		guard_copied({
+			from,
+			to,
+			kind,
+			demoted,
+			typed: typed_at(to),
+		})
 	var $items = []
 	var $slots = state.slots
 	for { from, to } in guard.checked {
@@ -4532,7 +4800,14 @@ guard_items = |site, { state, guard, demoted }| {
 			$items = $items.concat(
 				LoweringBasics.site_items(
 					site,
-					|_| Lowering.lowering_items(site, GuardItems({ from, to, failed })),
+					|_| Lowering.lowering_items(
+						site,
+						GuardTested({
+							from: LoweringBasics.slot_place(from),
+							to: LoweringBasics.slot_place(to),
+							failed,
+						}),
+					),
 				),
 			)
 			$slots = $slots.set(
@@ -4540,30 +4815,21 @@ guard_items = |site, { state, guard, demoted }| {
 				Ready(int32_integer),
 			) ?? crash "Lowering.guard_items: a fast slot"
 		} else {
-			copy = {
-				from,
-				to,
-				kind,
-				demoted,
-				typed: typed_at(to),
-			}
+			copy = copied({ from, to, kind })
 			$items = $items.concat(
 				LoweringBasics.site_items(
 					site,
-					|_| Lowering.lowering_items(site, GuardItems2({ copy: copy })),
+					|_| Lowering.lowering_items(site, SlotCopied(copy.copy)),
 				),
 			)
-			$slots = $slots.set(
-				to,
-				guard_copy_kind(copy),
-			) ?? crash "Lowering.guard_items: a fast slot"
+			$slots = $slots.set(to, copy.kind) ?? crash "Lowering.guard_items: a fast slot"
 		}
 	}
 	for { from, to } in guard.arrays {
 		kind = held(from)
 		tagged = match kind {
-			Ready(Value) => Ok(True)
-			Ready(Array(Boxed)) => Ok(False)
+			Ready(Value) => Ok(TagTested)
+			Ready(Array(Boxed)) => Ok(TagKnown)
 			_ => Err(Untested)
 		}
 		match tagged {
@@ -4571,7 +4837,15 @@ guard_items = |site, { state, guard, demoted }| {
 				$items = $items.concat(
 					LoweringBasics.site_items(
 						site,
-						|_| Lowering.lowering_items(site, GuardItems3({ from, tag, failed, to })),
+						|_| Lowering.lowering_items(
+							site,
+							GuardArrayTested({
+								from: LoweringBasics.slot_place(from),
+								tag,
+								failed,
+								to: LoweringBasics.slot_place(to),
+							}),
+						),
 					),
 				)
 				$slots = $slots.set(
@@ -4580,44 +4854,31 @@ guard_items = |site, { state, guard, demoted }| {
 				) ?? crash "Lowering.guard_items: a fast slot"
 			}
 			Err(Untested) => {
-				copy = {
-					from,
-					to,
-					kind,
-					demoted,
-					typed: typed_at(to),
-				}
+				copy = copied({ from, to, kind })
 				$items = $items.concat(
 					LoweringBasics.site_items(
 						site,
-						|_| Lowering.lowering_items(site, GuardItems4({ copy: copy })),
+						|_| Lowering.lowering_items(site, SlotCopied(copy.copy)),
 					),
 				)
-				$slots = $slots.set(
-					to,
-					guard_copy_kind(copy),
-				) ?? crash "Lowering.guard_items: a fast slot"
+				$slots = $slots.set(to, copy.kind) ?? crash "Lowering.guard_items: a fast slot"
 			}
 		}
 	}
 	for { from, to } in guard.copied {
-		copy = {
-			from,
-			to,
-			kind: held(from),
-			demoted,
-			typed: typed_at(to),
-		}
+		copy = copied({ from, to, kind: held(from) })
 		$items = $items.concat(
 			LoweringBasics.site_items(
 				site,
-				|_| Lowering.lowering_items(site, GuardItems5({ copy: copy })),
+				|_| Lowering.lowering_items(site, SlotCopied(copy.copy)),
 			),
 		)
-		$slots = $slots.set(to, guard_copy_kind(copy)) ?? crash "Lowering.guard_items: a fast slot"
+		$slots = $slots.set(to, copy.kind) ?? crash "Lowering.guard_items: a fast slot"
 	}
+	# Each test and copy above asked for its own code, so an analysis walk's
+	# `$items` is empty.
 	{
-		statements: LoweringBasics.site_items(site, |_| $items),
+		statements: $items,
 		falls: Falls({ ..state, slots: $slots }),
 		branch: Branch({ target: guard.generic, state }),
 		result: GivesNothing,
@@ -4627,15 +4888,18 @@ guard_items = |site, { state, guard, demoted }| {
 ## A slot's value copied by a guard into its fast slot (`GuardCopy`), made
 ## as `slot_copy_made` says: as it is, but an `Integer` into a fast slot the
 ## walk demoted made a double, and into an integer slot's twin made what
-## that slot holds.
-guard_copy_items : GuardCopy -> List(Assembly.Statement)
-guard_copy_items = |copy| {
-	(made, _) = guard_copy_made(copy)
-	slot_copy_items({
-		from: LoweringBasics.slot_place(copy.from),
-		to: LoweringBasics.slot_place(copy.to),
-		made,
-	})
+## that slot holds; and the fast slot's kind after.
+guard_copied : GuardCopy -> { copy : ExitCopy, kind : LoweringBasics.Slot }
+guard_copied = |{ from, to, kind, demoted, typed }| {
+	(made, held) = slot_copy_made({ typed, kind, doubled: demoted.contains(to) })
+	{
+		copy: {
+			from: LoweringBasics.slot_place(from),
+			to: LoweringBasics.slot_place(to),
+			made,
+		},
+		kind: held,
+	}
 }
 
 ## A slot copied by a guard into its fast slot: the slots, the slot's kind,
@@ -4649,44 +4913,25 @@ GuardCopy : {
 	typed : Try(IntegerSlots.TypeRange, [Plain]),
 }
 
-## The fast slot's kind after a guard's copy (`guard_copy_items`).
-guard_copy_kind : GuardCopy -> LoweringBasics.Slot
-guard_copy_kind = |copy| guard_copy_made(copy).1
-
-## How a guard copies a slot into its fast slot, and the kind there.
-guard_copy_made : GuardCopy -> ([Moved, Doubled, Truncated], LoweringBasics.Slot)
-guard_copy_made = |
-	{
-		from: _,
-		to,
-		kind,
-		demoted,
-		typed,
-	},
-|
-	slot_copy_made({ typed, kind, doubled: demoted.contains(to) })
-
 ## The value at `from` tested for an array whose header says Int32, its
 ## bits left in `rax`; a jump to `failed` when it isn't one. `tagged` says
-## whether its tag is tested (a `Value`'s) or known (an `Array`'s). They
-## change `rax`, `rcx` and `rdi`.
+## whether its tag is tested (`TagTested`, a `Value`'s) or known
+## (`TagKnown`, an `Array`'s). They change `rax`, `rcx` and `rdi`.
 int32_array_tested_items : {
 	from : X86.Mem,
-	tagged : Bool,
+	tagged : [TagTested, TagKnown],
 	failed : Str,
 } -> List(Assembly.Statement)
 int32_array_tested_items = |{ from, tagged, failed }| {
-	tag_tested =
-		if tagged {
-			[
-				Emit.mov(Rcx, Rax),
-				Emit.shr(Rcx, Boxing.tag_shift),
-				Emit.cmp_imm(Rcx, Boxing.array_tag),
-				Emit.jcc(Ne, failed),
-			]
-		} else {
-			[]
-		}
+	tag_tested = match tagged {
+		TagTested => [
+			Emit.mov(Rcx, Rax),
+			Emit.shr(Rcx, Boxing.tag_shift),
+			Emit.cmp_imm(Rcx, Boxing.array_tag),
+			Emit.jcc(Ne, failed),
+		]
+		TagKnown => []
+	}
 	[Emit.load(Rax, from)]
 		.concat(tag_tested)
 		.concat(int32_kind_tested_items(failed))
@@ -4751,12 +4996,32 @@ side_exit = |site, { state, fast, target, piece }| {
 ## A side exit's code, out of line (`SideExit`): its label, each `Integer`
 ## on the stack made a double, the fast slots copied back, and the jump to
 ## the generic copy.
-side_exit_statements : LoweringBasics.Site, SideExit -> List(Assembly.Statement)
-side_exit_statements = |site, exit|
+side_exit_statements : ExitCode -> List(Assembly.Statement)
+side_exit_statements = |exit|
 	[Mark(exit.label)]
 		.concat(integers_converted_items(exit.converted))
 		.concat(exit_copies_items(exit.copies))
-		.append(JmpTo(LoweringBasics.place_label(site.context, exit.target)))
+		.append(JmpTo(exit.target))
+
+## What a side exit's code is written from (`side_exit_statements`), as
+## plain data: its label, the stack's places whose `Integer`s it makes
+## doubles, the fast slots it copies back, and the label of the generic
+## copy's place it jumps to.
+ExitCode : {
+	label : Str,
+	converted : List(X86.Mem),
+	copies : List(ExitCopy),
+	target : Str,
+}
+
+## A side exit's `ExitCode`.
+exit_code : LoweringBasics.Site, SideExit -> ExitCode
+exit_code = |site, exit| {
+	label: exit.label,
+	converted: exit.converted,
+	copies: exit.copies,
+	target: LoweringBasics.place_label(site.context, exit.target),
+}
 
 ## The fast slots copied back to their own (`copies`), each `Integer` made a
 ## double unless its own slot is among `generic_integers`, and each
@@ -4887,18 +5152,31 @@ top_arrays_retyped = |state, count| {
 ## In js-x86's `guardsflip` mode (LoweringBasics.Versions' `flip`), the
 ## count of side exits' tests made one more, and a jump to `exit` at every
 ## eighth; nothing otherwise. They change `rax`.
-flip_items : LoweringBasics.Site, Str -> List(Assembly.Statement)
-flip_items = |site, exit|
-	if site.context.versions.flip {
-		[
+flip_items : Flip, Str -> List(Assembly.Statement)
+flip_items = |flip, exit|
+	match flip {
+		Flipped => [
 			Emit.load(Rax, HeapState.spare_place),
 			Emit.plus_imm(Rax, 1),
 			Emit.store(HeapState.spare_place, Rax),
 			Emit.bit_and_imm(Rax, 7),
 			Emit.jcc(E, exit),
 		]
+		Steady => []
+	}
+
+## Whether a fast copy's side exits are also taken at every eighth of their
+## tests (`Flipped`, js-x86's `guardsflip` mode, LoweringBasics.Versions'
+## `flip`), or only when a test fails (`Steady`).
+Flip : [Flipped, Steady]
+
+## The site's `Flip`.
+flip_of : LoweringBasics.Site -> Flip
+flip_of = |site|
+	if site.context.versions.flip {
+		Flipped
 	} else {
-		[]
+		Steady
 	}
 
 ## Before an instruction of a versioned loop's fast copy: the stack's
@@ -4929,8 +5207,8 @@ fast_before = |site, { instruction, state, fast }| {
 			LoweringBasics.kind_below(taken, 0)
 		}
 	tagged = match (stored, top_kind) {
-		(Ok(_), Value) => Ok(True)
-		(Ok(_), Array(Boxed)) => Ok(False)
+		(Ok(_), Value) => Ok(TagTested)
+		(Ok(_), Array(Boxed)) => Ok(TagKnown)
 		_ => Err(Untested)
 	}
 	match tagged {
@@ -4956,13 +5234,13 @@ fast_before = |site, { instruction, state, fast }| {
 
 ## The state transfer of `fast_before`: the state after, and the store it
 ## tests (`Tested`): the place of the value stored, whether its tag is
-## tested, and the side exit taken when it isn't an Int32 array.
+## tested (`TagTested`) or known (`TagKnown`), and the side exit taken when it isn't an Int32 array.
 FastBefore : {
 	test : [
 		Tested(
 			{
 				top : X86.Mem,
-				tagged : Bool,
+				tagged : [TagTested, TagKnown],
 				exit : SideExit,
 			},
 		),
@@ -5025,13 +5303,7 @@ fast_after = |site, { instruction, before, lowered, fast, exit }| {
 					piece: "kinds_exit",
 				},
 			)
-			var $items = flip_items(site, made.label)
-			for slot in tested {
-				$items = $items
-					.append(Emit.load(Rax, LoweringBasics.slot_place(slot)))
-					.concat(int32_kind_tested_items(made.label))
-			}
-			Ok({ tests: $items, made })
+			Ok({ slots: tested.map(LoweringBasics.slot_place), made })
 		}
 		_ => Err(NoExit)
 	}
@@ -5048,20 +5320,27 @@ fast_after = |site, { instruction, before, lowered, fast, exit }| {
 		return LoweringBasics.refusal(site, "a side exit beside another way out")
 	}
 	made_exit = exits.first() ?? crash "Lowering.fast_after: an exit"
-	done = LoweringBasics.inner_label(site, "fast_done")
-	tests = match after {
-		Ok(made_after) => made_after.tests
-		Err(_) => []
+	retested = match after {
+		Ok({ slots, made }) => Retested({ label: made.label, slots })
+		Err(_) => Untested
 	}
+	# The instruction's own code asked for itself, so an analysis walk's is
+	# empty (`code_walk` holds it so).
 	Ok({
 		..lowered,
-		statements: LoweringBasics.site_items(
-			site,
-			|_| lowered.statements
-				.concat(tests)
-				.append(Emit.jmp(done))
-				.concat(side_exit_statements(site, made_exit))
-				.append(Emit.mark(done)),
+		statements: lowered.statements.concat(
+			LoweringBasics.site_items(
+				site,
+				|_| Lowering.lowering_items(
+					site,
+					FastExited({
+						retested,
+						flip: flip_of(site),
+						done: LoweringBasics.inner_label(site, "fast_done"),
+						exit: exit_code(site, made_exit),
+					}),
+				),
+			),
 		),
 		branch: Branch({ target: made_exit.target, state: made_exit.sent }),
 	})
@@ -5160,7 +5439,13 @@ exit_items = |site, { state, exit, demoted, target, waiting }| {
 	{
 		statements: LoweringBasics.site_items(
 			site,
-			|_| Lowering.lowering_items(site, ExitItems({ copied, target })),
+			|_| Lowering.lowering_items(
+				site,
+				LoopExited({
+					copies: copied.copies,
+					target: LoweringBasics.place_label(site.context, target),
+				}),
+			),
 		),
 		falls: Ends,
 		branch: Branch({ target, state: { ..copied.state, slots: $slots } }),
@@ -5269,7 +5554,14 @@ fused_jump = |site, { instruction, joined, joined_at, state, checked }| {
 					site,
 					|_| Lowering.lowering_items(
 						site,
-						Statements({ access, depth, state, instruction, target }),
+						ByteTested({
+							access,
+							receiver: LoweringBasics.stack_place(site.code, depth - 2),
+							index: LoweringBasics.stack_place(site.code, depth - 1),
+							hoisted: hoisted_receiver(site, { state, down: 1 }),
+							trapped: { instruction, state },
+							target: LoweringBasics.place_label(site.context, target),
+						}),
 					),
 				),
 				falls: Falls(after),
@@ -7201,31 +7493,19 @@ raw_made = |site, { lowering, state, count, unconverted }| {
 			_ => Array(lowering.layout)
 		}
 	base = state.stack_kinds.len() - count
-	made = |_| {
-		var $made = [
-			Emit.imm(Rdi, count.to_i64_wrap()),
-			Emit.call(lowering.made_label),
-			Emit.mov(Rdi, Rax),
-			Emit.mov(Rdx, Rax),
-		]
-		items_address = Emit.load(R8, Emit.mem(Rdx, 16))
-		$made = $made.concat(RuntimeBuilders.unboxed_items(Rdx)).append(items_address)
-		for item in 0..<count {
-			loaded = Emit.load(Rax, LoweringBasics.stack_place(site.code, base + item))
-			$made = [
-				$made,
-				[loaded],
-				(lowering.prepared)({
-					register: Rax,
-					kind: LoweringBasics.kind_below(state, count - 1 - item),
-				}),
-				(lowering.stored)(RawArrays.literal_place(lowering.layout, item)),
-			].join()
-		}
-		$made.append(Emit.store(LoweringBasics.stack_place(site.code, base), Rdi))
-	}
 	LoweringBasics.falling(
-		LoweringBasics.site_items(site, made),
+		LoweringBasics.site_items(
+			site,
+			|_| Lowering.lowering_items(
+				site,
+				RawMade({
+					layout: lowering.layout,
+					count,
+					base,
+					item_kinds: state.stack_kinds.drop_first(base),
+				}),
+			),
+		),
 		LoweringBasics.with_top(LoweringBasics.without_top(state, count), made_kind),
 	)
 }
@@ -7238,30 +7518,22 @@ raw_read : LoweringBasics.Site, RawAccess -> LoweringBasics.Lowered
 raw_read = |site, { lowering, instruction, state, checked }| {
 	depth = state.stack_kinds.len()
 	top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
-	called = |_|
-		match TypedLowering.indexed_throw_items(site, { instruction, state }) {
-			Ok(thrown) => thrown
-			Err(NoTrap) => [Emit.jmp(lowering.outside_stop_label)]
-		}
 	access = item_access(state, { checked, instruction })
 	item = raw_item_kind(LoweringBasics.kind_below(state, 1), lowering)
 	LoweringBasics.falling(
 		LoweringBasics.site_items(
 			site,
-			|_|
-				IndexLowering.raw_read_items(
-					site,
-					{
-						lowering,
-						kinds: access.kinds,
-						receiver: top_place(1),
-						index: top_place(0),
-						checks: access.checks,
-						hoisted: hoisted_receiver(site, { state, down: 1 }),
-						slow_items: called({}),
-						used: Valued,
-					},
-				),
+			|_| Lowering.lowering_items(
+				site,
+				RawRead({
+					layout: lowering.layout,
+					access,
+					receiver: top_place(1),
+					index: top_place(0),
+					hoisted: hoisted_receiver(site, { state, down: 1 }),
+					trapped: { instruction, state },
+				}),
+			),
 		),
 		LoweringBasics.with_top(LoweringBasics.without_top(state, 2), item),
 	)
@@ -7285,59 +7557,46 @@ raw_written = |site, { lowering, instruction, state, checked }| {
 	depth = state.stack_kinds.len()
 	top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
 	value = LoweringBasics.kind_below(state, 0)
-	stored_at_end = [
-		[Emit.load(Rdi, top_place(2)), Emit.load(Rsi, top_place(0))],
-		(lowering.prepared)({ register: Rsi, kind: value }),
-		[Emit.load(Rdx, top_place(1)), Emit.call(lowering.stored_at_end_label)],
-	].join()
-	# Where kava traps the store, its test runs first on the slow way
-	# (TypedLowering's `stored_throw_items`).
-	called = |_|
-		[
-			kava_store_items(site, { instruction, state }),
-			index_double_items(site, { state, down: 1 }),
-			stored_at_end,
-			LoopInvariants.refresh_items(site),
-		].join()
 	access = item_access(state, { checked, instruction })
 	LoweringBasics.falling(
 		LoweringBasics.site_items(
 			site,
-			|_|
-				IndexLowering.item_write_items(
-					site,
-					{
-						kinds: access.kinds,
-						receiver: top_place(2),
-						index: top_place(1),
-						value_place: top_place(0),
-						value_kind: value,
-						stored: NotNumber,
-						hoisted: hoisted_receiver(site, { state, down: 2 }),
-						checks: access.checks,
-						slow_items: called({}),
-					},
-				).concat(LoweringBasics.copy_items({ from: top_place(0), to: top_place(2) })),
+			|_| Lowering.lowering_items(
+				site,
+				RawWritten({
+					layout: lowering.layout,
+					access,
+					receiver: top_place(2),
+					index: top_place(1),
+					value: top_place(0),
+					value_kind: value,
+					hoisted: hoisted_receiver(site, { state, down: 2 }),
+					trapped: { instruction, state },
+					conversion: index_conversion(site, { state, down: 1 }),
+				}),
+			),
 		),
 		LoweringBasics.with_top(LoweringBasics.without_top(state, 3), value),
 	)
 }
 
-## An item just read from an array of numbers, at `place`: from an array of
-## whole numbers, its double made the `Integer` it is (exact: every item is a
-## whole number within its range), else the known number it is.
-item_integer : LoweringBasics.Kind,
-X86.Mem -> {
-	statements : List(Assembly.Statement),
-	kind : LoweringBasics.Kind,
-}
-item_integer = |array, place|
+## How an item just read from an array of numbers is made: from an array
+## of whole numbers, its double made the `Integer` it is (`MadeInteger`,
+## exact: every item is a whole number within its range), else kept the
+## known number it is (`KeptDouble`).
+item_made : LoweringBasics.Kind -> [MadeInteger, KeptDouble]
+item_made = |array|
 	match array {
-		Integers({ low, high, laid: _ }) => {
-			statements: LoweringBasics.truncated_items({ from: place, to: place }),
-			kind: Integer({ low, high }),
-		}
-		_ => { statements: [], kind: Number }
+		Integers(_) => MadeInteger
+		_ => KeptDouble
+	}
+
+## The kind of an item just read from an array of numbers (`item_made`).
+item_number_kind : LoweringBasics.Kind -> LoweringBasics.Kind
+item_number_kind = |array|
+	match array {
+		Integers({ low, high, laid: _ }) => Integer({ low, high })
+		_ => Number
 	}
 
 ## Whether some code of the program makes an array literal of whole number
@@ -7376,18 +7635,77 @@ array_kind = |kind|
 		kind
 	}
 
+## What kava's trap at an item read or store is found by (TypedLowering's
+## `indexed_throw_items` and `stored_throw_items`, which decide it): the
+## instruction and the kinds before it.
+Trapped : { instruction : Bytecode.Op, state : LoweringBasics.State }
+
 ## kava's test of an item store, for the store's slow way, where its fast way
 ## leaves the test there (TypedLowering's `stored_throw_items`); none for any
 ## other store, whose test `trap_lowering` puts in front.
-kava_store_items : LoweringBasics.Site,
-{
-	instruction : Bytecode.Op,
-	state : LoweringBasics.State,
-} -> List(Assembly.Statement)
-kava_store_items = |site, { instruction, state }|
-	match TypedLowering.stored_throw_items(site, { instruction, state }) {
+kava_store_items : LoweringBasics.Site, Trapped -> List(Assembly.Statement)
+kava_store_items = |site, trapped|
+	match TypedLowering.stored_throw_items(site, trapped) {
 		Ok(tested) => tested
 		Err(NoTrap) => []
+	}
+
+## The plan that pushes a slot's value at `to`: its cell's, where a
+## closure captures the slot (the context's `cells`), else its own.
+slot_loaded : LoweringBasics.Site, { slot : U64, to : X86.Mem } -> Lowering.LoweringPlan
+slot_loaded = |site, { slot, to }|
+	if site.context.cells.contains(slot) {
+		CellLoaded({ cell: LoweringBasics.slot_place(slot), to })
+	} else {
+		ValueCopied({ from: LoweringBasics.slot_place(slot), to })
+	}
+
+## The plan that stores the top into a frame's slot, made as
+## `LoweringBasics.store_made` says.
+slot_stored : LoweringBasics.Site,
+{
+	state : LoweringBasics.State,
+	slot : U64,
+} -> Lowering.LoweringPlan
+slot_stored = |site, { state, slot }|
+	SlotCopied({
+		from: LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1),
+		to: LoweringBasics.slot_place(slot),
+		made: match LoweringBasics.store_made(site, { state, slot }) {
+			Truncated => Truncated
+			Moved => Moved
+		},
+	})
+
+## The plan that stores the top into a slot: into its cell, where a closure
+## captures the slot (the context's `cells`), else as `slot_stored` does.
+slot_written : LoweringBasics.Site,
+{
+	state : LoweringBasics.State,
+	slot : U64,
+} -> Lowering.LoweringPlan
+slot_written = |site, { state, slot }|
+	if site.context.cells.contains(slot) {
+		CellStored({
+			cell: LoweringBasics.slot_place(slot),
+			from: LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1),
+		})
+	} else {
+		slot_stored(site, { state, slot })
+	}
+
+## Where a method's name is read from (`MethodRead`): the places of its
+## class's table, when the read takes the table (`reads_table`) and a class
+## holds the name, else none.
+method_table : LoweringBasics.Site,
+{
+	name : Str,
+	reads_table : Bool,
+} -> [Table(List(U64)), NoTable]
+method_table = |site, { name, reads_table }|
+	match site.context.methods.places.get(name) {
+		Ok(places) if reads_table => Table(places)
+		_ => NoTable
 	}
 
 ## The item read's or write's access (`IndexLowering.access_of`), in an arm
@@ -7499,20 +7817,32 @@ length_integer = Integer({ low: 0, high: 4294967296 })
 is_number_index : LoweringBasics.Kind -> Bool
 is_number_index = |kind| kind == Number or LoweringBasics.is_integer(kind)
 
-## The index `down` places from the top made a double where it is an
-## `Integer`, as an item read's or write's slow way begins: the runtime's
-## routine takes values.
-index_double_items : LoweringBasics.Site,
+## Whether the index `down` places from the top is made a double, where it
+## is an `Integer`, as an item read's or write's slow way begins: the
+## runtime's routine takes values.
+index_conversion : LoweringBasics.Site,
 {
 	state : LoweringBasics.State,
 	down : U64,
-} -> List(Assembly.Statement)
-index_double_items = |site, { state, down }|
+} -> IndexConversion
+index_conversion = |site, { state, down }|
 	if LoweringBasics.is_integer(LoweringBasics.kind_below(state, down)) {
 		place = state.stack_kinds.len() - 1 - down
-		LoweringBasics.integer_converted_items(LoweringBasics.stack_place(site.code, place))
+		Converted(LoweringBasics.stack_place(site.code, place))
 	} else {
-		[]
+		Unconverted
+	}
+
+## Whether an item read's or write's index is made a double first, at its
+## place (`Converted`), or is one already (`Unconverted`).
+IndexConversion : [Converted(X86.Mem), Unconverted]
+
+## The code of an `IndexConversion`.
+index_conversion_items : IndexConversion -> List(Assembly.Statement)
+index_conversion_items = |conversion|
+	match conversion {
+		Converted(place) => LoweringBasics.integer_converted_items(place)
+		Unconverted => []
 	}
 
 ## The machine code of one instruction, and the kinds after it. The stack's
@@ -7606,7 +7936,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					site,
 					|_| Lowering.lowering_items(
 						site,
-						PlainInstructionItems({ number, next_place }),
+						ConstantPushed({ bits: number.to_bits(), place: next_place }),
 					),
 				),
 				LoweringBasics.with_top(state, Number),
@@ -7623,7 +7953,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						site,
 						|_| Lowering.lowering_items(
 							site,
-							PlainInstructionItems2({ bits, next_place }),
+							ConstantPushed({ bits, place: next_place }),
 						),
 					),
 					LoweringBasics.with_top(state, Boolean),
@@ -7634,7 +7964,13 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			LoweringBasics.falling(
 				LoweringBasics.site_items(
 					site,
-					|_| Lowering.lowering_items(site, PlainInstructionItems3({ text, next_place })),
+					|_| Lowering.lowering_items(
+						site,
+						TextPushed({
+							label: LoweringBasics.text_label(site, text),
+							place: next_place,
+						}),
+					),
 				),
 				LoweringBasics.with_top(state, String),
 			),
@@ -7645,7 +7981,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					site,
 					|_| Lowering.lowering_items(
 						site,
-						PlainInstructionItems4({ next_place: next_place }),
+						ConstantPushed({ bits: Boxing.null_bits.to_u64_wrap(), place: next_place }),
 					),
 				),
 				LoweringBasics.with_top(state, Null),
@@ -7662,7 +7998,11 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 							site,
 							|_| Lowering.lowering_items(
 								site,
-								PlainInstructionItems5({ depth, piece }),
+								TemplateJoined({
+									joined: top_place(1),
+									part: top_place(0),
+									piece_label: LoweringBasics.text_label(site, piece),
+								}),
 							),
 						),
 						LoweringBasics.with_top(LoweringBasics.without_top(state, 2), String),
@@ -7704,7 +8044,13 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 								site,
 								|_| Lowering.lowering_items(
 									site,
-									PlainInstructionItems6({ key, kind, depth, given, state }),
+									PropertyRead({
+										receiver: top_place(0),
+										key_label: LoweringBasics.text_label(site, key),
+										hash: ObjectTable.key_hash(key),
+										reader: property_reader(site, key),
+										read: property_reading(site, { key, kind, given, state }),
+									}),
 								),
 							),
 							LoweringBasics.with_top(LoweringBasics.without_top(state, 1), given),
@@ -7730,12 +8076,14 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						site,
 						|_| Lowering.lowering_items(
 							site,
-							PlainInstructionItemsMade({
-								made_kind,
-								item_kinds,
-								made_of,
+							ArrayMade({
 								base,
 								count,
+								element: literal_element({
+									made_kind,
+									item_kinds,
+									unconverted: made_of.unconverted,
+								}),
 							}),
 						),
 					),
@@ -7752,7 +8100,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						site,
 						|_| Lowering.lowering_items(
 							site,
-							PlainInstructionItems7({ next_place: next_place }),
+							ObjectMade({
+								place: next_place,
+								entries: ObjectLiterals.plan_at(site.code.ops, site.at),
+							}),
 						),
 					),
 					LoweringBasics.with_top(state, Object),
@@ -7771,7 +8122,13 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						site,
 						|_| Lowering.lowering_items(
 							site,
-							PlainInstructionItems8({ next_place, depth, classes }),
+							InstanceMade({
+								place: next_place,
+								table: top_place(0),
+								class_labels: classes.map(
+									|name| LoweringBasics.text_label(site, class_key(name)),
+								),
+							}),
 						),
 					),
 					LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Object),
@@ -7791,7 +8148,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 							site,
 							|_| Lowering.lowering_items(
 								site,
-								PlainInstructionItems9({ depth, name }),
+								InstanceTested({
+									value: top_place(1),
+									class_label: LoweringBasics.text_label(site, class_key(name)),
+								}),
 							),
 						),
 						LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Boolean),
@@ -7802,10 +8162,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			LoweringBasics.falling(
 				LoweringBasics.site_items(
 					site,
-					|_| Lowering.lowering_items(
-						site,
-						PlainInstructionItems10({ next_place: next_place }),
-					),
+					|_| Lowering.lowering_items(site, EmptyArrayMade({ place: next_place })),
 				),
 				LoweringBasics.with_top(state, Array(Boxed)),
 			),
@@ -7825,7 +8182,15 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				LoweringBasics.falling(
 					LoweringBasics.site_items(
 						site,
-						|_| Lowering.lowering_items(site, Stored({ depth, key_label })),
+						|_| Lowering.lowering_items(
+							site,
+							FieldStored({
+								object: top_place(1),
+								value: top_place(0),
+								key_label,
+								entry: ObjectLiterals.entry_at(site.code.ops, site.at),
+							}),
+						),
 					),
 					LoweringBasics.without_top(state, 1),
 				),
@@ -7843,7 +8208,14 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 								site,
 								|_| Lowering.lowering_items(
 									site,
-									PlainInstructionItems11({ depth, key, state }),
+									PropertyWritten({
+										kind: LoweringBasics.kind_below(state, 1),
+										key,
+										key_label: LoweringBasics.text_label(site, key),
+										hash: ObjectTable.key_hash(key),
+										receiver: top_place(1),
+										value: top_place(0),
+									}),
 								),
 							),
 							LoweringBasics.with_top(LoweringBasics.without_top(state, 2), value),
@@ -7872,12 +8244,13 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					site,
 					|_| Lowering.lowering_items(
 						site,
-						PlainInstructionItems12({
-							exit,
-							state,
-							checked,
-							instruction,
-							depth,
+						Int32ItemRead({
+							access: item_access(state, { checked, instruction }),
+							receiver: top_place(1),
+							index: top_place(0),
+							hoisted: hoisted_receiver(site, { state, down: 1 }),
+							flip: flip_of(site),
+							exit: exit_code(site, exit),
 							done,
 						}),
 					),
@@ -7911,13 +8284,17 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					site,
 					|_| Lowering.lowering_items(
 						site,
-						PlainInstructionItems13({
-							exit,
-							state,
-							checked,
-							instruction,
-							depth,
+						Int32ItemWritten({
+							access: IndexLowering.access_of(
+								state,
+								{ checked, instruction },
+							).map_err(|_| NoFastWay),
+							receiver: top_place(2),
+							index: top_place(1),
+							value: top_place(0),
 							int32,
+							flip: flip_of(site),
+							exit: exit_code(site, exit),
 							done,
 						}),
 					),
@@ -7931,17 +8308,26 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			# Where kava traps the read and its tests are the trap's, its slow
 			# way is the trap's throw (TypedLowering's `indexed_throw_items`).
 			access = item_access(state, { checked, instruction })
-			item = item_integer(LoweringBasics.kind_below(state, 1), top_place(1))
 			Ok(
 				LoweringBasics.falling(
 					LoweringBasics.site_items(
 						site,
 						|_| Lowering.lowering_items(
 							site,
-							PlainInstructionItems14({ access, depth, state, instruction }),
+							NumbersItemRead({
+								access,
+								receiver: top_place(1),
+								index: top_place(0),
+								hoisted: hoisted_receiver(site, { state, down: 1 }),
+								trapped: { instruction, state },
+								item: item_made(LoweringBasics.kind_below(state, 1)),
+							}),
 						),
 					),
-					LoweringBasics.with_top(LoweringBasics.without_top(state, 2), item.kind),
+					LoweringBasics.with_top(
+						LoweringBasics.without_top(state, 2),
+						item_number_kind(LoweringBasics.kind_below(state, 1)),
+					),
 				),
 			)
 		}
@@ -7957,7 +8343,14 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 								site,
 								|_| Lowering.lowering_items(
 									site,
-									PlainInstructionItems15({ access, depth, state, instruction }),
+									ItemRead({
+										access,
+										receiver: top_place(1),
+										index: top_place(0),
+										hoisted: hoisted_receiver(site, { state, down: 1 }),
+										trapped: { instruction, state },
+										conversion: index_conversion(site, { state, down: 0 }),
+									}),
 								),
 							),
 							LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Value),
@@ -7985,13 +8378,16 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 								site,
 								|_| Lowering.lowering_items(
 									site,
-									PlainInstructionItems16({
+									ItemWritten({
 										access,
-										depth,
-										value,
-										written,
-										state,
-										instruction,
+										receiver: top_place(2),
+										index: top_place(1),
+										value: top_place(0),
+										value_kind: value,
+										stored: item_stored({ array: written, stored: value }),
+										hoisted: hoisted_receiver(site, { state, down: 2 }),
+										trapped: { instruction, state },
+										conversion: index_conversion(site, { state, down: 1 }),
 									}),
 								),
 							),
@@ -8022,7 +8418,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 								site,
 								|_| Lowering.lowering_items(
 									site,
-									PlainInstructionItems17({ depth: depth }),
+									ItemsListed({ place: top_place(0) }),
 								),
 							),
 							LoweringBasics.with_top(
@@ -8038,7 +8434,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 								site,
 								|_| Lowering.lowering_items(
 									site,
-									PlainInstructionItems18({ depth: depth }),
+									WalkStarted({ place: top_place(0) }),
 								),
 							),
 							state,
@@ -8059,7 +8455,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 								site,
 								|_| Lowering.lowering_items(
 									site,
-									PlainInstructionItems19({ depth: depth }),
+									ItemsListed({ place: top_place(0) }),
 								),
 							),
 							LoweringBasics.with_top(
@@ -8083,7 +8479,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						site,
 						|_| Lowering.lowering_items(
 							site,
-							PlainInstructionItems20({ depth, position }),
+							ItemTaken({ place: top_place(0), position }),
 						),
 					),
 					LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Value),
@@ -8096,7 +8492,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						site,
 						|_| Lowering.lowering_items(
 							site,
-							PlainInstructionItems21({ depth, position }),
+							ItemsSliced({ place: top_place(0), position }),
 						),
 					),
 					LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Array(Boxed)),
@@ -8114,7 +8510,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 								site,
 								|_| Lowering.lowering_items(
 									site,
-									PlainInstructionItems22({ depth: depth }),
+									DestructurableChecked({ place: top_place(0) }),
 								),
 							),
 							state,
@@ -8142,52 +8538,24 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			target = LoweringBasics.forward(site, exit)
 			exit_label = LoweringBasics.place_label(site.context, target)
 			walked = LoweringBasics.slot_kind(site, { state, slot, name: "a walk" })?
-			{ stepped: _, item } = match RawArrays.of_kind(walked) {
-				# An array laid out raw: its item read by its layout's lowering, a
-				# value of its item's kind (within the array's range where the
-				# lowering knows one, `raw_item_kind`).
+			# An array laid out raw: its item read by its layout's lowering, a
+			# value of its item's kind (within the array's range where the
+			# lowering knows one, `raw_item_kind`); a known array's item read
+			# boxed, a value, or a number, made the `Integer` it is from an
+			# array of whole numbers (`item_made`); any other walk the runtime's.
+			walk = match RawArrays.of_kind(walked) {
 				Ok(lowering) => {
-					stepped: IndexLowering.walk_step_items({
-						slot,
-						stored: next_place,
-						exit: exit_label,
-						laid: Raw(lowering),
-					}),
+					step: Raw(lowering.layout),
 					item: raw_item_kind(walked, lowering),
 				}
 				Err(NotRaw) =>
 					match walked {
-						Array(Boxed) | Numbers | Integers(_) => {
-							boxed = walked == Array(Boxed)
-							read = item_integer(walked, next_place)
-							item_kind =
-								if boxed {
-									Value
-								} else {
-									read.kind
-								}
-							{
-								stepped: IndexLowering.walk_step_items({
-									slot,
-									stored: next_place,
-									exit: exit_label,
-									laid: Boxed,
-								}).concat(read.statements),
-								item: item_kind,
-							}
+						Array(Boxed) => { step: Boxed(KeptDouble), item: Value }
+						Numbers | Integers(_) => {
+							step: Boxed(item_made(walked)),
+							item: item_number_kind(walked),
 						}
-						_ => {
-							called = [
-								Emit.load(Rdi, LoweringBasics.slot_place(slot)),
-								Emit.load(Rsi, LoweringBasics.slot_place(slot + 1)),
-								Emit.call(Runtime.next_item),
-								Emit.test(Rdx, Rdx),
-								Emit.jcc(E, exit_label),
-								Emit.store(next_place, Rax),
-								Emit.store(LoweringBasics.slot_place(slot + 1), Rcx),
-							]
-							{ stepped: called, item: Value }
-						}
+						_ => { step: Live, item: Value }
 					}
 			}
 			Ok({
@@ -8195,10 +8563,15 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					site,
 					|_| Lowering.lowering_items(
 						site,
-						PlainInstructionItems23({ walked, slot, next_place, exit_label }),
+						WalkStepped({
+							slot,
+							item_place: next_place,
+							exit_label,
+							step: walk.step,
+						}),
 					),
 				),
-				falls: Falls(LoweringBasics.with_top(state, item)),
+				falls: Falls(LoweringBasics.with_top(state, walk.item)),
 				branch: Branch({ target, state }),
 				result: GivesNothing,
 			})
@@ -8209,7 +8582,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					site,
 					|_| Lowering.lowering_items(
 						site,
-						PlainInstructionItems24({ next_place: next_place }),
+						ConstantPushed({
+							bits: Boxing.undefined_bits.to_u64_wrap(),
+							place: next_place,
+						}),
 					),
 				),
 				LoweringBasics.with_top(state, Undefined),
@@ -8222,7 +8598,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					site,
 					|_| Lowering.lowering_items(
 						site,
-						PlainInstructionItems25({ depth, next_place }),
+						ValueCopied({ from: top_place(0), to: next_place }),
 					),
 				),
 				LoweringBasics.with_top(state, LoweringBasics.kind_below(state, 0)),
@@ -8236,7 +8612,12 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						site,
 						|_| Lowering.lowering_items(
 							site,
-							PlainInstructionItemsItems({ depth, next_place }),
+							PairDuplicated({
+								under: top_place(1),
+								top: top_place(0),
+								next: next_place,
+								above: LoweringBasics.stack_place(site.code, depth + 1),
+							}),
 						),
 					),
 					LoweringBasics.with_top(second, LoweringBasics.kind_below(state, 0)),
@@ -8247,7 +8628,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			LoweringBasics.falling(
 				LoweringBasics.site_items(
 					site,
-					|_| Lowering.lowering_items(site, PlainInstructionItems26({ depth: depth })),
+					|_| Lowering.lowering_items(
+						site,
+						ValueCopied({ from: top_place(0), to: top_place(1) }),
+					),
 				),
 				LoweringBasics.with_top(
 					LoweringBasics.without_top(state, 2),
@@ -8266,7 +8650,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						site,
 						|_| Lowering.lowering_items(
 							site,
-							PlainInstructionItemsItems2({ depth: depth }),
+							Swapped({ under: top_place(1), top: top_place(0) }),
 						),
 					),
 					LoweringBasics.with_top(first, LoweringBasics.kind_below(state, 1)),
@@ -8285,7 +8669,11 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						site,
 						|_| Lowering.lowering_items(
 							site,
-							PlainInstructionItemsItems3({ depth: depth }),
+							Rotated({
+								third: top_place(2),
+								second: top_place(1),
+								top: top_place(0),
+							}),
 						),
 					),
 					{
@@ -8301,7 +8689,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				LoweringBasics.falling(
 					LoweringBasics.site_items(
 						site,
-						|_| Lowering.lowering_items(site, PlainInstructionItems27({ state, slot })),
+						|_| Lowering.lowering_items(
+							site,
+							ValueCopied({ from: LoweringBasics.slot_place(slot), to: next_place }),
+						),
 					),
 					LoweringBasics.with_top(state, kind),
 				),
@@ -8319,7 +8710,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 								site,
 								|_| Lowering.lowering_items(
 									site,
-									PlainInstructionItems28({ number, next_place }),
+									ConstantPushed({ bits: number.to_bits(), place: next_place }),
 								),
 							),
 							LoweringBasics.with_top(state, Number),
@@ -8331,7 +8722,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				LoweringBasics.falling(
 					LoweringBasics.site_items(
 						site,
-						|_| Lowering.lowering_items(site, PlainInstructionItems29({ state, slot })),
+						|_| Lowering.lowering_items(
+							site,
+							slot_loaded(site, { slot, to: next_place }),
+						),
 					),
 					LoweringBasics.with_top(state, kind),
 				),
@@ -8345,7 +8739,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						site,
 						|_| Lowering.lowering_items(
 							site,
-							PlainInstructionItems30({ next_place: next_place }),
+							ConstantPushed({
+								bits: Boxing.undefined_bits.to_u64_wrap(),
+								place: next_place,
+							}),
 						),
 					),
 					LoweringBasics.with_top(state, Undefined),
@@ -8357,7 +8754,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				LoweringBasics.falling(
 					LoweringBasics.site_items(
 						site,
-						|_| Lowering.lowering_items(site, PlainInstructionItems31({ state, slot })),
+						|_| Lowering.lowering_items(
+							site,
+							slot_loaded(site, { slot, to: next_place }),
+						),
 					),
 					LoweringBasics.with_top(state, kind),
 				),
@@ -8369,7 +8769,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				LoweringBasics.falling(
 					LoweringBasics.site_items(
 						site,
-						|_| Lowering.lowering_items(site, PlainInstructionItems32({ state, slot })),
+						|_| Lowering.lowering_items(site, slot_stored(site, { state, slot })),
 					),
 					after,
 				),
@@ -8381,7 +8781,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				LoweringBasics.falling(
 					LoweringBasics.site_items(
 						site,
-						|_| Lowering.lowering_items(site, PlainInstructionItems33({ state, slot })),
+						|_| Lowering.lowering_items(site, slot_written(site, { state, slot })),
 					),
 					LoweringBasics.without_top(after, 1),
 				),
@@ -8405,7 +8805,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 								site,
 								|_| Lowering.lowering_items(
 									site,
-									PlainInstructionItems34({ state, slot }),
+									slot_written(site, { state, slot }),
 								),
 							),
 							after,
@@ -8425,18 +8825,20 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						slot,
 						Unready,
 					) ?? crash "Lowering.instruction_items: a slot of the frame"
-					Ok(
-						LoweringBasics.falling(
+					# A slot a closure captures holds a cell (the header).
+					made =
+						if site.context.cells.contains(slot) {
 							LoweringBasics.site_items(
 								site,
 								|_| Lowering.lowering_items(
 									site,
-									PlainInstructionItemsMade2({ slot: slot }),
+									CellMade({ cell: LoweringBasics.slot_place(slot) }),
 								),
-							),
-							{ ..state, slots },
-						),
-					)
+							)
+						} else {
+							[]
+						}
+					Ok(LoweringBasics.falling(made, { ..state, slots }))
 				}
 			}
 		CopyBox(slot) =>
@@ -8445,7 +8847,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					LoweringBasics.falling(
 						LoweringBasics.site_items(
 							site,
-							|_| Lowering.lowering_items(site, Copied({ slot: slot })),
+							|_| Lowering.lowering_items(
+								site,
+								CellCopied({ cell: LoweringBasics.slot_place(slot) }),
+							),
 						),
 						state,
 					),
@@ -8484,7 +8889,13 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 								site,
 								|_| Lowering.lowering_items(
 									site,
-									PlainInstructionItemsItems4({ state, depth, step, fixity }),
+									IndexUpdated({
+										receiver: top_place(1),
+										index: top_place(0),
+										delta: step.delta.to_bits().to_i64_wrap(),
+										fixity,
+										conversion: index_conversion(site, { state, down: 0 }),
+									}),
 								),
 							),
 							LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Number),
@@ -8546,7 +8957,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						site,
 						|_| Lowering.lowering_items(
 							site,
-							PlainInstructionItemsItems5({ slot, depth }),
+							NumberAppended({
+								slot_place: LoweringBasics.slot_place(slot),
+								top: top_place(0),
+							}),
 						),
 					),
 					state,
@@ -8566,7 +8980,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 								site,
 								|_| Lowering.lowering_items(
 									site,
-									PlainInstructionItemsItems6({ depth: depth }),
+									IntegerNegated({ place: top_place(0) }),
 								),
 							),
 							after,
@@ -8597,10 +9011,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						LoweringBasics.falling(
 							LoweringBasics.site_items(
 								site,
-								|_| Lowering.lowering_items(
-									site,
-									PlainInstructionItemsItems7({ kept, first }),
-								),
+								|_| Lowering.lowering_items(site, RemainderMoved({ kept, first })),
 							),
 							after,
 						),
@@ -8632,7 +9043,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			Ok({
 				statements: LoweringBasics.site_items(
 					site,
-					|_| Lowering.lowering_items(site, PlainInstructionItems35({ target: target })),
+					|_| Lowering.lowering_items(
+						site,
+						Jumped({ target: LoweringBasics.place_label(site.context, target) }),
+					),
 				),
 				falls: Ends,
 				branch: Branch({ target, state }),
@@ -8644,7 +9058,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			Ok({
 				statements: LoweringBasics.site_items(
 					site,
-					|_| Lowering.lowering_items(site, PlainInstructionItems36({ target: target })),
+					|_| Lowering.lowering_items(
+						site,
+						Jumped({ target: LoweringBasics.place_label(site.context, target) }),
+					),
 				),
 				falls: Ends,
 				branch: Branch({ target, state }),
@@ -8723,13 +9140,15 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 								site,
 								|_| Lowering.lowering_items(
 									site,
-									PlainInstructionItemsItems8({
-										depth,
-										name,
+									MethodRead({
+										receiver: top_place(0),
+										receiver_kind: kind,
+										key: name,
+										key_label: LoweringBasics.text_label(site, name),
+										hash: ObjectTable.key_hash(name),
 										reader,
-										next_place,
-										reads_table,
-										kind,
+										result: next_place,
+										table: method_table(site, { name, reads_table }),
 									}),
 								),
 							),
@@ -8774,10 +9193,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			Ok({
 				statements: LoweringBasics.site_items(
 					site,
-					|_| Lowering.lowering_items(
-						site,
-						PlainInstructionItemsItems9({ depth: depth }),
-					),
+					|_| Lowering.lowering_items(site, Returned({ place: top_place(0) })),
 				),
 				falls: Ends,
 				branch: NoBranch,
@@ -8789,7 +9205,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			Ok({
 				statements: LoweringBasics.site_items(
 					site,
-					|_| Lowering.lowering_items(site, PlainInstructionItemsItems10),
+					|_| Lowering.lowering_items(site, Finished),
 				),
 				falls: Ends,
 				branch: NoBranch,
@@ -8806,7 +9222,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 							site,
 							|_| Lowering.lowering_items(
 								site,
-								PlainInstructionItems37({ made, captures, next_place }),
+								ClosureMade({ made, captures, place: next_place }),
 							),
 						),
 						LoweringBasics.with_top(state, Closure(made)),
@@ -8829,10 +9245,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 		LeaveTry =>
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(
-						site,
-						|_| Lowering.lowering_items(site, PlainInstructionItems38),
-					),
+					LoweringBasics.site_items(site, |_| Lowering.lowering_items(site, TryLeft)),
 					state,
 				),
 			)
@@ -8847,7 +9260,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			Ok({
 				statements: LoweringBasics.site_items(
 					site,
-					|_| Lowering.lowering_items(site, PlainInstructionItems39({ depth: depth })),
+					|_| Lowering.lowering_items(site, Thrown({ place: top_place(0) })),
 				),
 				falls: Ends,
 				branch: NoBranch,
@@ -8863,32 +9276,36 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				CollectionClass(name) if count <= 1 => {
 					given =
 						if count == 0 {
-							[Emit.imm(Rsi, Boxing.undefined_bits)]
+							NoArgument
 						} else if LoweringBasics.is_value_kind(
 							LoweringBasics.kind_below(state, 0),
 						) {
-							[Emit.load(Rsi, LoweringBasics.stack_place(site.code, depth - 1))]
+							Argument(top_place(0))
 						} else {
 							phrase = LoweringBasics.kind_phrase(LoweringBasics.kind_below(state, 0))
 							return LoweringBasics.refusal(site, "`new ${name}` of ${phrase}")
 						}
-					kind = if name == "Map" {
+					collection = if name == "Map" {
 						0
 					} else {
 						1
 					}
-					made = |_|
-						given.concat([
-							Emit.imm(Rdi, kind),
-							Emit.call(Runtime.new_collection),
-							Emit.store(
-								LoweringBasics.stack_place(site.code, depth - count - 1),
-								Rax,
-							),
-						])
 					Ok(
 						LoweringBasics.falling(
-							LoweringBasics.site_items(site, made),
+							LoweringBasics.site_items(
+								site,
+								|_| Lowering.lowering_items(
+									site,
+									CollectionMade({
+										given,
+										collection,
+										place: LoweringBasics.stack_place(
+											site.code,
+											depth - count - 1,
+										),
+									}),
+								),
+							),
 							LoweringBasics.with_top(
 								LoweringBasics.without_top(state, count + 1),
 								Value,

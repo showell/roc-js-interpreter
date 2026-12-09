@@ -401,11 +401,10 @@ CallLowering :: [].{
 	} -> List(Assembly.Statement)
 	boxed_load_items = |site, { state, slot }|
 		if site.context.cells.contains(slot) {
-			[
-				Emit.load(Rax, LoweringBasics.slot_place(slot)),
-				Emit.load(Rax, Emit.mem(Rax, 0)),
-				Emit.store(LoweringBasics.stack_place(site.code, state.stack_kinds.len()), Rax),
-			]
+			CallLowering.cell_load_items({
+				cell: LoweringBasics.slot_place(slot),
+				to: LoweringBasics.stack_place(site.code, state.stack_kinds.len()),
+			})
 		} else {
 			LoweringBasics.load_items(site, { state, slot })
 		}
@@ -418,14 +417,29 @@ CallLowering :: [].{
 	} -> List(Assembly.Statement)
 	boxed_store_items = |site, { state, slot }|
 		if site.context.cells.contains(slot) {
-			[
-				Emit.load(Rcx, LoweringBasics.slot_place(slot)),
-				Emit.load(Rax, LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)),
-				Emit.store(Emit.mem(Rcx, 0), Rax),
-			]
+			CallLowering.cell_store_items({
+				cell: LoweringBasics.slot_place(slot),
+				from: LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1),
+			})
 		} else {
 			LoweringBasics.store_items(site, { state, slot })
 		}
+
+	## The value of the cell whose address is at `cell` pushed at `to`.
+	cell_load_items : { cell : X86.Mem, to : X86.Mem } -> List(Assembly.Statement)
+	cell_load_items = |{ cell, to }| [
+		Emit.load(Rax, cell),
+		Emit.load(Rax, Emit.mem(Rax, 0)),
+		Emit.store(to, Rax),
+	]
+
+	## The value at `from` stored in the cell whose address is at `cell`.
+	cell_store_items : { cell : X86.Mem, from : X86.Mem } -> List(Assembly.Statement)
+	cell_store_items = |{ cell, from }| [
+		Emit.load(Rcx, cell),
+		Emit.load(Rax, from),
+		Emit.store(Emit.mem(Rcx, 0), Rax),
+	]
 
 	## `++` or `--` of a cell's value, checked a number: the cell stepped, and
 	## the old value (postfix) or the new (prefix) pushed.

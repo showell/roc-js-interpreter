@@ -1199,13 +1199,28 @@ LoweringBasics :: [].{
 	store_items = |site, { state, slot }| {
 		from = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)
 		to = LoweringBasics.slot_place(slot)
+		match LoweringBasics.store_made(site, { state, slot }) {
+			Truncated => LoweringBasics.truncated_items({ from, to })
+			Moved => LoweringBasics.copy_items({ from, to })
+		}
+	}
+
+	## How `store_items` stores the top into a slot: an integer slot given a
+	## double's bits takes its truncation (`Truncated`), any other the bits
+	## as they are (`Moved`).
+	store_made : LoweringBasics.Site,
+	{
+		state : LoweringBasics.State,
+		slot : U64,
+	} -> [Truncated, Moved]
+	store_made = |site, { state, slot }| {
 		truncated =
 			LoweringBasics.integer_slot_range(site.context, slot).is_ok()
 				and LoweringBasics.holds_double_bits(LoweringBasics.kind_below(state, 0))
 		if truncated {
-			LoweringBasics.truncated_items({ from, to })
+			Truncated
 		} else {
-			LoweringBasics.copy_items({ from, to })
+			Moved
 		}
 	}
 
