@@ -1355,13 +1355,29 @@ KavaTypingExpressions :: [].{
 				KavaTypingShapes.shape_of(right_known),
 				operands,
 			) {
-				(Shaped(one, True), Shaped(other, True), Settled(scalar, _, given)) if one == other and is_power_type(one) =>
+				(
+					Shaped(one, True),
+					Shaped(other, True),
+					Settled(scalar, _, given),
+				) if one == other and is_power_type(one) =>
 					Ok((scalar, given))
-				(Shaped(one, True), Literally, Settled(scalar, _, given)) if is_power_type(one) =>
+				(
+					Shaped(one, True),
+					Literally,
+					Settled(scalar, _, given),
+				) if is_power_type(one) =>
 					Ok((scalar, given))
-				(Literally, Shaped(other, True), Settled(scalar, _, given)) if is_power_type(other) =>
+				(
+					Literally,
+					Shaped(other, True),
+					Settled(scalar, _, given),
+				) if is_power_type(other) =>
 					Ok((scalar, given))
-				(Literally, Literally, Settled(scalar, _, given)) if is_power_type(scalar) =>
+				(
+					Literally,
+					Literally,
+					Settled(scalar, _, given),
+				) if is_power_type(scalar) =>
 					Ok((scalar, given))
 				_ => Err(NotAllowed)
 			}

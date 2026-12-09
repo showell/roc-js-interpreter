@@ -91,8 +91,9 @@ KavaTyping :: [].{
 			return match reader.tokens.find_first(is_power) {
 				Ok(power) => {
 					untyped = "a program with no types holds no i32 or i64"
+					allowed = KavaTypingSyntax.power_allowed
 					Err({
-						why: "type: this `**` isn't an integer power, since ${untyped}: ${KavaTypingSyntax.power_allowed}",
+						why: "type: this `**` isn't an integer power, since ${untyped}: ${allowed}",
 						line: power.line,
 						column: power.column,
 					})
