@@ -54,7 +54,7 @@ function rows_of(exe, only)
     for d in {"kava/tests/wasm", "wasm/tests/traps", "wasm/tests/refused"} do
       local names = {}
       for n in ls(d) do
-        if ends_with(n, ".kava") or ends_with(n, ".js") then push(names, n) end
+        if ends_with(n, ".kava") then push(names, n) end
       end
       sort(names)
       if #names == 0 then fail(WHO .. ": " .. d .. " holds no program") end

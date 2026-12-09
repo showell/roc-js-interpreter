@@ -1,7 +1,7 @@
 -- budget: steps=20000000
 -- wasm/bench.shale: wasm's warm bench, each program's WebAssembly module
--- timed in node by wasm/bench.mjs, its output held to the program's own
--- JavaScript, run once, untimed, as the oracle (wasm/SPLIT.md, "The
+-- timed in node by wasm/bench.mjs, its output held to the original's
+-- strip build, run once, untimed, as the oracle (wasm/SPLIT.md, "The
 -- benchmarks"; benchmark_races/LADDER.md's rungs 2 and 3). node hosts the module; its
 -- JavaScript is no contestant (RACES.md, 2026-12-06). From the repository's
 -- root:
@@ -13,8 +13,8 @@
 -- It builds js-to-wasm on the dev backend (the module's bytes are the same
 -- whichever backend built the compiler), compiles each of PROGRAMS from its
 -- typed KavaScript port (wasm compiles only typed KavaScript) to its module
--- under the build mount, and runs bench.mjs on the module and the original
--- JavaScript, `runs` timed runs of the module after `warmups`, niced, under the box's
+-- under the build mount, and runs bench.mjs on the module and the original's
+-- strip build (the prelude's generated_js), `runs` timed runs of the module after `warmups`, niced, under the box's
 -- heavy lock (the prelude's `heavy_lock`), so no other heavy tier runs beside it.
 -- `tier` picks V8's wasm compiler: `default` (Liftoff, then TurboFan on
 -- tier-up), `turbofan` (`--no-liftoff`) or `liftoff` (`--liftoff-only`).
@@ -31,8 +31,8 @@
 
 const WHO = "wasm/bench.shale"
 const PROGRAMS = {
-  {name = "fib-recursive", path = "wasm/tests/fib-recursive.js", port = "kava/tests/wasm/fib-recursive.kava"},
-  {name = "fib-remainder", path = "wasm/tests/fib-remainder.js", port = "kava/tests/wasm/fib-remainder.kava"},
+  {name = "fib-recursive", path = "wasm/tests/fib-recursive.kava", port = "kava/tests/wasm/fib-recursive.kava"},
+  {name = "fib-remainder", path = "wasm/tests/fib-remainder.kava", port = "kava/tests/wasm/fib-remainder.kava"},
 }
 local program_paths = {} for p in PROGRAMS do push(program_paths, p.path) push(program_paths, p.port) end named_files(WHO, "PROGRAMS", program_paths)
 const TIERS = {default = {}, turbofan = {"--no-liftoff"}, liftoff = {"--liftoff-only"}}
@@ -89,6 +89,7 @@ function main()
   local warmups = arg("warmups", 2)
   local programs = chosen()
   local exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
+  local kava = built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev")
   local dir = "build:roc-js-interpreter/wasm/" .. basename(real(".")) .. "/bench"
   mkdir(dir)
   -- A timing: the whole box (the heavy lock's two slots).
@@ -98,7 +99,7 @@ function main()
   for p in programs do
     local path = dir .. "/" .. p.name .. ".wasm"
     module_written(exe, p.port, path)
-    local f = benched(TIERS[tier], path, p.path, runs, warmups)
+    local f = benched(TIERS[tier], path, generated_js(WHO, kava, p.path), runs, warmups)
     said_tier = f.tier
     push(rows, {program = p.name, wasm_first = f.wasm_first_cpu_ms, wasm = f.wasm_cpu_ms})
     yield()
