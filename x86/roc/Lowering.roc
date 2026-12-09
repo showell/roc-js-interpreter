@@ -1966,6 +1966,7 @@ finished_code = |{ functions, trying, main_label, tail_statements }| {
 				demoted,
 				thresholds,
 				spent,
+				plans,
 			} = emission
 			spent_at = Set.from_list(spent)
 			lines = setup.code.ops.map_with_index(
@@ -1986,7 +1987,7 @@ finished_code = |{ functions, trying, main_label, tail_statements }| {
 				variables: [],
 				demoted,
 				thresholds,
-				backend: { context, frames, setup, promotion },
+				backend: { context, frames, setup, promotion, plans },
 			}
 		},
 	)
@@ -2538,13 +2539,13 @@ written_function = |
 	},
 	stops,
 | {
-	{ context, frames, setup, promotion } = backend
+	{ context, frames, setup, promotion, plans } = backend
 	walked = code_walk(
 		context,
 		{
 			frames,
 			setup,
-			walking: Emitting(lines),
+			walking: Emitting({ lines, plans }),
 			demoted,
 			thresholds,
 			from: 0,
@@ -2554,7 +2555,7 @@ written_function = |
 	statements = match walked {
 		Ok(
 			{
-				step: Walked({ lowered: _, statements: written }),
+				step: Walked({ lowered: _, statements: written, plans: _ }),
 				reads: _,
 				marks: _,
 			},
@@ -3498,7 +3499,7 @@ Walking : [
 			spent : List(U64),
 		},
 	),
-	Emitting(List(Intermediate.Line)),
+	Emitting({ lines : List(Intermediate.Line), plans : Dict(U64, InstructionPlans) }),
 ]
 
 ## One function's machine code: its entry, which makes its frame and
@@ -3595,7 +3596,7 @@ code_items = |context, frames| {
 			Dict.from_list($marks.to_list().keep_if(|(place, _)| place <= $from))
 		}
 		match walk {
-			Ok(Walked({ lowered, statements: _ })) => return Ok({
+			Ok(Walked({ lowered, statements: _, plans })) => return Ok({
 				emission: {
 					context,
 					frames,
@@ -3605,6 +3606,7 @@ code_items = |context, frames| {
 					demoted: $demoted,
 					thresholds,
 					spent: $spent,
+					plans,
 				},
 				promotion: lowered.promotion,
 				result: lowered.result,
@@ -3815,7 +3817,14 @@ WalkMark : {
 	active_plans : List(LoopInvariants.LoopPlan),
 	live_plans : List(LoopInvariants.LoopPlan),
 	remarks : List(Remarks.Remark),
+	plans : Dict(U64, InstructionPlans),
 }
+
+## What an instruction's code is emitted from, at its place: the plans
+## before its label (where ways meet, the entry's guards, a loop's facts
+## loaded on its way in), then those after it (its own, with what is made
+## before it and the kept shapes after it).
+InstructionPlans : { met : List(Lowering.Planned), own : List(Lowering.Planned) }
 
 ## What each of a code's walks starts from, the same for every walk
 ## between two demotions: the code with its planned frame, what the function
@@ -3866,7 +3875,13 @@ code_walk : LoweringBasics.Context,
 	{
 		marks : Dict(U64, WalkMark),
 		step : [
-			Walked({ lowered : WalkedItems, statements : List(Assembly.Statement) }),
+			Walked(
+				{
+					lowered : WalkedItems,
+					statements : List(Assembly.Statement),
+					plans : Dict(U64, InstructionPlans),
+				},
+			),
 			Widened(
 				{
 					at : U64,
@@ -3939,6 +3954,7 @@ code_walk = |
 				active_plans: [],
 				live_plans: [],
 				remarks: [],
+				plans: Dict.empty(),
 			}
 		} else {
 			marks.get(from) ?? crash "Lowering.code_walk: a mark at the head it starts from"
@@ -3982,6 +3998,9 @@ code_walk = |
 	# The bounds checks' remarks, place by place (IndexLowering's
 	# `access_remarks`).
 	var $remarks = begun.remarks
+	# What each instruction walked so far is emitted from (`InstructionPlans`),
+	# in every walk.
+	var $plans = begun.plans
 	for at in from..<code.ops.len() {
 		if looped_at.contains(at) {
 			$marks = $marks.insert(
@@ -4006,9 +4025,12 @@ code_walk = |
 					active_plans: $active,
 					live_plans: $live,
 					remarks: $remarks,
+					plans: $plans,
 				},
 			)
 		}
+		# The plans before the instruction's label.
+		var $met = []
 		fell = match $flowing {
 			Stopped => False
 			Flowing(_) => True
@@ -4027,6 +4049,9 @@ code_walk = |
 		$flowing = match $flowing {
 			Flowing(state) if meets => {
 				converted = integers_met_state(code, { state, kept: [] })
+				if !converted.converted.is_empty() {
+					$met = $met.append(IntegersConverted(converted.converted))
+				}
 				if emit {
 					$body = $body.concat(integers_converted_items(converted.converted))
 				}
@@ -4039,6 +4064,9 @@ code_walk = |
 				# A function known by its code that falls to where a jump
 				# brings a value is made a value first.
 				made = values_met(context, { state, waiting })
+				if !made.values.is_empty() {
+					$met = $met.append(ValuesMade(made.values))
+				}
 				if emit {
 					$body = $body.concat(values_made_items(made.values))
 				}
@@ -4078,12 +4106,10 @@ code_walk = |
 						Ok(Ready(kind)) => kind
 						_ => Undefined
 					}
+				guards = ShapeGuards.entry_guards(entry_site, { planned: shaped, kind_of })
+				$met = $met.append(ShapesGuarded(guards))
 				if emit {
-					$body = $body.concat(
-						ShapeGuards.shape_guards_items(
-							ShapeGuards.entry_guards(entry_site, { planned: shaped, kind_of }),
-						),
-					)
+					$body = $body.concat(ShapeGuards.shape_guards_items(guards))
 				}
 			}
 			_ => {}
@@ -4101,12 +4127,10 @@ code_walk = |
 						origins: [],
 						kept: { arrays: [], fields: [], shapes: [], products: [] },
 					}
+					loads = LoopInvariants.kept_loads(head_site, { kept, piece: "in" })
+					$met = $met.append(KeptLoaded(loads))
 					if emit {
-						$body = $body.concat(
-							LoopInvariants.kept_loads_items(
-								LoopInvariants.kept_loads(head_site, { kept, piece: "in" }),
-							),
-						)
+						$body = $body.concat(LoopInvariants.kept_loads_items(loads))
 					}
 					$active = $active.append({ ..plan, kept })
 					$live = $live.append({ ..plan, kept })
@@ -4121,6 +4145,9 @@ code_walk = |
 			Unreached => {
 				$flowing = Stopped
 				$origins = []
+				unreached = { met: $met, own: [] }
+				settled_plans_held(walking, { at, plans: unreached })
+				$plans = $plans.insert(at, unreached)
 			}
 			Arrives(reached) => {
 				widened = match walking {
@@ -4129,7 +4156,7 @@ code_walk = |
 							Ok(head) => Widened(head)
 							Err(_) => Unwidened
 						}
-					Emitting(lines) => {
+					Emitting({ lines, plans: _ }) => {
 						line = lines.get(at) ?? crash "Lowering.code_walk: a line"
 						line.widened
 					}
@@ -4156,7 +4183,7 @@ code_walk = |
 				$seen = $seen.insert(at, state)
 				instruction = match walking {
 					Analysing(_) => code.ops.get(at) ?? crash "Lowering.code_walk: an instruction"
-					Emitting(lines) => {
+					Emitting({ lines, plans: _ }) => {
 						line = lines.get(at) ?? crash "Lowering.code_walk: a line"
 						match line.command {
 							Legacy(bytecode) => bytecode
@@ -4201,7 +4228,7 @@ code_walk = |
 									Ok(slots) => slots
 									Err(_) => []
 								}
-							Emitting(lines) => {
+							Emitting({ lines, plans: _ }) => {
 								line = lines.get(at) ?? crash "Lowering.code_walk: a line"
 								line.doubted
 							}
@@ -4412,10 +4439,10 @@ code_walk = |
 						}
 					}
 				# The kept shapes after an instruction that may change one, before a
-				# fast copy's tests after it (whose exits take this way too): code
-				# alone, so only the walk that writes it asks.
+				# fast copy's tests after it (whose exits take this way too), planned
+				# in every walk.
 				lowered_here = match lowered_base.falls {
-					Falls(next) if emit and !shaped.shapes.is_empty() => {
+					Falls(next) if !shaped.shapes.is_empty() => {
 						shapes = shapes_after(
 							site,
 							{
@@ -4425,10 +4452,14 @@ code_walk = |
 								planned: shaped,
 							},
 						)
-						after = ShapeGuards.shape_guards_items(shapes.guards).concat(
-							ShapeGuards.shape_checks_items(shapes.checks),
-						)
-						{ ..lowered_base, statements: lowered_base.statements.concat(after) }
+						if shapes.guards.is_empty() and shapes.checks.is_empty() {
+							lowered_base
+						} else {
+							LoweringBasics.followed(
+								lowered_base,
+								LoweringBasics.site_items(site, ShapesKeptAfter(shapes), |_| Lowering.planned_items(ShapesKeptAfter(shapes))),
+							)
+						}
 					}
 					_ => lowered_base
 				}
@@ -4481,6 +4512,26 @@ code_walk = |
 						.concat(store_tested.statements)
 						.concat(lowered.statements)
 				}
+				made_before = [
+					if valued.converted.is_empty() {
+						[]
+					} else {
+						[IntegersConverted(valued.converted)]
+					},
+					if valued.truncated.is_empty() {
+						[]
+					} else {
+						[IntegersTruncated(valued.truncated)]
+					},
+					if valued.values.is_empty() {
+						[]
+					} else {
+						[ValuesMade(valued.values)]
+					},
+				].join()
+				here = { met: $met, own: [made_before, store_tested.plans, lowered.plans].join() }
+				settled_plans_held(walking, { at, plans: here })
+				$plans = $plans.insert(at, here)
 				# What the instruction's jump sends: what falls, less what only the
 				# falling way proved (`IndexLowering.fall_through_checks`).
 				jumping = match lowered.falls {
@@ -4612,7 +4663,7 @@ code_walk = |
 							)?
 							spent = match walking {
 								Analysing(analysing) => analysing.spent.contains(target)
-								Emitting(lines) => {
+								Emitting({ lines, plans: _ }) => {
 									back = lines.get(target) ?? crash "Lowering.code_walk: a head"
 									back.spent
 								}
@@ -4652,6 +4703,13 @@ code_walk = |
 	}
 	statements =
 		if emit {
+			# The code the emitters wrote as the walk went is the code the
+			# settled analysis's plans emit (ONE_WALK.md, lane 2).
+			# Neither a statement nor a plan has `==`, so they are held by their
+			# inspected text.
+			if Str.inspect(planned_body(context, { count: code.ops.len(), plans: $plans })) != Str.inspect($body) {
+				crash "Lowering.code_walk: the code written is the code its plans emit"
+			}
 			entry_items(context, { code, frame_bytes, entered }).concat($body)
 		} else {
 			[]
@@ -4698,10 +4756,42 @@ code_walk = |
 				reads: $reads,
 			},
 			statements,
+			plans: $plans,
 		}),
 		reads: $reads,
 		marks: $marks,
 	})
+}
+
+## In the walk that writes, the plans of the instruction at `at` held to
+## those the settled analysis's walk made there: a settled code walks as its
+## last walk did (ONE_WALK.md, lane 2).
+settled_plans_held : Walking, { at : U64, plans : InstructionPlans } -> {}
+settled_plans_held = |walking, { at, plans }|
+	match walking {
+		Analysing(_) => {}
+		Emitting({ lines: _, plans: settled }) =>
+			if Str.inspect(settled.get(at)) != Str.inspect(Ok(plans)) {
+				crash "Lowering.code_walk: instruction ${at.to_str()} is planned as the settled walk planned it"
+			}
+	}
+
+## A code's body emitted from its plans alone: each instruction's plans
+## met before its label, its label, then its own.
+planned_body : LoweringBasics.Context, { count : U64, plans : Dict(U64, InstructionPlans) } -> List(Assembly.Statement)
+planned_body = |context, { count, plans }| {
+	var $body = []
+	for at in 0..<count {
+		{ met, own } = plans.get(at) ?? crash "Lowering.planned_body: an instruction's plans"
+		for plan in met {
+			$body = $body.concat(Lowering.planned_items(plan))
+		}
+		$body = $body.append(Mark(LoweringBasics.place_label(context, at)))
+		for plan in own {
+			$body = $body.concat(Lowering.planned_items(plan))
+		}
+	}
+	$body
 }
 
 ## What a settled code's statements are written from: its last walk's
@@ -4715,6 +4805,9 @@ Emission : {
 	demoted : List(U64),
 	thresholds : List(I64),
 	spent : List(U64),
+	# The settled walk's plans, by place, which the walk that writes
+	# reaches again (`code_walk`).
+	plans : Dict(U64, InstructionPlans),
 }
 
 ## What x86 writes a settled code with beside its IR (`Intermediate.Code`'s
@@ -4725,6 +4818,7 @@ WrittenWith : {
 	frames : FramePlans,
 	setup : WalkSetup,
 	promotion : Promotion,
+	plans : Dict(U64, InstructionPlans),
 }
 
 ## The settled functions' statements, each with its frame traffic that
