@@ -993,7 +993,9 @@ function mesh_sphere(around, rings) {
 	return faces;
 }
 function mesh_push_sphere_point(face, lat, lon) {
-	face.push(0.5 * math_cos(lat) * math_cos(lon), 0.5 * math_sin(lat), 0.5 * math_cos(lat) * math_sin(lon));
+	face.push(0.5 * math_cos(lat) * math_cos(lon));
+	face.push(0.5 * math_sin(lat));
+	face.push(0.5 * math_cos(lat) * math_sin(lon));
 }
 function mesh_cylinder(around, top) {
 	var faces = [];
@@ -1005,8 +1007,10 @@ function mesh_cylinder(around, top) {
 		var x0 = 0.5 * math_cos(b0), z0 = 0.5 * math_sin(b0), x1 = 0.5 * math_cos(b1), z1 = 0.5 * math_sin(b1);
 		if (top > 0) faces.push([x0, -0.5, z0, x1, -0.5, z1, x1 * top, 0.5, z1 * top, x0 * top, 0.5, z0 * top]);
 		else faces.push([x0, -0.5, z0, x1, -0.5, z1, 0, 0.5, 0]);
-		cap_bottom.push(x0, -0.5, z0);
-		if (top > 0) cap_top.push(x0 * top, 0.5, z0 * top);
+		cap_bottom.push(x0);
+		cap_bottom.push(-0.5);
+		cap_bottom.push(z0);
+		if (top > 0) { cap_top.push(x0 * top); cap_top.push(0.5); cap_top.push(z0 * top); }
 	}
 	faces.push(cap_bottom);
 	if (top > 0) faces.push(cap_top);
@@ -1042,10 +1046,12 @@ function clip_near(view) {
 		var j = (i + 1) % n;
 		var az = view[3 * i + 2];
 		var bz = view[3 * j + 2];
-		if (az >= NEAR) out.push(view[3 * i], view[3 * i + 1], az);
+		if (az >= NEAR) { out.push(view[3 * i]); out.push(view[3 * i + 1]); out.push(az); }
 		if ((az >= NEAR) !== (bz >= NEAR)) {
 			var s = (NEAR - az) / (bz - az);
-			out.push(view[3 * i] + (view[3 * j] - view[3 * i]) * s, view[3 * i + 1] + (view[3 * j + 1] - view[3 * i + 1]) * s, NEAR);
+			out.push(view[3 * i] + (view[3 * j] - view[3 * i]) * s);
+			out.push(view[3 * i + 1] + (view[3 * j + 1] - view[3 * i + 1]) * s);
+			out.push(NEAR);
 		}
 	}
 	return out;
@@ -1072,7 +1078,8 @@ function emit_polygon(cam, world, colour, alpha, add, layer, out) {
 	for (var k = 0; k < clipped.length; k += 3) {
 		var sx = cam.width / 2 + clipped[k] * cam.focal / clipped[k + 2];
 		var sy = cam.height / 2 - clipped[k + 1] * cam.focal / clipped[k + 2];
-		pts.push(sx, sy);
+		pts.push(sx);
+		pts.push(sy);
 		if (sx >= 0) off_left = false;
 		if (sx <= cam.width) off_right = false;
 		if (sy >= 0) off_top = false;
@@ -1147,7 +1154,8 @@ function emit_particle(cam, p, out) {
 	var pts = [];
 	for (var k = 0; k < 8; k++) {
 		var a = Math.PI * k / 4;
-		pts.push(cx + radius * math_cos(a), cy + radius * math_sin(a));
+		pts.push(cx + radius * math_cos(a));
+		pts.push(cy + radius * math_sin(a));
 	}
 	out.push({ pts: pts, r: tone(p.r), g: tone(p.g), b: tone(p.b), a: Math.max(0, Math.min(1, p.a * (p.blend === BLEND_ADD ? 1 : SPRITE_SOFTEN))), add: p.blend === BLEND_ADD ? 1 : 0, layer: LAYER_SCENE, depth: v.z });
 }
@@ -1212,7 +1220,7 @@ function emit_ground(cam, light, out) {
 				CAMP_HEARTH.x + r1 * math_cos(b0), 0, CAMP_HEARTH.z + r1 * math_sin(b0),
 				CAMP_HEARTH.x + r1 * math_cos(b1), 0, CAMP_HEARTH.z + r1 * math_sin(b1),
 			];
-			if (r0 > 0) world.push(CAMP_HEARTH.x + r0 * math_cos(b1), 0, CAMP_HEARTH.z + r0 * math_sin(b1));
+			if (r0 > 0) { world.push(CAMP_HEARTH.x + r0 * math_cos(b1)); world.push(0); world.push(CAMP_HEARTH.z + r0 * math_sin(b1)); }
 			var mid = (r0 + r1) / 2;
 			var bm = (b0 + b1) / 2;
 			var c = vec3(CAMP_HEARTH.x + mid * math_cos(bm), 0, CAMP_HEARTH.z + mid * math_sin(bm));

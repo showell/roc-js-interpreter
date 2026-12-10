@@ -112,7 +112,8 @@ function emit_view(cam: Cam, count: i64, colour: Rgb, alpha: number, add: i32, l
 	for (let c: i64 = 0; c < clipped; c++) {
 		const sx: number = cam.width / 2 + CLIP_X[c] * cam.focal / CLIP_Z[c];
 		const sy: number = cam.height / 2 - CLIP_Y[c] * cam.focal / CLIP_Z[c];
-		pts.push(sx, sy);
+		pts.push(sx);
+		pts.push(sy);
 		if (sx >= 0) off_left = false;
 		if (sx <= cam.width) off_right = false;
 		if (sy >= 0) off_top = false;

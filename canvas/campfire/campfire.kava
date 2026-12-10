@@ -858,7 +858,8 @@ function emit_particle(cam: Cam, p: Particle, out: Polygon[]): void {
 	const pts: number[] = [];
 	for (let k: number = 0; k < 8; k++) {
 		const a: number = Math.PI * k / 4;
-		pts.push(cx + radius * math_cos(a), cy + radius * math_sin(a));
+		pts.push(cx + radius * math_cos(a));
+		pts.push(cy + radius * math_sin(a));
 	}
 	const soften: number = p.blend === BLEND_ADD ? 1 : SPRITE_SOFTEN;
 	const add: i32 = p.blend === BLEND_ADD ? 1 : 0;

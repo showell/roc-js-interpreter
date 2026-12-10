@@ -422,7 +422,8 @@ function blob(out, cx, cy, rx, ry, sides, colour, alpha, layer, add) {
 	const pts = [];
 	for (let k = 0; k < sides; k++) {
 		const ang = 2 * Math.PI * k / sides;
-		pts.push(cx + rx * math_cos(ang), cy + ry * math_sin(ang));
+		pts.push(cx + rx * math_cos(ang));
+		pts.push(cy + ry * math_sin(ang));
 	}
 	emit(out, pts, colour, alpha, layer, add);
 }
@@ -446,7 +447,8 @@ const TIPS = [0.13, 0.3, 0.34, 0.23, 0.5, 0.16, 0.66, 0.23, 0.87, 0.3];
 function placed(shape, x, y, size, k) {
 	const pts = [];
 	for (let i = 0; i < shape.length; i += 2) {
-		pts.push(x + size * (0.5 + (shape[i] - 0.5) * k), y + size * (0.5 + (shape[i + 1] - 0.5) * k));
+		pts.push(x + size * (0.5 + (shape[i] - 0.5) * k));
+		pts.push(y + size * (0.5 + (shape[i + 1] - 0.5) * k));
 	}
 	return pts;
 }

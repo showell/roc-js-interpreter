@@ -86,7 +86,7 @@ function demo_badge(right, top, out) {
 	const cx = x + pad + dot / 2;
 	const cy = top + h / 2;
 	const disc = [];
-	for (let i = 0; i < 8; i++) disc.push(cx + dot / 2 * DEMO_RING_X[i], cy + dot / 2 * DEMO_RING_Y[i]);
+	for (let i = 0; i < 8; i++) { disc.push(cx + dot / 2 * DEMO_RING_X[i]); disc.push(cy + dot / 2 * DEMO_RING_Y[i]); }
 	out.push({ pts: disc, r: 255, g: 255, b: 255, a: 1, add: 0, layer: 2, depth: 0 });
 	font_draw("REPLAY", x + pad + dot + gap, top + (h - CELL_CAP) / 2, demo_style(CELL_CAP, 0, CELL_SPACING, DEMO_WHITE, 2), out);
 	const faint = demo_style(small, 0, CELL_SPACING, DEMO_WHITE, 2);

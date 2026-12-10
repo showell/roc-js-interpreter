@@ -283,7 +283,7 @@ type Play = {
 // numbers a key (an item read of an array of arrays is refused).
 function who(name: string, team: string, path: number[][], does: Does): Player {
 	const flat: number[] = [];
-	for (const key of path) flat.push(key[0], key[1], key[2]);
+	for (const key of path) { flat.push(key[0]); flat.push(key[1]); flat.push(key[2]); }
 	return { name: name, team: team, path: flat, does: does, index: 0, jogs: false, jog_from: 0, jog: [], phases: [] };
 }
 function push(from: string, to: string, at: number): Push { return { from: from, to: to, at: at }; }
@@ -417,11 +417,15 @@ function lined_up(s: Play): void {
 		const ramp: number = 0.5 * J.speed;
 		p.jog_from = go;
 		p.jogs = true;
-		p.path.push(L.at, x, z);
+		p.path.push(L.at);
+		p.path.push(x);
+		p.path.push(z);
 		p.jog = [go, x, z];
 		for (let k: number = 1; k <= 17; k += 2) {
 			const run: number = ramp + J.speed * (k - 1);
-			p.jog.push(go + k, x + dir.x * run, z + dir.z * run);
+			p.jog.push(go + k);
+			p.jog.push(x + dir.x * run);
+			p.jog.push(z + dir.z * run);
 		}
 		i++;
 	}
@@ -485,11 +489,13 @@ function emit_stinger(u: number, width: number, height: number, out: Polygon[]):
 	const patch: number[] = [];
 	for (let j: number = 0; j < 16; j++) {
 		const a: number = spin + 2 * Math.PI * j / 16;
-		disc.push(cx + r * math_cos(a), cy + r * math_sin(a));
+		disc.push(cx + r * math_cos(a));
+		disc.push(cy + r * math_sin(a));
 	}
 	for (let m: number = 0; m < 5; m++) {
 		const b: number = spin + 2 * Math.PI * m / 5;
-		patch.push(cx + 0.42 * r * math_cos(b), cy + 0.42 * r * math_sin(b));
+		patch.push(cx + 0.42 * r * math_cos(b));
+		patch.push(cy + 0.42 * r * math_sin(b));
 	}
 	out.push({ pts: disc, r: 240, g: 240, b: 236, a: show, add: 0, layer: LAYER_WIPE, depth: 2 });
 	out.push({ pts: patch, r: 14, g: 14, b: 18, a: show, add: 0, layer: LAYER_WIPE, depth: 1 });
@@ -512,7 +518,8 @@ function gfx_dot(cx: number, cy: number, radius: number, r: number, g: number, b
 	const pts: number[] = [];
 	for (let j: number = 0; j < 12; j++) {
 		const angle: number = 2 * Math.PI * j / 12;
-		pts.push(cx + radius * math_cos(angle), cy + radius * math_sin(angle));
+		pts.push(cx + radius * math_cos(angle));
+		pts.push(cy + radius * math_sin(angle));
 	}
 	out.push({ pts: pts, r: r, g: g, b: b, a: a, add: 0, layer: LAYER_GRAPHICS, depth: 0 });
 }
@@ -1520,7 +1527,8 @@ function pitch_ground(cam: Cam, out: Polygon[]): void {
 	const xs: number[] = [-40, -34, -17, 0, 17, 34, 60, 300];
 	const zs: number[] = [-7, 0];
 	for (let z: number = 5.5; z < 61; z += 5.5) zs.push(z);
-	zs.push(110, 300);
+	zs.push(110);
+	zs.push(300);
 	// Behind the goal line past the end stand, where the camera looks down.
 	flat_quad(cam, 28, -300, 300, -7, 0, RUN_OFF, LAYER_GROUND, out);
 	for (let i: i64 = 0; i < xs.length - 1; i++) {

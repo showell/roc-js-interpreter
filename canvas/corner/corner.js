@@ -360,7 +360,9 @@ function mesh_sphere(around, rings) {
 	return faces;
 }
 function mesh_push_sphere_point(face, lat, lon) {
-	face.push(0.5 * math_cos(lat) * math_cos(lon), 0.5 * math_sin(lat), 0.5 * math_cos(lat) * math_sin(lon));
+	face.push(0.5 * math_cos(lat) * math_cos(lon));
+	face.push(0.5 * math_sin(lat));
+	face.push(0.5 * math_cos(lat) * math_sin(lon));
 }
 function mesh_cylinder(around, top) {
 	let faces = [];
@@ -372,8 +374,10 @@ function mesh_cylinder(around, top) {
 		let x0 = 0.5 * math_cos(b0), z0 = 0.5 * math_sin(b0), x1 = 0.5 * math_cos(b1), z1 = 0.5 * math_sin(b1);
 		if (top > 0) faces.push([x0, -0.5, z0, x1, -0.5, z1, x1 * top, 0.5, z1 * top, x0 * top, 0.5, z0 * top]);
 		else faces.push([x0, -0.5, z0, x1, -0.5, z1, 0, 0.5, 0]);
-		cap_bottom.push(x0, -0.5, z0);
-		if (top > 0) cap_top.push(x0 * top, 0.5, z0 * top);
+		cap_bottom.push(x0);
+		cap_bottom.push(-0.5);
+		cap_bottom.push(z0);
+		if (top > 0) { cap_top.push(x0 * top); cap_top.push(0.5); cap_top.push(z0 * top); }
 	}
 	faces.push(cap_bottom);
 	if (top > 0) faces.push(cap_top);
@@ -407,10 +411,12 @@ function clip_near(view) {
 		let j = (i + 1) % n;
 		let az = view[3 * i + 2];
 		let bz = view[3 * j + 2];
-		if (az >= NEAR) out.push(view[3 * i], view[3 * i + 1], az);
+		if (az >= NEAR) { out.push(view[3 * i]); out.push(view[3 * i + 1]); out.push(az); }
 		if ((az >= NEAR) !== (bz >= NEAR)) {
 			let s = (NEAR - az) / (bz - az);
-			out.push(view[3 * i] + (view[3 * j] - view[3 * i]) * s, view[3 * i + 1] + (view[3 * j + 1] - view[3 * i + 1]) * s, NEAR);
+			out.push(view[3 * i] + (view[3 * j] - view[3 * i]) * s);
+			out.push(view[3 * i + 1] + (view[3 * j + 1] - view[3 * i + 1]) * s);
+			out.push(NEAR);
 		}
 	}
 	return out;
@@ -437,7 +443,8 @@ function emit_polygon(cam, world, colour, alpha, add, layer, out) {
 	for (let k = 0; k < clipped.length; k += 3) {
 		let sx = cam.width / 2 + clipped[k] * cam.focal / clipped[k + 2];
 		let sy = cam.height / 2 - clipped[k + 1] * cam.focal / clipped[k + 2];
-		pts.push(sx, sy);
+		pts.push(sx);
+		pts.push(sy);
 		if (sx >= 0) off_left = false;
 		if (sx <= cam.width) off_right = false;
 		if (sy >= 0) off_top = false;
@@ -824,11 +831,13 @@ function emit_stinger(u, width, height, out) {
 	let patch = [];
 	for (let j = 0; j < 16; j++) {
 		let a = spin + 2 * Math.PI * j / 16;
-		disc.push(cx + r * math_cos(a), cy + r * math_sin(a));
+		disc.push(cx + r * math_cos(a));
+		disc.push(cy + r * math_sin(a));
 	}
 	for (let m = 0; m < 5; m++) {
 		let b = spin + 2 * Math.PI * m / 5;
-		patch.push(cx + 0.42 * r * math_cos(b), cy + 0.42 * r * math_sin(b));
+		patch.push(cx + 0.42 * r * math_cos(b));
+		patch.push(cy + 0.42 * r * math_sin(b));
 	}
 	out.push({ pts: disc, r: 240, g: 240, b: 236, a: show, add: 0, layer: LAYER_WIPE, depth: 2 });
 	out.push({ pts: patch, r: 14, g: 14, b: 18, a: show, add: 0, layer: LAYER_WIPE, depth: 1 });
@@ -853,7 +862,8 @@ function gfx_dot(cx, cy, radius, r, g, b, a, out) {
 	let pts = [];
 	for (let j = 0; j < 12; j++) {
 		let angle = 2 * Math.PI * j / 12;
-		pts.push(cx + radius * math_cos(angle), cy + radius * math_sin(angle));
+		pts.push(cx + radius * math_cos(angle));
+		pts.push(cy + radius * math_sin(angle));
 	}
 	out.push({ pts: pts, r: r, g: g, b: b, a: a, add: 0, layer: LAYER_GRAPHICS, depth: 0 });
 }
@@ -1785,7 +1795,8 @@ function pitch_ground(cam, out) {
 	let xs = [-40, -34, -17, 0, 17, 34, 60, 300];
 	let zs = [-7, 0];
 	for (let z = 5.5; z < 61; z += 5.5) zs.push(z);
-	zs.push(110, 300);
+	zs.push(110);
+	zs.push(300);
 	// Behind the goal line past the end stand, where the camera looks down.
 	flat_quad(cam, 28, -300, 300, -7, 0, RUN_OFF, LAYER_GROUND, out);
 	for (let i = 0; i < xs.length - 1; i++) {
@@ -1944,7 +1955,9 @@ function emit_blob(cam, at, height, radius, out) {
 	let world = [];
 	for (let k = 0; k < 10; k++) {
 		let a = 2 * Math.PI * k / 10;
-		world.push(cx + r * math_cos(a), 0.015, cz + 0.8 * r * math_sin(a));
+		world.push(cx + r * math_cos(a));
+		world.push(0.015);
+		world.push(cz + 0.8 * r * math_sin(a));
 	}
 	let dark = rgb(0, 0, 0);
 	emit_polygon(cam, world, dark, Math.max(0.05, 0.32 - 0.12 * lift), 0, LAYER_SHADOW, out);
