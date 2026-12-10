@@ -1,0 +1,175 @@
+-- tools/callgrind_names.shale: callgrind run on a Roc-built program, and its
+-- rows named as the Roc source names them. A library: tools/profile.shale
+-- and tools/compile_cost.shale `use` it, beside tools/elf_loads.shale,
+-- whose `elf_readable_copy` is the copy it runs. tools/profile.shale's header says what to
+-- trust of the rows and how the names are read (the patched copy, the
+-- DWARF's subprograms, the two limits).
+
+const CALLGRIND_WANT = "profile: valgrind's callgrind, callgrind_annotate, sha256sum and readelf read a Roc-built binary"
+const CALLGRIND_SCRATCH = "build:scratch/profiling"
+
+-- `copy` (a real path, tools/elf_loads.shale's `elf_readable_copy` of the
+-- program) run with `args` under callgrind, its profile written to `cg` (a
+-- real path), niced, under one slot of the box's heavy lock (the
+-- prelude's `heavy_lock`), so it waits for another heavy run rather than
+-- fight it. Stops unless the program exits 0. Gives the run.
+function callgrind_run(who, copy, args, cg, label, nice)
+  local argv = {"valgrind", "--tool=callgrind", "--dump-instr=no", "--collect-jumps=no", "--callgrind-out-file=" .. cg, copy}
+  for a in args do push(argv, a) end
+  local held = heavy_lock(who)
+  local r = run(argv, {timeout_ms = 1500000, cpu_budget_ms = 1200000, stage = "callgrind " .. label, tail = 8, want = CALLGRIND_WANT, nice = nice})
+  heavy_unlock(held)
+  if r.ended ~= "exit" or r.code ~= 0 then fail(who .. ": the program under callgrind ended " .. r.ended .. " " .. get(r, "code", -1) .. ":\n" .. r.out) end
+  return r
+end
+
+-- A hex number as readelf prints one (`0x1f`, or `0`).
+function hex_value(s)
+  local t = trim(s)
+  if starts_with(t, "0x") then t = sub(t, 3) end
+  local n = 0
+  for i = 1, #t do n = n * 16 + (find("0123456789abcdef", sub(t, i, i)) - 1) end
+  return n
+end
+
+-- Each line program's file table, by its offset in .debug_line:
+-- `offset -> {index -> file name}`. Roc names each file for its module
+-- (`Lower`, `JsToWasm`).
+function line_files(exe)
+  local r = run({"readelf", "--debug-dump=rawline", exe}, {timeout_ms = 120000, tail = 3000000, re = "^  Offset:|^  [0-9]+\t[0-9]+\t", want = CALLGRIND_WANT})
+  local out = {}
+  local at = nil
+  for l in lines(r.out) do
+    local o = re_find(l, "^  Offset:\\s+(\\S+)")
+    if o ~= nil then
+      at = tostring(hex_value(o.groups[1]))
+      out[at] = {}
+    else
+      local f = re_find(l, "^  ([0-9]+)\t[0-9]+\t[0-9]+\t[0-9]+\t(\\S+)")
+      if f ~= nil and at ~= nil then out[at][f.groups[1]] = f.groups[2] end
+    end
+  end
+  return out
+end
+
+function note_subprogram(cur, coded, bare, files)
+  if not has_key(cur, "linkage") or not has_key(cur, "name") then return nil end
+  local into = bare
+  if get(cur, "low", "0") ~= "0" then into = coded end
+  if not has_key(into, cur.linkage) then into[cur.linkage] = {names = {}, modules = {}, line = get(cur, "line", "")} end
+  local d = into[cur.linkage]
+  local module = "?"
+  local file_names = get(files, cur.stmt, nil)
+  if file_names ~= nil then module = get(file_names, get(cur, "file", "?"), "?") end
+  push(d.names, cur.name)
+  push(d.modules, module)
+  return nil
+end
+
+-- roc__p<hash> -> `{names, modules, line}`, from the DWARF's subprograms:
+-- the Roc names of the subprograms with code that carry it, and the modules
+-- they are declared in (`DW_AT_decl_file` in its unit's file table; a
+-- unit's own name is not its functions' module). A subprogram with no code
+-- (low_pc 0) is used only for a hash no subprogram with code carries.
+function roc_names(exe)
+  local files = line_files(exe)
+  local r = run({"readelf", "--debug-dump=info", exe}, {timeout_ms = 120000, tail = 3000000, re = "DW_TAG_|DW_AT_name|DW_AT_linkage_name|DW_AT_decl_line|DW_AT_decl_file|DW_AT_low_pc|DW_AT_stmt_list", want = CALLGRIND_WANT})
+  local coded = {}
+  local bare = {}
+  local stmt = "?"
+  local cur = {}
+  for l in lines(r.out) do
+    if find(l, "DW_TAG_") ~= nil then
+      note_subprogram(cur, coded, bare, files)
+      cur = {}
+      if find(l, "DW_TAG_compile_unit") ~= nil then cur.unit = true end
+    else
+      local m = re_find(l, "(DW_AT_[a-z_]+)\\s*: (.*)$")
+      if m ~= nil then
+        local key = m.groups[1]
+        local val = trim(m.groups[2])
+        if key == "DW_AT_stmt_list" and has_key(cur, "unit") then stmt = tostring(hex_value(val))
+        elseif key == "DW_AT_name" and not has_key(cur, "unit") then cur.name = val
+        elseif key == "DW_AT_linkage_name" then
+          cur.linkage = val
+          cur.stmt = stmt
+        elseif key == "DW_AT_decl_file" then cur.file = val
+        elseif key == "DW_AT_decl_line" then cur.line = val
+        elseif key == "DW_AT_low_pc" then cur.low = val
+        end
+      end
+    end
+  end
+  note_subprogram(cur, coded, bare, files)
+  for k in keys(bare) do
+    if not has_key(coded, k) then coded[k] = bare[k] end
+  end
+  return coded
+end
+
+-- A callgrind function name as a Roc name (tools/profile.shale's header,
+-- "The names").
+function roc_name_of(fn0, names)
+  local fn = fn0
+  local rec = re_find(fn0, "^(.*)'[0-9]+$")
+  if rec ~= nil then fn = rec.groups[1] end
+  local d = get(names, fn, nil)
+  if d == nil then
+    local m = re_find(fn, "^(roc__[a-z_0-9]+)_[0-9a-f]{32}$")
+    if m ~= nil then return m.groups[1] end
+    return fn
+  end
+  local n = d.names[1]
+  local modules = unique(d.modules)
+  if #unique(d.names) > 1 then return join(unique(d.names), " | ") .. " (in " .. #modules .. " modules)" end
+  if #modules > 1 then return n .. " (in " .. #modules .. " modules)" end
+  if d.modules[1] ~= "?" and (find(n, ".") == nil or starts_with(n, "boxy.")) then n = d.modules[1] .. ":" .. n end
+  if d.line ~= "" and (ends_with(n, "lambda") or ends_with(n, "method_entry") or ends_with(n, "template")) then n = n .. "@" .. d.line end
+  return n
+end
+
+-- callgrind_annotate's rows, `{count, fn}`, and the total.
+function annotate(who, cg, inclusive)
+  local r = must(run({"callgrind_annotate", "--inclusive=" .. inclusive, "--threshold=100", cg}, {timeout_ms = 300000, whole = 30000000, want = CALLGRIND_WANT}))
+  local rows = {}
+  local total = 0
+  for l in lines(r.out) do
+    local m = re_find(l, "^\\s*([0-9,]+) \\(\\s*[0-9.]+%\\)\\s+(\\S+)")
+    if m ~= nil then
+      local count = tonumber(join(split(m.groups[1], ","), ""))
+      local fn = m.groups[2]
+      if fn == "PROGRAM" then total = count
+      else
+        local parts = split(fn, ":")
+        push(rows, {count = count, fn = parts[#parts]})
+      end
+    end
+  end
+  if total == 0 then fail(who .. ": callgrind_annotate gave no PROGRAM total for " .. cg) end
+  return {rows = rows, total = total}
+end
+
+-- How many times each function was called, by Roc name: the `(Nx)` of each
+-- caller line (`<`) of callgrind_annotate's caller tree, summed over the
+-- function's callers and its specialisations. A recursive call counts too.
+function call_counts(cg, names)
+  local r = must(run({"callgrind_annotate", "--tree=caller", "--inclusive=no", "--threshold=100", cg}, {timeout_ms = 300000, whole = 400000000, want = CALLGRIND_WANT}))
+  local out = {}
+  local pending = 0
+  for l in lines(r.out) do
+    local c = re_find(l, "^\\s*[0-9,]+ \\(\\s*[0-9.]+%\\)\\s+<\\s+\\S+ \\(([0-9,]+)x\\)")
+    if c ~= nil then
+      pending = pending + tonumber(join(split(c.groups[1], ","), ""))
+    else
+      local h = re_find(l, "^\\s*[0-9,]+ \\(\\s*[0-9.]+%\\)\\s+\\*\\s+(\\S+)")
+      if h ~= nil then
+        local parts = split(h.groups[1], ":")
+        incr(out, roc_name_of(parts[#parts], names), pending)
+        pending = 0
+      end
+    end
+  end
+  return out
+end
+
+function permille(n, total) return (n * 1000 // total) end
