@@ -166,6 +166,38 @@ RuntimePosts :: [].{
 		),
 	]
 
+	## The statements of `parts`: each own part's, then each unit kept's
+	## segments from the one it is kept from, the mark that starts each
+	## segment from the second to the `dropped`th taken out (a unit of data's
+	## opening labels Jumps took out).
+	statements_of : List(RuntimePosts.CodePart) -> List(Assembly.Statement)
+	statements_of = |parts| {
+		var $out = []
+		for part in parts {
+			match part {
+				Own(statements) => {
+					$out = $out.concat(statements)
+				}
+				Kept({ unit, from, dropped }) => {
+					segments = RuntimePosts.done_segments.get(unit) ?? crash "RuntimePosts: a unit"
+					var $place = from
+					while $place < segments.len() {
+						segment = segments.get($place) ?? crash "RuntimePosts: a segment"
+						$out = $out.concat(
+							if $place >= 1 and $place <= dropped {
+								segment.drop_first(1)
+							} else {
+								segment
+							},
+						)
+						$place = $place + 1
+					}
+				}
+			}
+		}
+		$out
+	}
+
 	## Each unit's segments' statements after every pass, in the runtime's
 	## order: what a compile keeps of a unit done once, from a segment on
 	## (RuntimeBytes encodes them once).
@@ -1691,46 +1723,35 @@ trial_posts = |{ program_statements, tail_statements, passed }| {
 	)?
 
 	# The program's code, the units as they stand or as they were passed
-	# with it, then the tail.
-	# The parts: own statements gathered until a unit done once is kept.
-	code = LoopRotation.loops_rotated(second_cut.code_statements)
-	var $out = code
+	# with it, then the tail, as parts: own statements gathered until a unit
+	# done once is kept; the statements are the parts' (`statements_of`).
 	var $parts = []
-	var $gathered = code
+	var $gathered = LoopRotation.loops_rotated(second_cut.code_statements)
 	for at in units_standing(passed_units, second.standing) {
 		unit = units.get(at) ?? crash "RuntimePosts.trial_posts: a unit"
 		if passed.contains(at) {
-			passed_statements = second_cut.passed.get(at) ?? []
-			$out = $out.concat(passed_statements)
-			$gathered = $gathered.concat(passed_statements)
+			$gathered = $gathered.concat(second_cut.passed.get(at) ?? [])
 		} else {
 			if !$gathered.is_empty() {
 				$parts = $parts.append(Own($gathered))
 				$gathered = []
 			}
-			if unit.code {
-				from = place_of(second.standing, at)
-				$parts = $parts.append(Kept({ unit: at, from, dropped: 0 }))
-				for segment in segments_from(unit, from) {
-					$out = $out.concat(segment.done)
+			# A unit of data keeps its data from its first segment; the
+			# opening labels Jumps took out go.
+			kept = if unit.code {
+				{
+					unit: at,
+					from: place_of(second.standing, at),
+					dropped: 0,
 				}
 			} else {
-				# A unit of data keeps its data; the opening labels Jumps took
-				# out (each the mark that starts a segment past the first) go,
-				# which leaves its bytes as they are.
-				dropped = dropped_of(second.standing, at)
-				$parts = $parts.append(Kept({ unit: at, from: 0, dropped }))
-				for place in 0..<unit.segments.len() {
-					segment = unit.segments.get(place) ?? crash "RuntimePosts: a data segment"
-					$out = $out.concat(
-						if place >= 1 and place <= dropped {
-							segment.done.drop_first(1)
-						} else {
-							segment.done
-						},
-					)
+				{
+					unit: at,
+					from: 0,
+					dropped: dropped_of(second.standing, at),
 				}
 			}
+			$parts = $parts.append(Kept(kept))
 		}
 	}
 	tail = second_cut.tail_statements.drop_if(is_tail_mark)
@@ -1740,7 +1761,7 @@ trial_posts = |{ program_statements, tail_statements, passed }| {
 	} else {
 		$parts.append(Own(last_own))
 	}
-	Ok({ statements: $out.concat(tail), parts })
+	Ok({ statements: RuntimePosts.statements_of(parts), parts })
 }
 
 ## Whether what the own statements' walks found read at the labels of the

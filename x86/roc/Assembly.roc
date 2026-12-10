@@ -91,15 +91,22 @@ Assembly :: [].{
 					$bytes = Assembly.patch_field($bytes, { reference, target })
 				}
 				Err(_) => {
-					# The first unknown rel32's label, else the first unknown
-					# distance's.
 					unknown = references.drop_if(|marked| marks.contains(marked.label))
-					first = unknown.find_first(|field| field.kind == Rel32) ?? reference
-					return Err(UnknownLabel(first.label))
+					return Err(UnknownLabel(Assembly.unknown_label(unknown)))
 				}
 			}
 		}
 		Ok({ bytes: $bytes, marks })
+	}
+
+	## The label a refusal names among `unknown_fields`, those naming a label
+	## no statement marks, in the statements' order: the first rel32's, else
+	## the first distance's (`laid_out`'s rule, and RuntimeBytes').
+	unknown_label : List(Assembly.Reference) -> Str
+	unknown_label = |unknown_fields| {
+		rel32 = unknown_fields.find_first(|field| field.kind == Rel32)
+		first = rel32 ?? (unknown_fields.first() ?? crash "Assembly.unknown_label: no field")
+		first.label
 	}
 
 	## A field that names a label: a rel32 (a jump's, a call's, a `lea`'s)
@@ -181,11 +188,11 @@ Assembly :: [].{
 				field = X86.append_little_endian([], { value: distance, size: 8 })
 				var $out = bytes
 				for i in 0..<8 {
-					byte = field.get(i) ?? crash "Assembly.patched: a distance has eight bytes"
+					byte = field.get(i) ?? crash "Assembly.patch_field: eight bytes"
 					$out = $out.set(
 						reference.at + i,
 						byte,
-					) ?? crash "Assembly.patched: the distance lies inside the code"
+					) ?? crash "Assembly.patch_field: inside the code"
 				}
 				$out
 			}

@@ -369,7 +369,7 @@ executable_hex = |code| code.map_ok(|bytes| X86.hex_text(Elf.executable(bytes)))
 
 ## A program's code from its lowering's parts, the runtime's units done
 ## once copied as js-x86 was built (RuntimeBytes.code_of_parts): the bytes
-## `code_of` makes of its statements, or why it has none.
+## `laid_of` makes of its statements, or why it has none (its words).
 code_placed : Lowering.ProgramLowered -> Try(List(U8), Str)
 code_placed = |lowered|
 	match RuntimeBytes.code_of_parts(lowered.parts) {
