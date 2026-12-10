@@ -8,7 +8,7 @@
 ## to Roc's answers, and kava's checked mode (`$kava_pow` in
 ## KavaTypingEdits.helpers) is its JavaScript twin. It is pure, and imports
 ## no backend's module, so each reads one copy.
-import IntegerSlots
+import kava.KavaTypes
 import QuotientRange
 
 IntegerPower :: [].{
@@ -99,7 +99,7 @@ IntegerPower :: [].{
 ## past a square it never makes (2^31 - 1 isn't a power, so (-2)^31, whose
 ## last square would be 2^32).
 expect {
-	i32 = IntegerSlots.int32_range
+	i32 = KavaTypes.i32_range
 	powers = [
 		IntegerPower.power({
 			base: 2,

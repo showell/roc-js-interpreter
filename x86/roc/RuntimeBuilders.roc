@@ -10,6 +10,7 @@
 ## names and uses these builders too: a module they all import, and that
 ## imports none of them, is the one place the builders can live without
 ## a cycle.
+import kava.KavaTypes
 import Assembly
 import Boxing
 import Emit
@@ -446,10 +447,10 @@ RuntimeBuilders :: [].{
 			Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
 			Emit.jcc(P, label),
 			Emit.jcc(Ne, label),
-			Emit.imm(Rcx, 9007199254740992),
+			Emit.imm(Rcx, KavaTypes.exact_double_limit),
 			Emit.cmp(to, Rcx),
 			Emit.jcc(G, label),
-			Emit.imm(Rcx, -9007199254740992),
+			Emit.imm(Rcx, 0 - KavaTypes.exact_double_limit),
 			Emit.cmp(to, Rcx),
 			Emit.jcc(L, label),
 		]
@@ -466,14 +467,14 @@ RuntimeBuilders :: [].{
 		Emit.zero(reg),
 		Instruction(Ucomisd({ left: Xmm0, right: Xmm0 })),
 		Emit.jcc(P, label),
-		Emit.imm(Rcx, RuntimeBuilders.double_bits(9007199254740992.0)),
+		Emit.imm(Rcx, RuntimeBuilders.double_bits(KavaTypes.exact_double_limit.to_f64())),
 		Emit.to_xmm(Xmm1, Rcx),
-		Emit.imm(reg, 9007199254740992),
+		Emit.imm(reg, KavaTypes.exact_double_limit),
 		Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
 		Emit.jcc(Ae, label),
-		Emit.imm(Rcx, RuntimeBuilders.double_bits(-9007199254740992.0)),
+		Emit.imm(Rcx, RuntimeBuilders.double_bits((0 - KavaTypes.exact_double_limit).to_f64())),
 		Emit.to_xmm(Xmm1, Rcx),
-		Emit.imm(reg, -9007199254740992),
+		Emit.imm(reg, 0 - KavaTypes.exact_double_limit),
 		Instruction(Ucomisd({ left: Xmm1, right: Xmm0 })),
 		Emit.jcc(Ae, label),
 		Instruction(Cvttsd2si({ to: reg, from: Xmm0 })),

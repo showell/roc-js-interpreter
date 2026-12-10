@@ -51,6 +51,7 @@
 ## without its trap.
 import js.Ast
 import js.Bytecode
+import kava.KavaTypes
 import Assembly
 import Boxing
 import Emit
@@ -58,7 +59,6 @@ import LoweringBasics
 import MagicDivision
 import QuotientRange
 import IntegerPower
-import IntegerSlots
 import Runtime
 import RuntimeBuilders
 import X86
@@ -1314,7 +1314,7 @@ TypedLowering :: [].{
 		trap = {
 			at: { line: 3, column: 7 },
 			scalar: Whole32,
-			range: IntegerSlots.int32_range,
+			range: KavaTypes.i32_range,
 			kind: Divided,
 			overflow: "kava: i32 overflow: divTrunc(a, b) (f.kava, line 3)",
 			zero: "kava: i32 division by zero: divTrunc(a, b) (f.kava, line 3)",
@@ -1374,7 +1374,7 @@ TypedLowering :: [].{
 			Emit.mov(Rsi, Rax),
 			Emit.jmp(TypedLowering.trap_routine),
 		],
-		power_routine_items(Whole32, IntegerSlots.int32_range),
+		power_routine_items(Whole32, KavaTypes.i32_range),
 		power_routine_items(Whole64, QuotientRange.any_integer),
 	].join()
 
@@ -1574,9 +1574,9 @@ is_moved = |site, { state, operator, answer, kept }| {
 			]
 			low = corners.fold(one.low * other.low, I128.min)
 			high = corners.fold(one.low * other.low, I128.max)
-			safe = 9007199254740992
-			added.low >= 4294967297 - safe
-				and added.high < safe
+			limit = KavaTypes.exact_double_limit.to_i128()
+			added.low >= 4294967297 - limit
+				and added.high < limit
 				and low + added.low >= 0 - most_in_64_bits - 1
 				and high + added.high <= most_in_64_bits
 		}

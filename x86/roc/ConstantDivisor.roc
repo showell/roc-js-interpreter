@@ -6,6 +6,7 @@
 ## js-to-wasm shifts, an `and`, or a division by an `i64.const`
 ## (wasm/roc/LowerOperators.roc). It is pure, and imports no backend's
 ## module, so each reads one copy.
+import kava.KavaTypes
 
 ConstantDivisor :: [].{
 
@@ -64,7 +65,14 @@ expect {
 ## Each size's way: 1, powers of two up to 2^53 with their powers, and
 ## sizes that are neither.
 expect {
-	ways = [1, 2, 4096, 9007199254740992, 10, 3].map(ConstantDivisor.way_of)
+	ways = [
+		1,
+		2,
+		4096,
+		KavaTypes.exact_double_limit.to_u64_wrap(),
+		10,
+		3,
+	].map(ConstantDivisor.way_of)
 	ways == [
 		One,
 		Power(1),

@@ -163,7 +163,8 @@ KavaTypingReads :: [].{
 					if KavaTypingShapes.is_literal_of(value, Whole32) {
 						(walk, Declared(Whole32))
 					} else {
-						range = "from -2147483648 to 2147483647"
+						i32 = KavaTypes.i32_range
+						range = "from ${i32.low.to_str()} to ${i32.high.to_str()}"
 						why = Str.concat(
 							"`${KavaTypingSyntax.number_text(value)}` is ",
 							"out of i32's range, ${range}: type it `i64`",

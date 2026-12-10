@@ -222,7 +222,7 @@ X86 :: [].{
 
 	## **A SIGNED 32-BIT FIELD'S RANGE, ITS ONE HOME**: what an imm32, a disp32
 	## or a rel32 holds, sign-extended to 64 bits. An encoding's fact, not
-	## kava's i32 (IntegerSlots.int32_range), though the numbers are the same.
+	## kava's i32 (KavaTypes.i32_range), though the numbers are the same.
 	imm32_range : { low : I64, high : I64 }
 	imm32_range = { low: -2147483648, high: 2147483647 }
 

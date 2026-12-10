@@ -7,6 +7,7 @@
 
 import js.Ast
 import js.Bytecode
+import kava.KavaTypes
 import Arrays
 import Printing
 import StringLayout
@@ -388,7 +389,7 @@ expect {
 	trap = {
 		at: { line: 1, column: 1 },
 		scalar: Whole32,
-		range: { low: -2147483648, high: 2147483647 },
+		range: KavaTypes.i32_range,
 		kind: Divided,
 		overflow: "o",
 		zero: "z",

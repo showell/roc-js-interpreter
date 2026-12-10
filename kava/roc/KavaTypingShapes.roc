@@ -189,7 +189,10 @@ KavaTypingShapes :: [].{
 	is_literal_of = |value, shape| match shape {
 		Number => True
 		Whole64 => True
-		Whole32 => value >= -2147483648.0 and value <= 2147483647.0
+		Whole32 => {
+			i32 = KavaTypes.i32_range
+			value >= i32.low.to_f64() and value <= i32.high.to_f64()
+		}
 		_ => False
 	}
 

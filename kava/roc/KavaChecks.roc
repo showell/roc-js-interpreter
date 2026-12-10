@@ -270,6 +270,13 @@ KavaChecks :: [].{
 		Str.join_with($parts, " ")
 	}
 
+	## `$kava_is_i32`'s test, an `i32`'s range (KavaTypes' `i32_range`).
+	i32_range_test : Str
+	i32_range_test = {
+		i32 = KavaTypes.i32_range
+		"  return Number.isInteger(v) && v >= ${i32.low.to_str()} && v <= ${i32.high.to_str()}"
+	}
+
 	## The functions a checked build calls, declared after the program, where
 	## they are hoisted, so no line of the program moves. A poisoned variable
 	## holds a proxy whose every use throws; a lent value is a view whose
@@ -285,7 +292,7 @@ KavaChecks :: [].{
 			"  throw new Error(message);",
 			"}",
 			"function $kava_is_i32(v) {",
-			"  return Number.isInteger(v) && v >= -2147483648 && v <= 2147483647",
+			KavaChecks.i32_range_test,
 			"    && !Object.is(v, -0);",
 			"}",
 			"function $kava_is_i64(v) {",

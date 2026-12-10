@@ -24,10 +24,6 @@ IntegerSlots :: [].{
 	## An integer type's range, as kava's facts carry it.
 	TypeRange : { low : I64, high : I64 }
 
-	## **EVERY SIGNED 32-BIT INTEGER, ITS ONE HOME**: an `i32`'s range.
-	int32_range : IntegerSlots.TypeRange
-	int32_range = { low: -2147483648, high: 2147483647 }
-
 	## A slot a declaration kava proves an integer holds, and its type's
 	## range.
 	Whole : { slot : U64, range : IntegerSlots.TypeRange }
@@ -115,16 +111,16 @@ IntegerSlots :: [].{
 	}
 }
 
-## A `let` kava proves an i32 holds an integer slot, with its range, by the
-## slot js's compiler gave it; one it proves a number is in no set, so it
-## holds none.
+## A `let` kava proves an integer holds an integer slot, with its range, by
+## the slot js's compiler gave it; one it proves a number is in no set, so
+## it holds none.
 expect {
 	tree = Parser.program_of(
 		"let i = 0; let x = 1.5;",
 		Core,
 	) ?? crash "IntegerSlots: a program that parses"
 	program = Compile.program(tree) ?? crash "IntegerSlots: a program that compiles"
-	range = IntegerSlots.int32_range
+	range = { low: 0, high: 9 }
 	integers = Dict.empty().insert({ line: 1, column: 5 }, range)
 	IntegerSlots.whole_locals_of(program, integers) == [[{ slot: 0, range }]]
 }
@@ -139,7 +135,7 @@ expect {
 	) ?? crash "IntegerSlots: a program that parses"
 	program = Compile.program(tree) ?? crash "IntegerSlots: a program that compiles"
 	code = program.codes.get(program.main) ?? crash "IntegerSlots: the program's code"
-	range = IntegerSlots.int32_range
+	range = { low: 0, high: 9 }
 	wholes = [{ slot: 0, range }, { slot: 1, range }]
 	boxed = IntegerSlots.integer_locals(
 		code,
