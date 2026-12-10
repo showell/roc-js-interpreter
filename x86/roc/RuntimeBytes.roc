@@ -19,12 +19,15 @@ RuntimeBytes :: [].{
 	## each segment's first byte, the fields a compile patches, and, for each
 	## segment it may be kept from, the lowest segment its fields from there
 	## on reach inside the unit (a field reaching before the segment kept
-	## from names a label the compile dropped).
+	## from names a label the compile dropped), and the lowest segment past
+	## the first its fields reach (a unit of data whose opening labels up to
+	## it are dropped has a field naming a label the compile dropped).
 	UnitBytes : {
 		bytes : List(U8),
 		starts : List(U64),
 		references : List(RuntimeBytes.UnitReference),
 		lowest_reached : List(U64),
+		lowest_opening : U64,
 	}
 
 	## A field of a unit that names a label outside it: a runtime label (its
@@ -104,17 +107,21 @@ RuntimeBytes :: [].{
 						})
 					}
 				}
-				Kept({ unit, from }) => {
+				Kept({ unit, from, dropped }) => {
 					encoded = units.get(unit) ?? crash "RuntimeBytes.code_of_parts: a unit"
 					start = encoded.starts.get(from) ?? crash "RuntimeBytes: past the end"
 					if (encoded.lowest_reached.get(from) ?? from) < from {
-						dropped = "${unit.to_str()} before its segment ${from.to_str()}"
-						return Err(UnknownLabel("a label of runtime unit ${dropped}"))
+						before = "${unit.to_str()} before its segment ${from.to_str()}"
+						return Err(UnknownLabel("a label of runtime unit ${before}"))
+					}
+					if dropped >= encoded.lowest_opening {
+						opening = "${unit.to_str()}'s opening labels"
+						return Err(UnknownLabel("a label among runtime unit ${opening}"))
 					}
 					base = $bytes.len()
 					$kept = $kept.set(
 						unit,
-						KeptAt({ from, base, start }),
+						KeptAt({ from, dropped, base, start }),
 					) ?? crash "RuntimeBytes.code_of_parts: a unit"
 					$bytes = $bytes.concat(encoded.bytes.drop_first(start))
 					for reference in encoded.references {
@@ -170,13 +177,15 @@ RuntimeBytes :: [].{
 }
 
 ## Where a unit stands in a compile's code: not kept, or kept from a
-## segment, copied to `base`, the segment's first byte at `start` in the
+## segment, its opening labels up to segment `dropped` taken out (a unit
+## of data's), copied to `base`, the segment's first byte at `start` in the
 ## unit's own bytes.
 UnitPlaced : [
 	Unkept,
 	KeptAt(
 		{
 			from : U64,
+			dropped : U64,
 			base : U64,
 			start : U64,
 		},
@@ -184,11 +193,14 @@ UnitPlaced : [
 ]
 
 ## A label's address in the code, if its unit is kept from its segment or
-## before.
+## before and the label isn't an opening label taken out.
 kept_address : List(UnitPlaced), RuntimeBytes.LabelPlace -> Try(U64, [Unplaced])
 kept_address = |kept, { unit, offset, segment }|
 	match kept.get(unit) {
-		Ok(KeptAt({ from, base, start })) if segment >= from => Ok(base + offset - start)
+		Ok(
+			KeptAt({ from, dropped, base, start }),
+		) if segment >= from and (segment == 0 or segment > dropped) =>
+			Ok(base + offset - start)
 		_ => Err(Unplaced)
 	}
 
@@ -281,6 +293,7 @@ unit_bytes = |joined| {
 	var $bytes = joined.bytes
 	var $kept = []
 	var $reached = List.map_with_index(joined.starts, |_, segment| segment)
+	var $opening = joined.starts.len()
 	for { reference, segment } in joined.references {
 		match joined.marks.get(reference.label) {
 			Ok(target) => {
@@ -288,6 +301,9 @@ unit_bytes = |joined| {
 				label = reference.label
 				target_segment = joined.mark_segments.get(label) ?? crash "RuntimeBytes: a segment"
 				was = $reached.get(segment) ?? crash "RuntimeBytes.unit_bytes: a segment"
+				if target_segment >= 1 and target_segment < $opening {
+					$opening = target_segment
+				}
 				if target_segment < was {
 					$reached = $reached.set(
 						segment,
@@ -327,6 +343,7 @@ unit_bytes = |joined| {
 		starts: joined.starts,
 		references: $kept,
 		lowest_reached: $lowest,
+		lowest_opening: $opening,
 	}
 }
 
@@ -334,7 +351,7 @@ unit_bytes = |joined| {
 ## its statements assemble: every field of every unit, patched once or by
 ## the compile, as `Assembly.laid_out` patches it.
 expect {
-	whole = List.map_with_index(RuntimeBytes.units, |_, unit| Kept({ unit, from: 0 }))
+	whole = List.map_with_index(RuntimeBytes.units, |_, unit| Kept({ unit, from: 0, dropped: 0 }))
 	statements = RuntimePosts.done_segments.map(|segments| segments.join()).join()
 	placed = RuntimeBytes.code_of_parts(whole)
 	placed.is_ok() and placed == Assembly.assemble(statements)
@@ -384,8 +401,38 @@ expect {
 	)
 	match found {
 		Ok((label, place)) =>
-			RuntimeBytes.code_of_parts([Own([JmpTo(label)]), Kept({ unit: place.unit, from: 2 })])
+			RuntimeBytes.code_of_parts([
+				Own([JmpTo(label)]),
+				Kept({
+					unit: place.unit,
+					from: 2,
+					dropped: 0,
+				}),
+			])
 				== Err(UnknownLabel(label))
+		Err(_) => False
+	}
+}
+
+## A field naming an opening label a unit of data's Jumps took out is
+## refused, as `Assembly.laid_out` refuses a label no statement marks: the
+## label stays in `places` but is not placed.
+expect {
+	found = RuntimeBytes.places.to_list().find_first(
+		|(_, place)| {
+			unit = RuntimeBytes.units.get(place.unit) ?? crash "a unit"
+			place.segment == 1 and unit.lowest_opening > 1
+		},
+	)
+	match found {
+		Ok((label, place)) => {
+			kept = Kept({
+				unit: place.unit,
+				from: 0,
+				dropped: 1,
+			})
+			RuntimeBytes.code_of_parts([Own([JmpTo(label)]), kept]) == Err(UnknownLabel(label))
+		}
 		Err(_) => False
 	}
 }

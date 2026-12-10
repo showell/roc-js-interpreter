@@ -155,7 +155,16 @@ RuntimePosts :: [].{
 	## A piece of a program's code: statements encoded with each compile, or
 	## a unit done once kept from a segment on, its statements
 	## `done_segments`' from there.
-	CodePart : [Own(List(Assembly.Statement)), Kept({ unit : U64, from : U64 })]
+	CodePart : [
+		Own(List(Assembly.Statement)),
+		Kept(
+			{
+				unit : U64,
+				from : U64,
+				dropped : U64,
+			},
+		),
+	]
 
 	## Each unit's segments' statements after every pass, in the runtime's
 	## order: what a compile keeps of a unit done once, from a segment on
@@ -1701,7 +1710,7 @@ trial_posts = |{ program_statements, tail_statements, passed }| {
 			}
 			if unit.code {
 				from = place_of(second.standing, at)
-				$parts = $parts.append(Kept({ unit: at, from }))
+				$parts = $parts.append(Kept({ unit: at, from, dropped: 0 }))
 				for segment in segments_from(unit, from) {
 					$out = $out.concat(segment.done)
 				}
@@ -1709,8 +1718,8 @@ trial_posts = |{ program_statements, tail_statements, passed }| {
 				# A unit of data keeps its data; the opening labels Jumps took
 				# out (each the mark that starts a segment past the first) go,
 				# which leaves its bytes as they are.
-				$parts = $parts.append(Kept({ unit: at, from: 0 }))
 				dropped = dropped_of(second.standing, at)
+				$parts = $parts.append(Kept({ unit: at, from: 0, dropped }))
 				for place in 0..<unit.segments.len() {
 					segment = unit.segments.get(place) ?? crash "RuntimePosts: a data segment"
 					$out = $out.concat(
