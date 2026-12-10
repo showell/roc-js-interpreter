@@ -152,10 +152,16 @@ Webs :: [].{
 			}
 		}
 		parents = $parents
-		unknown_roots = $unknown_roots.map(|node| root_of(parents, node))
+		# Each node's root, resolved once; a node no union named is its own.
+		roots = parents.keys().fold(
+			Dict.empty(),
+			|found, node| found.insert(node, root_of(parents, node)),
+		)
+		root = |node| roots.get(node) ?? node
+		unknown_roots = Set.from_list($unknown_roots.map(root))
 		# A place any load reads an unknown value of stays in the frame, every
 		# web of it: the frame is where that value is.
-		unknown_places = moves.keep_if(
+		unknown_place_list = moves.keep_if(
 			|one| {
 				stores = reaching_stores({
 					reaching_sets: reaching,
@@ -166,9 +172,10 @@ Webs :: [].{
 				!one.stores and stores.contains(unknown)
 			},
 		).map(|one| one.displacement)
+		unknown_places = Set.from_list(unknown_place_list)
 		web_of = |one|
 			if one.stores {
-				root_of(parents, one.at)
+				root(one.at)
 			} else {
 				stores = reaching_stores({
 					reaching_sets: reaching,
@@ -177,8 +184,7 @@ Webs :: [].{
 					unknown,
 				})
 				first = stores.first() ?? unknown
-				root_of(
-					parents,
+				root(
 					if first == unknown {
 						unknown_node(unknown, one.displacement)
 					} else {
@@ -200,38 +206,45 @@ Webs :: [].{
 			)
 		}
 		webs = $webs
-		# 3's liveness: a web is live after `at` when its place is, and one of
-		# its stores reaches past `at`.
-		live_after = |web, at| {
-			one = webs.get(web) ?? crash "Webs.coloring: a web"
-			place_live = match live.get(at) {
-				Ok(set) => FrameValues.may_be_live(set, one.displacement)
-				Err(_) => True
-			}
-			if !place_live {
-				False
-			} else {
-				past = match statements.get(at) {
-					Ok(Instruction(instruction)) =>
+		# 3's liveness, established once: the webs live after each statement.
+		# A web is live after `at` when its place is, and one of its stores
+		# reaches past `at` (the store `at` makes, where it stores the place).
+		live_webs = statements.map_with_index(
+			|statement, at| {
+				place_live = |displacement|
+					match live.get(at) {
+						Ok(set) => FrameValues.may_be_live(set, displacement)
+						Err(_) => True
+					}
+				stored = match statement {
+					Instruction(instruction) =>
 						match FrameValues.place_of(instruction) {
-							Ok({ offset, stores: True }) if offset == one.displacement => [at]
-							_ => reaching_stores({
-								reaching_sets: reaching,
-								at,
-								displacement: one.displacement,
-								unknown,
-							})
+							Ok({ offset, stores: True }) => Ok(offset)
+							_ => Err(NoStore)
 						}
-					_ => reaching_stores({
-						reaching_sets: reaching,
-						at,
-						displacement: one.displacement,
-						unknown,
-					})
+					_ => Err(NoStore)
 				}
-				past.any(|store| store != unknown and root_of(parents, store) == web)
-			}
-		}
+				reached = match reaching.get(at) {
+					Ok(Ok(sets)) => sets.to_list()
+					_ => []
+				}
+				var $found = Set.empty()
+				for (displacement, stores) in reached {
+					if stored != Ok(displacement) and place_live(displacement) {
+						for store in stores {
+							if store != unknown {
+								$found = $found.insert(root(store))
+							}
+						}
+					}
+				}
+				match stored {
+					Ok(displacement) if place_live(displacement) => $found.insert(root(at))
+					_ => $found
+				}
+			},
+		)
+		live_after = |web, at| (live_webs.get(at) ?? Set.empty()).contains(web)
 		# 2. Weights.
 		in_innermost = |at| innermost.any(|loop| loop.head <= at and at <= loop.back)
 		var $label_at = Dict.empty()
@@ -492,16 +505,19 @@ Webs :: [].{
 			}
 			$before = Ok(one)
 		}
-		copies = $copies
+		# Each web's copies, gathered once.
+		copied_to = $copies.fold(
+			Dict.empty(),
+			|found, pair| found.insert(pair.from, (found.get(pair.from) ?? []).append(pair.to)),
+		)
+		copied = |web| copied_to.get(web) ?? []
 		stored_while_live = |one, other|
 			(webs.get(one) ?? crash "Webs.coloring: a web").stores.any(|at| live_after(other, at))
 		apart = |one, other| !stored_while_live(one, other) and !stored_while_live(other, one)
-		interferes = |one, other| {
-			copied = |web| copies.keep_if(|pair| pair.from == web).map(|pair| pair.to)
+		interferes = |one, other|
 			!apart(one, other)
 				or copied(one).any(|copy| copy != other and !apart(copy, other))
 				or copied(other).any(|copy| copy != one and !apart(one, copy))
-		}
 		# 4. Coloring.
 		spoiling = spoils.map_with_index(
 			|spoiled, at| { at, spoiled },
@@ -521,7 +537,7 @@ Webs :: [].{
 		# web's life (`busy`, Moves' walk of the statements as written).
 		bit_of = |register| U32.shl_wrap(1, X86.register_index(register))
 		free_along = |web, register| {
-			stores = (webs.get(web) ?? crash "Webs.coloring: a web").stores
+			stores = Set.from_list((webs.get(web) ?? crash "Webs.coloring: a web").stores)
 			busy
 				.map_with_index(|bits, at| { bits, at })
 				.all(
@@ -541,11 +557,12 @@ Webs :: [].{
 		split_point = |web, register| {
 			stores = (webs.get(web) ?? crash "Webs.coloring: a web").stores
 			loads = (webs.get(web) ?? crash "Webs.coloring: a web").loads
+			stored = Set.from_list(stores)
 			clashes = busy
 				.map_with_index(|bits, at| { bits, at })
 				.keep_if(
 					|one| U32.bitwise_and(one.bits, bit_of(register)) != 0
-						and (live_after(web, one.at) or stores.contains(one.at)),
+						and (live_after(web, one.at) or stored.contains(one.at)),
 				)
 				.map(|one| one.at)
 			# A statement's busy bits are what it writes and what is read after
@@ -641,7 +658,9 @@ Webs :: [].{
 			}
 		}
 		chosen = $chosen
-		pick_of = |web| chosen.find_first(|pick| pick.web == web)
+		# Each web is chosen at most once.
+		picks = chosen.fold(Dict.empty(), |found, pick| found.insert(pick.web, pick))
+		pick_of = |web| picks.get(web)
 		var $renamed = Dict.empty()
 		var $split_stores = Dict.empty()
 		for one in moves {
