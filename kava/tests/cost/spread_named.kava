@@ -3,7 +3,7 @@
 function main(xs: i64[]): i64 cost linear(xs.length) {
   const c: i64[] = [...xs];
   const [first, ...rest] = xs;
-  c.push(first);
+  c.push(xs.length);
   let s: i64 = 0;
   for (const x of c) {
     s += x;
