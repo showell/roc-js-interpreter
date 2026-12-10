@@ -855,7 +855,8 @@ marks_named = |named, marks| {
 ## unsettled is a crash. `first` is the units' count of statements before
 ## the phase, `names` a segment's labels after the threading, by their
 ## numbers, and `rest` a segment's count with those after it, after its
-## rounds. `marks` are the labels of the units passed with the program.
+## rounds. `passing` is what is passed with the program, and `roots` the
+## walk from the runtime's own roots its rounds may start from.
 phase : {
 	own_statements : List(Assembly.Statement),
 	hops : Dict(Str, Str),
@@ -863,8 +864,8 @@ phase : {
 	first : U64,
 	names : Segment -> List(U64),
 	rest : Segment -> U64,
-	marks : List({ label : Str, number : U64 }),
-	gaps : Dict(Str, Gap),
+	passing : Passing,
+	roots : Try(RootsWalk, [NotWalked]),
 } -> {
 	own_statements : List(Assembly.Statement),
 	standing : Standing,
@@ -879,17 +880,25 @@ phase = |
 		first,
 		names,
 		rest,
-		marks,
-		gaps,
+		passing,
+		roots,
 	},
 | {
+	marks = passing.marks
+	gaps = passing.gaps
 	var $own = own_statements
 	var $standing = standing
 	var $length = own_length(own_statements) + first
 	for _ in 0..<Jumps.most_rounds {
 		threaded = Jumps.round_threaded($own, hops)
 		dropped_before = $standing.dropped
-		reached = phase_reached({ threaded, standing: $standing, names, marks })
+		reached = phase_reached({
+			threaded,
+			standing: $standing,
+			names,
+			marked: passing.marked,
+			roots,
+		})
 		# A gap whose units are all dropped goes: its two pieces are
 		# neighbours in the whole, whose Jumps judges the jump between them so.
 		ungapped = threaded.drop_if(
@@ -996,31 +1005,40 @@ walk_number = |walk, number|
 ## from that label's segment on, and that segment's names, and those of the
 ## segments after it, are reached. A unit is never kept from before where
 ## it stood (`standing`), since what came before is gone.
+##
+## The round starts from `roots`, the walk from the units of data's names
+## found when js-x86 was built, when it holds for this standing (each
+## unit it entered stands no later than its place in it), else from those
+## names unwalked (`roots_unwalked`).
 phase_reached : {
 	threaded : List(Assembly.Statement),
 	standing : Standing,
 	names : Segment -> List(U64),
-	marks : List({ label : Str, number : U64 }),
+	marked : Dict(U64, Str),
+	roots : Try(RootsWalk, [NotWalked]),
 } -> {
 	own : Set(Str),
 	numbers : List(Bool),
 	places : List(U64),
 }
-phase_reached = |{ threaded, standing, names, marks }| {
-	own_marks = Jumps.mark_places(threaded)
-	var $marked = Dict.empty()
-	for { label, number } in marks {
-		$marked = $marked.insert(number, label)
-	}
-	marked = $marked
+phase_reached = |{ threaded, standing, names, marked, roots }| {
 	start = Jumps.walked_run(threaded, { at: 0, walked: Set.empty() })
-	var $walk = {
-		own: Set.empty(),
-		own_labels_to_walk: [],
-		walked: start.walked,
-		numbers: List.repeat(False, label_count),
-		numbers_to_walk: [],
-		places: places_unreached,
+	var $walk = match roots {
+		# The roots' walk holds: each unit it entered stands no later than
+		# its place in it.
+		Ok(found) if found.entered.all(
+			|at| {
+				place = found.walk.places.get(at) ?? crash "RuntimePosts.phase_reached: a place"
+				place_of(standing, at) <= place
+			},
+		) => {
+			var $from_roots = { ..found.walk, walked: start.walked }
+			for label in found.marked_reached {
+				$from_roots = walk_label($from_roots, label)
+			}
+			$from_roots
+		}
+		_ => roots_unwalked(names, start.walked)
 	}
 	for label in start.names {
 		$walk = walk_label($walk, label)
@@ -1035,14 +1053,114 @@ phase_reached = |{ threaded, standing, names, marks }| {
 		}
 		$at = $at + 1
 	}
+	walk = walk_closed(
+		$walk,
+		{
+			threaded,
+			own_marks: Jumps.mark_places(threaded),
+			marked,
+			standing,
+			names,
+		},
+	)
+	tail_reached = tail_opening_numbers.any(|number| is_named(walk.numbers, number))
+	{
+		own: if (tail_reached) walk.own.insert(tail_label) else walk.own,
+		numbers: walk.numbers,
+		places: walk.places,
+	}
+}
+
+## A round's walk before it walks anything: the runtime's own roots, each
+## unit of data's names, reached and waiting, and `walked` the own labels
+## walked.
+roots_unwalked : (Segment -> List(U64)), Set(Str) -> PhaseWalk
+roots_unwalked = |names, walked| {
+	var $walk = {
+		own: Set.empty(),
+		own_labels_to_walk: [],
+		walked,
+		numbers: List.repeat(False, label_count),
+		numbers_to_walk: [],
+		places: places_unreached,
+	}
 	for at in data_units {
-		unit = units.get(at) ?? crash "RuntimePosts.phase_reached: a unit"
+		unit = units.get(at) ?? crash "RuntimePosts.roots_unwalked: a unit"
 		for segment in unit.segments {
 			for number in names(segment) {
 				$walk = walk_number($walk, number)
 			}
 		}
 	}
+	$walk
+}
+
+## What a round's walk reaches from the runtime's own roots (each unit of
+## data's names) through the units done once alone, every code unit not
+## passed with the program standing from its first segment
+## (`Passing.start`): the walk then (`walk`, no own label in it), the code
+## units it entered (`entered`), and the labels it reached of the units
+## passed with the program (`marked_reached`), which a round walks over its
+## own statements. Found for the seed (`seed_passing`) when js-x86 is built.
+##
+## A round's walk reaches the same whatever order it walks its roots and
+## what they reach in: each label is walked once, a code unit is kept from
+## the least place reached in it at or past where it stands, every name of
+## its segments from there on is reached, and an own label's run stops only
+## at a label walked already. So a round may start from this walk, walk its
+## own roots, and reach what it would from nothing, when each unit entered
+## here stands no later than its place here (`phase_reached`): every label
+## reached here is then walked in the round as it was here. It holds in a
+## first try's first round, whose standing is `Passing.start`, and in each
+## round after a round it held in, whose places are no later than these;
+## where it doesn't hold (the second Jumps may stand a unit later), the
+## round walks from nothing.
+RootsWalk : {
+	walk : PhaseWalk,
+	entered : List(U64),
+	marked_reached : List(Str),
+}
+
+roots_walked : Passing, (Segment -> List(U64)) -> RootsWalk
+roots_walked = |passing, names| {
+	walk = walk_closed(
+		roots_unwalked(names, Set.empty()),
+		{
+			threaded: [],
+			own_marks: Dict.empty(),
+			marked: passing.marked,
+			standing: passing.start,
+			names,
+		},
+	)
+	entered = code_units.keep_if(
+		|at| {
+			unit = units.get(at) ?? crash "RuntimePosts.roots_walked: a unit"
+			place = walk.places.get(at) ?? crash "RuntimePosts.roots_walked: a place"
+			place < unit.segments.len()
+		},
+	)
+	{
+		walk: { ..walk, own: Set.empty() },
+		entered,
+		marked_reached: walk.own.to_list(),
+	}
+}
+
+## The walk carried on until nothing waits: an own label walked over
+## `threaded` from its mark (`own_marks`), a label of the runtime's in its
+## unit done once (`unit_walked`), and a label of a unit passed with the
+## program (`marked`) both.
+walk_closed : PhaseWalk,
+{
+	threaded : List(Assembly.Statement),
+	own_marks : Dict(Str, U64),
+	marked : Dict(U64, Str),
+	standing : Standing,
+	names : Segment -> List(U64),
+} -> PhaseWalk
+walk_closed = |walk, { threaded, own_marks, marked, standing, names }| {
+	var $walk = walk
 	var $going = True
 	while $going {
 		match $walk.own_labels_to_walk.last() {
@@ -1077,13 +1195,7 @@ phase_reached = |{ threaded, standing, names, marks }| {
 				}
 		}
 	}
-	walk = $walk
-	tail_reached = tail_opening_numbers.any(|number| is_named(walk.numbers, number))
-	{
-		own: if (tail_reached) walk.own.insert(tail_label) else walk.own,
-		numbers: walk.numbers,
-		places: walk.places,
-	}
+	$walk
 }
 
 ## The walk with the runtime's label of `number` reached in its unit done
@@ -1447,7 +1559,11 @@ seed_of : List(Assembly.Statement), Set(U64) -> Set(U64)
 seed_of = |program_statements, passed| {
 	var $passed = passed
 	for _ in 0..<most_tries {
-		match trial_posts({ program_statements, tail_statements: [], passing: passing_of($passed) }) {
+		match trial_posts({
+			program_statements,
+			tail_statements: [],
+			passing: passing_of($passed),
+		}) {
 			Ok(_) => return $passed
 			Err(Grow(more)) => {
 				$passed = with_units($passed, more)
@@ -1503,6 +1619,8 @@ Passing : {
 	marks : List({ label : Str, number : U64 }),
 	marked : Dict(U64, Str),
 	start : Standing,
+	first_roots : Try(RootsWalk, [NotWalked]),
+	second_roots : Try(RootsWalk, [NotWalked]),
 }
 
 passing_of : Set(U64) -> Passing
@@ -1554,12 +1672,21 @@ passing_of = |passed| {
 			dropped: units.map(|_| 0),
 			kept: kept_units(start_places),
 		},
+		first_roots: Err(NotWalked),
+		second_roots: Err(NotWalked),
 	}
 }
 
-## The seed's `Passing`, found when js-x86 is built.
+## The seed's `Passing`, with its roots' walks, found when js-x86 is built.
 seed_passing : Passing
-seed_passing = passing_of(seed)
+seed_passing = {
+	passing = passing_of(seed)
+	{
+		..passing,
+		first_roots: Ok(roots_walked(passing, |segment| segment.first_names)),
+		second_roots: Ok(roots_walked(passing, |segment| segment.second_names)),
+	}
+}
 
 ## The post-passes with every unit but those `passing` passes with the
 ## program done already; or the units whose passes done once don't fit
@@ -1573,9 +1700,8 @@ trial_posts : {
 trial_posts = |{ program_statements, tail_statements, passing }| {
 	passed = passing.passed
 	passed_units = passing.passed_units
-	marks = passing.marks
-	gaps = passing.gaps
-	own = program_statements.concat(passing.statements).append(seam).append(tail_mark).concat(tail_statements)
+	with_passed = program_statements.concat(passing.statements)
+	own = with_passed.append(seam).append(tail_mark).concat(tail_statements)
 
 	# The first Jumps.
 	first = phase({
@@ -1585,8 +1711,8 @@ trial_posts = |{ program_statements, tail_statements, passing }| {
 		first: pieces_length - passing.length,
 		names: |segment| segment.first_names,
 		rest: |segment| segment.first_rest,
-		marks,
-		gaps,
+		passing,
+		roots: passing.first_roots,
 	})
 	first_cut = own_cut(first.own_statements)
 	# Every unit the first Jumps finds that doesn't fit, found at once, so
@@ -1676,8 +1802,8 @@ trial_posts = |{ program_statements, tail_statements, passing }| {
 		first: standing_length(first.standing, |segment| segment.trimmed_rest),
 		names: |segment| segment.second_names,
 		rest: |segment| segment.trimmed_rest,
-		marks,
-		gaps,
+		passing,
+		roots: passing.second_roots,
 	})
 	second_cut = own_cut(second.own_statements)
 	ends_apart(
@@ -2134,4 +2260,35 @@ expect {
 			},
 	)
 	same and rotated and done.way.starts_with("beside")
+}
+
+## A round's walk started from the seed's roots' walk reaches what it
+## reaches from nothing (`RootsWalk`), in both phases' names, for a first
+## try of a program that calls into the runtime.
+expect {
+	main = "runtime_posts_roots_main"
+	program_statements = Runtime.start_items(main).concat([
+		Mark(main),
+		CallTo("runtime_allocate_texts"),
+		JmpTo(Runtime.run_timers),
+	])
+	with_passed = program_statements.concat(seed_passing.statements)
+	threaded = with_passed.append(seam).append(tail_mark)
+	reached_from = |names, roots|
+		phase_reached({
+			threaded,
+			standing: seed_passing.start,
+			names,
+			marked: seed_passing.marked,
+			roots,
+		})
+	first_names = |segment| segment.first_names
+	second_names = |segment| segment.second_names
+	same_both_ways = |names, roots| {
+		from_nothing = reached_from(names, Err(NotWalked))
+		reached_from(names, roots) == from_nothing
+	}
+	first_same = same_both_ways(first_names, seed_passing.first_roots)
+	second_same = same_both_ways(second_names, seed_passing.second_roots)
+	first_same and second_same
 }
