@@ -56,7 +56,7 @@ const FREEZE = arg("freeze", false)
 -- outcome as of this commit).
 const SMALL = {
   "x86/fib.js", "x86/tests/result-to-parameter.kava", "x86/tests/index-strings.kava",
-  "x86/tests/carried-registers.kava", "x86/versioning-refused.js",
+  "x86/tests/carried-registers.kava", "x86/tests/versioning-refused.kava",
   "x86/tests/collections-big.kava", "x86/tests/number-arrays-missed.kava",
 }
 named_files(WHO, "SMALL", SMALL)
