@@ -311,6 +311,20 @@ texts = [
 	),
 	("runtime_text_split_limit", "x86: `split` to a limit is not compiled yet\n"),
 	(
+		"runtime_text_radix",
+		Str.concat(
+			"x86: a number's `toString` in a radix that is no whole number from 2 to 36",
+			" is not compiled yet\n",
+		),
+	),
+	(
+		"runtime_text_radix_number",
+		Str.concat(
+			"x86: a number's `toString` in a radix other than 10, of a number with a fraction",
+			" or past 2^53 in size, is not compiled yet\n",
+		),
+	),
+	(
 		"runtime_text_repeat_count",
 		"x86: `repeat` of a count that is not a whole number of at least 0 is not compiled yet\n",
 	),
