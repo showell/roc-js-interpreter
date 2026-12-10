@@ -1330,21 +1330,21 @@ posts_beside = |{ program_statements, tail_statements }| {
 	if !tail_ok {
 		return Err(Apart("the tail holds code"))
 	}
-	var $passed = seed
+	var $passing = seed_passing
 	for try in 0..<most_tries {
-		match trial_posts({ program_statements, tail_statements, passed: $passed }) {
+		match trial_posts({ program_statements, tail_statements, passing: $passing }) {
 			Ok(done) => return Ok({
 				statements: done,
 				tries: try + 1,
-				passed: $passed.len(),
+				passed: $passing.passed.len(),
 			})
 			Err(Grow(more)) => {
-				$passed = with_units($passed, more)
+				$passing = passing_of(with_units($passing.passed, more))
 			}
 			Err(Apart(why)) => return Err(Apart(why))
 		}
 	}
-	counts = "${$passed.len().to_str()} of ${units.len().to_str()}"
+	counts = "${$passing.passed.len().to_str()} of ${units.len().to_str()}"
 	Err(Apart("the units passed with the program grew for too long: ${counts}"))
 }
 
@@ -1447,7 +1447,7 @@ seed_of : List(Assembly.Statement), Set(U64) -> Set(U64)
 seed_of = |program_statements, passed| {
 	var $passed = passed
 	for _ in 0..<most_tries {
-		match trial_posts({ program_statements, tail_statements: [], passed: $passed }) {
+		match trial_posts({ program_statements, tail_statements: [], passing: passing_of($passed) }) {
 			Ok(_) => return $passed
 			Err(Grow(more)) => {
 				$passed = with_units($passed, more)
@@ -1486,43 +1486,52 @@ pieces_length = {
 	$sum
 }
 
-## The post-passes with every unit but `passed` done already, those passed
-## with the program; or the units whose passes done once don't fit beside
-## this program (`Grow`), or `Apart` naming the rule above it doesn't meet.
-trial_posts : {
-	program_statements : List(Assembly.Statement),
-	tail_statements : List(Assembly.Statement),
+## What a trial reads of the units passed with the program, which depends
+## on that set alone (`passing_of`): the units in the runtime's order, their
+## statements as they follow the program's code (each with a gap before it
+## that doesn't follow the one before, the first with one unless it is the
+## runtime's first), the gaps, their count of statements, their labels
+## (`marks`, and `marked` by number), and where every unit stands before the
+## first Jumps (`start`). The seed's are found when js-x86 is built
+## (`seed_passing`), so a compile's first try finds none of them.
+Passing : {
 	passed : Set(U64),
-} -> Try(List(Assembly.Statement), [Apart(Str), Grow(List(U64))])
-trial_posts = |{ program_statements, tail_statements, passed }| {
+	passed_units : List(U64),
+	statements : List(Assembly.Statement),
+	gaps : Dict(Str, Gap),
+	length : U64,
+	marks : List({ label : Str, number : U64 }),
+	marked : Dict(U64, Str),
+	start : Standing,
+}
+
+passing_of : Set(U64) -> Passing
+passing_of = |passed| {
 	passed_units = passed_list(passed)
-	var $own = program_statements
-	var $passed_length = 0
+	var $statements = []
+	var $length = 0
 	# The unit after the last own piece in the whole's order.
 	var $next = 0
 	var $gaps = Dict.empty()
+	var $marks = []
+	var $marked = Dict.empty()
 	for at in passed_units {
-		piece = pieces.get(at) ?? crash "RuntimePosts.trial_posts: a piece"
-		$own = if at == $next {
-			$own.concat(piece)
+		piece = pieces.get(at) ?? crash "RuntimePosts.passing_of: a piece"
+		$statements = if at == $next {
+			$statements.concat(piece)
 		} else {
 			between = { from: $next, until: at }
 			$gaps = $gaps.insert(gap_label_of(between), between)
-			$own.append(Distance(gap_label_of(between))).concat(piece)
+			$statements.append(Distance(gap_label_of(between))).concat(piece)
 		}
 		$next = at + 1
-		$passed_length = $passed_length + piece.len()
-	}
-	gaps = $gaps
-	own = $own.append(seam).append(tail_mark).concat(tail_statements)
-	var $marks = []
-	for at in passed_units {
-		piece = pieces.get(at) ?? crash "RuntimePosts.trial_posts: a piece"
+		$length = $length + piece.len()
 		for label in marks_of(piece) {
-			$marks = $marks.append({ label, number: label_numbers.get(label) ?? label_count })
+			number = label_numbers.get(label) ?? label_count
+			$marks = $marks.append({ label, number })
+			$marked = $marked.insert(number, label)
 		}
 	}
-	marks = $marks
 	start_places = List.map_with_index(
 		units,
 		|unit, at|
@@ -1532,18 +1541,48 @@ trial_posts = |{ program_statements, tail_statements, passed }| {
 				0
 			},
 	)
-	start = {
-		places: start_places,
-		dropped: units.map(|_| 0),
-		kept: kept_units(start_places),
+	{
+		passed,
+		passed_units,
+		statements: $statements,
+		gaps: $gaps,
+		length: $length,
+		marks: $marks,
+		marked: $marked,
+		start: {
+			places: start_places,
+			dropped: units.map(|_| 0),
+			kept: kept_units(start_places),
+		},
 	}
+}
+
+## The seed's `Passing`, found when js-x86 is built.
+seed_passing : Passing
+seed_passing = passing_of(seed)
+
+## The post-passes with every unit but those `passing` passes with the
+## program done already; or the units whose passes done once don't fit
+## beside this program (`Grow`), or `Apart` naming the rule above it doesn't
+## meet.
+trial_posts : {
+	program_statements : List(Assembly.Statement),
+	tail_statements : List(Assembly.Statement),
+	passing : Passing,
+} -> Try(List(Assembly.Statement), [Apart(Str), Grow(List(U64))])
+trial_posts = |{ program_statements, tail_statements, passing }| {
+	passed = passing.passed
+	passed_units = passing.passed_units
+	marks = passing.marks
+	gaps = passing.gaps
+	own = program_statements.concat(passing.statements).append(seam).append(tail_mark).concat(tail_statements)
 
 	# The first Jumps.
 	first = phase({
 		own_statements: own,
 		hops: first_hops,
-		standing: start,
-		first: pieces_length - $passed_length,
+		standing: passing.start,
+		first: pieces_length - passing.length,
 		names: |segment| segment.first_names,
 		rest: |segment| segment.first_rest,
 		marks,
