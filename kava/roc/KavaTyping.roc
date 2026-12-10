@@ -112,7 +112,11 @@ KavaTyping :: [].{
 	}
 
 	## The program's types judged: the traps found, or the first fault.
-	found_in : KavaState.State, { tree : Ast.Program, written_methods : Set(Str) } -> Try(KavaTypingProved.Proved, Lexer.Fault)
+	found_in : KavaState.State,
+	{
+		tree : Ast.Program,
+		written_methods : Set(Str),
+	} -> Try(KavaTypingProved.Proved, Lexer.Fault)
 	found_in = |reader, { tree, written_methods }| {
 		for met in reader.uses {
 			if met.role == Bound and KavaTypingShapes.reserved.contains(met.name) {

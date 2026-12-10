@@ -48,7 +48,8 @@ KavaOutput :: [].{
 		reader = read.reader
 		takes = taken_edits(reader, read.found)?
 		searches = KavaTypingEdits.search_edits(reader, read.searches)
-		strip_all = reader.strip_edits.concat(KavaTypingEdits.strip_edits(reader, read.typing)).concat(searches)
+		typed_strips = KavaTypingEdits.strip_edits(reader, read.typing)
+		strip_all = List.join([reader.strip_edits, typed_strips, searches])
 		# Strip, checked and counted modes erase every `expect`: each edit
 		# inside one goes with it (its bytes within the expect's span; an
 		# insertion at either edge belongs to the code beside it).
@@ -333,6 +334,21 @@ expect {
 	untyped = written("let n = 2;\nexpect n === 2;\nconsole.log(n);\n", Check)
 	same_untyped = untyped == Ok("let n = 2;\n\nconsole.log(n);\n")
 	same_strip and same_check and same_untyped
+}
+
+## Each call of `indexOfFrom` is two edits, its name and `(`, and its first
+## comma; a property of that name none.
+expect {
+	declared = "const o = { indexOfFrom: 1 };\n"
+	text = "${declared}console.log(indexOfFrom(\"ab\", \"b\", 1), o.indexOfFrom);"
+	given = KavaProgram.read({
+		file: "s.kava",
+		text,
+		claims: Checked,
+		additions: EnforcedOnly,
+	})
+	program = given ?? crash "KavaOutput: the expect's program reads"
+	KavaTypingEdits.search_edits(program.reader, program.searches).len() == 2
 }
 
 ## What the ownership rules found (KavaProgram.read's `found`), as the

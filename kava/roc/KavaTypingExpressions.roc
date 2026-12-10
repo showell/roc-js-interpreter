@@ -1158,7 +1158,11 @@ KavaTypingExpressions :: [].{
 	## method's name where the walk meets its call (`call`'s member), as
 	## KavaRules.arity_held holds every call of an untyped program.
 	array_counted : KavaTypingSweep.Sweep,
-	{ method : Str, arguments : List(Ast.Element), at : Ast.Where } -> KavaTypingSweep.Sweep
+	{
+		method : Str,
+		arguments : List(Ast.Element),
+		at : Ast.Where,
+	} -> KavaTypingSweep.Sweep
 	array_counted = |walk, { method, arguments, at }| {
 		given = { count: arguments.len(), spread: KavaTypingExpressions.has_spread(arguments) }
 		match KavaCoercions.arity_fault(OfArray(method), given) {
@@ -2364,13 +2368,16 @@ KavaTypingExpressions :: [].{
 					Plain(Items(item)) => {
 						place = MethodOf(method)
 						reached = KavaTypingExpressions.array_counted(
-							KavaTypingExpressions.untyped_reached(after, { values: arguments, place }),
+							KavaTypingExpressions.untyped_reached(
+								after,
+								{ values: arguments, place },
+							),
 							{ method, arguments, at },
 						)
 						match method {
 							"join" => KavaTypingArguments.item_coerced(
 								reached,
-								{ site: Joined, item, text, at },
+								{ item_type: item, text, at },
 							)
 							_ => reached
 						}
@@ -2447,7 +2454,10 @@ KavaTypingExpressions :: [].{
 								}
 							_ => MethodOf(method)
 						}
-						untyped = KavaTypingExpressions.untyped_reached(after, { values: arguments, place })
+						untyped = KavaTypingExpressions.untyped_reached(
+							after,
+							{ values: arguments, place },
+						)
 						# A receiver of no proved type is held to the method's
 						# arity by its name, the array's or the string's or the
 						# one both share, unless the program writes a method of
@@ -2458,7 +2468,10 @@ KavaTypingExpressions :: [].{
 								given = { count: arguments.len(), spread }
 								match KavaCoercions.method_arity_fault(method, given) {
 									Ok({}) => untyped
-									Err(why) => KavaTypingSweep.with_said_refusal(untyped, { at, why })
+									Err(why) => KavaTypingSweep.with_said_refusal(
+										untyped,
+										{ at, why },
+									)
 								}
 							}
 							_ => untyped
@@ -2646,7 +2659,7 @@ KavaTypingExpressions :: [].{
 			"lastIndexOf" => (walked, Declared(Whole64))
 			"findIndex" => (walked, Declared(Whole64))
 			"join" => (
-				KavaTypingArguments.item_coerced(walked, { site: Joined, item, text, at }),
+				KavaTypingArguments.item_coerced(walked, { item_type: item, text, at }),
 				Declared(Text),
 			)
 			"slice" => (walked, Declared(Items(item)))
@@ -2676,9 +2689,13 @@ KavaTypingExpressions :: [].{
 						[Single(value)] => KavaTypingSyntax.text_of(value)
 						_ => "its argument"
 					}
-					why = Str.concat(
-						"`${text}`: `concat` joins two arrays, and `${argument_text}` is no array: ",
-						"push one value with `push(v)`, or pass an array, `xs.concat([v])`",
+					why = Str.join_with(
+						[
+							"`${text}`: `concat` joins two arrays, ",
+							"and `${argument_text}` is no array: ",
+							"push one value with `push(v)`, or pass an array, `xs.concat([v])`",
+						],
+						"",
 					)
 					(
 						KavaTypingSweep.with_refusal(walked, { at, why }),
@@ -3242,7 +3259,12 @@ KavaTypingExpressions :: [].{
 		}
 		# kava's own search from a position: a string's index, or -1.
 		if name == "indexOfFrom" {
-			searched = { builtin: OfGlobal(name), arguments, at, skip: 0 }
+			searched = {
+				builtin: OfGlobal(name),
+				arguments,
+				at,
+				skip: 0,
+			}
 			return (KavaTypingExpressions.builtin_called(walk, searched), Declared(Whole64))
 		}
 		if name == "divTrunc" or name == "divFloor" {

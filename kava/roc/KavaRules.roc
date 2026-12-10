@@ -442,8 +442,9 @@ KavaRules :: [].{
 			Ok(at) => {
 				called_only = "written only as a call, `indexOfFrom(s, t, start)`"
 				fix = "call it where the search is made"
+				search = "`indexOfFrom` is kava's own search from a position"
 				Err({
-					why: "search: `indexOfFrom` is kava's own search from a position, ${called_only}: ${fix}",
+					why: "search: ${search}, ${called_only}: ${fix}",
 					line: at.line,
 					column: at.column,
 				})

@@ -1663,10 +1663,20 @@ call_compiled = |state, { callee, arguments, at }| {
 		# kava's own `indexOfFrom(s, t, start)`, a name no program declares
 		# (kava's KavaTypingShapes.reserved), is the string's search from a
 		# position, `s.indexOf(t, start)`, as kava's builds write it.
-		Name("indexOfFrom", slot, name_at) if !spreads and arguments.len() == 3 and is_undeclared(state, slot) =>
+		Name("indexOfFrom", slot, name_at) if !spreads and is_undeclared(state, slot) =>
 			match arguments {
-				[Single(receiver), target, from] => call_compiled(state, { callee: Member(receiver, "indexOf", name_at), arguments: [target, from], at })
-				_ => crash "Compile.call_compiled: three arguments, none a spread"
+				[Single(receiver), target, from] => {
+					searched = {
+						callee: Member(receiver, "indexOf", name_at),
+						arguments: [target, from],
+						at,
+					}
+					call_compiled(state, searched)
+				}
+				_ => {
+					taken = "`indexOfFrom` takes exactly three arguments"
+					Err(Unsupported("unsupported: ${taken}${ValueRules.line_note(at)}"))
+				}
 			}
 		Index(_, _, _) => {
 			refused = "unsupported: a call by a computed key with a spread"

@@ -291,6 +291,31 @@ KavaProgram :: [].{
 		rest and kept and consumed
 	}
 
+	## `indexOfFrom` read as a value is refused, and a call of it is a search
+	## call, a property of that name none.
+	expect {
+		bindings_of = |text| {
+			src = text.to_utf8()
+			tokens = KavaTokens.spanned_tokens_of(src) ?? crash "KavaProgram: the expect's tokens"
+			program = KavaReader.program({
+				src,
+				tokens,
+				file: "s.kava",
+				contracts: Proved,
+			})
+			reader = program ?? crash "KavaProgram: the expect's program reads"
+			tree = KavaOwnership.tree_of(reader, ExpectsAsCode) ?? crash "KavaProgram: its tree"
+			KavaBindings.of(tree)
+		}
+		aliased = bindings_of("const f = indexOfFrom;\nconsole.log(f);")
+		declared = "const o = { indexOfFrom: 1 };\n"
+		logged = "console.log(indexOfFrom(\"ab\", \"b\", 1), o.indexOfFrom);"
+		called = bindings_of("${declared}${logged}")
+		refused = KavaRules.searches_held(aliased).is_err()
+		held = KavaRules.searches_held(called) == Ok({})
+		refused and held and KavaRules.search_calls(called) == [{ line: 2, column: 13 }]
+	}
+
 	## A typed place refuses a literal whose item doesn't fit it, where the
 	## same literal of fitting items is read, its type kept at its `[`.
 	expect {

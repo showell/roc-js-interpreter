@@ -9,7 +9,16 @@ import js.Lexer
 
 KavaTypingShapes :: [].{
 	reserved : List(Str)
-	reserved = ["toI32", "toI64", "toNumber", "divTrunc", "divFloor", "wrapI32", "wrapI64", "indexOfFrom"]
+	reserved = [
+		"toI32",
+		"toI64",
+		"toNumber",
+		"divTrunc",
+		"divFloor",
+		"wrapI32",
+		"wrapI64",
+		"indexOfFrom",
+	]
 
 	## The type as the pass proves it: a scalar, a class, or an array or a
 	## record of proved types.

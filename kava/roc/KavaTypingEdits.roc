@@ -118,15 +118,15 @@ KavaTypingEdits :: [].{
 		var $edits = []
 		for at in searches {
 			name_index = KavaTypingOperands.index_at(reader, at)
-			$edits = List.concat($edits, KavaTypingEdits.searched(reader, name_index))
+			$edits = List.concat($edits, KavaTypingEdits.search_call_edits(reader, name_index))
 		}
 		$edits
 	}
 
 	## One call's edits: its name and `(` as `(`, its first comma as
 	## `).indexOf(`.
-	searched : KavaState.State, U64 -> List(Edits.Edit)
-	searched = |reader, name_index| {
+	search_call_edits : KavaState.State, U64 -> List(Edits.Edit)
+	search_call_edits = |reader, name_index| {
 		named = KavaState.token_at(reader, name_index)
 		open_index = name_index + 1
 		opened = KavaState.token_at(reader, open_index)
@@ -144,8 +144,16 @@ KavaTypingEdits :: [].{
 		}
 		comma = KavaState.token_at(reader, $comma)
 		[
-			{ start: named.start, end: opened.end, text: "(" },
-			{ start: comma.start, end: comma.end, text: ").indexOf(" },
+			{
+				start: named.start,
+				end: opened.end,
+				text: "(",
+			},
+			{
+				start: comma.start,
+				end: comma.end,
+				text: ").indexOf(",
+			},
 		]
 	}
 

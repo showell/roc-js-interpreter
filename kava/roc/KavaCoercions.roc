@@ -238,7 +238,14 @@ KavaCoercions :: [].{
 			Err(Unlisted) => Ok({})
 			Ok(fixed) => {
 				named = KavaCoercions.builtin_text(builtin)
-				KavaCoercions.count_fault({ named, wanted: fixed.len(), instead: KavaCoercions.arity_fix(builtin) }, given)
+				KavaCoercions.count_fault(
+					{
+						named,
+						wanted: fixed.len(),
+						instead: KavaCoercions.arity_fix(builtin),
+					},
+					given,
+				)
 			}
 		}
 
@@ -263,7 +270,12 @@ KavaCoercions :: [].{
 	## `wanted` count of the built-in `named`, or nothing. The refusal's kind
 	## is said here, `arity:`, for the type rules' check and
 	## KavaRules.arity_held's alike.
-	count_fault : { named : Str, wanted : U64, instead : Str }, { count : U64, spread : Bool } -> Try({}, Str)
+	count_fault : {
+		named : Str,
+		wanted : U64,
+		instead : Str,
+	},
+	{ count : U64, spread : Bool } -> Try({}, Str)
 	count_fault = |{ named, wanted, instead }, { count, spread }| {
 		noun = if (wanted == 1) "argument" else "arguments"
 		wanted_said = if (wanted == 0) "no arguments" else "exactly ${wanted.to_str()} ${noun}"
@@ -286,7 +298,7 @@ KavaCoercions :: [].{
 		OfText("substring") => "pass both ends, `substring(start, s.length)`"
 		OfText("startsWith") => "test at a position with `indexOfFrom(s, t, start) === start`"
 		OfText("endsWith") => "test before a position with `s.slice(0, end).endsWith(t)`"
-		OfText("lastIndexOf") => "search back from a position with `s.slice(0, from + t.length).lastIndexOf(t)`"
+		OfText("lastIndexOf") => "search back with `s.slice(0, from + t.length).lastIndexOf(t)`"
 		OfArray("lastIndexOf") => "search back from a position with a loop"
 		OfText("concat") => "concatenate one string a call, or with `+`, `a + b + c`"
 		OfText("toString") => Str.join_with(
@@ -302,7 +314,7 @@ KavaCoercions :: [].{
 		OfArray("sort") => "kava's sort wants a comparator, written at the call"
 		OfArray("concat") => "concatenate one array a call, `xs.concat(ys)`"
 		OfArray("fill") => "fill the whole array with one value, `fill(v)`, or a part with a loop"
-		OfArray("splice") => "pass the start and the count to remove; insert by building a new array"
+		OfArray("splice") => "pass the start and the count to remove; insert into a new array"
 		OfMath("max") => "compare two at a time, `Math.max(a, Math.max(b, c))`"
 		OfMath("min") => "compare two at a time, `Math.min(a, Math.min(b, c))`"
 		OfGlobal("parseInt") => "pass the text and its radix, `parseInt(s, 10)`"
@@ -325,8 +337,14 @@ KavaCoercions :: [].{
 	shared_fix : Str -> Str
 	shared_fix = |method| match method {
 		"slice" => "pass both ends, `slice(start, v.length)`, or copy an array with `[...xs]`"
-		"indexOf" => "search a string from a position with `indexOfFrom(s, t, start)`, an array with a loop"
-		"includes" => "search a string from a position with `indexOfFrom(s, t, start) >= 0`, an array with a loop"
+		"indexOf" => Str.concat(
+			"search a string from a position with `indexOfFrom(s, t, start)`, ",
+			"an array with a loop",
+		)
+		"includes" => Str.concat(
+			"search a string from a position with `indexOfFrom(s, t, start) >= 0`, ",
+			"an array with a loop",
+		)
 		"concat" => "concatenate one array a call, `xs.concat(ys)`, and strings with `+`"
 		_ => {
 			of_array = KavaCoercions.arity_fix(OfArray(method))

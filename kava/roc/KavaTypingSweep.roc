@@ -162,7 +162,11 @@ KavaTypingSweep :: [].{
 
 	## The walk with a refusal whose words say their own kind (an arity's,
 	## KavaCoercions.count_fault).
-	with_said_refusal : KavaTypingSweep.Sweep, { at : Ast.Where, why : Str } -> KavaTypingSweep.Sweep
+	with_said_refusal : KavaTypingSweep.Sweep,
+	{
+		at : Ast.Where,
+		why : Str,
+	} -> KavaTypingSweep.Sweep
 	with_said_refusal = |walk, { at, why }| {
 		..walk,
 		faults: walk.faults.append(Met({ why, line: at.line, column: at.column })),

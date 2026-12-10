@@ -55,21 +55,21 @@ KavaTypingArguments :: [].{
 			}
 		}
 
-	## The walk with a refusal when typed code converts an array's items
-	## their type doesn't allow: `join`, and `sort` with no comparator.
+	## The walk with a refusal when typed code's `join` converts an array's
+	## items their type doesn't allow. (A `sort` with no comparator, the
+	## other such conversion, is refused for its count.)
 	item_coerced : KavaTypingSweep.Sweep,
 	{
-		site : KavaCoercions.Conversion,
-		item : KavaTypes.Shape,
+		item_type : KavaTypes.Shape,
 		text : Str,
 		at : Ast.Where,
 	} -> KavaTypingSweep.Sweep
-	item_coerced = |walk, { site, item, text, at }|
+	item_coerced = |walk, { item_type, text, at }|
 		if !KavaTypingSweep.is_held_code(walk) {
 			walk
 		} else {
-			operand = { evidence: Shaped(item), text: || text }
-			match KavaCoercions.check_operands(site, [operand]) {
+			operand = { evidence: Shaped(item_type), text: || text }
+			match KavaCoercions.check_operands(Joined, [operand]) {
 				Ok({}) => walk
 				Err(why) => KavaTypingSweep.with_coercion_refusal(walk, { at, why })
 			}

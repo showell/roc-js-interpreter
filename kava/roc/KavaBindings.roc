@@ -196,7 +196,11 @@ KavaBindings :: [].{
 	BuiltinCallSite : {
 		at : Ast.Where,
 		callee_at : Ast.Where,
-		callee : [MethodNamed(Str), MathNamed(Str), GlobalNamed(Str)],
+		callee : [
+			MethodNamed(Str),
+			MathNamed(Str),
+			GlobalNamed(Str),
+		],
 		count : U64,
 		spread : Bool,
 	}
@@ -298,12 +302,28 @@ KavaBindings :: [].{
 	## one (`BuiltinCallSite`); a member of another global (`console.log`,
 	## `JSON.stringify`) is the global's own, and recorded by no name.
 	with_builtin_call : KavaBindings.Gather,
-	{ callee : Ast.Expression, arguments : List(Ast.Element), at : Ast.Where } -> KavaBindings.Gather
+	{
+		callee : Ast.Expression,
+		arguments : List(Ast.Element),
+		at : Ast.Where,
+	} -> KavaBindings.Gather
 	with_builtin_call = |walk, { callee, arguments, at }| {
 		named = match callee {
-			Member(Name("Math", Global(_), _), method, member_at) => Ok((MathNamed(method), member_at))
-			Member(Name(_, Global(_), _), _, _) => Err(Unnamed)
-			Member(Name(_, Undeclared, _), _, _) => Err(Unnamed)
+			Member(
+				Name("Math", Global(_), _),
+				method,
+				member_at,
+			) => Ok((MathNamed(method), member_at))
+			Member(
+				Name(_, Global(_), _),
+				_,
+				_,
+			) => Err(Unnamed)
+			Member(
+				Name(_, Undeclared, _),
+				_,
+				_,
+			) => Err(Unnamed)
 			Member(_, method, member_at) => Ok((MethodNamed(method), member_at))
 			Name(name, Global(_), name_at) => Ok((GlobalNamed(name), name_at))
 			Name(name, Undeclared, name_at) => Ok((GlobalNamed(name), name_at))
@@ -317,9 +337,18 @@ KavaBindings :: [].{
 						Single(_) => False
 					},
 				)
-				site = { at, callee_at, callee: found, count: arguments.len(), spread }
+				site = {
+					at,
+					callee_at,
+					callee: found,
+					count: arguments.len(),
+					spread,
+				}
 				bindings = walk.bindings
-				{ ..walk, bindings: { ..bindings, builtin_calls: bindings.builtin_calls.append(site) } }
+				{
+					..walk,
+					bindings: { ..bindings, builtin_calls: bindings.builtin_calls.append(site) },
+				}
 			}
 			Err(Unnamed) => walk
 		}
@@ -1708,7 +1737,13 @@ KavaBindings :: [].{
 				$walk = match part {
 					Field({ key, value: Function(_) }) => {
 						bindings = $walk.bindings
-						{ ..$walk, bindings: { ..bindings, written_methods: bindings.written_methods.insert(key) } }
+						{
+							..$walk,
+							bindings: {
+								..bindings,
+								written_methods: bindings.written_methods.insert(key),
+							},
+						}
 					}
 					_ => $walk
 				}
@@ -1965,7 +2000,10 @@ KavaBindings :: [].{
 			("indexOfFrom", Global(_)) | ("indexOfFrom", Undeclared) => {
 				{
 					..walk,
-					bindings: { ..walk.bindings, search_names: walk.bindings.search_names.append(at) },
+					bindings: {
+						..walk.bindings,
+						search_names: walk.bindings.search_names.append(at),
+					},
 				}
 			}
 			_ => walk
