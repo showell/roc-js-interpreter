@@ -10,6 +10,7 @@
 ## patched here, once; one naming a label of another unit is kept, with that
 ## label's place, for a compile to patch.
 import Assembly
+import Runtime
 import RuntimePosts
 
 RuntimeBytes :: [].{
@@ -62,6 +63,130 @@ RuntimeBytes :: [].{
 	## The runtime's bytes, every unit kept from its first segment.
 	length : U64
 	length = units.fold(0, |sum, unit| sum + unit.bytes.len())
+
+	## The code of a layout (RuntimePosts' `posts`): each own piece encoded,
+	## each unit kept copied from its segment on, then every field that names
+	## a label outside its own unit patched. The bytes `Assembly.laid_out`
+	## makes of the layout's statements, or its refusals: a label no statement
+	## kept marks (a field of a unit kept reaching a segment dropped among
+	## them), or one marked twice.
+	placed : List(RuntimePosts.CodePart) -> Try(List(U8), [UnknownLabel(Str), DuplicateLabel(Str)])
+	placed = |layout| {
+		var $bytes = []
+		var $own_marks = Dict.empty()
+		var $references = []
+		var $kept = List.repeat(Unkept, units.len())
+		for piece in layout {
+			match piece {
+				Own(statements) => {
+					encoded = Assembly.encoded(statements)?
+					base = $bytes.len()
+					$bytes = $bytes.concat(encoded.bytes)
+					for (label, at) in encoded.marks.to_list() {
+						if $own_marks.contains(label) {
+							return Err(DuplicateLabel(label))
+						}
+						$own_marks = $own_marks.insert(label, base + at)
+					}
+					for { at, kind, label } in encoded.references {
+						$references = $references.append({ at: base + at, kind, label, target: Foreign })
+					}
+				}
+				Kept({ unit, from }) => {
+					encoded = units.get(unit) ?? crash "RuntimeBytes.placed: a unit"
+					start = encoded.starts.get(from) ?? crash "RuntimeBytes.placed: a unit kept from past its end"
+					if (encoded.lowest_reached.get(from) ?? from) < from {
+						return Err(UnknownLabel("a label of runtime unit ${unit.to_str()} before its segment ${from.to_str()}"))
+					}
+					base = $bytes.len()
+					$kept = $kept.set(unit, KeptAt({ from, base, start })) ?? crash "RuntimeBytes.placed: a unit"
+					$bytes = $bytes.concat(encoded.bytes.drop_first(start))
+					for reference in encoded.references {
+						if reference.at >= start {
+							$references = $references.append({ ..reference, at: base + reference.at - start })
+						}
+					}
+				}
+			}
+		}
+		kept = $kept
+		own_marks = $own_marks
+		# A label marked by an own piece and by a unit kept is marked twice.
+		for (label, _) in own_marks.to_list() {
+			match RuntimeBytes.places.get(label) {
+				Ok(place) if kept_address(kept, place).is_ok() => return Err(DuplicateLabel(label))
+				_ => {}
+			}
+		}
+		references = $references
+		var $out = $bytes
+		for reference in references {
+			match address_of(reference, { kept, own_marks }) {
+				Ok(target) => {
+					$out = Assembly.patched(
+						$out,
+						{
+							reference: { at: reference.at, kind: reference.kind, label: reference.label },
+							target,
+						},
+					)
+				}
+				Err(_) => {
+					# The label `Assembly.laid_out` names: the first unknown
+					# rel32's, else the first unknown distance's.
+					unknown = references.drop_if(|one| address_of(one, { kept, own_marks }).is_ok())
+					first = unknown.find_first(|one| one.kind == Rel32) ?? reference
+					return Err(UnknownLabel(first.label))
+				}
+			}
+		}
+		Ok($out)
+	}
+}
+
+## Where a unit stands in a compile's code: not kept, or kept from a
+## segment, copied to `base`, the segment's first byte at `start` in the
+## unit's own bytes.
+Standing : [Unkept, KeptAt({ from : U64, base : U64, start : U64 })]
+
+## A label's address in the code, if its unit is kept from its segment or
+## before.
+kept_address : List(Standing), RuntimeBytes.Place -> Try(U64, [Unplaced])
+kept_address = |kept, { unit, offset, segment }|
+	match kept.get(unit) {
+		Ok(KeptAt({ from, base, start })) if segment >= from => Ok(base + offset - start)
+		_ => Err(Unplaced)
+	}
+
+## The address a field names: a runtime label's in its unit kept, else the
+## label's in an own piece (a unit passed with the program, the program's,
+## the tail's).
+address_of : RuntimeBytes.UnitReference,
+{
+	kept : List(Standing),
+	own_marks : Dict(Str, U64),
+} -> Try(U64, [Unplaced])
+address_of = |reference, { kept, own_marks }| {
+	placed_kept = match reference.target {
+		Runtime(place) => kept_address(kept, place)
+		Foreign => Err(Unplaced)
+	}
+	match placed_kept {
+		Ok(address) => Ok(address)
+		Err(_) =>
+			match own_marks.get(reference.label) {
+				Ok(address) => Ok(address)
+				Err(_) =>
+					match reference.target {
+						Foreign =>
+							match RuntimeBytes.places.get(reference.label) {
+								Ok(place) => kept_address(kept, place)
+								Err(_) => Err(Unplaced)
+							}
+						Runtime(_) => Err(Unplaced)
+					}
+			}
+	}
 }
 
 ## A unit's segments encoded and joined: its bytes, each segment's first
@@ -164,5 +289,59 @@ unit_bytes = |joined| {
 		starts: joined.starts,
 		references: $kept,
 		lowest_reached: $lowest,
+	}
+}
+
+## The runtime alone, every unit kept from its first segment, is placed as
+## its statements assemble: every field of every unit, patched once or by
+## the compile, as `Assembly.laid_out` patches it.
+expect {
+	whole = List.map_with_index(RuntimeBytes.units, |_, unit| Kept({ unit, from: 0 }))
+	statements = RuntimePosts.done_segments.map(|segments| segments.join()).join()
+	placed = RuntimeBytes.placed(whole)
+	placed.is_ok() and placed == Assembly.assemble(statements)
+}
+
+## A program's code placed by its layout is the code its statements
+## assemble to: `seed`'s programs, one with a tail of text, and one whose
+## units go through the passes with it after a second try.
+expect {
+	main = "runtime_bytes_main"
+	start = Runtime.start_items(main).append(Mark(main))
+	texts = start.concat([LeaTo({ to: Rsi, label: "runtime_bytes_text" }), JmpTo(Runtime.run_timers)])
+	retried = start.concat([
+		CallTo("runtime_allocate_texts"),
+		CallTo("runtime_find_element_kind"),
+		JmpTo(Runtime.run_timers),
+	])
+	tail = [Mark("runtime_bytes_text"), Data([104, 105])]
+	programs = RuntimePosts.seed_programs
+		.map(|program_statements| { program_statements, tail_statements: [] })
+		.concat([
+			{ program_statements: texts, tail_statements: tail },
+			{ program_statements: retried, tail_statements: [] },
+		])
+	programs.all(
+		|program| {
+			done = RuntimePosts.posts(program)
+			placed = RuntimeBytes.placed(done.layout)
+			beside = done.way.starts_with("beside")
+			beside and placed.is_ok() and placed == Assembly.assemble(done.statements)
+		},
+	)
+}
+
+## A field naming a label of a segment dropped before the one its unit is
+## kept from is refused, as `Assembly.laid_out` refuses a label no
+## statement marks.
+expect {
+	found = RuntimeBytes.places.to_list().find_first(
+		|(_, place)| place.segment == 1 and (RuntimeBytes.units.get(place.unit) ?? crash "a unit").starts.len() >= 3,
+	)
+	match found {
+		Ok((label, place)) =>
+			RuntimeBytes.placed([Own([JmpTo(label)]), Kept({ unit: place.unit, from: 2 })])
+				== Err(UnknownLabel(label))
+		Err(_) => False
 	}
 }

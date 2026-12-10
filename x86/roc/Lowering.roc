@@ -192,6 +192,9 @@ Lowering :: [].{
 	## code it is (Remarks.roc), which change no byte of it.
 	ProgramLowered : {
 		statements : List(Assembly.Statement),
+		# The same code by its parts, the runtime's units done once kept by
+		# their places (RuntimeBytes.placed encodes it).
+		layout : List(RuntimePosts.CodePart),
 		inlined : { sites : U64, instructions : U64 },
 		versioned : { loops : U64, instructions : U64 },
 		posts : Str,
@@ -1446,6 +1449,7 @@ finished_lowering = |tried| {
 	finished = finished_code(tried.unposted)
 	{
 		statements: finished.statements,
+		layout: finished.layout,
 		inlined: tried.inlined,
 		versioned: tried.versioned,
 		posts: finished.posts,
@@ -2062,6 +2066,7 @@ Unposted : {
 ## the code with beside them (`WrittenWith`).
 finished_code : Unposted -> {
 	statements : List(Assembly.Statement),
+	layout : List(RuntimePosts.CodePart),
 	posts : Str,
 	registers : List({ index : U64, choice : Lowering.RegistersChosen }),
 	remarks : List(Remarks.Remark),
@@ -2123,6 +2128,7 @@ finished_code = |{ functions, trying, main_label, tail_statements }| {
 	registers = written_with.map(|{ index, statements: _, choice }| { index, choice })
 	{
 		statements: finished.statements,
+		layout: finished.layout,
 		posts: finished.way,
 		registers,
 		remarks: trimmed.remarks,

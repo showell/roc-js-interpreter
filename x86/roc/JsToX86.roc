@@ -241,9 +241,9 @@ stopped_at = |src, phase| {
 			Ok(program.codes.len())
 		}
 		"stop=lower" => Ok(lowering_of(src, { flip: False })?.statements.len())
-		"stop=assemble" => Ok(code_of(lowering_of(src, { flip: False })?.statements)?.len())
+		"stop=assemble" => Ok(code_placed(lowering_of(src, { flip: False })?)?.len())
 		"stop=elf" => Ok(
-			Elf.executable(code_of(lowering_of(src, { flip: False })?.statements)?).len(),
+			Elf.executable(code_placed(lowering_of(src, { flip: False })?)?).len(),
 		)
 		"stop=hex" => Ok(X86.hex_text(executable_of(src)?).count_utf8_bytes())
 		"stop=runtime-assemble" => Ok(code_of(RuntimeCode.items)?.len())
@@ -325,7 +325,7 @@ views_of = |lowered| {
 	laid = laid_of(lowered.statements)
 	plan = Counter.plan(lowered.statements)
 	[
-		("default", executable_text(laid)),
+		("default", executable_hex(code_placed(lowered))),
 		("inlined", Ok(inlined_text(lowered))),
 		("versioned", Ok(versioned_text(lowered))),
 		("posts", Ok("posts: ${lowered.posts}\n")),
@@ -367,11 +367,26 @@ write_views! = |src| {
 ## (LoweringBasics.Versions' `flip`), so the exits run and the program must
 ## still print node's lines.
 program_view : Lowering.ProgramLowered -> View
-program_view = |lowered| executable_text(laid_of(lowered.statements))
+program_view = |lowered| executable_hex(code_placed(lowered))
 
 ## The hex of the executable of the code laid out, or why it has none.
 executable_text : Try(Laid, Str) -> View
-executable_text = |laid| laid.map_ok(|it| X86.hex_text(Elf.executable(it.bytes)))
+executable_text = |laid| executable_hex(laid.map_ok(|it| it.bytes))
+
+## The hex of the executable of `code`, or why it has none.
+executable_hex : Try(List(U8), Str) -> View
+executable_hex = |code| code.map_ok(|bytes| X86.hex_text(Elf.executable(bytes)))
+
+## A program's code from its lowering's layout, the runtime's units done
+## once copied as js-x86 was built (RuntimeBytes.placed): the bytes
+## `code_of` makes of its statements, or why it has none.
+code_placed : Lowering.ProgramLowered -> Try(List(U8), Str)
+code_placed = |lowered|
+	match RuntimeBytes.placed(lowered.layout) {
+		Ok(bytes) => Ok(bytes)
+		Err(UnknownLabel(label)) => Err("no label ${label}")
+		Err(DuplicateLabel(label)) => Err("the label ${label} is marked twice")
+	}
 
 ## The code for `statements` with each label's place in it, or why it has
 ## none.
@@ -489,7 +504,7 @@ expect {
 executable_of : Source -> Try(List(U8), Str)
 executable_of = |src| {
 	lowered = lowering_of(src, { flip: False })?
-	Ok(Elf.executable(code_of(lowered.statements)?))
+	Ok(Elf.executable(code_placed(lowered)?))
 }
 
 ## A program's lowering, its side exits taken often with `flip`
