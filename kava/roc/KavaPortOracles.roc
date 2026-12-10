@@ -33,8 +33,14 @@ KavaPortOracles :: [].{
 	## The two texts in the format above.
 	blanked_lines_of : KavaState.State -> Str
 	blanked_lines_of = |reader| {
-		as_code = KavaPortOracles.text_lines("ExpectsAsCode", KavaOwnership.blanked_text(reader, ExpectsAsCode))
-		cut = KavaPortOracles.text_lines("ExpectsCut", KavaOwnership.blanked_text(reader, ExpectsCut))
+		as_code = KavaPortOracles.text_lines(
+			"ExpectsAsCode",
+			KavaOwnership.blanked_text(reader, ExpectsAsCode),
+		)
+		cut = KavaPortOracles.text_lines(
+			"ExpectsCut",
+			KavaOwnership.blanked_text(reader, ExpectsCut),
+		)
 		"${KavaPortOracles.header}\n${as_code}${cut}"
 	}
 

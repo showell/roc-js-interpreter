@@ -25,7 +25,8 @@
 --   - the static checks, each holding a class at zero with its plants
 --     caught each run (each script's header says its class);
 --   - js/dump.shale, which holds the bytecode dumper's output for one
---     program exactly, and tools/check_js_vm_machine_size.shale, which holds the VM's
+--     program exactly, and js/port_oracles.shale, which holds kava's oracle
+--     modes (tokens, trees, blanked texts) to their goldens exactly, and tools/check_js_vm_machine_size.shale, which holds the VM's
 --     machine to its size inline exactly (past 256 bytes every instruction
 --     calls memcpy), and tools/roc_build_cache_test.shale, which holds the
 --     shared build cache's prune to never removing a build in use, and
@@ -256,6 +257,8 @@ function program_suites()
   script_check(board, "js/oracle.shale", "the JavaScript subset against node")
   script_check(board, "js/canvas.shale", "the canvas samples against their logs")
   script_check(board, "js/dump.shale", "the bytecode dumper's output for one program")
+  -- Seconds: kava's oracle modes, which a port of the front end is held to.
+  script_check(board, "js/port_oracles.shale", "kava's tokens, trees and blanked texts held exactly to their goldens")
   script_check(board, "tools/check_js_vm_machine_size.shale", "the VM's machine held to its size inline")
   script_check(board, "tools/roc_build_cache_test.shale", "the shared build cache's prune never removing a build in use")
   script_check(board, "tools/elf_loads_test.shale", "tools/elf_loads.shale's join of adjacent writable loads, held to a planted ELF")

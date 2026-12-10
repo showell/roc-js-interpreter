@@ -116,7 +116,11 @@ write_output! = |{ file, text, mode }| {
 
 ## The tree of a `.js` file's text, or of a `.kava` file's text as its
 ## parse reads it (the expects read as code), resolved or not.
-write_tree! : { file : Str, text : Str, stop : [Resolved, Unresolved] } => Try({}, [Exit(I8)])
+write_tree! : {
+	file : Str,
+	text : Str,
+	stop : [Resolved, Unresolved],
+} => Try({}, [Exit(I8)])
 write_tree! = |{ file, text, stop }| {
 	parsed_text = if file.ends_with(".kava") {
 		match KavaPortOracles.reader_of(file, text) {

@@ -86,7 +86,11 @@ TokenLines :: [].{
 
 	kind_fields : Lexer.TokenKind -> List(Str)
 	kind_fields = |kind| match kind {
-		Number(value, spelling) => ["Number", TokenLines.f64_bits(value), TokenLines.spelling_text(spelling)]
+		Number(value, spelling) => [
+			"Number",
+			TokenLines.f64_bits(value),
+			TokenLines.spelling_text(spelling),
+		]
 		Text(text) => ["Text", TokenLines.escaped(text)]
 		Name(text) => ["Name", TokenLines.escaped(text)]
 		Punct(text) => ["Punct", TokenLines.escaped(text)]
@@ -148,7 +152,12 @@ TokenLines :: [].{
 		} else if byte == '\\' {
 			['\\', '\\']
 		} else if byte < 0x20 or byte == 0x7F {
-			['\\', 'x', TokenLines.hex_digit(byte.div_trunc_by(16)), TokenLines.hex_digit(byte.rem_by(16))]
+			[
+				'\\',
+				'x',
+				TokenLines.hex_digit(byte.div_trunc_by(16)),
+				TokenLines.hex_digit(byte.rem_by(16)),
+			]
 		} else {
 			[byte]
 		}

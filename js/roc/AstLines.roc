@@ -95,7 +95,12 @@ AstLines :: [].{
 	}
 
 	add_text : AstLines.Lines, U64, Str, Str -> AstLines.Lines
-	add_text = |lines, id, field, value| AstLines.add_attribute(lines, id, field, [TokenLines.escaped(value)])
+	add_text = |lines, id, field, value| AstLines.add_attribute(
+		lines,
+		id,
+		field,
+		[TokenLines.escaped(value)],
+	)
 
 	add_texts : AstLines.Lines, U64, Str, List(Str) -> AstLines.Lines
 	add_texts = |lines, id, field, values| {
@@ -107,7 +112,12 @@ AstLines :: [].{
 	}
 
 	add_place : AstLines.Lines, U64, Str, Ast.Where -> AstLines.Lines
-	add_place = |lines, id, field, { line, column }| AstLines.add_attribute(lines, id, field, [line.to_str(), column.to_str()])
+	add_place = |lines, id, field, { line, column }| AstLines.add_attribute(
+		lines,
+		id,
+		field,
+		[line.to_str(), column.to_str()],
+	)
 
 	add_numbers : AstLines.Lines, U64, Str, List(U64) -> AstLines.Lines
 	add_numbers = |lines, id, field, values| {
@@ -233,7 +243,12 @@ AstLines :: [].{
 	# ---- records and the small unions ----------------------------------------
 
 	add_block : AstLines.Lines, U64, Str, Ast.Block -> AstLines.Lines
-	add_block = |lines, parent, field, { statements, scoping, capture }| {
+	add_block = |
+		lines,
+		parent,
+		field,
+		{ statements, scoping, capture },
+	| {
 		opened = AstLines.add_node(lines, parent, field, "Block")
 		id = opened.count
 		with_statements = AstLines.add_statements(opened, id, "statements", statements)
@@ -280,7 +295,12 @@ AstLines :: [].{
 				Spread(expression, at) => {
 					opened = AstLines.add_node($lines, parent, field, "Spread")
 					id = opened.count
-					AstLines.add_place(AstLines.add_expression(opened, id, "1", expression), id, "2", at)
+					AstLines.add_place(
+						AstLines.add_expression(opened, id, "1", expression),
+						id,
+						"2",
+						at,
+					)
 				}
 			}
 		}
@@ -296,12 +316,22 @@ AstLines :: [].{
 					opened = AstLines.add_node($lines, parent, field, "Field")
 					property = AstLines.add_node(opened, opened.count, "1", "Property")
 					id = property.count
-					AstLines.add_expression(AstLines.add_text(property, id, "key", key), id, "value", property_value)
+					AstLines.add_expression(
+						AstLines.add_text(property, id, "key", key),
+						id,
+						"value",
+						property_value,
+					)
 				}
 				Spread(expression, at) => {
 					opened = AstLines.add_node($lines, parent, field, "Spread")
 					id = opened.count
-					AstLines.add_place(AstLines.add_expression(opened, id, "1", expression), id, "2", at)
+					AstLines.add_place(
+						AstLines.add_expression(opened, id, "1", expression),
+						id,
+						"2",
+						at,
+					)
 				}
 			}
 		}
@@ -309,7 +339,21 @@ AstLines :: [].{
 	}
 
 	add_function_definition : AstLines.Lines, U64, Str, Ast.FunctionDefinition -> AstLines.Lines
-	add_function_definition = |lines, parent, field, { name, parameters, binding, names, statements, capture, form, at }| {
+	add_function_definition = |
+		lines,
+		parent,
+		field,
+		{
+			name,
+			parameters,
+			binding,
+			names,
+			statements,
+			capture,
+			form,
+			at,
+		},
+	| {
 		opened = AstLines.add_node(lines, parent, field, "FunctionDefinition")
 		id = opened.count
 		with_name = AstLines.add_text(opened, id, "name", name)
@@ -317,7 +361,12 @@ AstLines :: [].{
 		with_binding = AstLines.add_parameter_binding(with_parameters, id, "binding", binding)
 		with_names = AstLines.add_texts(with_binding, id, "names", names)
 		with_statements = AstLines.add_statements(with_names, id, "statements", statements)
-		with_capture = AstLines.add_attribute(with_statements, id, "capture", [AstLines.capture_text(capture)])
+		with_capture = AstLines.add_attribute(
+			with_statements,
+			id,
+			"capture",
+			[AstLines.capture_text(capture)],
+		)
 		with_form = AstLines.add_attribute(with_capture, id, "form", [AstLines.form_text(form)])
 		AstLines.add_place(with_form, id, "at", at)
 	}
@@ -332,14 +381,24 @@ AstLines :: [].{
 			for { pattern, default } in items {
 				item = AstLines.add_node($lines, id, "items", "Parameter")
 				item_id = item.count
-				$lines = AstLines.add_default(AstLines.add_pattern(item, item_id, "pattern", pattern), item_id, "default", default)
+				$lines = AstLines.add_default(
+					AstLines.add_pattern(item, item_id, "pattern", pattern),
+					item_id,
+					"default",
+					default,
+				)
 			}
 			AstLines.add_rest($lines, id, "rest", rest)
 		}
 	}
 
 	add_declarator : AstLines.Lines, U64, Str, Ast.Declarator -> AstLines.Lines
-	add_declarator = |lines, parent, field, { pattern, init, at }| {
+	add_declarator = |
+		lines,
+		parent,
+		field,
+		{ pattern, init, at },
+	| {
 		opened = AstLines.add_node(lines, parent, field, "Declarator")
 		id = opened.count
 		with_pattern = AstLines.add_pattern(opened, id, "pattern", pattern)
@@ -387,7 +446,12 @@ AstLines :: [].{
 					Item(inner, default) => {
 						item_node = AstLines.add_node($lines, id, "1", "Item")
 						item_id = item_node.count
-						AstLines.add_default(AstLines.add_pattern(item_node, item_id, "1", inner), item_id, "2", default)
+						AstLines.add_default(
+							AstLines.add_pattern(item_node, item_id, "1", inner),
+							item_id,
+							"2",
+							default,
+						)
 					}
 				}
 			}
@@ -414,17 +478,32 @@ AstLines :: [].{
 			opened = AstLines.add_node(lines, parent, field, "ToName")
 			id = opened.count
 			with_name = AstLines.add_text(opened, id, "1", name)
-			AstLines.add_place(AstLines.add_attribute(with_name, id, "2", AstLines.slot_text(slot)), id, "3", at)
+			AstLines.add_place(
+				AstLines.add_attribute(with_name, id, "2", AstLines.slot_text(slot)),
+				id,
+				"3",
+				at,
+			)
 		}
 		ToMember(object, name) => {
 			opened = AstLines.add_node(lines, parent, field, "ToMember")
 			id = opened.count
-			AstLines.add_text(AstLines.add_expression(opened, id, "1", object), id, "2", name)
+			AstLines.add_text(
+				AstLines.add_expression(opened, id, "1", object),
+				id,
+				"2",
+				name,
+			)
 		}
 		ToIndex(object, index) => {
 			opened = AstLines.add_node(lines, parent, field, "ToIndex")
 			id = opened.count
-			AstLines.add_expression(AstLines.add_expression(opened, id, "1", object), id, "2", index)
+			AstLines.add_expression(
+				AstLines.add_expression(opened, id, "1", object),
+				id,
+				"2",
+				index,
+			)
 		}
 	}
 
@@ -462,12 +541,22 @@ AstLines :: [].{
 			opened = AstLines.add_node(lines, parent, field, "Name")
 			id = opened.count
 			with_name = AstLines.add_text(opened, id, "1", name)
-			AstLines.add_place(AstLines.add_attribute(with_name, id, "2", AstLines.slot_text(slot)), id, "3", at)
+			AstLines.add_place(
+				AstLines.add_attribute(with_name, id, "2", AstLines.slot_text(slot)),
+				id,
+				"3",
+				at,
+			)
 		}
 		ArrayLit(items, at) => {
 			opened = AstLines.add_node(lines, parent, field, "ArrayLit")
 			id = opened.count
-			AstLines.add_place(AstLines.add_elements(opened, id, "1", items), id, "2", at)
+			AstLines.add_place(
+				AstLines.add_elements(opened, id, "1", items),
+				id,
+				"2",
+				at,
+			)
 		}
 		ObjectLit(parts) => {
 			opened = AstLines.add_node(lines, parent, field, "ObjectLit")
@@ -477,47 +566,133 @@ AstLines :: [].{
 			opened = AstLines.add_node(lines, parent, field, "Unary")
 			id = opened.count
 			with_operator = AstLines.add_attribute(opened, id, "1", [AstLines.unary_text(operator)])
-			AstLines.add_place(AstLines.add_expression(with_operator, id, "2", operand), id, "3", at)
+			AstLines.add_place(
+				AstLines.add_expression(with_operator, id, "2", operand),
+				id,
+				"3",
+				at,
+			)
 		}
 		Binary(operator, left, right, at) => {
 			opened = AstLines.add_node(lines, parent, field, "Binary")
 			id = opened.count
-			with_operator = AstLines.add_attribute(opened, id, "1", [AstLines.binary_text(operator)])
+			with_operator = AstLines.add_attribute(
+				opened,
+				id,
+				"1",
+				[AstLines.binary_text(operator)],
+			)
 			with_left = AstLines.add_expression(with_operator, id, "2", left)
-			AstLines.add_place(AstLines.add_expression(with_left, id, "3", right), id, "4", at)
+			AstLines.add_place(
+				AstLines.add_expression(with_left, id, "3", right),
+				id,
+				"4",
+				at,
+			)
 		}
 		Logical(operator, left, right) => {
 			opened = AstLines.add_node(lines, parent, field, "Logical")
 			id = opened.count
-			with_operator = AstLines.add_attribute(opened, id, "1", [AstLines.logical_text(operator)])
-			AstLines.add_expression(AstLines.add_expression(with_operator, id, "2", left), id, "3", right)
+			with_operator = AstLines.add_attribute(
+				opened,
+				id,
+				"1",
+				[AstLines.logical_text(operator)],
+			)
+			AstLines.add_expression(
+				AstLines.add_expression(with_operator, id, "2", left),
+				id,
+				"3",
+				right,
+			)
 		}
 		Conditional(test, consequent, alternate) => {
 			opened = AstLines.add_node(lines, parent, field, "Conditional")
 			id = opened.count
 			with_test = AstLines.add_expression(opened, id, "1", test)
-			AstLines.add_expression(AstLines.add_expression(with_test, id, "2", consequent), id, "3", alternate)
+			AstLines.add_expression(
+				AstLines.add_expression(with_test, id, "2", consequent),
+				id,
+				"3",
+				alternate,
+			)
 		}
 		Assign(written, operator, assigned, at) => {
 			opened = AstLines.add_node(lines, parent, field, "Assign")
 			id = opened.count
 			with_target = AstLines.add_target(opened, id, "1", written)
-			with_operator = AstLines.add_attribute(with_target, id, "2", AstLines.assignment_text(operator))
-			AstLines.add_place(AstLines.add_expression(with_operator, id, "3", assigned), id, "4", at)
+			with_operator = AstLines.add_attribute(
+				with_target,
+				id,
+				"2",
+				AstLines.assignment_text(operator),
+			)
+			AstLines.add_place(
+				AstLines.add_expression(with_operator, id, "3", assigned),
+				id,
+				"4",
+				at,
+			)
 		}
 		Update(written, direction, fixed, at) => {
 			opened = AstLines.add_node(lines, parent, field, "Update")
 			id = opened.count
 			with_target = AstLines.add_target(opened, id, "1", written)
-			with_step = AstLines.add_attribute(with_target, id, "2", [AstLines.step_text(direction)])
-			AstLines.add_place(AstLines.add_attribute(with_step, id, "3", [AstLines.fixity_text(fixed)]), id, "4", at)
+			with_step = AstLines.add_attribute(
+				with_target,
+				id,
+				"2",
+				[AstLines.step_text(direction)],
+			)
+			AstLines.add_place(
+				AstLines.add_attribute(with_step, id, "3", [AstLines.fixity_text(fixed)]),
+				id,
+				"4",
+				at,
+			)
 		}
-		Member(object, name, at) => AstLines.add_member(lines, parent, field, "Member", { object, name, at })
-		Index(object, index, at) => AstLines.add_index(lines, parent, field, "Index", { object, index, at })
-		Call(callee, arguments, at) => AstLines.add_call(lines, parent, field, "Call", { callee, arguments, at })
-		OptionalMember(object, name, at) => AstLines.add_member(lines, parent, field, "OptionalMember", { object, name, at })
-		OptionalIndex(object, index, at) => AstLines.add_index(lines, parent, field, "OptionalIndex", { object, index, at })
-		OptionalCall(callee, arguments, at) => AstLines.add_call(lines, parent, field, "OptionalCall", { callee, arguments, at })
+		Member(object, name, at) => AstLines.add_member(
+			lines,
+			parent,
+			field,
+			"Member",
+			{ object, name, at },
+		)
+		Index(object, index, at) => AstLines.add_index(
+			lines,
+			parent,
+			field,
+			"Index",
+			{ object, index, at },
+		)
+		Call(callee, arguments, at) => AstLines.add_call(
+			lines,
+			parent,
+			field,
+			"Call",
+			{ callee, arguments, at },
+		)
+		OptionalMember(object, name, at) => AstLines.add_member(
+			lines,
+			parent,
+			field,
+			"OptionalMember",
+			{ object, name, at },
+		)
+		OptionalIndex(object, index, at) => AstLines.add_index(
+			lines,
+			parent,
+			field,
+			"OptionalIndex",
+			{ object, index, at },
+		)
+		OptionalCall(callee, arguments, at) => AstLines.add_call(
+			lines,
+			parent,
+			field,
+			"OptionalCall",
+			{ callee, arguments, at },
+		)
 		Chain(inner) => {
 			opened = AstLines.add_node(lines, parent, field, "Chain")
 			AstLines.add_expression(opened, opened.count, "1", inner)
@@ -530,48 +705,126 @@ AstLines :: [].{
 			opened = AstLines.add_node(lines, parent, field, "Destructure")
 			id = opened.count
 			with_pattern = AstLines.add_pattern(opened, id, "1", written)
-			AstLines.add_place(AstLines.add_expression(with_pattern, id, "2", assigned), id, "3", at)
+			AstLines.add_place(
+				AstLines.add_expression(with_pattern, id, "2", assigned),
+				id,
+				"3",
+				at,
+			)
 		}
-		New(callee, arguments, at) => AstLines.add_call(lines, parent, field, "New", { callee, arguments, at })
+		New(callee, arguments, at) => AstLines.add_call(
+			lines,
+			parent,
+			field,
+			"New",
+			{ callee, arguments, at },
+		)
 		Instance(classes, methods) => {
 			opened = AstLines.add_node(lines, parent, field, "Instance")
 			id = opened.count
-			AstLines.add_expression(AstLines.add_texts(opened, id, "1", classes), id, "2", methods)
+			AstLines.add_expression(
+				AstLines.add_texts(opened, id, "1", classes),
+				id,
+				"2",
+				methods,
+			)
 		}
 		InstanceOf(tested, class, name, at) => {
 			opened = AstLines.add_node(lines, parent, field, "InstanceOf")
 			id = opened.count
 			with_tested = AstLines.add_expression(opened, id, "1", tested)
 			with_class = AstLines.add_expression(with_tested, id, "2", class)
-			AstLines.add_place(AstLines.add_text(with_class, id, "3", name), id, "4", at)
+			AstLines.add_place(
+				AstLines.add_text(with_class, id, "3", name),
+				id,
+				"4",
+				at,
+			)
 		}
 	}
 
 	# `Member` and `OptionalMember`, by `kind`.
-	add_member : AstLines.Lines, U64, Str, Str, { object : Ast.Expression, name : Str, at : Ast.Where } -> AstLines.Lines
-	add_member = |lines, parent, field, kind, { object, name, at }| {
+	add_member : AstLines.Lines,
+	U64,
+	Str,
+	Str,
+	{
+		object : Ast.Expression,
+		name : Str,
+		at : Ast.Where,
+	} -> AstLines.Lines
+	add_member = |
+		lines,
+		parent,
+		field,
+		kind,
+		{ object, name, at },
+	| {
 		opened = AstLines.add_node(lines, parent, field, kind)
 		id = opened.count
 		with_object = AstLines.add_expression(opened, id, "1", object)
-		AstLines.add_place(AstLines.add_text(with_object, id, "2", name), id, "3", at)
+		AstLines.add_place(
+			AstLines.add_text(with_object, id, "2", name),
+			id,
+			"3",
+			at,
+		)
 	}
 
 	# `Index` and `OptionalIndex`, by `kind`.
-	add_index : AstLines.Lines, U64, Str, Str, { object : Ast.Expression, index : Ast.Expression, at : Ast.Where } -> AstLines.Lines
-	add_index = |lines, parent, field, kind, { object, index, at }| {
+	add_index : AstLines.Lines,
+	U64,
+	Str,
+	Str,
+	{
+		object : Ast.Expression,
+		index : Ast.Expression,
+		at : Ast.Where,
+	} -> AstLines.Lines
+	add_index = |
+		lines,
+		parent,
+		field,
+		kind,
+		{ object, index, at },
+	| {
 		opened = AstLines.add_node(lines, parent, field, kind)
 		id = opened.count
 		with_object = AstLines.add_expression(opened, id, "1", object)
-		AstLines.add_place(AstLines.add_expression(with_object, id, "2", index), id, "3", at)
+		AstLines.add_place(
+			AstLines.add_expression(with_object, id, "2", index),
+			id,
+			"3",
+			at,
+		)
 	}
 
 	# `Call`, `OptionalCall` and `New`, by `kind`.
-	add_call : AstLines.Lines, U64, Str, Str, { callee : Ast.Expression, arguments : List(Ast.Element), at : Ast.Where } -> AstLines.Lines
-	add_call = |lines, parent, field, kind, { callee, arguments, at }| {
+	add_call : AstLines.Lines,
+	U64,
+	Str,
+	Str,
+	{
+		callee : Ast.Expression,
+		arguments : List(Ast.Element),
+		at : Ast.Where,
+	} -> AstLines.Lines
+	add_call = |
+		lines,
+		parent,
+		field,
+		kind,
+		{ callee, arguments, at },
+	| {
 		opened = AstLines.add_node(lines, parent, field, kind)
 		id = opened.count
 		with_callee = AstLines.add_expression(opened, id, "1", callee)
-		AstLines.add_place(AstLines.add_elements(with_callee, id, "2", arguments), id, "3", at)
+		AstLines.add_place(
+			AstLines.add_elements(with_callee, id, "2", arguments),
+			id,
+			"3",
+			at,
+		)
 	}
 
 	# ---- statements ------------------------------------------------------------
@@ -601,20 +854,50 @@ AstLines :: [].{
 			opened = AstLines.add_node(lines, parent, field, "If")
 			id = opened.count
 			with_test = AstLines.add_expression(opened, id, "1", test)
-			AstLines.add_statement(AstLines.add_statement(with_test, id, "2", consequent), id, "3", alternate)
+			AstLines.add_statement(
+				AstLines.add_statement(with_test, id, "2", consequent),
+				id,
+				"3",
+				alternate,
+			)
 		}
 		While({ test, body, order, labels }) => {
 			opened = AstLines.add_node(lines, parent, field, "While")
 			loop = AstLines.add_node(opened, opened.count, "1", "WhileLoop")
 			id = loop.count
-			with_body = AstLines.add_statement(AstLines.add_expression(loop, id, "test", test), id, "body", body)
-			AstLines.add_numbers(AstLines.add_attribute(with_body, id, "order", [AstLines.order_text(order)]), id, "labels", labels)
+			with_body = AstLines.add_statement(
+				AstLines.add_expression(loop, id, "test", test),
+				id,
+				"body",
+				body,
+			)
+			AstLines.add_numbers(
+				AstLines.add_attribute(with_body, id, "order", [AstLines.order_text(order)]),
+				id,
+				"labels",
+				labels,
+			)
 		}
-		For({ labels, names, init, test, update, body, capture }) => {
+		For(
+			{
+				labels,
+				names,
+				init,
+				test,
+				update,
+				body,
+				capture,
+			},
+		) => {
 			opened = AstLines.add_node(lines, parent, field, "For")
 			loop = AstLines.add_node(opened, opened.count, "1", "ForLoop")
 			id = loop.count
-			with_names = AstLines.add_texts(AstLines.add_numbers(loop, id, "labels", labels), id, "names", names)
+			with_names = AstLines.add_texts(
+				AstLines.add_numbers(loop, id, "labels", labels),
+				id,
+				"names",
+				names,
+			)
 			with_init = AstLines.add_statement(with_names, id, "init", init)
 			with_test = match test {
 				Tested(expression) => {
@@ -633,14 +916,45 @@ AstLines :: [].{
 			with_body = AstLines.add_statement(with_update, id, "body", body)
 			AstLines.add_attribute(with_body, id, "capture", [AstLines.capture_text(capture)])
 		}
-		ForOf({ labels, binding, pattern, names, iterable, body, capture, at }) => {
+		ForOf(
+			{
+				labels,
+				binding,
+				pattern,
+				names,
+				iterable,
+				body,
+				capture,
+				at,
+			},
+		) => {
 			opened = AstLines.add_node(lines, parent, field, "ForOf")
 			loop = AstLines.add_node(opened, opened.count, "1", "ForOfLoop")
 			id = loop.count
-			with_binding = AstLines.add_attribute(AstLines.add_numbers(loop, id, "labels", labels), id, "binding", [AstLines.binding_text(binding)])
-			with_names = AstLines.add_texts(AstLines.add_pattern(with_binding, id, "pattern", pattern), id, "names", names)
-			with_body = AstLines.add_statement(AstLines.add_expression(with_names, id, "iterable", iterable), id, "body", body)
-			AstLines.add_place(AstLines.add_attribute(with_body, id, "capture", [AstLines.capture_text(capture)]), id, "at", at)
+			with_binding = AstLines.add_attribute(
+				AstLines.add_numbers(loop, id, "labels", labels),
+				id,
+				"binding",
+				[AstLines.binding_text(binding)],
+			)
+			with_names = AstLines.add_texts(
+				AstLines.add_pattern(with_binding, id, "pattern", pattern),
+				id,
+				"names",
+				names,
+			)
+			with_body = AstLines.add_statement(
+				AstLines.add_expression(with_names, id, "iterable", iterable),
+				id,
+				"body",
+				body,
+			)
+			AstLines.add_place(
+				AstLines.add_attribute(with_body, id, "capture", [AstLines.capture_text(capture)]),
+				id,
+				"at",
+				at,
+			)
 		}
 		BlockStatement(inner) => {
 			opened = AstLines.add_node(lines, parent, field, "BlockStatement")
@@ -653,7 +967,12 @@ AstLines :: [].{
 		Throw(expression, at) => {
 			opened = AstLines.add_node(lines, parent, field, "Throw")
 			id = opened.count
-			AstLines.add_place(AstLines.add_expression(opened, id, "1", expression), id, "2", at)
+			AstLines.add_place(
+				AstLines.add_expression(opened, id, "1", expression),
+				id,
+				"2",
+				at,
+			)
 		}
 		Try({ block, handler, finalizer }) => {
 			opened = AstLines.add_node(lines, parent, field, "Try")
@@ -706,13 +1025,23 @@ AstLines :: [].{
 		Labelled(number, inner) => {
 			opened = AstLines.add_node(lines, parent, field, "Labelled")
 			id = opened.count
-			AstLines.add_statement(AstLines.add_attribute(opened, id, "1", [number.to_str()]), id, "2", inner)
+			AstLines.add_statement(
+				AstLines.add_attribute(opened, id, "1", [number.to_str()]),
+				id,
+				"2",
+				inner,
+			)
 		}
 		Empty => AstLines.add_node(lines, parent, field, "Empty")
 	}
 
 	add_catch_clause : AstLines.Lines, U64, Str, Ast.CatchClause -> AstLines.Lines
-	add_catch_clause = |lines, parent, field, { parameter, names, body, capture, at }| {
+	add_catch_clause = |
+		lines,
+		parent,
+		field,
+		{ parameter, names, body, capture, at },
+	| {
 		opened = AstLines.add_node(lines, parent, field, "CatchClause")
 		id = opened.count
 		with_parameter = match parameter {
@@ -722,7 +1051,17 @@ AstLines :: [].{
 			}
 			Unbound => AstLines.add_node(opened, id, "parameter", "Unbound")
 		}
-		with_body = AstLines.add_block(AstLines.add_texts(with_parameter, id, "names", names), id, "body", body)
-		AstLines.add_place(AstLines.add_attribute(with_body, id, "capture", [AstLines.capture_text(capture)]), id, "at", at)
+		with_body = AstLines.add_block(
+			AstLines.add_texts(with_parameter, id, "names", names),
+			id,
+			"body",
+			body,
+		)
+		AstLines.add_place(
+			AstLines.add_attribute(with_body, id, "capture", [AstLines.capture_text(capture)]),
+			id,
+			"at",
+			at,
+		)
 	}
 }
