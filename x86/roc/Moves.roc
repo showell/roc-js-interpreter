@@ -344,14 +344,20 @@ Moves :: [].{
 						match statement {
 							Instruction(instruction) => {
 								{ reads, writes } = table_access(instruction)
-								Adds({ keeps: U32.bitwise_xor(writes, every_unit), adds: both(reads, frame_units) })
+								Adds({
+									keeps: U32.bitwise_xor(writes, every_unit),
+									adds: both(reads, frame_units),
+								})
 							}
 							_ => Passes
 						}
 					Instruction(instruction) =>
 						match register_accesses(instruction) {
 							Ok({ reads, writes }) =>
-								Adds({ keeps: U32.bitwise_xor(writes, every_unit), adds: both(reads, frame_units) })
+								Adds({
+									keeps: U32.bitwise_xor(writes, every_unit),
+									adds: both(reads, frame_units),
+								})
 							Err(Opaque) => Reads(every_unit)
 						}
 					CallTo(_) => Reads(call_reads.get(at) ?? every_unit)
@@ -398,7 +404,10 @@ Moves :: [].{
 		while $at > 0 {
 			$at = $at - 1
 			statement = statements.get($at) ?? crash "Moves.busy_sets: a statement"
-			$busy = $busy.append({ read_after: $read, written: written.get($at) ?? crash "Moves.busy_sets: writes" })
+			$busy = $busy.append({
+				read_after: $read,
+				written: written.get($at) ?? crash "Moves.busy_sets: writes",
+			})
 			$read = read_from(statement, $at, $read, labels)
 		}
 		# Found last first: put in running order.

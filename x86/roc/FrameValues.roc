@@ -1895,7 +1895,10 @@ stores_joined = |one, theirs|
 	}
 
 ## Two sorted lists met: each store once, in order.
-expect stores_joined([1, 4, 9], [2, 4, 10, 12]) == [1, 2, 4, 9, 10, 12] and stores_joined([3], [3]) == [3]
+expect {
+	merged = stores_joined([1, 4, 9], [2, 4, 10, 12])
+	merged == [1, 2, 4, 9, 10, 12] and stores_joined([3], [3]) == [3]
+}
 
 ## A store reaches the load after it; two ways' stores meet at a label; a
 ## loop's head is reached by the store before it and the one in its body.
