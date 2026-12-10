@@ -7768,9 +7768,21 @@ literal_array_kind : LoweringBasics.Site,
 	item_kinds : List(LoweringBasics.Kind),
 	unconverted : List(LoweringBasics.Kind),
 } -> LoweringBasics.Kind
-literal_array_kind = |site, { item_kinds, unconverted }| {
-	rule = site.context.arrays
-	match literal_hull(site, unconverted) {
+literal_array_kind = |site, { item_kinds, unconverted }|
+	boxed_literal_kind({
+		hull: literal_hull(site, unconverted),
+		rule: site.context.arrays,
+		item_kinds,
+	})
+
+## `literal_array_kind` of its items' `hull` (`literal_hull`) under `rule`.
+boxed_literal_kind : {
+	hull : Try({ low : I64, high : I64 }, [NotWhole]),
+	rule : LoweringBasics.ArrayRule,
+	item_kinds : List(LoweringBasics.Kind),
+} -> LoweringBasics.Kind
+boxed_literal_kind = |{ hull, rule, item_kinds }|
+	match hull {
 		Ok({ low, high }) => Integers({ low, high, laid: Boxed })
 		Err(NotWhole) =>
 			if rule != AnyItems and item_kinds.all(|kind| kind == Number) {
@@ -7779,6 +7791,43 @@ literal_array_kind = |site, { item_kinds, unconverted }| {
 				Array(Boxed)
 			}
 	}
+
+## The kind a literal laid out raw makes (`raw_made`) in `layout`: an
+## `i64[]`'s words of whole-number literals take their `hull`.
+raw_literal_kind : ItemLayouts.ItemLayout, Try({ low : I64, high : I64 }, [NotWhole]) -> LoweringBasics.Kind
+raw_literal_kind = |layout, hull|
+	match (layout, hull) {
+		(Words64, Ok({ low, high })) => Integers({ low, high, laid: Words64 })
+		_ => Array(layout)
+	}
+
+## **A LITERAL KEEPS THE LAYOUT KAVA PROVES IT.** `proved_after` reads
+## MakeArray's proof, and a laid-out kind of another layout than the proof's
+## would meet it as a `Value` (`LoweringBasics.proved_top`): for each layout
+## kava proves an array literal (boxed values, or a type's on
+## ItemLayouts' `laid_out_items`), every kind the lowering lays the literal
+## out as, raw (`raw_literal_kind`) or boxed (`boxed_literal_kind`, under
+## every rule), keeps it.
+expect {
+	hulls = [Ok({ low: 0, high: 1 }), Err(NotWhole)]
+	boxed_kinds =
+		[IntegerItems, NumberItems, AnyItems].join_map(
+			|rule|
+				hulls.join_map(
+					|hull| [[Number], [Value]].map(|item_kinds| boxed_literal_kind({ hull, rule, item_kinds })),
+				),
+		)
+	proofs = [Boxed].concat(ItemLayouts.laid_out_items.map(ItemLayouts.stored_layout))
+	proofs.all(
+		|layout| {
+			proved = Array(layout)
+			laid = match RawArrays.of_kind(proved) {
+				Ok(lowering) => hulls.map(|hull| raw_literal_kind(lowering.layout, hull))
+				Err(NotRaw) => boxed_kinds
+			}
+			laid.all(|kind| LoweringBasics.proved_top(kind, proved) == Err(Kept))
+		},
+	)
 }
 
 ## The hull of an array literal's items under the `IntegerItems` rule
@@ -7880,11 +7929,7 @@ raw_made :
 		unconverted : List(LoweringBasics.Kind),
 	} -> LoweringBasics.Lowered
 raw_made = |site, { lowering, state, count, unconverted }| {
-	made_kind =
-		match (lowering.layout, literal_hull(site, unconverted)) {
-			(Words64, Ok({ low, high })) => Integers({ low, high, laid: Words64 })
-			_ => Array(lowering.layout)
-		}
+	made_kind = raw_literal_kind(lowering.layout, literal_hull(site, unconverted))
 	base = state.stack_kinds.len() - count
 	LoweringBasics.falling(
 		LoweringBasics.site_items(
