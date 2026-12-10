@@ -129,6 +129,12 @@ RuntimePosts :: [].{
 		Jumps.thread_jumps(moved)
 	}
 
+	## Each unit's segments' statements after every pass, in the runtime's
+	## order: what a compile keeps of a unit done once, from a segment on
+	## (RuntimeBytes encodes them once).
+	done_segments : List(List(List(Assembly.Statement)))
+	done_segments = units.map(|unit| unit.segments.map(|segment| segment.done))
+
 }
 
 ## A distance to this label, which nothing marks, stands between the units

@@ -83,10 +83,39 @@ Assembly :: [].{
 		[UnknownLabel(Str), DuplicateLabel(Str)],
 	)
 	laid_out = |items| {
+		{ bytes, marks, references } = Assembly.encoded(items)?
+		var $bytes = bytes
+		for reference in references {
+			match marks.get(reference.label) {
+				Ok(target) => {
+					$bytes = Assembly.patched($bytes, { reference, target })
+				}
+				Err(_) => return Err(UnknownLabel(first_unknown(references, marks)))
+			}
+		}
+		Ok({ bytes: $bytes, marks })
+	}
+
+	## A field that names a label: a rel32 (a jump's, a call's, a `lea`'s)
+	## that ends at `at`, or a distance's 8 bytes that start at `at`.
+	Reference : { at : U64, kind : Assembly.ReferenceKind, label : Str }
+
+	ReferenceKind : [Rel32, Distance8]
+
+	## Statements encoded, every field that names a label left 0: the bytes,
+	## each label's place in them, and the fields, in the statements' order.
+	Encoded : {
+		bytes : List(U8),
+		marks : Dict(Str, U64),
+		references : List(Assembly.Reference),
+	}
+
+	## `items` encoded (`Encoded`), or the first label marked twice.
+	encoded : List(Assembly.Statement) -> Try(Assembly.Encoded, [DuplicateLabel(Str)])
+	encoded = |items| {
 		var $bytes = []
 		var $marks = Dict.empty()
-		var $fixups = []
-		var $distances = []
+		var $references = []
 		for item in items {
 			match item {
 				Instruction(instruction) => {
@@ -100,22 +129,22 @@ Assembly :: [].{
 				}
 				JmpTo(label) => {
 					$bytes = X86.append_instruction($bytes, Jmp(0))
-					$fixups = $fixups.append({ end: $bytes.len(), label })
+					$references = $references.append({ at: $bytes.len(), kind: Rel32, label })
 				}
 				JccTo({ condition, label }) => {
 					$bytes = X86.append_instruction($bytes, Jcc({ condition, offset: 0 }))
-					$fixups = $fixups.append({ end: $bytes.len(), label })
+					$references = $references.append({ at: $bytes.len(), kind: Rel32, label })
 				}
 				CallTo(label) => {
 					$bytes = X86.append_instruction($bytes, Call(0))
-					$fixups = $fixups.append({ end: $bytes.len(), label })
+					$references = $references.append({ at: $bytes.len(), kind: Rel32, label })
 				}
 				LeaTo({ to, label }) => {
 					$bytes = X86.append_instruction($bytes, Assembly.lea_of_label(to))
-					$fixups = $fixups.append({ end: $bytes.len(), label })
+					$references = $references.append({ at: $bytes.len(), kind: Rel32, label })
 				}
 				Distance(label) => {
-					$distances = $distances.append({ start: $bytes.len(), label })
+					$references = $references.append({ at: $bytes.len(), kind: Distance8, label })
 					$bytes = $bytes.concat(List.repeat(0, 8))
 				}
 				Data(data) => {
@@ -123,39 +152,30 @@ Assembly :: [].{
 				}
 			}
 		}
-		for fixup in $fixups {
-			match $marks.get(fixup.label) {
-				Ok(target) => {
-					$bytes = patched_rel32(
-						$bytes,
-						{
-							end: fixup.end,
-							distance: target.to_i64_wrap() - fixup.end.to_i64_wrap(),
-						},
-					)
+		Ok({ bytes: $bytes, marks: $marks, references: $references })
+	}
+
+	## `bytes` with the field of `reference` set for its label at `target`:
+	## a rel32 to the distance from its end, a distance to the one from its
+	## start.
+	patched : List(U8), { reference : Assembly.Reference, target : U64 } -> List(U8)
+	patched = |bytes, { reference, target }| {
+		distance = target.to_i64_wrap() - reference.at.to_i64_wrap()
+		match reference.kind {
+			Rel32 => patched_rel32(bytes, { end: reference.at, distance })
+			Distance8 => {
+				field = X86.append_little_endian([], { value: distance, size: 8 })
+				var $out = bytes
+				for i in 0..<8 {
+					byte = field.get(i) ?? crash "Assembly.patched: a distance has eight bytes"
+					$out = $out.set(
+						reference.at + i,
+						byte,
+					) ?? crash "Assembly.patched: the distance lies inside the code"
 				}
-				Err(_) => return Err(UnknownLabel(fixup.label))
+				$out
 			}
 		}
-		for distance in $distances {
-			match $marks.get(distance.label) {
-				Ok(target) => {
-					field = X86.append_little_endian(
-						[],
-						{ value: target.to_i64_wrap() - distance.start.to_i64_wrap(), size: 8 },
-					)
-					for i in 0..<8 {
-						byte = field.get(i) ?? crash "Assembly.assemble: a distance has eight bytes"
-						$bytes = $bytes.set(
-							distance.start + i,
-							byte,
-						) ?? crash "Assembly.assemble: the distance lies inside the code"
-					}
-				}
-				Err(_) => return Err(UnknownLabel(distance.label))
-			}
-		}
-		Ok({ bytes: $bytes, marks: $marks })
 	}
 
 	## A jump back to a label behind it: a rel32 back over the `ret` and itself.
@@ -212,6 +232,15 @@ Assembly :: [].{
 		Instruction(Ret),
 		Mark("a"),
 	]) == Err(DuplicateLabel("a"))
+}
+
+## The label `laid_out` refuses when some field names one no statement
+## marks: the first such rel32's, else the first such distance's.
+first_unknown : List(Assembly.Reference), Dict(Str, U64) -> Str
+first_unknown = |references, marks| {
+	unknown = references.drop_if(|reference| marks.contains(reference.label))
+	first = unknown.find_first(|reference| reference.kind == Rel32) ?? (unknown.first() ?? crash "Assembly.first_unknown: no label is unknown")
+	first.label
 }
 
 ## `bytes` with the rel32 that ends at `end` set to `distance`. A program

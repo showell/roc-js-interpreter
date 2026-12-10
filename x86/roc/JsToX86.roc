@@ -79,6 +79,7 @@ import LoweringWork
 import Moves
 import Registers
 import Remarks
+import RuntimeBytes
 import RuntimeCode
 import RuntimePosts
 import X86
@@ -219,7 +220,8 @@ write_stopped! = |src, phase| {
 ## nothing, `parse`, `compile`, `lower` (Lowering with its post-passes),
 ## `assemble`, `elf` and `hex` each run the phases before them too. The
 ## rest measure one piece: `runtime-assemble` encodes the runtime's fixed
-## statements alone, `runtime-posts` runs the post-passes over them alone,
+## statements alone, `runtime-bytes` reads the runtime's units encoded when
+## js-x86 is built (RuntimeBytes), `runtime-posts` runs the post-passes over them alone,
 ## and `jumps-again`, `forwarding-again`, `moves-again` and `posts-again`
 ## lower the program and then run that post-pass (or all four, in
 ## Lowering's order) over its statements once more.
@@ -245,6 +247,7 @@ stopped_at = |src, phase| {
 		)
 		"stop=hex" => Ok(X86.hex_text(executable_of(src)?).count_utf8_bytes())
 		"stop=runtime-assemble" => Ok(code_of(RuntimeCode.items)?.len())
+		"stop=runtime-bytes" => Ok(RuntimeBytes.length)
 		"stop=runtime-posts" => Ok(RuntimePosts.posts_of_whole(RuntimeCode.items).len())
 		"stop=jumps-again" => Ok(
 			Jumps.thread_jumps(lowering_of(src, { flip: False })?.statements).len(),
