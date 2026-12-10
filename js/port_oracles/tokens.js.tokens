@@ -1,0 +1,64 @@
+kava-tokens 1
+token	Name	const	2	1	NewLine	2	1
+token	Name	sizes	2	7	SameLine	2	7
+token	Punct	=	2	13	SameLine	2	13
+token	Punct	[	2	15	SameLine	2	15
+token	Number	3ff0000000000000	Integer	2	16	SameLine	2	16
+token	Punct	,	2	17	SameLine	2	17
+token	Number	4004000000000000	Decimal	2	19	SameLine	2	19
+token	Punct	,	2	22	SameLine	2	22
+token	Number	3fe0000000000000	Decimal	2	24	SameLine	2	24
+token	Punct	,	2	26	SameLine	2	26
+token	Number	409f400000000000	Decimal	2	28	SameLine	2	28
+token	Punct	,	2	31	SameLine	2	31
+token	Number	406fe00000000000	Integer	2	33	SameLine	2	33
+token	Punct	]	2	37	SameLine	2	37
+token	Punct	;	2	38	SameLine	2	38
+token	Name	let	3	1	NewLine	3	1
+token	Name	name	3	5	SameLine	3	5
+token	Punct	=	3	10	SameLine	3	10
+token	Text	tab\there, quote " and \\	3	12	SameLine	3	12
+token	Punct	;	3	40	SameLine	3	40
+token	Name	const	4	1	NewLine	4	1
+token	Name	line	4	7	SameLine	4	7
+token	Punct	=	4	12	SameLine	4	12
+token	TemplateHead	total 	4	14	SameLine	4	21
+token	Name	sizes	4	23	SameLine	4	23
+token	Punct	[	4	28	SameLine	4	28
+token	Number	0000000000000000	Integer	4	29	SameLine	4	29
+token	Punct	]	4	30	SameLine	4	30
+token	Punct	+	4	32	SameLine	4	32
+token	Number	3ff0000000000000	Integer	4	34	SameLine	4	34
+token	TemplateMiddle	 of 	4	35	SameLine	4	40
+token	Name	name	4	42	SameLine	4	42
+token	TemplateTail	!	4	46	SameLine	4	48
+token	Punct	;	4	49	SameLine	4	49
+token	Name	const	5	1	NewLine	5	1
+token	Name	plain	5	7	SameLine	5	7
+token	Punct	=	5	13	SameLine	5	13
+token	TemplateWhole	no substitution	5	15	SameLine	5	31
+token	Punct	;	5	32	SameLine	5	32
+token	Name	let	6	1	NewLine	6	1
+token	Name	i	6	5	SameLine	6	5
+token	Punct	=	6	7	SameLine	6	7
+token	Number	0000000000000000	Integer	6	9	SameLine	6	9
+token	Name	i	7	1	NewLine	7	1
+token	Punct	++	7	2	SameLine	7	2
+token	Name	console	9	15	NewLine	9	15
+token	Punct	.	9	22	SameLine	9	22
+token	Name	log	9	23	SameLine	9	23
+token	Punct	(	9	26	SameLine	9	26
+token	Name	line	9	27	SameLine	9	27
+token	Punct	,	9	31	SameLine	9	31
+token	Name	plain	9	33	SameLine	9	33
+token	Punct	,	9	38	SameLine	9	38
+token	Name	i	9	40	SameLine	9	40
+token	Punct	>>>	9	42	SameLine	9	42
+token	Number	3ff0000000000000	Integer	9	46	SameLine	9	46
+token	Punct	,	9	47	SameLine	9	47
+token	Name	i	9	49	SameLine	9	49
+token	Punct	??	9	51	SameLine	9	51
+token	Number	4000000000000000	Integer	9	54	SameLine	9	54
+token	Punct	)	9	55	SameLine	9	55
+token	Punct	;	9	56	SameLine	9	56
+token	End	10	1	NewLine	10	1

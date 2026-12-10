@@ -10,6 +10,7 @@ app [main!] { js: "../../js/roc/main.roc", pf: platform "../../native/platform/m
 #   kava checked <file> "<program>"
 #   kava counted <file> "<program>"
 #   kava test <file> "<program>"
+#   kava tokens <file> "<program>"
 #
 # `strip` writes the program with every addition taken out, each line where
 # it was; a program with none comes out byte for byte the same. `checked`
@@ -36,12 +37,19 @@ app [main!] { js: "../../js/roc/main.roc", pf: platform "../../native/platform/m
 # Echo.write!, writes text to stdout, so the program comes as an argument
 # (kava/kava.shale reads the file and writes the output).
 #
+# The oracle modes print what the front end reads, as lines that a port of
+# it to another language is held to byte for byte (js/port_oracles.shale
+# holds them): `tokens` the lexer's tokens of the text as given, any file
+# (js/roc/TokenLines.roc says the format). Each exits 0 when it printed,
+# a fault included.
+#
 # **THE PROGRAM MAY COME IN SEVERAL ARGUMENTS (SPLIT),** joined in order
 # with nothing between: Linux holds one argument to 131,072 bytes
 # (MAX_ARG_STRLEN), so a program past that comes split at its lines' ends,
 # as js-to-wasm's does (the prelude's `program_argv`).
 import pf.Echo
 import KavaOutput
+import js.TokenLines
 
 main! = |arguments| {
 	# The program is every argument after <file>, joined in order with
@@ -56,8 +64,12 @@ main! = |arguments| {
 		(Ok("checked"), Ok(file), True) => write_output!({ file, text, mode: Check })
 		(Ok("counted"), Ok(file), True) => write_output!({ file, text, mode: Count })
 		(Ok("test"), Ok(file), True) => write_output!({ file, text, mode: Test })
+		(Ok("tokens"), Ok(_), True) => {
+			Echo.write!(TokenLines.lines_of(text))
+			Ok({})
+		}
 		_ => {
-			Echo.write!("usage: kava strip|checked|counted|test <file> \"<program>\"...\n")
+			Echo.write!("usage: kava strip|checked|counted|test|tokens <file> \"<program>\"...\n")
 			Err(Exit(2))
 		}
 	}

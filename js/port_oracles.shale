@@ -1,0 +1,49 @@
+-- budget: steps=20000000
+-- This script holds the front end's oracle modes (kava/roc/Kava.roc's
+-- header names them) to their goldens, byte for byte: each case below runs
+-- `kava <mode> <file> "<text>"` on a file of js/port_oracles/ and its
+-- output must be the golden beside it exactly, and the run must exit 0. A
+-- port of the front end to another language is held to the same goldens.
+-- From the repository's root:
+--
+--   shale js/port_oracles.shale            build kava on the dev backend, then compare
+--   shale js/port_oracles.shale freeze=1   write each golden anew from what it prints now
+--
+-- A golden that moves is a change to what the lexer, the parser or the
+-- blanking reads, and the commit that re-freezes it says why.
+
+const WHO = "js/port_oracles.shale"
+const WANT = "kava: the KavaScript front end, built here"
+const FREEZE = arg("freeze", false)
+-- Each case: kava's mode, the file it reads and the golden its output is held to.
+const CASES = {
+  {mode = "tokens", file = "js/port_oracles/tokens.js", golden = "js/port_oracles/tokens.js.tokens"},
+}
+local case_files = {} for c in CASES do push(case_files, c.file) end named_files(WHO, "CASES", case_files)
+
+function main()
+  local exe = built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev")
+  for c in CASES do
+    local r = run({exe, c.mode, basename(c.file), read(c.file)}, {timeout_ms = 60000, whole = 1000000, want = WANT})
+    if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": kava " .. c.mode .. " " .. c.file .. " ended " .. r.ended .. " " .. get(r, "code", "") .. ": " .. r.out) end
+    if FREEZE then
+      replace(c.golden, r.out)
+      print("port_oracles: froze " .. c.golden .. ", " .. #lines(trim(r.out)) .. " lines")
+    else
+      local want = lines(read(c.golden))
+      local got = lines(r.out)
+      local n = #want
+      if #got > n then n = #got end
+      for i = 1, n do
+        local w = get(want, i, "(nothing)")
+        local g = get(got, i, "(nothing)")
+        if w ~= g then fail(WHO .. ": kava " .. c.mode .. " " .. c.file .. " differs from " .. c.golden .. " at line " .. i .. ": printed " .. json_write(g) .. ", held " .. json_write(w)) end
+      end
+      if r.out ~= read(c.golden) then fail(WHO .. ": kava " .. c.mode .. " " .. c.file .. " differs from " .. c.golden .. " in its last line's end") end
+    end
+  end
+  if not FREEZE then print("port_oracles: " .. #CASES .. " of " .. #CASES .. " outputs held exactly to their goldens") end
+  return nil
+end
+
+main()
