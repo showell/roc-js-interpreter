@@ -1,4 +1,4 @@
-// refused: arity: `an array's or a string's slice` takes exactly 2 arguments, and is given 1: pass both ends, `slice(start, xs.length)`, or copy with `[...xs]` (line 5, column 17)
+// refused: arity: `an array's or a string's slice` takes exactly 2 arguments, and is given 1: pass both ends, `slice(start, v.length)`, or copy an array with `[...xs]` (line 5, column 17)
 // A receiver of no proved kind: `slice` takes two arguments on an array
 // and on a string alike, so its count is held by the name.
 function tail(v) {

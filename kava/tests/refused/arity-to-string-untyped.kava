@@ -1,0 +1,6 @@
+// refused: arity: `a string's toString` takes no arguments, and is given 1: a string is its own text, so drop the argument; a number's text in a radix, `n.toString(16)`, is read in typed code, where `n`'s type says it is a number (line 6, column 23)
+// A program with no types holds `toString` by its name, a string's, which
+// takes none; a number's text in a radix is read in typed code
+// (kava/tests/arity-typed-receivers.kava).
+const n = 255;
+console.log(n.toString(16));
