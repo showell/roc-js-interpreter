@@ -242,11 +242,9 @@ stopped_at = |src, phase| {
 		}
 		"stop=lower" => Ok(lowering_of(src, { flip: False })?.statements.len())
 		"stop=assemble" => Ok(code_placed(lowering_of(src, { flip: False })?)?.len())
-		"stop=elf" => Ok(
-			Elf.executable(code_placed(lowering_of(src, { flip: False })?)?).len(),
-		)
+		"stop=elf" => Ok(Elf.executable(code_placed(lowering_of(src, { flip: False })?)?).len())
 		"stop=hex" => Ok(X86.hex_text(executable_of(src)?).count_utf8_bytes())
-		"stop=runtime-assemble" => Ok(code_of(RuntimeCode.items)?.len())
+		"stop=runtime-assemble" => Ok(laid_of(RuntimeCode.items)?.bytes.len())
 		"stop=runtime-bytes" => Ok(RuntimeBytes.length)
 		"stop=runtime-posts" => Ok(RuntimePosts.posts_of_whole(RuntimeCode.items).len())
 		"stop=jumps-again" => Ok(
@@ -264,10 +262,6 @@ stopped_at = |src, phase| {
 		_ => Err("no phase ${phase}")
 	}
 }
-
-## The code for `statements`, or why it has none.
-code_of : List(Assembly.Statement) -> Try(List(U8), Str)
-code_of = |statements| laid_of(statements).map_ok(|laid| laid.bytes)
 
 ## Code laid out: its bytes, and each label's offset in them
 ## (Assembly.laid_out).
@@ -369,20 +363,16 @@ write_views! = |src| {
 program_view : Lowering.ProgramLowered -> View
 program_view = |lowered| executable_hex(code_placed(lowered))
 
-## The hex of the executable of the code laid out, or why it has none.
-executable_text : Try(Laid, Str) -> View
-executable_text = |laid| executable_hex(laid.map_ok(|it| it.bytes))
-
 ## The hex of the executable of `code`, or why it has none.
 executable_hex : Try(List(U8), Str) -> View
 executable_hex = |code| code.map_ok(|bytes| X86.hex_text(Elf.executable(bytes)))
 
-## A program's code from its lowering's layout, the runtime's units done
-## once copied as js-x86 was built (RuntimeBytes.placed): the bytes
+## A program's code from its lowering's parts, the runtime's units done
+## once copied as js-x86 was built (RuntimeBytes.code_of_parts): the bytes
 ## `code_of` makes of its statements, or why it has none.
 code_placed : Lowering.ProgramLowered -> Try(List(U8), Str)
 code_placed = |lowered|
-	match RuntimeBytes.placed(lowered.layout) {
+	match RuntimeBytes.code_of_parts(lowered.parts) {
 		Ok(bytes) => Ok(bytes)
 		Err(UnknownLabel(label)) => Err("no label ${label}")
 		Err(DuplicateLabel(label)) => Err("the label ${label} is marked twice")
@@ -455,7 +445,7 @@ labels_text = |laid|
 ## with a counter at each block's start, which writes `x86.counts` in its
 ## working folder.
 counted_text : Counter.Plan -> View
-counted_text = |plan| executable_text(laid_of(plan.counted))
+counted_text = |plan| executable_hex(laid_of(plan.counted).map_ok(|laid| laid.bytes))
 
 ## Each view `views` prints is the text its own mode prints: the default's
 ## the executable's, the rest by their names, a mode each.

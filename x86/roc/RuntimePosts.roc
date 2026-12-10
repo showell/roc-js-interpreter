@@ -74,22 +74,27 @@ RuntimePosts :: [].{
 	posts : {
 		program_statements : List(Assembly.Statement),
 		tail_statements : List(Assembly.Statement),
-	} -> { statements : List(Assembly.Statement), layout : List(RuntimePosts.CodePart), way : Str }
+	} -> {
+		statements : List(Assembly.Statement),
+		parts : List(RuntimePosts.CodePart),
+		way : Str,
+	}
 	posts = |{ program_statements, tail_statements }|
 		match posts_beside({ program_statements, tail_statements }) {
-			Ok({ statements, layout, tries, passed }) => {
+			Ok({ statements, parts, tries, passed }) => {
 				tries_text = "${tries.to_str()} tries"
 				passed_text = "${passed.to_str()} units passed with the program"
 				seed_text = "${seed.len().to_str()} from the start"
-				{ statements, layout, way: "beside (${tries_text}, ${passed_text}, ${seed_text})" }
+				{ statements, parts, way: "beside (${tries_text}, ${passed_text}, ${seed_text})" }
 			}
 			Err(Apart(why)) => {
 				rest_statements = RuntimeCode.items.concat(tail_statements)
-				statements = RuntimePosts.posts_of_program({
-					program_statements,
-					rest_statements,
-				})
-				{ statements, layout: [Own(statements)], way: why }
+				statements = RuntimePosts.posts_of_program({ program_statements, rest_statements })
+				{
+					statements,
+					parts: [Own(statements)],
+					way: why,
+				}
 			}
 		}
 
@@ -1343,7 +1348,7 @@ posts_beside : {
 } -> Try(
 	{
 		statements : List(Assembly.Statement),
-		layout : List(RuntimePosts.CodePart),
+		parts : List(RuntimePosts.CodePart),
 		tries : U64,
 		passed : U64,
 	},
@@ -1365,7 +1370,7 @@ posts_beside = |{ program_statements, tail_statements }| {
 		match trial_posts({ program_statements, tail_statements, passed: $passed }) {
 			Ok(done) => return Ok({
 				statements: done.statements,
-				layout: done.layout,
+				parts: done.parts,
 				tries: try + 1,
 				passed: $passed.len(),
 			})
@@ -1515,7 +1520,7 @@ trial_posts : {
 	tail_statements : List(Assembly.Statement),
 	passed : Set(U64),
 } -> Try(
-	{ statements : List(Assembly.Statement), layout : List(RuntimePosts.CodePart) },
+	{ statements : List(Assembly.Statement), parts : List(RuntimePosts.CodePart) },
 	[Apart(Str), Grow(List(U64))],
 )
 trial_posts = |{ program_statements, tail_statements, passed }| {
@@ -1678,10 +1683,10 @@ trial_posts = |{ program_statements, tail_statements, passed }| {
 
 	# The program's code, the units as they stand or as they were passed
 	# with it, then the tail.
-	# The layout: own statements gathered until a unit done once is kept.
+	# The parts: own statements gathered until a unit done once is kept.
 	code = LoopRotation.loops_rotated(second_cut.code_statements)
 	var $out = code
-	var $layout = []
+	var $parts = []
 	var $gathered = code
 	for at in units_standing(passed_units, second.standing) {
 		unit = units.get(at) ?? crash "RuntimePosts.trial_posts: a unit"
@@ -1691,12 +1696,12 @@ trial_posts = |{ program_statements, tail_statements, passed }| {
 			$gathered = $gathered.concat(passed_statements)
 		} else {
 			if !$gathered.is_empty() {
-				$layout = $layout.append(Own($gathered))
+				$parts = $parts.append(Own($gathered))
 				$gathered = []
 			}
 			if unit.code {
 				from = place_of(second.standing, at)
-				$layout = $layout.append(Kept({ unit: at, from }))
+				$parts = $parts.append(Kept({ unit: at, from }))
 				for segment in segments_from(unit, from) {
 					$out = $out.concat(segment.done)
 				}
@@ -1704,7 +1709,7 @@ trial_posts = |{ program_statements, tail_statements, passed }| {
 				# A unit of data keeps its data; the opening labels Jumps took
 				# out (each the mark that starts a segment past the first) go,
 				# which leaves its bytes as they are.
-				$layout = $layout.append(Kept({ unit: at, from: 0 }))
+				$parts = $parts.append(Kept({ unit: at, from: 0 }))
 				dropped = dropped_of(second.standing, at)
 				for place in 0..<unit.segments.len() {
 					segment = unit.segments.get(place) ?? crash "RuntimePosts: a data segment"
@@ -1721,12 +1726,12 @@ trial_posts = |{ program_statements, tail_statements, passed }| {
 	}
 	tail = second_cut.tail_statements.drop_if(is_tail_mark)
 	last_own = $gathered.concat(tail)
-	layout = if last_own.is_empty() {
-		$layout
+	parts = if last_own.is_empty() {
+		$parts
 	} else {
-		$layout.append(Own(last_own))
+		$parts.append(Own(last_own))
 	}
-	Ok({ statements: $out.concat(tail), layout })
+	Ok({ statements: $out.concat(tail), parts })
 }
 
 ## Whether what the own statements' walks found read at the labels of the
@@ -2082,7 +2087,11 @@ expect {
 ## the bytes `posts_of_program` makes of the whole.
 posted_both_ways : List(Assembly.Statement),
 List(Assembly.Statement) -> {
-	done : { statements : List(Assembly.Statement), layout : List(RuntimePosts.CodePart), way : Str },
+	done : {
+		statements : List(Assembly.Statement),
+		parts : List(RuntimePosts.CodePart),
+		way : Str,
+	},
 	same : Bool,
 }
 posted_both_ways = |program_statements, tail_statements| {

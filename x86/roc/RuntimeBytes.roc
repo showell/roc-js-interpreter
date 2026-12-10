@@ -33,26 +33,30 @@ RuntimeBytes :: [].{
 		at : U64,
 		kind : Assembly.ReferenceKind,
 		label : Str,
-		target : [Runtime(RuntimeBytes.Place), Foreign],
+		target : [Runtime(RuntimeBytes.LabelPlace), Foreign],
 	}
 
 	## Where a runtime label is marked: its unit, its offset in the unit's
 	## bytes, and its segment.
-	Place : { unit : U64, offset : U64, segment : U64 }
+	LabelPlace : {
+		unit : U64,
+		offset : U64,
+		segment : U64,
+	}
 
 	## Every unit of the runtime, encoded, in its order.
 	units : List(RuntimeBytes.UnitBytes)
 	units = joined_units.map(unit_bytes)
 
 	## Every runtime label's place.
-	places : Dict(Str, RuntimeBytes.Place)
+	places : Dict(Str, RuntimeBytes.LabelPlace)
 	places = {
 		var $places = Dict.empty()
 		var $unit = 0
 		while $unit < joined_units.len() {
 			joined = joined_units.get($unit) ?? crash "RuntimeBytes.places: a unit"
 			for (label, offset) in joined.marks.to_list() {
-				segment = joined.mark_segments.get(label) ?? crash "RuntimeBytes.places: a mark's segment"
+				segment = joined.mark_segments.get(label) ?? crash "RuntimeBytes.places: a segment"
 				$places = $places.insert(label, { unit: $unit, offset, segment })
 			}
 			$unit = $unit + 1
@@ -70,16 +74,19 @@ RuntimeBytes :: [].{
 	## makes of the layout's statements, or its refusals: a label no statement
 	## kept marks (a field of a unit kept reaching a segment dropped among
 	## them), or one marked twice.
-	placed : List(RuntimePosts.CodePart) -> Try(List(U8), [UnknownLabel(Str), DuplicateLabel(Str)])
-	placed = |layout| {
+	code_of_parts : List(RuntimePosts.CodePart) -> Try(
+		List(U8),
+		[UnknownLabel(Str), DuplicateLabel(Str)],
+	)
+	code_of_parts = |parts| {
 		var $bytes = []
 		var $own_marks = Dict.empty()
 		var $references = []
 		var $kept = List.repeat(Unkept, units.len())
-		for piece in layout {
+		for piece in parts {
 			match piece {
 				Own(statements) => {
-					encoded = Assembly.encoded(statements)?
+					encoded = Assembly.encoding(statements)?
 					base = $bytes.len()
 					$bytes = $bytes.concat(encoded.bytes)
 					for (label, at) in encoded.marks.to_list() {
@@ -89,21 +96,33 @@ RuntimeBytes :: [].{
 						$own_marks = $own_marks.insert(label, base + at)
 					}
 					for { at, kind, label } in encoded.references {
-						$references = $references.append({ at: base + at, kind, label, target: Foreign })
+						$references = $references.append({
+							at: base + at,
+							kind,
+							label,
+							target: Foreign,
+						})
 					}
 				}
 				Kept({ unit, from }) => {
-					encoded = units.get(unit) ?? crash "RuntimeBytes.placed: a unit"
-					start = encoded.starts.get(from) ?? crash "RuntimeBytes.placed: a unit kept from past its end"
+					encoded = units.get(unit) ?? crash "RuntimeBytes.code_of_parts: a unit"
+					start = encoded.starts.get(from) ?? crash "RuntimeBytes: past the end"
 					if (encoded.lowest_reached.get(from) ?? from) < from {
-						return Err(UnknownLabel("a label of runtime unit ${unit.to_str()} before its segment ${from.to_str()}"))
+						dropped = "${unit.to_str()} before its segment ${from.to_str()}"
+						return Err(UnknownLabel("a label of runtime unit ${dropped}"))
 					}
 					base = $bytes.len()
-					$kept = $kept.set(unit, KeptAt({ from, base, start })) ?? crash "RuntimeBytes.placed: a unit"
+					$kept = $kept.set(
+						unit,
+						KeptAt({ from, base, start }),
+					) ?? crash "RuntimeBytes.code_of_parts: a unit"
 					$bytes = $bytes.concat(encoded.bytes.drop_first(start))
 					for reference in encoded.references {
 						if reference.at >= start {
-							$references = $references.append({ ..reference, at: base + reference.at - start })
+							$references = $references.append({
+								..reference,
+								at: base + reference.at - start,
+							})
 						}
 					}
 				}
@@ -123,10 +142,14 @@ RuntimeBytes :: [].{
 		for reference in references {
 			match address_of(reference, { kept, own_marks }) {
 				Ok(target) => {
-					$out = Assembly.patched(
+					$out = Assembly.patch_field(
 						$out,
 						{
-							reference: { at: reference.at, kind: reference.kind, label: reference.label },
+							reference: {
+								at: reference.at,
+								kind: reference.kind,
+								label: reference.label,
+							},
 							target,
 						},
 					)
@@ -134,8 +157,10 @@ RuntimeBytes :: [].{
 				Err(_) => {
 					# The label `Assembly.laid_out` names: the first unknown
 					# rel32's, else the first unknown distance's.
-					unknown = references.drop_if(|one| address_of(one, { kept, own_marks }).is_ok())
-					first = unknown.find_first(|one| one.kind == Rel32) ?? reference
+					unknown = references.drop_if(
+						|resolved| address_of(resolved, { kept, own_marks }).is_ok(),
+					)
+					first = unknown.find_first(|field| field.kind == Rel32) ?? reference
 					return Err(UnknownLabel(first.label))
 				}
 			}
@@ -147,11 +172,20 @@ RuntimeBytes :: [].{
 ## Where a unit stands in a compile's code: not kept, or kept from a
 ## segment, copied to `base`, the segment's first byte at `start` in the
 ## unit's own bytes.
-Standing : [Unkept, KeptAt({ from : U64, base : U64, start : U64 })]
+UnitPlaced : [
+	Unkept,
+	KeptAt(
+		{
+			from : U64,
+			base : U64,
+			start : U64,
+		},
+	),
+]
 
 ## A label's address in the code, if its unit is kept from its segment or
 ## before.
-kept_address : List(Standing), RuntimeBytes.Place -> Try(U64, [Unplaced])
+kept_address : List(UnitPlaced), RuntimeBytes.LabelPlace -> Try(U64, [Unplaced])
 kept_address = |kept, { unit, offset, segment }|
 	match kept.get(unit) {
 		Ok(KeptAt({ from, base, start })) if segment >= from => Ok(base + offset - start)
@@ -163,7 +197,7 @@ kept_address = |kept, { unit, offset, segment }|
 ## the tail's).
 address_of : RuntimeBytes.UnitReference,
 {
-	kept : List(Standing),
+	kept : List(UnitPlaced),
 	own_marks : Dict(Str, U64),
 } -> Try(U64, [Unplaced])
 address_of = |reference, { kept, own_marks }| {
@@ -213,7 +247,7 @@ joined_of = |segments| {
 	var $segment = 0
 	while $segment < segments.len() {
 		statements = segments.get($segment) ?? crash "RuntimeBytes.joined_of: a segment"
-		encoded = match Assembly.encoded(statements) {
+		encoded = match Assembly.encoding(statements) {
 			Ok(it) => it
 			Err(DuplicateLabel(label)) => crash "RuntimeBytes.joined_of: ${label} marked twice"
 		}
@@ -250,11 +284,15 @@ unit_bytes = |joined| {
 	for { reference, segment } in joined.references {
 		match joined.marks.get(reference.label) {
 			Ok(target) => {
-				$bytes = Assembly.patched($bytes, { reference, target })
-				target_segment = joined.mark_segments.get(reference.label) ?? crash "RuntimeBytes.unit_bytes: a mark's segment"
+				$bytes = Assembly.patch_field($bytes, { reference, target })
+				label = reference.label
+				target_segment = joined.mark_segments.get(label) ?? crash "RuntimeBytes: a segment"
 				was = $reached.get(segment) ?? crash "RuntimeBytes.unit_bytes: a segment"
 				if target_segment < was {
-					$reached = $reached.set(segment, target_segment) ?? crash "RuntimeBytes.unit_bytes: a segment"
+					$reached = $reached.set(
+						segment,
+						target_segment,
+					) ?? crash "RuntimeBytes.unit_bytes: a segment"
 				}
 			}
 			Err(_) => {
@@ -298,7 +336,7 @@ unit_bytes = |joined| {
 expect {
 	whole = List.map_with_index(RuntimeBytes.units, |_, unit| Kept({ unit, from: 0 }))
 	statements = RuntimePosts.done_segments.map(|segments| segments.join()).join()
-	placed = RuntimeBytes.placed(whole)
+	placed = RuntimeBytes.code_of_parts(whole)
 	placed.is_ok() and placed == Assembly.assemble(statements)
 }
 
@@ -308,7 +346,10 @@ expect {
 expect {
 	main = "runtime_bytes_main"
 	start = Runtime.start_items(main).append(Mark(main))
-	texts = start.concat([LeaTo({ to: Rsi, label: "runtime_bytes_text" }), JmpTo(Runtime.run_timers)])
+	texts = start.concat([
+		LeaTo({ to: Rsi, label: "runtime_bytes_text" }),
+		JmpTo(Runtime.run_timers),
+	])
 	retried = start.concat([
 		CallTo("runtime_allocate_texts"),
 		CallTo("runtime_find_element_kind"),
@@ -324,7 +365,7 @@ expect {
 	programs.all(
 		|program| {
 			done = RuntimePosts.posts(program)
-			placed = RuntimeBytes.placed(done.layout)
+			placed = RuntimeBytes.code_of_parts(done.parts)
 			beside = done.way.starts_with("beside")
 			beside and placed.is_ok() and placed == Assembly.assemble(done.statements)
 		},
@@ -336,11 +377,14 @@ expect {
 ## statement marks.
 expect {
 	found = RuntimeBytes.places.to_list().find_first(
-		|(_, place)| place.segment == 1 and (RuntimeBytes.units.get(place.unit) ?? crash "a unit").starts.len() >= 3,
+		|(_, place)| {
+			unit = RuntimeBytes.units.get(place.unit) ?? crash "a unit"
+			place.segment == 1 and unit.starts.len() >= 3
+		},
 	)
 	match found {
 		Ok((label, place)) =>
-			RuntimeBytes.placed([Own([JmpTo(label)]), Kept({ unit: place.unit, from: 2 })])
+			RuntimeBytes.code_of_parts([Own([JmpTo(label)]), Kept({ unit: place.unit, from: 2 })])
 				== Err(UnknownLabel(label))
 		Err(_) => False
 	}
