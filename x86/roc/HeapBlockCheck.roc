@@ -10,6 +10,7 @@ import HeapKinds
 import HeapPages
 import HeapState
 import ItemLayouts
+import kava.KavaTypes
 
 HeapBlockCheck :: [].{
 
@@ -296,13 +297,13 @@ raw_items_check_items = |{ layout, record }| {
 				Emit.cmp_imm(Rdx, 1),
 				Emit.jcc(A, HeapChecks.bad("item_kind")),
 			]
-			# Within ±(2^53 - 1) exactly when the word plus 2^53 - 1, unsigned, is
-			# at most 2^54 - 2.
+			# Within ±(2^53 - 1) (KavaTypes' `safe_integer_range`) exactly when
+			# the word plus 2^53 - 1, unsigned, is at most 2^54 - 2.
 			Words64 => [
 				Emit.load(Rdx, Emit.mem(Rdi, 0)),
-				Emit.imm(Rsi, 9007199254740991),
+				Emit.imm(Rsi, KavaTypes.safe_integer_range.high),
 				Emit.plus(Rdx, Rsi),
-				Emit.imm(Rsi, 18014398509481982),
+				Emit.imm(Rsi, KavaTypes.safe_integer_range.high * 2),
 				Emit.cmp(Rdx, Rsi),
 				Emit.jcc(A, HeapChecks.bad("item_kind")),
 			]
