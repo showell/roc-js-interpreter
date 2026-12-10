@@ -1,4 +1,6 @@
 // stops: x86: `startsWith` or `endsWith` of a value that is not a string, or from a place, is not compiled yet
-// A place to start from, which the routine doesn't take.
+// A value that is not a string, which node makes text first ("1"): the
+// routine takes only a string. (A place to start from, the other case, is
+// refused by kava first: `startsWith` takes exactly one argument.)
 console.log("before");
-console.log("abc".startsWith("b", 1));
+console.log("a1c".startsWith(1));
