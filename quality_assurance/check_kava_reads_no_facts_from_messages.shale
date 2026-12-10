@@ -39,10 +39,11 @@ const TESTS = {
 
 -- The values a string test may read: a name or key a pass spells (`#methods
 -- C`, `old x`, `scope name`), an operator's source text, a program's text
--- written by kava (the expects that read KavaOutput's output), and a list
--- (`loops.starts_with`, List's own).
+-- written by kava (the expects that read KavaOutput's output), a list
+-- (`loops.starts_with`, List's own), and a file's name on the command line
+-- (the port oracles' modes choose by its extension).
 const ALLOWED = {
-  "name", "table_name", "held_name", "declared_names", "key",
+  "name", "table_name", "held_name", "declared_names", "key", "file",
   "operator_text", "stripped_text", "checked", "counted", "tested",
   "loops", "KavaCost.table_literal",
 }
