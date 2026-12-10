@@ -184,79 +184,83 @@ FrameValues :: [].{
 	## is. Any other label nothing reaches (a slow way its fast way never
 	## takes) is unreached. A statement no way reaches is `Unreached`: no store reaches it, and
 	## no load of it runs.
+	##
+	## **A WORKLIST OF BLOCKS.** The statements are cut into blocks, one at
+	## the start and one at each label, and the walk goes in sweeps, each
+	## down the blocks in order, walking only the blocks marked since their
+	## last walk: all of them at first; after that a block whose label a jump
+	## met with something new (as `after != before` below), and the block
+	## after one whose state at its end changed (what falls into it). A
+	## block marked after the one being walked is walked in this sweep, one
+	## marked at or before it in the next, and the walk stops when a sweep leaves none
+	## marked. This is the same walk as walking every statement each round
+	## until no label meets anything new (`reaching_sets_by_rounds`, kept for the
+	## expects), round for sweep: a block's walk depends only on the state
+	## falling into it and what its label has met when the walk reaches it
+	## (the rest, `named_else`, `jumped` and `makes_frame_next`, is fixed),
+	## so a block neither changed would give again the states it gave, and
+	## its jumps would meet again what their labels have met already, which
+	## changes nothing, as `ways_met` is idempotent. So each sweep leaves
+	## every label and every block's states as that round does, and the last
+	## sweep, which meets nothing new, is the last round.
 	reaching_sets_before : List(Assembly.Statement) -> List(Try(FrameValues.Reaching, [Unreached]))
 	reaching_sets_before = |statements| {
 		jumped = jumped_labels(statements)
-		var $named_else = Set.empty()
-		for statement in statements {
+		named_else = labels_named_else(statements)
+		# Each block's first statement, and the blocks each label starts.
+		var $starts = [0]
+		var $label_blocks = Dict.empty()
+		var $at = 0
+		while $at < statements.len() {
+			statement = statements.get($at) ?? crash "FrameValues.reaching_sets_before: a statement"
 			match statement {
-				CallTo(label) | LeaTo({ to: _, label }) | Distance(label) => {
-					$named_else = $named_else.insert(label)
+				Mark(label) | SlowMark({ label, done: _ }) => {
+					if $at > 0 {
+						$starts = $starts.append($at)
+					}
+					blocks = $label_blocks.get(label) ?? []
+					$label_blocks = $label_blocks.insert(label, blocks.append($starts.len() - 1))
 				}
 				_ => {}
 			}
+			$at = $at + 1
 		}
-		named_else = $named_else
+		starts = $starts
+		label_blocks = $label_blocks
+		var $out = List.repeat(Err(Unreached), statements.len())
+		# The state falling into each block: the start's, then each block's end.
+		var $falling_into = [Reached(Dict.empty())].concat(List.repeat(Unreached, starts.len()))
+		var $marked = List.repeat(True, starts.len())
 		var $at_labels = Dict.empty()
-		var $out = []
-		var $settled = False
-		while !$settled {
-			$settled = True
-			$out = List.with_capacity(statements.len())
-			var $state = Reached(Dict.empty())
-			for statement in statements {
-				match statement {
-					Mark(label) | SlowMark({ label, done: _ }) => {
-						from_jumps = $at_labels.get(label) ?? Unreached
-						falls_in = match $state {
-							Reached(_) => True
-							Unreached => False
-						}
-						outside = !falls_in and makes_frame_next(statements, $out.len())
-						entered =
-							if named_else.contains(label) or (!jumped.contains(label) and outside) {
-								Reached(Dict.empty())
-							} else {
-								Unreached
-							}
-						$state = ways_met(ways_met($state, from_jumps), entered)
-					}
-					_ => {}
-				}
-				$out = $out.append(
-					match $state {
-						Reached(reaching) => Ok(reaching)
-						Unreached => Err(Unreached)
-					},
-				)
-				$state = match statement {
-					Instruction(instruction) =>
-						match (place_move(instruction), $state) {
-							(Ok({ offset, stores: True }), Reached(reaching)) =>
-								Reached(reaching.insert(offset, [$out.len() - 1]))
-							_ =>
-								match instruction {
-									Ret | Jmp(_) => Unreached
-									_ => $state
-								}
-						}
-					JmpTo(label) | JccTo({ condition: _, label }) => {
-						if jumped.contains(label) {
-							before = $at_labels.get(label) ?? Unreached
-							after = ways_met(before, $state)
-							if after != before {
-								$at_labels = $at_labels.insert(label, after)
-								$settled = False
-							}
-						}
-						match statement {
-							JmpTo(_) => Unreached
-							_ => $state
+		while $marked.any(|marked| marked) {
+			var $block = 0
+			while $block < starts.len() {
+				if $marked.get($block) ?? False {
+					lost = "FrameValues.reaching_sets_before: a block"
+					$marked = $marked.set($block, False) ?? crash lost
+					walked = block_walked({
+						statements,
+						span: {
+							start: starts.get($block) ?? crash lost,
+							end: starts.get($block + 1) ?? statements.len(),
+						},
+						state: $falling_into.get($block) ?? crash lost,
+						out: $out,
+						at_labels: $at_labels,
+						marked: $marked,
+						labels: { jumped, named_else, blocks: label_blocks },
+					})
+					$out = walked.out
+					$at_labels = walked.at_labels
+					$marked = walked.marked
+					if $falling_into.get($block + 1) != Ok(walked.state) {
+						$falling_into = $falling_into.set($block + 1, walked.state) ?? crash lost
+						if $block + 1 < starts.len() {
+							$marked = $marked.set($block + 1, True) ?? crash lost
 						}
 					}
-					Data(_) | Distance(_) => Unreached
-					_ => $state
 				}
+				$block = $block + 1
 			}
 		}
 		$out
@@ -1826,6 +1830,161 @@ expect {
 	stack_loads.is_empty()
 }
 
+## One block's walk in a sweep of `reaching_sets_before`: each of its
+## statements' states set in `out`, each label a jump meets with something
+## new given what it met and its blocks marked, and the state at its end.
+block_walked : {
+	statements : List(Assembly.Statement),
+	span : { start : U64, end : U64 },
+	state : [Reached(FrameValues.Reaching), Unreached],
+	out : List(Try(FrameValues.Reaching, [Unreached])),
+	at_labels : Dict(Str, [Reached(FrameValues.Reaching), Unreached]),
+	marked : List(Bool),
+	labels : {
+		jumped : Set(Str),
+		named_else : Set(Str),
+		blocks : Dict(Str, List(U64)),
+	},
+} -> {
+	state : [Reached(FrameValues.Reaching), Unreached],
+	out : List(Try(FrameValues.Reaching, [Unreached])),
+	at_labels : Dict(Str, [Reached(FrameValues.Reaching), Unreached]),
+	marked : List(Bool),
+}
+block_walked = |
+	{
+		statements,
+		span,
+		state,
+		out,
+		at_labels,
+		marked,
+		labels,
+	},
+| {
+	var $state = state
+	var $out = out
+	var $at_labels = at_labels
+	var $marked = marked
+	var $index = span.start
+	while $index < span.end {
+		statement = statements.get($index) ?? crash "FrameValues.block_walked: a statement"
+		match statement {
+			Mark(label) | SlowMark({ label, done: _ }) => {
+				from_jumps = $at_labels.get(label) ?? Unreached
+				falls_in = match $state {
+					Reached(_) => True
+					Unreached => False
+				}
+				outside = !falls_in and makes_frame_next(statements, $index)
+				named = labels.named_else.contains(label)
+				entered =
+					if named or (!labels.jumped.contains(label) and outside) {
+						Reached(Dict.empty())
+					} else {
+						Unreached
+					}
+				$state = ways_met(ways_met($state, from_jumps), entered)
+			}
+			_ => {}
+		}
+		$out = $out.set(
+			$index,
+			match $state {
+				Reached(reaching) => Ok(reaching)
+				Unreached => Err(Unreached)
+			},
+		) ?? crash "FrameValues.block_walked: a statement's state"
+		$state = match statement {
+			Instruction(instruction) =>
+				match (place_move(instruction), $state) {
+					(Ok({ offset, stores: True }), Reached(reaching)) =>
+						Reached(reaching.insert(offset, [$index]))
+					_ =>
+						match instruction {
+							Ret | Jmp(_) => Unreached
+							_ => $state
+						}
+				}
+			JmpTo(label) | JccTo({ condition: _, label }) => {
+				before = $at_labels.get(label) ?? Unreached
+				after = ways_met(before, $state)
+				if after != before {
+					$at_labels = $at_labels.insert(label, after)
+					for met in labels.blocks.get(label) ?? [] {
+						$marked = $marked.set(
+							met,
+							True,
+						) ?? crash "FrameValues.block_walked: a label's block"
+					}
+				}
+				match statement {
+					JmpTo(_) => Unreached
+					_ => $state
+				}
+			}
+			Data(_) | Distance(_) => Unreached
+			_ => $state
+		}
+		$index = $index + 1
+	}
+	{
+		state: $state,
+		out: $out,
+		at_labels: $at_labels,
+		marked: $marked,
+	}
+}
+
+## The labels something but a jump names: a call, a `lea` or a distance.
+labels_named_else : List(Assembly.Statement) -> Set(Str)
+labels_named_else = |statements| {
+	var $named_else = Set.empty()
+	for statement in statements {
+		match statement {
+			CallTo(label) | LeaTo({ to: _, label }) | Distance(label) => {
+				$named_else = $named_else.insert(label)
+			}
+			_ => {}
+		}
+	}
+	$named_else
+}
+
+## `reaching_sets_before` as it was, for the expects that hold the worklist
+## to it: the whole function walked as one block (`block_walked`, the one
+## home of each statement's step) each round, until a round meets nothing
+## new at any label, so the expects test only the worklist's scheduling.
+## The old walk met a jump's label only when `jumped` held it, which it
+## always does (`jumped_labels` takes every `JmpTo` and `JccTo`), so neither
+## walk asks.
+reaching_sets_by_rounds : List(Assembly.Statement) -> List(Try(FrameValues.Reaching, [Unreached]))
+reaching_sets_by_rounds = |statements| {
+	labels = {
+		jumped: jumped_labels(statements),
+		named_else: labels_named_else(statements),
+		blocks: Dict.empty(),
+	}
+	var $at_labels = Dict.empty()
+	var $out = List.repeat(Err(Unreached), statements.len())
+	var $settled = False
+	while !$settled {
+		walked = block_walked({
+			statements,
+			span: { start: 0, end: statements.len() },
+			state: Reached(Dict.empty()),
+			out: $out,
+			at_labels: $at_labels,
+			marked: [],
+			labels,
+		})
+		$settled = walked.at_labels == $at_labels
+		$out = walked.out
+		$at_labels = walked.at_labels
+	}
+	$out
+}
+
 ## Two ways' reaching stores met at a label: each place's stores from
 ## both, a place one way doesn't name being unknown on it.
 ways_met : [
@@ -1851,24 +2010,52 @@ ways_met = |one, other|
 		}
 	}
 
-## Two sorted lists of stores as one, sorted, each once.
+## Two sorted lists of stores as one, sorted, each once: one merge of
+## the two, each list walked once (every list of stores is made sorted,
+## each once, by a store or by this join). Equal lists, the most common
+## meeting (a loop's head met by a way that stored nothing new), are
+## their own join, with no merge.
 stores_joined : List(U64), List(U64) -> List(U64)
-stores_joined = |one, theirs| {
-	var $joined = one
-	for store in theirs {
-		if !$joined.contains(store) {
-			$joined = $joined.append(store)
+stores_joined = |one, theirs|
+	if one == theirs {
+		one
+	} else {
+		var $joined = List.with_capacity(one.len() + theirs.len())
+		var $left = 0
+		var $right = 0
+		while $left < one.len() or $right < theirs.len() {
+			match (one.get($left), theirs.get($right)) {
+				(Ok(mine), Ok(other)) if mine < other => {
+					$joined = $joined.append(mine)
+					$left = $left + 1
+				}
+				(Ok(mine), Ok(other)) if mine > other => {
+					$joined = $joined.append(other)
+					$right = $right + 1
+				}
+				(Ok(mine), Ok(_)) => {
+					$joined = $joined.append(mine)
+					$left = $left + 1
+					$right = $right + 1
+				}
+				(Ok(mine), Err(_)) => {
+					$joined = $joined.append(mine)
+					$left = $left + 1
+				}
+				(Err(_), Ok(other)) => {
+					$joined = $joined.append(other)
+					$right = $right + 1
+				}
+				(Err(_), Err(_)) => crash "FrameValues.stores_joined: both lists ended"
+			}
 		}
+		$joined
 	}
-	$joined.sort_with(
-		|left, right| if left < right {
-			Before
-		} else if left > right {
-			After
-		} else {
-			Same
-		},
-	)
+
+## Two sorted lists met: each store once, in order.
+expect {
+	merged = stores_joined([1, 4, 9], [2, 4, 10, 12])
+	merged == [1, 2, 4, 9, 10, 12] and stores_joined([3], [3]) == [3]
 }
 
 ## A store reaches the load after it; two ways' stores meet at a label; a
@@ -1894,7 +2081,8 @@ expect {
 			Ok(Ok(sets)) => sets.get(-8)
 			_ => Err(Missing)
 		}
-	at(1) == Ok([0]) and at(5) == Ok([0, 3]) and at(7) == Ok([0, 3, 8])
+	same_as_rounds = reaching == reaching_sets_by_rounds(statements)
+	same_as_rounds and at(1) == Ok([0]) and at(5) == Ok([0, 3]) and at(7) == Ok([0, 3, 8])
 }
 
 ## A place never stored is unknown, and so is every place at a label a call
@@ -1916,7 +2104,114 @@ expect {
 			Ok(Ok(sets)) => sets.get(-8)
 			_ => Err(Missing)
 		}
-	at(0).is_err() and at(4).is_err()
+	at(0).is_err() and at(4).is_err() and reaching == reaching_sets_by_rounds(statements)
+}
+
+## A loop in a loop, with a way past the inner loop and a label every way
+## jumps past: the worklist settles where walking every statement each
+## round does, and the outer head meets the stores of both loops.
+expect {
+	outer = slot(-8)
+	inner = slot(-16)
+	statements = [
+		Assembly.Statement.Instruction(MovMemReg({ to: outer, from: Rax })),
+		Instruction(MovMemReg({ to: inner, from: Rax })),
+		Mark("outer"),
+		Instruction(MovRegMem({ to: Rcx, from: outer })),
+		JccTo({ condition: E, label: "past" }),
+		Mark("inner"),
+		Instruction(MovRegMem({ to: Rcx, from: inner })),
+		Instruction(MovMemReg({ to: inner, from: Rcx })),
+		JccTo({ condition: L, label: "inner" }),
+		Mark("past"),
+		Instruction(MovMemReg({ to: outer, from: Rcx })),
+		JccTo({ condition: L, label: "outer" }),
+		JmpTo("done"),
+		Mark("skipped"),
+		Instruction(MovMemReg({ to: outer, from: Rdx })),
+		Mark("done"),
+		Instruction(MovRegMem({ to: Rcx, from: outer })),
+		Instruction(Ret),
+	]
+	reaching = FrameValues.reaching_sets_before(statements)
+	at = |index, offset|
+		match reaching.get(index) {
+			Ok(Ok(sets)) => sets.get(offset)
+			_ => Err(Missing)
+		}
+	same_as_rounds = reaching == reaching_sets_by_rounds(statements)
+	unreached = reaching.get(14) == Ok(Err(Unreached))
+	same_as_rounds and unreached and at(3, -8) == Ok([0, 10]) and at(6, -16) == Ok([1, 7])
+}
+
+## A label only a later jump reaches falls into a label no jump names with
+## a frame made after it: unreached in the first round, that label is
+## entered from outside, with every place unknown; once the jump reaches the
+## first, the second is fallen into, and holds the first's store.
+expect {
+	place = slot(-8)
+	statements = [
+		Assembly.Statement.Instruction(MovMemReg({ to: place, from: Rax })),
+		JmpTo("start"),
+		Mark("late"),
+		Instruction(MovMemReg({ to: place, from: Rcx })),
+		Mark("entry"),
+		Instruction(Push(Rbp)),
+		Instruction(Ret),
+		Mark("start"),
+		JccTo({ condition: E, label: "late" }),
+		Instruction(Ret),
+	]
+	reaching = FrameValues.reaching_sets_before(statements)
+	same_as_rounds = reaching == reaching_sets_by_rounds(statements)
+	fallen_into =
+		match reaching.get(5) {
+			Ok(Ok(sets)) => sets.get(-8) == Ok([3])
+			_ => False
+		}
+	same_as_rounds and fallen_into
+}
+
+## A slow way, a jump to a label never marked, a label marked twice, and
+## data and a distance between the code: each mark of the label meets every
+## jump to it, a label a distance names is entered with every place unknown,
+## and what follows the data is unreached until a label.
+expect {
+	place = slot(-8)
+	statements = [
+		Assembly.Statement.Instruction(MovMemReg({ to: place, from: Rax })),
+		JccTo({ condition: E, label: "nowhere" }),
+		JccTo({ condition: L, label: "slow" }),
+		JmpTo("twice"),
+		SlowMark({ label: "slow", done: "twice" }),
+		Instruction(MovMemReg({ to: place, from: Rcx })),
+		JmpTo("twice"),
+		Mark("twice"),
+		Instruction(MovRegMem({ to: Rcx, from: place })),
+		Instruction(Ret),
+		Data([0x41]),
+		Distance("table"),
+		Mark("table"),
+		Instruction(MovRegMem({ to: Rcx, from: place })),
+		Instruction(Ret),
+		Mark("twice"),
+		Instruction(MovRegMem({ to: Rcx, from: place })),
+		Instruction(Ret),
+	]
+	reaching = FrameValues.reaching_sets_before(statements)
+	at = |index|
+		match reaching.get(index) {
+			Ok(Ok(sets)) => sets.get(-8)
+			_ => Err(Missing)
+		}
+	same_as_rounds = reaching == reaching_sets_by_rounds(statements)
+	unknown =
+		match reaching.get(13) {
+			Ok(Ok(sets)) => sets.get(-8).is_err()
+			_ => False
+		}
+	unreached = reaching.get(10) == Ok(Err(Unreached)) and reaching.get(11) == Ok(Err(Unreached))
+	same_as_rounds and unknown and unreached and at(8) == Ok([0, 5]) and at(16) == Ok([0, 5])
 }
 
 ## Whether the first instruction from `at` on, labels passed, is `push
