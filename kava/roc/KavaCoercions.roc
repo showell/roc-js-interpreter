@@ -380,6 +380,10 @@ KavaCoercions :: [].{
 				"or copy with `[...${name}]`",
 			)
 			OfText("slice") => "pass both ends, `slice(start, ${name}.length)`"
+			OfText("split") => Str.concat(
+				"split on the separator alone, and keep the first parts, ",
+				"`${name}.split(sep).slice(0, n)`",
+			)
 			OfArray("join") => "pass the separator, `join(\",\")`"
 			OfArray("indexOf") => "search from a position with a loop"
 			OfText("indexOf") => "search from a position with `indexOfFrom(${name}, t, start)`"
