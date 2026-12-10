@@ -58,6 +58,7 @@ import LoweringBasics
 import MagicDivision
 import QuotientRange
 import IntegerPower
+import IntegerSlots
 import Runtime
 import RuntimeBuilders
 import X86
@@ -1313,7 +1314,7 @@ TypedLowering :: [].{
 		trap = {
 			at: { line: 3, column: 7 },
 			scalar: Whole32,
-			range: LoweringBasics.int32_range,
+			range: IntegerSlots.int32_range,
 			kind: Divided,
 			overflow: "kava: i32 overflow: divTrunc(a, b) (f.kava, line 3)",
 			zero: "kava: i32 division by zero: divTrunc(a, b) (f.kava, line 3)",
@@ -1330,7 +1331,7 @@ TypedLowering :: [].{
 		trap = {
 			at: { line: 3, column: 7 },
 			scalar: Whole64,
-			range: { low: -9007199254740991, high: 9007199254740991 },
+			range: QuotientRange.any_integer,
 			kind: Arithmetic,
 			overflow: "kava: i64 overflow: a + b (f.kava, line 3)",
 			zero: "",
@@ -1373,8 +1374,8 @@ TypedLowering :: [].{
 			Emit.mov(Rsi, Rax),
 			Emit.jmp(TypedLowering.trap_routine),
 		],
-		power_routine_items(Whole32, LoweringBasics.int32_range),
-		power_routine_items(Whole64, { low: -9007199254740991, high: 9007199254740991 }),
+		power_routine_items(Whole32, IntegerSlots.int32_range),
+		power_routine_items(Whole64, QuotientRange.any_integer),
 	].join()
 
 	## **A `divTrunc` AND A `%` OF THE SAME TWO SLOTS SHARE ONE `idiv`.**
@@ -1743,7 +1744,7 @@ nearest_64_bit_value = |number|
 
 ## The most an i64 holds, 2^53 - 1.
 most_in_range : I128
-most_in_range = 9007199254740991
+most_in_range = QuotientRange.any_integer.high.to_i128()
 
 ## The most a signed 64-bit integer holds, 2^63 - 1.
 most_in_64_bits : I128

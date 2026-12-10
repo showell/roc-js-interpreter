@@ -52,6 +52,7 @@ import Boxing
 import ConstantDivisor
 import Emit
 import IndexLowering
+import IntegerSlots
 import LoweringBasics
 import MagicDivision
 import Runtime
@@ -2512,7 +2513,7 @@ is_low_word : LoweringBasics.Kind, Try(I64, [Unknown]) -> Bool
 is_low_word = |kind, constant|
 	match (kind, constant) {
 		(_, Ok(word)) => word >= 0
-		(Integer({ low, high }), _) => low >= 0 and high <= LoweringBasics.int32_range.high
+		(Integer({ low, high }), _) => low >= 0 and high <= IntegerSlots.int32_range.high
 		_ => False
 	}
 

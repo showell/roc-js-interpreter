@@ -672,21 +672,17 @@ LoweringBasics :: [].{
 		Value,
 	]
 
-	## **EVERY SIGNED 32-BIT INTEGER, ITS ONE HOME**: an `i32`'s range.
-	int32_range : { low : I64, high : I64 }
-	int32_range = { low: -2147483648, high: 2147483647 }
-
-	## An `Integer` of 32 bits, signed (`int32_range`): what a guard proves of
+	## An `Integer` of 32 bits, signed (`IntegerSlots.int32_range`): what a guard proves of
 	## a slot and an `Int32Items` array's item.
 	int32_integer : LoweringBasics.Kind
-	int32_integer = Integer(LoweringBasics.int32_range)
+	int32_integer = Integer(IntegerSlots.int32_range)
 
-	## Whether a kind is an `Integer` within `int32_range`.
+	## Whether a kind is an `Integer` within `IntegerSlots.int32_range`.
 	is_int32 : LoweringBasics.Kind -> Bool
 	is_int32 = |kind|
 		match kind {
 			Integer({ low, high }) => {
-				i32 = LoweringBasics.int32_range
+				i32 = IntegerSlots.int32_range
 				low >= i32.low and high <= i32.high
 			}
 			_ => False
@@ -1817,7 +1813,7 @@ signed_range : LoweringBasics.Kind -> WordRange
 signed_range = |kind|
 	match kind {
 		Integer(range) if LoweringBasics.is_int32(kind) => range
-		_ => LoweringBasics.int32_range
+		_ => IntegerSlots.int32_range
 	}
 
 ## The unsigned 32-bit integers `>>>`'s first operand of this kind is made:
@@ -1848,7 +1844,7 @@ anded_range = |one, other|
 	} else if other.low >= 0 {
 		{ low: 0, high: other.high }
 	} else {
-		LoweringBasics.int32_range
+		IntegerSlots.int32_range
 	}
 
 ## `|` or `^` of two ranges: two sides that can't be negative give an answer
@@ -1858,7 +1854,7 @@ united_range = |one, other|
 	if one.low >= 0 and other.low >= 0 {
 		{ low: 0, high: ones_through(I64.max(one.high, other.high)) }
 	} else {
-		LoweringBasics.int32_range
+		IntegerSlots.int32_range
 	}
 
 ## The least `2^k - 1` at least `most`, at least 0: every bit up to
@@ -1883,10 +1879,10 @@ left_shifted_range = |range, count|
 			if LoweringBasics.is_int32(Integer({ low, high })) {
 				{ low, high }
 			} else {
-				LoweringBasics.int32_range
+				IntegerSlots.int32_range
 			}
 		}
-		Err(Unknown) => LoweringBasics.int32_range
+		Err(Unknown) => IntegerSlots.int32_range
 	}
 
 ## `>>` of a range: each end shifted by a known count (rounding down, as
@@ -2029,7 +2025,7 @@ expect {
 	unsigned = ranged(ShiftRightUnsigned)
 	signed = ranged(ShiftRight)
 	shifted = ranged(ShiftLeft)
-	i32 = LoweringBasics.int32_range
+	i32 = IntegerSlots.int32_range
 	every = whole(i32.low, i32.high)
 	numbered(BitAnd)((255, 255)) == whole(0, 255)
 		and anded((0, 1000), (0, 15)) == whole(0, 15)
@@ -2068,7 +2064,7 @@ expect {
 ## `Integer` only where its answer can't be -0, and none past ±2^53 is one.
 expect {
 	limit = LoweringBasics.integer_limit
-	i32 = LoweringBasics.int32_range
+	i32 = IntegerSlots.int32_range
 	negated = |low, high, zero|
 		LoweringBasics.integer_negation({ operand: Integer({ low, high }), zero })
 	negated(1, 1, False) == between(-1, -1)
