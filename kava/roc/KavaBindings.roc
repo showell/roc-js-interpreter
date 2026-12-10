@@ -190,20 +190,29 @@ KavaBindings :: [].{
 	}
 
 	## A call kava may judge by its callee's name: a method of any receiver
-	## but a global's (`xs.slice(1)`), a member of `Math`, or a global
-	## function (`parseInt(s)`), with its place (its `(`'s), its callee's
-	## (the name's, or the member's `.`), and its arguments' count.
+	## but a global's (`xs.slice(1)`, `xs?.slice(1)`), with its receiver, a
+	## member of `Math`, or a global function (`parseInt(s)`), with its place
+	## (its `(`'s), its callee's (the name's, or the member's `.`), and its
+	## arguments' count.
 	BuiltinCallSite : {
 		at : Ast.Where,
 		callee_at : Ast.Where,
 		callee : [
-			MethodNamed(Str),
+			MethodNamed({ method : Str, receiver : KavaBindings.MethodReceiver }),
 			MathNamed(Str),
 			GlobalNamed(Str),
 		],
 		count : U64,
 		spread : Bool,
 	}
+
+	## A method call's receiver, as far as its kind can be known: an array
+	## or a string written out, a variable of the program (its kind is its
+	## writes', read once the walk has met them all), or anything else.
+	MethodReceiver : [ArrayWritten, TextWritten, OfVariable(KavaBindings.Variable), Unread]
+
+	## The kind of value a receiver is known to be, or `Unknown`.
+	ReceiverKind : [OfArrays, OfTexts, Unknown]
 
 	## A parameter that is no plain name, or a rest `...r` in a pattern: the
 	## scope it is written in (a parameter's, its function's), its place,
@@ -324,7 +333,10 @@ KavaBindings :: [].{
 				_,
 				_,
 			) => Err(Unnamed)
-			Member(_, method, member_at) => Ok((MethodNamed(method), member_at))
+			Member(object, method, member_at) | OptionalMember(object, method, member_at) => {
+				receiver = KavaBindings.receiver_of(walk, object)
+				Ok((MethodNamed({ method, receiver }), member_at))
+			}
 			Name(name, Global(_), name_at) => Ok((GlobalNamed(name), name_at))
 			Name(name, Undeclared, name_at) => Ok((GlobalNamed(name), name_at))
 			_ => Err(Unnamed)
@@ -352,6 +364,72 @@ KavaBindings :: [].{
 			}
 			Err(Unnamed) => walk
 		}
+	}
+
+	## A method call's receiver, by what is written: an array literal, a
+	## string literal or template, a name the walk can place, or anything
+	## else, whose kind is never read.
+	receiver_of : KavaBindings.Gather, Ast.Expression -> KavaBindings.MethodReceiver
+	receiver_of = |walk, object| match object {
+		ArrayLit(_, _) => ArrayWritten
+		Text(_) => TextWritten
+		Template(_, _, _) => TextWritten
+		Name(_, slot, _) => match KavaBindings.variable_of(walk, slot) {
+			Ok(variable) => OfVariable(variable)
+			Err(Unplaced) => Unread
+		}
+		_ => Unread
+	}
+
+	## The kind a receiver is known to be: an array or a string written out
+	## is one; a variable is one when it is a local (no parameter, no
+	## declared function), written at least once, and its every write gives
+	## an array or a string written out, or another such variable, all of
+	## one kind. Any other write (`+=`, a destructuring, a loop's item, a
+	## call's result) leaves it `Unknown`, since only what is exact is read.
+	receiver_kind : KavaBindings.Bindings, KavaBindings.MethodReceiver -> KavaBindings.ReceiverKind
+	receiver_kind = |bindings, receiver| match receiver {
+		ArrayWritten => OfArrays
+		TextWritten => OfTexts
+		OfVariable(variable) => KavaBindings.variable_kind(bindings, { variable, seen: [] })
+		Unread => Unknown
+	}
+
+	## The kind of `variable`'s every write (`receiver_kind`); `seen` holds
+	## the variables whose writes are being read, so a cycle (`a = b`, `b =
+	## a`) is `Unknown`.
+	variable_kind : KavaBindings.Bindings,
+	{
+		variable : KavaBindings.Variable,
+		seen : List(KavaBindings.Variable),
+	} -> KavaBindings.ReceiverKind
+	variable_kind = |bindings, { variable, seen }| {
+		facts = KavaBindings.facts_of(bindings, variable)
+		is_local = facts.origin == Local and !bindings.declarations.contains(variable)
+		if !is_local or facts.writes.is_empty() or seen.contains(variable) {
+			return Unknown
+		}
+		var $kind = Unknown
+		for write in facts.writes {
+			given = match write.assigned {
+				Given(ArrayLit(_, _)) => OfArrays
+				Given(Text(_)) => OfTexts
+				Given(Template(_, _, _)) => OfTexts
+				Given(Name(name, _, at)) => match KavaBindings.place_at(bindings, { at, name }) {
+					Bound(other) => KavaBindings.variable_kind(
+						bindings,
+						{ variable: other, seen: seen.append(variable) },
+					)
+					Free(_) => Unknown
+				}
+				_ => Unknown
+			}
+			if given == Unknown or ($kind != Unknown and $kind != given) {
+				return Unknown
+			}
+			$kind = given
+		}
+		$kind
 	}
 
 	## The bindings of a program's tree, Resolve's slots read once.

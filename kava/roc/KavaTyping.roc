@@ -103,7 +103,8 @@ KavaTyping :: [].{
 
 	## Whether the type rules judge the program: it writes a type, or calls
 	## one of kava's conversions. One with neither is untyped, and its calls'
-	## counts are KavaRules.arity_held's, judged by each callee's name.
+	## counts are KavaRules.arity_held's, judged by a global's name or a
+	## known array's or string's kind.
 	is_judged : KavaState.State -> Bool
 	is_judged = |reader| {
 		uses_conversion = reader.uses.any(|met| KavaTypingShapes.reserved.contains(met.name))

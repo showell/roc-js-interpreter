@@ -249,10 +249,10 @@ KavaCoercions :: [].{
 			}
 		}
 
-	## `arity_fault` for a method of a receiver of no proved kind, by its
-	## name: the array's arity, or the string's, or the one both share. A
-	## name whose array's and string's arities differ is not held, since the
-	## receiver decides which is meant.
+	## `arity_fault` for a method of a receiver of no proved type, in a
+	## program the type rules judge, by its name: the array's arity, or the
+	## string's, or the one both share. A name whose array's and string's
+	## arities differ is not held, since the receiver decides which is meant.
 	method_arity_fault : Str, { count : U64, spread : Bool } -> Try({}, Str)
 	method_arity_fault = |method, given|
 		match (KavaCoercions.signature(OfArray(method)), KavaCoercions.signature(OfText(method))) {

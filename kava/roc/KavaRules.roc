@@ -461,20 +461,28 @@ KavaRules :: [].{
 		bindings.builtin_calls.keep_if(is_search).map(|site| site.callee_at)
 	}
 
-	## The first call of a builtin, by its callee's name, that doesn't pass
-	## its one arity (KavaCoercions.signature), in a program the type rules
-	## don't judge (KavaTyping.is_judged). A judged program's calls are the
-	## type rules' alone, by each receiver's type, so a number's
-	## `toString(16)` is never held to a string's arity. A method is held by its name
-	## (KavaCoercions.method_arity_fault), unless an object or a class of the
-	## program writes a method of that name, which the call may reach.
+	## The first call of a builtin that doesn't pass its one arity
+	## (KavaCoercions.signature), in a program the type rules don't judge
+	## (KavaTyping.is_judged). A judged program's calls are the type rules'
+	## alone, by each receiver's type, so a number's `toString(16)` is never
+	## held to a string's arity. A global and a member of `Math` are held by
+	## their names. A method is held only when its receiver is known to be an
+	## array or a string (KavaBindings.receiver_kind), by that kind's arity:
+	## an allow-list, so a receiver of any other kind, or of none kava can
+	## read, is never judged by the method's name alone.
 	arity_held : KavaBindings.Bindings -> Try({}, Lexer.Fault)
 	arity_held = |bindings| {
 		for site in bindings.builtin_calls {
 			given = { count: site.count, spread: site.spread }
 			fault = match site.callee {
-				MethodNamed(method) if bindings.written_methods.contains(method) => Ok({})
-				MethodNamed(method) => KavaCoercions.method_arity_fault(method, given)
+				MethodNamed({ method, receiver }) => {
+					kind = KavaBindings.receiver_kind(bindings, receiver)
+					match kind {
+						OfArrays => KavaCoercions.arity_fault(OfArray(method), given)
+						OfTexts => KavaCoercions.arity_fault(OfText(method), given)
+						Unknown => Ok({})
+					}
+				}
 				MathNamed(member) => KavaCoercions.arity_fault(OfMath(member), given)
 				GlobalNamed(name) => KavaCoercions.arity_fault(OfGlobal(name), given)
 			}

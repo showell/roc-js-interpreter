@@ -93,9 +93,10 @@ KavaProgram :: [].{
 		searches = KavaRules.search_calls(bindings)
 		written_methods = bindings.written_methods
 		# Each call's count has one judge. Where the type rules run, theirs,
-		# by each receiver's type; elsewhere KavaRules.arity_held's, by each
-		# callee's name, judged here while the bindings are held and reported
-		# where the type rules' faults would be.
+		# by each receiver's type; elsewhere KavaRules.arity_held's, by a
+		# global's name or a known array's or string's kind, judged here while
+		# the bindings are held and reported where the type rules' faults
+		# would be.
 		is_typing_run = additions == EnforcedOnly and KavaTyping.is_judged(reader)
 		arity = if (is_typing_run) Ok({}) else KavaRules.arity_held(bindings)
 		found = KavaOwnership.found_in(reader, tree)?
