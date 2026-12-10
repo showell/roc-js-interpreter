@@ -219,6 +219,8 @@ FrameValues :: [].{
 						$starts = $starts.append($at)
 					}
 					blocks = $label_blocks.get(label) ?? []
+					# Let go of the list first, so appending doesn't copy it.
+					$label_blocks = $label_blocks.insert(label, [])
 					$label_blocks = $label_blocks.insert(label, blocks.append($starts.len() - 1))
 				}
 				_ => {}
