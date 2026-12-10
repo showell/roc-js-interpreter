@@ -2029,7 +2029,8 @@ expect {
 	unsigned = ranged(ShiftRightUnsigned)
 	signed = ranged(ShiftRight)
 	shifted = ranged(ShiftLeft)
-	every = whole(-2147483648, 2147483647)
+	i32 = LoweringBasics.int32_range
+	every = whole(i32.low, i32.high)
 	numbered(BitAnd)((255, 255)) == whole(0, 255)
 		and anded((0, 1000), (0, 15)) == whole(0, 15)
 		and anded((0, 4294967295), (255, 255)) == whole(0, 255)
@@ -2067,6 +2068,7 @@ expect {
 ## `Integer` only where its answer can't be -0, and none past ±2^53 is one.
 expect {
 	limit = LoweringBasics.integer_limit
+	i32 = LoweringBasics.int32_range
 	negated = |low, high, zero|
 		LoweringBasics.integer_negation({ operand: Integer({ low, high }), zero })
 	negated(1, 1, False) == between(-1, -1)
@@ -2074,7 +2076,7 @@ expect {
 		and negated(0, 3, False) == Err(NotInteger)
 		and negated(-3, 0, False) == Err(NotInteger)
 		and negated(0, 3, True) == between(-3, 0)
-		and negated(-2147483648, 2147483647, True) == between(-2147483647, 2147483648)
+		and negated(i32.low, i32.high, True) == between(0 - i32.high, 0 - i32.low)
 		and negated(0 - limit, limit, True) == between(0 - limit, limit)
 		and negated(0 - limit - 1, 5, True) == Err(NotInteger)
 		and LoweringBasics.integer_negation({ operand: Number, zero: True }) == Err(NotInteger)

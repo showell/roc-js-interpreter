@@ -1313,7 +1313,7 @@ TypedLowering :: [].{
 		trap = {
 			at: { line: 3, column: 7 },
 			scalar: Whole32,
-			range: { low: -2147483648, high: 2147483647 },
+			range: LoweringBasics.int32_range,
 			kind: Divided,
 			overflow: "kava: i32 overflow: divTrunc(a, b) (f.kava, line 3)",
 			zero: "kava: i32 division by zero: divTrunc(a, b) (f.kava, line 3)",
@@ -1373,7 +1373,7 @@ TypedLowering :: [].{
 			Emit.mov(Rsi, Rax),
 			Emit.jmp(TypedLowering.trap_routine),
 		],
-		power_routine_items(Whole32, { low: -2147483648, high: 2147483647 }),
+		power_routine_items(Whole32, LoweringBasics.int32_range),
 		power_routine_items(Whole64, { low: -9007199254740991, high: 9007199254740991 }),
 	].join()
 
