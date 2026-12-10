@@ -36,7 +36,14 @@ console.log(s.reverse(), s.sort((x, y) => x - y), [3, 1, 2].sort((x, y) => y - x
 // Escapes to generic code: printing, join, searches, spreads, Maps, Sets.
 const t = [3, 1, 4, 1, 5, 9, 2, 6];
 console.log(t.join("-"), String(t), `${t}`, t.indexOf(5), t.includes(9), t.lastIndexOf(1));
-console.log([...t, 7], Math.max(t[0], Math.max(t[1], t[2])), Math.min(t[0], Math.min(t[1], t[2])), t.concat([8]).concat([10]));
+const copied = [...t];
+let most = copied[0];
+let least = copied[0];
+for (const v of copied) {
+  most = Math.max(most, v);
+  least = Math.min(least, v);
+}
+console.log([...t, 7], [0, ...t], most, least, t.concat([8]).concat([10]));
 const m = new Map();
 m.set("t", t);
 m.set("u", [1, 2]);

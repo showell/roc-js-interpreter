@@ -2620,11 +2620,10 @@ KavaTypingExpressions :: [].{
 				Declared(Whole64),
 			)
 			# `fill` takes exactly its value (KavaCoercions.arity_fault): with none,
-			# or a spread, it is refused before here.
+			# or a spread, its count is refused here.
 			"fill" => {
-				# Its value is the first argument; the rest are places.
 				filled = KavaTypingExpressions.hold_stores(
-					walk,
+					KavaTypingExpressions.array_counted(walk, { method, arguments, at }),
 					{ item_type: item, arguments: arguments.take_first(1) },
 				)
 				(
@@ -3114,7 +3113,13 @@ KavaTypingExpressions :: [].{
 		text : Str,
 	} -> (KavaTypingSweep.Sweep, KavaTypingTypes.Known)
 	math_call = |here, { method, arguments, at, text }| {
-		var $walk = here
+		# The call's count is held first (KavaCoercions.arity_fault), the
+		# member's arity, `Math.max(a, b)`'s two.
+		counted = { count: arguments.len(), spread: KavaTypingExpressions.has_spread(arguments) }
+		var $walk = match KavaCoercions.arity_fault(OfMath(method), counted) {
+			Ok({}) => here
+			Err(why) => KavaTypingSweep.with_said_refusal(here, { at, why })
+		}
 		var $met = Err(NoOperand)
 		var $declared = False
 		var $literals = []

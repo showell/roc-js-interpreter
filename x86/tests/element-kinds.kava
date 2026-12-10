@@ -80,11 +80,16 @@ grown[1] = 2.5;
 grown[2] = "c";
 console.log(grown[1] * 4, grown[2], grown.length);
 
-// A splice takes items out, unshift and a spread put them in; sort and
+// A splice takes items out of an existing int array, and pushes put a
+// double and a string into that same array, changed in place; sort and
 // reverse only move them.
-const unspliced = [1, 2, 3, 4];
-const removed = unspliced.splice(1, 2);
-const spliced = [...unspliced.slice(0, 1), 4.5, "t", 6, ...unspliced.slice(1, 2)];
+const spliced = [1, 2, 3, 4];
+const removed = spliced.splice(1, 2);
+const last = spliced.pop();
+spliced.push(4.5);
+spliced.push("t");
+spliced.push(6);
+spliced.push(last);
 console.log(spliced[1] * 4, spliced[2], spliced.length, removed);
 const whole_splice = [1, 2, 3];
 whole_splice.splice(0, 1);
