@@ -6229,7 +6229,7 @@ remainder_outcome = |dividend, divisor|
 				Ok(Missed(DividendSigned))
 			} else if !is_power_way(ConstantDivisor.way_of(size)) {
 				Ok(Missed(NotPowerOfTwo))
-			} else if size > 2147483648 {
+			} else if !X86.fits_imm32((size - 1).to_i64_wrap()) {
 				Ok(Missed(MaskPastImmediate))
 			} else {
 				Ok(Applied(Mask))

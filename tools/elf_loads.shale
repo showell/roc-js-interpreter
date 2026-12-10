@@ -1,7 +1,9 @@
 -- tools/elf_loads.shale: an ELF's program headers read from its bytes, and
 -- a copy whose adjacent writable loads are joined into one, so valgrind
 -- 3.22 reads the symbols of a Roc-built executable. A library:
--- tools/profile.shale `use`s it, and tools/elf_loads_test.shale holds it to
+-- tools/profile.shale and tools/compile_cost.shale `use` it (its
+-- `elf_readable_copy` is the copy they hand to callgrind), and
+-- tools/elf_loads_test.shale holds it to
 -- a planted ELF.
 --
 -- **Why.** A Roc-linked executable is a static PIE with three writable
@@ -122,3 +124,39 @@ function elf_joined(text, who)
   push(parts, sub(text, from, #text))
   return {text = join(parts, ""), joins = joins}
 end
+
+-- Where the copies valgrind reads are kept, by the original's sha256, and
+-- why sha256sum runs.
+const ELF_COPIES = "build:scratch/profiling/copies"
+const ELF_WANT = "profile: sha256sum names the copy of a Roc-built binary valgrind reads"
+
+-- A real path as a Shale path: under the build mount, else the root.
+function elf_path_in(who, exe)
+  local b = real("build:") .. "/"
+  if starts_with(exe, b) then return "build:" .. sub(exe, #b + 1) end
+  local here = real(".") .. "/"
+  if starts_with(exe, here) then return sub(exe, #here + 1) end
+  fail(who .. ": " .. exe .. " is under neither the build mount nor this checkout")
+end
+
+-- A copy of `exe` (a real path) valgrind reads the symbols of, by its real
+-- path, or `exe` itself when it has no writable loads to join.
+function elf_readable_copy(who, exe)
+  local sum = must(run({"sha256sum", exe}, {timeout_ms = 60000, whole = 1000, want = ELF_WANT}))
+  local key = sub(trim(sum.out), 1, 16)
+  local dir = ELF_COPIES
+  mkdir(dir)
+  local copy = dir .. "/" .. key .. "-" .. basename(exe) .. ".vg"
+  if exists(copy) then return real(copy) end
+  local text = read(elf_path_in(who, exe))
+  local got = elf_joined(text, who)
+  if #got.joins == 0 then
+    print("no writable loads to join: valgrind reads " .. exe .. " as it is")
+    return exe
+  end
+  for j in got.joins do print("joined the writable loads at vaddr " .. j.vaddr_first .. " and " .. j.vaddr_second .. " (program headers " .. j.first .. " and " .. j.second .. ")") end
+  create(copy, got.text)
+  must(run({"chmod", "755", real(copy)}, {timeout_ms = 5000, tail = 5}))
+  return real(copy)
+end
+

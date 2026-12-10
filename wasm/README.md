@@ -763,6 +763,9 @@ header says how):
   callgrind, by Roc function name (`Lower.lower_expr`), self cost exact;
   the same tool profiles js-x86. Its header has the launches and what to
   trust.
+- `shale tools/compile_cost.shale program=<file> compiler=wasm`: one
+  program's compile by phase (cachegrind, `stop=` run by run) and by Roc
+  function with call counts (callgrind), in one command; js-x86's too.
 
 ## The gaps: a census (2026-11-29)
 

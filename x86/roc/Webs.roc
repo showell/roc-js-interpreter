@@ -937,7 +937,7 @@ unknown_node : U64, I32 -> U64
 unknown_node = |
 	unknown,
 	displacement,
-| unknown + 1 + (displacement.to_i64() + 2147483648).to_u64_wrap()
+| unknown + 1 + (displacement.to_i64() - X86.imm32_range.low).to_u64_wrap()
 
 ## The sets with two nodes' sets made one, the first's root the root.
 union_of : Dict(U64, U64), { first : U64, other : U64 } -> Dict(U64, U64)

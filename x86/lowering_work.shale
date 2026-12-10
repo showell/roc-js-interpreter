@@ -17,6 +17,10 @@
 -- before's, carried from the unversioned lowering); Versioning's line;
 -- the totals and the refused runs' totals; and how the post-passes ran (RuntimePosts). Every count is the
 -- lowering's own and exact. A `.kava` program is compiled in kava mode.
+-- After it, one line (the prelude's `lowering_work_verdict`) says what was
+-- thrown away: `thrown away: 2 of 4 runs, 6 of 9 passes, 30 of 45 walks (18
+-- of 26 walked anew); post-passes tried 2 times`, so redone work reads as
+-- one moved count.
 --
 -- **The small set's goldens.** With no `program=`, each program of SMALL
 -- (one an outcome: a rule kept first try; a rule refused, then the next
@@ -87,6 +91,7 @@ for path in programs do
   local r = driver_run(exe, driver_argument(path), "work")
   if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": js-x86 work of " .. path .. " exited " .. r.code .. ": " .. trim(sub(r.out, 1, 400))) end
   print(trim(r.out))
+  print(lowering_work_verdict(WHO, r.out))
   if PROGRAM == "" then
     local golden = GOLDENS .. "/" .. basename(path) .. ".work"
     if FREEZE then

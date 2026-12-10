@@ -24,6 +24,10 @@ IntegerSlots :: [].{
 	## An integer type's range, as kava's facts carry it.
 	TypeRange : { low : I64, high : I64 }
 
+	## **EVERY SIGNED 32-BIT INTEGER, ITS ONE HOME**: an `i32`'s range.
+	int32_range : IntegerSlots.TypeRange
+	int32_range = { low: -2147483648, high: 2147483647 }
+
 	## A slot a declaration kava proves an integer holds, and its type's
 	## range.
 	Whole : { slot : U64, range : IntegerSlots.TypeRange }
@@ -120,7 +124,7 @@ expect {
 		Core,
 	) ?? crash "IntegerSlots: a program that parses"
 	program = Compile.program(tree) ?? crash "IntegerSlots: a program that compiles"
-	range = { low: -2147483648, high: 2147483647 }
+	range = IntegerSlots.int32_range
 	integers = Dict.empty().insert({ line: 1, column: 5 }, range)
 	IntegerSlots.whole_locals_of(program, integers) == [[{ slot: 0, range }]]
 }
@@ -135,7 +139,7 @@ expect {
 	) ?? crash "IntegerSlots: a program that parses"
 	program = Compile.program(tree) ?? crash "IntegerSlots: a program that compiles"
 	code = program.codes.get(program.main) ?? crash "IntegerSlots: the program's code"
-	range = { low: -2147483648, high: 2147483647 }
+	range = IntegerSlots.int32_range
 	wholes = [{ slot: 0, range }, { slot: 1, range }]
 	boxed = IntegerSlots.integer_locals(
 		code,
