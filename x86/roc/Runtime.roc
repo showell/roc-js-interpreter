@@ -47,6 +47,12 @@ Runtime :: [].{
 	number_text : Str
 	number_text = "runtime_number_text"
 
+	## The routine that gives a number's `toString` in a radix: the text of
+	## the number whose bits are in `rax` in the radix `rsi` (a value;
+	## `undefined`, none given, is 10), a string's address in `rax`.
+	radix_text : Str
+	radix_text = "runtime_number_radix_text"
+
 	## The routine that ends the program with the exit code in `rdi`, once
 	## the buffer is written.
 	exit : Str
@@ -497,6 +503,11 @@ Runtime :: [].{
 	last_index_of : Str
 	last_index_of = "runtime_last_index_of"
 
+	## The routine that gives `fill` of the value `rsi` over the whole array
+	## `rdi`: every item made that value, the array the answer.
+	fill : Str
+	fill = "runtime_fill"
+
 	## The routine that gives `String.fromCharCode` of the numbers in the
 	## array `rdi`, a string.
 	from_char_codes : Str
@@ -737,6 +748,7 @@ Runtime :: [].{
 		write_value_items,
 		format_items,
 		number_items,
+		radix_items,
 		NumberShortest.items,
 		string_items,
 		operator_items,
@@ -1926,6 +1938,118 @@ number_items = {
 		.concat(special("runtime_text_not_a_number"))
 		.append(Emit.mark("runtime_negative_zero_case"))
 		.concat(special("runtime_text_negative_zero"))
+}
+
+## `runtime_number_radix_text`, a number's `toString(radix)`. No radix, or
+## 10, is `String`'s text (`runtime_text_of_number`). Any other radix
+## from 2 to 36 writes NaN and the infinities by their texts, and a whole
+## number of at most 2^53 in size by its digits, from the last, by division
+## by the radix (`a` to `z` past 9), into 64 bytes of the stack, room for
+## 2^53's 54 binary digits and a sign, as `number_items` writes them in ten.
+## A radix that is no whole number from 2 to 36 (node throws a RangeError
+## or truncates it) and a number with a fraction or past 2^53 stop: neither
+## is compiled yet.
+radix_items : List(Assembly.Statement)
+radix_items = {
+	buffer_end = Emit.mem(Rsp, 64)
+	written_at_rsi = Emit.mem(Rsi, 0)
+	radix_stop = "runtime_number_radix_stop"
+	number_stop = "runtime_number_radix_number_stop"
+	radix_checked = [
+		Emit.to_xmm(Xmm1, Rsi),
+		Instruction(Cvttsd2si({ to: R8, from: Xmm1 })),
+		Instruction(Cvtsi2sd({ to: Xmm0, from: R8 })),
+		Instruction(Ucomisd({ left: Xmm1, right: Xmm0 })),
+		Emit.jcc(P, radix_stop),
+		Emit.jcc(Ne, radix_stop),
+		Emit.cmp_imm(R8, 10),
+		Emit.jcc(E, "runtime_text_of_number"),
+		Emit.cmp_imm(R8, 2),
+		Emit.jcc(L, radix_stop),
+		Emit.cmp_imm(R8, 36),
+		Emit.jcc(G, radix_stop),
+	]
+	digits = [
+		Emit.to_xmm(Xmm0, Rax),
+		Instruction(Ucomisd({ left: Xmm0, right: Xmm0 })),
+		Emit.jcc(P, "runtime_not_a_number_case"),
+		Instruction(Cvttsd2si({ to: Rcx, from: Xmm0 })),
+		Instruction(Cvtsi2sd({ to: Xmm1, from: Rcx })),
+		Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
+		Emit.jcc(Ne, number_stop),
+		# r9 is 1 for a negative number, whose size goes on in rcx; -0
+		# reads as 0, whose text is "0" in any radix.
+		Emit.zero(R9),
+		Emit.test(Rcx, Rcx),
+		Emit.jcc(Ns, "runtime_number_radix_size"),
+		Emit.imm(R9, 1),
+		Instruction(Neg(Rcx)),
+		Emit.mark("runtime_number_radix_size"),
+		Emit.imm(Rdx, 9007199254740992),
+		Emit.cmp(Rcx, Rdx),
+		Emit.jcc(A, number_stop),
+		Emit.minus_imm(Rsp, 64),
+		Emit.lea(Rsi, buffer_end),
+		Emit.mark("runtime_number_radix_digit"),
+		Emit.zero(Rdx),
+		Emit.mov(Rax, Rcx),
+		Instruction(Div(R8)),
+		Emit.cmp_imm(Rdx, 10),
+		Emit.jcc(B, "runtime_number_radix_decimal"),
+		Emit.plus_imm(Rdx, ('a' - digit_zero - 10).to_i64()),
+		Emit.mark("runtime_number_radix_decimal"),
+		Emit.plus_imm(Rdx, digit_zero.to_i64()),
+		Emit.minus_imm(Rsi, 1),
+		Instruction(MovByteStore({ to: written_at_rsi, from: Dl })),
+		Emit.mov(Rcx, Rax),
+		Emit.test(Rcx, Rcx),
+		Emit.jcc(Ne, "runtime_number_radix_digit"),
+		Emit.test(R9, R9),
+		Emit.jcc(E, "runtime_number_radix_copy"),
+		Emit.minus_imm(Rsi, 1),
+		Emit.imm(Rdx, minus_sign.to_i64()),
+		Instruction(MovByteStore({ to: written_at_rsi, from: Dl })),
+		Emit.mark("runtime_number_radix_copy"),
+		Emit.lea(Rdx, buffer_end),
+		Emit.minus(Rdx, Rsi),
+		# One digit is its string of the table's, no block.
+		Emit.cmp_imm(Rdx, 1),
+		Emit.jcc(Ne, "runtime_number_radix_made"),
+		Emit.byte_load(Rax, Emit.mem(Rsi, 0)),
+	]
+	made = [
+		Emit.plus_imm(Rsp, 64),
+		Emit.ret,
+		Emit.mark("runtime_number_radix_made"),
+		Emit.lea(Rdi, Emit.mem(Rdx, 8)),
+		Emit.call(Heap.allocate(String)),
+		Emit.store(Emit.mem(Rax, 0), Rdx),
+		Emit.lea(Rdi, Emit.mem(Rax, 8)),
+		Emit.mov(Rcx, Rdx),
+		Instruction(RepMovsb),
+		Emit.plus_imm(Rsp, 64),
+		Emit.ret,
+	]
+	[
+		[
+			Emit.mark(Runtime.radix_text),
+			Emit.imm(Rcx, Boxing.undefined_bits),
+			Emit.cmp(Rsi, Rcx),
+			Emit.jcc(E, "runtime_text_of_number"),
+		],
+		RuntimeBuilders.unless_number_items({ reg: Rsi, label: radix_stop }),
+		radix_checked,
+		bits_case_items({ bits: 0x7FF0000000000000, label: "runtime_infinity_case" }),
+		bits_case_items({ bits: 0xFFF0000000000000, label: "runtime_negative_infinity_case" }),
+		digits,
+		RuntimeBuilders.one_byte_text_items,
+		made,
+		[Emit.mark(radix_stop)],
+		RuntimeBuilders.stopping_items("runtime_text_radix"),
+		[Emit.mark(number_stop)],
+		RuntimeBuilders.stopping_items("runtime_text_radix_number"),
+	]
+		.join()
 }
 
 ## At `{start}_key`, an array's or a string's (`rdi`) item read by a key

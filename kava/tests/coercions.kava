@@ -9,7 +9,7 @@ function f(a: number, b: i64, s: string, xs: number[], words: string[], r: { a: 
   console.log(Math.floor(a + 0.5));
   console.log(s.includes("b"), s.indexOf("c"));
   console.log(xs[b], r["a"]);
-  console.log(xs.join(","), words.slice().sort().join(","));
-  console.log(xs.slice().sort((p, q) => p - q).join(","));
+  console.log(xs.join(","), words.slice(0, words.length).sort((p, q) => (p < q ? -1 : p > q ? 1 : 0)).join(","));
+  console.log(xs.slice(0, xs.length).sort((p, q) => p - q).join(","));
 }
 f(1, 1, "abc", [10, 9, 1], ["b", "a"], { a: 4 });

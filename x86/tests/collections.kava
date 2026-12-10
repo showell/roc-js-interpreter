@@ -96,4 +96,4 @@ console.log([...new Set([3, 3, 4])], Array.isArray([...s]), Array.isArray(s), Ar
 console.log(Array.from("abc"), Array.from([1, 2], (x, i) => x * 10 + i), Array.from({ length: 3 }, (_, i) => i * i));
 console.log(Array.from(new Set([3, 3, 4])), Array.from(new Map([["k", 1]])), Array.from({ length: 2 }), Array.from({ 0: "x", 1: "y", length: 2 }));
 const q = [1, 2, 3];
-console.log(q.shift(), q, q.unshift(-1, 0), q, [].shift(), q.unshift(), q);
+console.log(q.shift(), q, q.unshift(0), q.unshift(-1), q, [].shift(), q.length, q);

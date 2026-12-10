@@ -68,26 +68,31 @@ RuntimePosts :: [].{
 	## The post-passes of `program_statements`, then the runtime's
 	## statements, then `tail_statements`, as `posts_of_whole` makes them,
 	## and how they were run (`way`): `beside` when the runtime's were taken
-	## as done, else why the whole was passed.
+	## as done, else why the whole was passed; and the same statements as a
+	## `layout`, the units done once kept by their places (RuntimeBytes
+	## places them, encoded once).
 	posts : {
 		program_statements : List(Assembly.Statement),
 		tail_statements : List(Assembly.Statement),
-	} -> { statements : List(Assembly.Statement), way : Str }
+	} -> {
+		statements : List(Assembly.Statement),
+		parts : List(RuntimePosts.CodePart),
+		way : Str,
+	}
 	posts = |{ program_statements, tail_statements }|
 		match posts_beside({ program_statements, tail_statements }) {
-			Ok({ statements, tries, passed }) => {
+			Ok({ statements, parts, tries, passed }) => {
 				tries_text = "${tries.to_str()} tries"
 				passed_text = "${passed.to_str()} units passed with the program"
 				seed_text = "${seed.len().to_str()} from the start"
-				{ statements, way: "beside (${tries_text}, ${passed_text}, ${seed_text})" }
+				{ statements, parts, way: "beside (${tries_text}, ${passed_text}, ${seed_text})" }
 			}
 			Err(Apart(why)) => {
 				rest_statements = RuntimeCode.items.concat(tail_statements)
+				statements = RuntimePosts.posts_of_program({ program_statements, rest_statements })
 				{
-					statements: RuntimePosts.posts_of_program({
-						program_statements,
-						rest_statements,
-					}),
+					statements,
+					parts: [Own(statements)],
 					way: why,
 				}
 			}
@@ -128,6 +133,76 @@ RuntimePosts :: [].{
 		moved = Moves.trim_moves_named(Forwarding.forward_loads_named(jumped, named), named)
 		Jumps.thread_jumps(moved)
 	}
+
+	## The programs `seed` passes: the start and a function's stack check,
+	## then a jump to the timers' loop, alone or after the calls of a
+	## property's and a method's lookup.
+	seed_programs : List(List(Assembly.Statement))
+	seed_programs = {
+		start = Runtime.start_items(seed_main).concat([
+			Mark(seed_main),
+			JccTo({ condition: B, label: Runtime.stack_overflow }),
+		])
+		plain = start.append(JmpTo(Runtime.run_timers))
+		objects = start.concat([
+			CallTo(ObjectTable.get_property_hashed),
+			CallTo(ObjectTable.get_method_hashed),
+			JmpTo(Runtime.run_timers),
+		])
+		[plain, objects]
+	}
+
+	## A piece of a program's code: statements encoded with each compile, or
+	## a unit done once kept from a segment on, its statements
+	## `done_segments`' from there.
+	CodePart : [
+		Own(List(Assembly.Statement)),
+		Kept(
+			{
+				unit : U64,
+				from : U64,
+				dropped : U64,
+			},
+		),
+	]
+
+	## The statements of `parts`: each own part's, then each unit kept's
+	## segments from the one it is kept from, the mark that starts each
+	## segment from the second to the `dropped`th taken out (a unit of data's
+	## opening labels Jumps took out).
+	statements_of : List(RuntimePosts.CodePart) -> List(Assembly.Statement)
+	statements_of = |parts| {
+		var $out = []
+		for part in parts {
+			match part {
+				Own(statements) => {
+					$out = $out.concat(statements)
+				}
+				Kept({ unit, from, dropped }) => {
+					segments = RuntimePosts.done_segments.get(unit) ?? crash "RuntimePosts: a unit"
+					var $place = from
+					while $place < segments.len() {
+						segment = segments.get($place) ?? crash "RuntimePosts: a segment"
+						$out = $out.concat(
+							if $place >= 1 and $place <= dropped {
+								segment.drop_first(1)
+							} else {
+								segment
+							},
+						)
+						$place = $place + 1
+					}
+				}
+			}
+		}
+		$out
+	}
+
+	## Each unit's segments' statements after every pass, in the runtime's
+	## order: what a compile keeps of a unit done once, from a segment on
+	## (RuntimeBytes encodes them once).
+	done_segments : List(List(List(Assembly.Statement)))
+	done_segments = units.map(|unit| unit.segments.map(|segment| segment.done))
 
 }
 
@@ -1314,6 +1389,7 @@ posts_beside : {
 } -> Try(
 	{
 		statements : List(Assembly.Statement),
+		parts : List(RuntimePosts.CodePart),
 		tries : U64,
 		passed : U64,
 	},
@@ -1334,7 +1410,8 @@ posts_beside = |{ program_statements, tail_statements }| {
 	for try in 0..<most_tries {
 		match trial_posts({ program_statements, tail_statements, passed: $passed }) {
 			Ok(done) => return Ok({
-				statements: done,
+				statements: done.statements,
+				parts: done.parts,
 				tries: try + 1,
 				passed: $passed.len(),
 			})
@@ -1356,16 +1433,6 @@ posts_beside = |{ program_statements, tail_statements }| {
 ## take one try; a unit passed that would have fit costs only its passes.
 seed : Set(U64)
 seed = {
-	start = Runtime.start_items(seed_main).concat([
-		Mark(seed_main),
-		JccTo({ condition: B, label: Runtime.stack_overflow }),
-	])
-	plain = start.append(JmpTo(Runtime.run_timers))
-	objects = start.concat([
-		CallTo(ObjectTable.get_property_hashed),
-		CallTo(ObjectTable.get_method_hashed),
-		JmpTo(Runtime.run_timers),
-	])
 	# A unit holding both code and data (the profiler's return, its path,
 	# then `runtime_write`) is always passed with the program: Jumps keeps
 	# its data wherever it drops its code, which a unit done once doesn't.
@@ -1382,7 +1449,7 @@ seed = {
 			$always = $always.insert(at)
 		}
 	}
-	seed_over([plain, objects], $always)
+	seed_over(RuntimePosts.seed_programs, $always)
 }
 
 ## The labels whose units are always passed with the program, beside the
@@ -1493,7 +1560,10 @@ trial_posts : {
 	program_statements : List(Assembly.Statement),
 	tail_statements : List(Assembly.Statement),
 	passed : Set(U64),
-} -> Try(List(Assembly.Statement), [Apart(Str), Grow(List(U64))])
+} -> Try(
+	{ statements : List(Assembly.Statement), parts : List(RuntimePosts.CodePart) },
+	[Apart(Str), Grow(List(U64))],
+)
 trial_posts = |{ program_statements, tail_statements, passed }| {
 	passed_units = passed_list(passed)
 	var $own = program_statements
@@ -1653,33 +1723,45 @@ trial_posts = |{ program_statements, tail_statements, passed }| {
 	)?
 
 	# The program's code, the units as they stand or as they were passed
-	# with it, then the tail.
-	var $out = LoopRotation.loops_rotated(second_cut.code_statements)
+	# with it, then the tail, as parts: own statements gathered until a unit
+	# done once is kept; the statements are the parts' (`statements_of`).
+	var $parts = []
+	var $gathered = LoopRotation.loops_rotated(second_cut.code_statements)
 	for at in units_standing(passed_units, second.standing) {
 		unit = units.get(at) ?? crash "RuntimePosts.trial_posts: a unit"
 		if passed.contains(at) {
-			$out = $out.concat(second_cut.passed.get(at) ?? [])
-		} else if unit.code {
-			for segment in segments_from(unit, place_of(second.standing, at)) {
-				$out = $out.concat(segment.done)
-			}
+			$gathered = $gathered.concat(second_cut.passed.get(at) ?? [])
 		} else {
-			# A unit of data keeps its data; the opening labels Jumps took out
-			# (each the mark that starts a segment past the first) go.
-			dropped = dropped_of(second.standing, at)
-			for place in 0..<unit.segments.len() {
-				segment = unit.segments.get(place) ?? crash "RuntimePosts: a data segment"
-				$out = $out.concat(
-					if place >= 1 and place <= dropped {
-						segment.done.drop_first(1)
-					} else {
-						segment.done
-					},
-				)
+			if !$gathered.is_empty() {
+				$parts = $parts.append(Own($gathered))
+				$gathered = []
 			}
+			# A unit of data keeps its data from its first segment; the
+			# opening labels Jumps took out go.
+			kept = if unit.code {
+				{
+					unit: at,
+					from: place_of(second.standing, at),
+					dropped: 0,
+				}
+			} else {
+				{
+					unit: at,
+					from: 0,
+					dropped: dropped_of(second.standing, at),
+				}
+			}
+			$parts = $parts.append(Kept(kept))
 		}
 	}
-	Ok($out.concat(second_cut.tail_statements.drop_if(is_tail_mark)))
+	tail = second_cut.tail_statements.drop_if(is_tail_mark)
+	last_own = $gathered.concat(tail)
+	parts = if last_own.is_empty() {
+		$parts
+	} else {
+		$parts.append(Own(last_own))
+	}
+	Ok({ statements: RuntimePosts.statements_of(parts), parts })
 }
 
 ## Whether what the own statements' walks found read at the labels of the
@@ -2035,7 +2117,11 @@ expect {
 ## the bytes `posts_of_program` makes of the whole.
 posted_both_ways : List(Assembly.Statement),
 List(Assembly.Statement) -> {
-	done : { statements : List(Assembly.Statement), way : Str },
+	done : {
+		statements : List(Assembly.Statement),
+		parts : List(RuntimePosts.CodePart),
+		way : Str,
+	},
 	same : Bool,
 }
 posted_both_ways = |program_statements, tail_statements| {

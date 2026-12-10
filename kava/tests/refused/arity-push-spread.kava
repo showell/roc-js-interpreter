@@ -1,0 +1,5 @@
+// refused: arity: `an array's push` takes exactly 1 argument, and a spread passes any number: push one value a call, a loop for many (line 4, column 8)
+const xs: i64[] = [];
+const ys: i64[] = [1, 2];
+xs.push(...ys);
+console.log(xs);

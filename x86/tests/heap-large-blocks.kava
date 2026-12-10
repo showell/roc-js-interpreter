@@ -14,5 +14,5 @@ for (let i = 0; i < 100; i++) after.push({ i, name: "a" + i });
 let sum = 0;
 for (const n of big) sum += n;
 console.log(small.length, small[99], big.length, sum);
-console.log(text.length, text.slice(39990), huge.length);
-console.log(after.length, after[99].name, big.slice(9997).join(","));
+console.log(text.length, text.slice(39990, text.length), huge.length);
+console.log(after.length, after[99].name, big.slice(9997, big.length).join(","));

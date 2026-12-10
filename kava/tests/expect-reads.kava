@@ -21,6 +21,6 @@ expect total + 1 === 1;
 expect n + 1 === 2;
 expect s.length === 1;
 expect measured(xs) === 2;
-expect xs.slice(1).length === 1;
+expect xs.slice(1, xs.length).length === 1;
 expect m.get("a") === 1;
 console.log(x, total, n, kept(own s), xs.length, m.size);

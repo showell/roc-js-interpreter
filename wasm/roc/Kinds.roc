@@ -17,9 +17,11 @@
 ##
 ## - **The program** is the bytecode with each `SkipIfFalsy` that comes to a
 ##   `JumpIfFalse` made that jump (x86's SkipThreading.roc), its
-##   walks counted (CountedWalks), its calls put in line (Inlining) and its
-##   walks counted again: the program the analysis takes first, and keeps
-##   whenever it types it. An inlined leaf whose `return`s meet at its end
+##   walks counted (CountedWalks' `counted_array_walks`, given kava's
+##   `proved`, as js-x86's is, so a walk certainly not of an array is left
+##   as it was), its calls put in line (Inlining) and its walks counted
+##   again: the program the analysis takes first, and keeps whenever it
+##   types it. An inlined leaf whose `return`s meet at its end
 ##   sets each result into a slot of its own past the callee's frame and
 ##   loads it at the end (Inlining's `leaf_body`), so wasm's program holds
 ##   that set and load, as the analysis's does.
@@ -75,19 +77,27 @@ Kinds :: [].{
 		inlined_parameters : List(LoweringBasics.InlinedParameter),
 	}
 
-	## The facts of a compiled program (the header), or why it has none: a
-	## function made at two places, whose captures would differ.
-	facts_of : Bytecode.Program -> Try(Kinds.Facts, Str)
-	facts_of = |compiled| walked_facts(compiled, { counted: True })
+	## Which walks a program's facts count. `Counted(proved)`: every walk
+	## CountedWalks' `counted_array_walks` counts under kava's `proved`, which
+	## leaves a walk certainly not of an array as it was. `Uncounted`: none,
+	## the program js-x86 lowers when the counted one is refused.
+	Walks : [Counted(LoweringBasics.Proved), Uncounted]
 
-	## The facts of a compiled program, its walks counted or not. With none
-	## counted, it is the program js-x86's lowering takes when the counted one
-	## is refused (x86/roc/Lowering.roc's `inlined_lowering`): a walk of a
-	## string, which a counted step would read by its UTF-16 units, steps by
-	## its characters instead.
-	walked_facts : Bytecode.Program, { counted : Bool } -> Try(Kinds.Facts, Str)
-	walked_facts = |compiled, options| {
-		lowered = lowered_program(compiled, options)
+	## The facts of a compiled program (the header), its walks counted under
+	## kava's `proved` (`LoweringBasics.unannotated` for JavaScript), or why
+	## it has none: a function made at two places, whose captures would
+	## differ.
+	facts_of : Bytecode.Program, LoweringBasics.Proved -> Try(Kinds.Facts, Str)
+	facts_of = |compiled, proved| walked_facts(compiled, Counted(proved))
+
+	## The facts of a compiled program, its walks counted under kava's
+	## `proved` or not. With none counted, it is the program js-x86's
+	## lowering takes when the counted one is refused (x86/roc/Lowering.roc's
+	## `inlined_lowering`): a walk of a string, which a counted step would
+	## read by its UTF-16 units, steps by its characters instead.
+	walked_facts : Bytecode.Program, Kinds.Walks -> Try(Kinds.Facts, Str)
+	walked_facts = |compiled, walks| {
+		lowered = lowered_program(compiled, walks)
 		program = lowered.program
 		makers = match KnownFunctions.makers_of(program) {
 			Ok(found) => found
@@ -165,17 +175,18 @@ Kinds :: [].{
 ## slots the inlined bodies' parameters took (none when no call went in
 ## line).
 lowered_program : Bytecode.Program,
-{ counted : Bool } -> {
+Kinds.Walks -> {
 	program : Bytecode.Program,
 	parameters : List(LoweringBasics.InlinedParameter),
 }
-lowered_program = |compiled, { counted: counting }| {
+lowered_program = |compiled, walks| {
 	threaded = { ..compiled, codes: compiled.codes.map(SkipThreading.threaded_code) }
-	counted = if counting {
-		CountedWalks.counted_program(threaded)
-	} else {
-		{ program: threaded, walks: 0, steps: [] }
-	}
+	counted_of = |program|
+		match walks {
+			Counted(proved) => CountedWalks.counted_array_walks(program, proved)
+			Uncounted => { program, walks: 0, steps: [] }
+		}
+	counted = counted_of(threaded)
 	walked = if counted.walks > 0 {
 		counted.program
 	} else {
@@ -185,11 +196,7 @@ lowered_program = |compiled, { counted: counting }| {
 	if inlining.sites == 0 {
 		return { program: walked, parameters: [] }
 	}
-	recounted = if counting {
-		CountedWalks.counted_program(inlining.program)
-	} else {
-		{ program: inlining.program, walks: 0, steps: [] }
-	}
+	recounted = counted_of(inlining.program)
 	program = if recounted.walks > 0 {
 		recounted.program
 	} else {

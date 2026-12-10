@@ -13,7 +13,7 @@ let kept = 0;
 for (let i = 0; i < 3000; i++) {
   if (big.has(`key-${i}-${i * 7}`)) kept = kept + 1;
 }
-console.log(big.size, kept, [...big.keys()].slice(0, 4), [...big.keys()].slice(-2));
+console.log(big.size, kept, [...big.keys()].slice(0, 4), [...big.keys()].slice(-2, big.size));
 
 const numbers = new Set();
 for (let i = 0; i < 4000; i++) numbers.add((i * 37) % 1000);

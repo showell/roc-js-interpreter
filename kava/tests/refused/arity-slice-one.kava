@@ -1,0 +1,5 @@
+// refused: arity: `a string's slice` takes exactly 2 arguments, and is given 1: pass both ends, `slice(start, s.length)` (line 3, column 17)
+function f(s: string, i: i64): string {
+  return s.slice(i);
+}
+console.log(f("abc", 1));

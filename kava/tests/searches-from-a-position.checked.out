@@ -1,0 +1,11 @@
+10 12 false 1
+[1] 2 true
+[-1] 0 true
+[null] 0 true
+[true] 2 true
+[false] 0 true
+[undefined] 0 true
+[ 2 ] 2 true
+[] 0 true
+0 true 2
+[exit 0]

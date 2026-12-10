@@ -3,7 +3,7 @@
 // each map's rows apart by newlines, as squares_examples.roc does. Its expects hold
 // the ten example maps to the counts the puzzle states for them.
 
-const MAPS: string[] = process.argv.slice(2);
+const MAPS: string[] = process.argv.slice(2, process.argv.length);
 
 // A map's cells, row by row, each whether it is a tree.
 function cells_of(text: string): boolean[] {

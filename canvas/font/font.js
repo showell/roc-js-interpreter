@@ -107,14 +107,17 @@ function font_bridge(outline, hole) {
 	}
 	const out = [];
 	if (edge < 0) return out;
-	for (let i = 0; i <= edge; i++) out.push(outline[2 * i], outline[2 * i + 1]);
-	out.push(cx, hy);
+	for (let i = 0; i <= edge; i++) { out.push(outline[2 * i]); out.push(outline[2 * i + 1]); }
+	out.push(cx);
+	out.push(hy);
 	for (let s = 0; s <= m; s++) {
 		const k = flip ? (lead + m - s % m) % m : (lead + s) % m;
-		out.push(hole[2 * k], hole[2 * k + 1]);
+		out.push(hole[2 * k]);
+		out.push(hole[2 * k + 1]);
 	}
-	out.push(cx, hy);
-	for (let i = edge + 1; i < n; i++) out.push(outline[2 * i], outline[2 * i + 1]);
+	out.push(cx);
+	out.push(hy);
+	for (let i = edge + 1; i < n; i++) { out.push(outline[2 * i]); out.push(outline[2 * i + 1]); }
 	return out;
 }
 
@@ -279,7 +282,8 @@ function font_codes_draw(codes, x, y, style, out) {
 			for (let v = 0; v < n; v++) {
 				const gx = FONT_DATA[p + 1 + 2 * v];
 				const gy = FONT_DATA[p + 2 + 2 * v];
-				pts.push(pen + (gx + style.slant * (FONT_CAP - gy)) * k, y + gy * k);
+				pts.push(pen + (gx + style.slant * (FONT_CAP - gy)) * k);
+				pts.push(y + gy * k);
 			}
 			out.push({ pts: pts, r: style.r, g: style.g, b: style.b, a: style.a, add: style.add, layer: style.layer, depth: style.depth });
 			p += 1 + 2 * n;

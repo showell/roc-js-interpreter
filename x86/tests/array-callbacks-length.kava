@@ -35,8 +35,8 @@ console.log(rg.reduce((s, x) => { if (rg.length < 10) rg.push(x); return s + x; 
 const rs = [1, 2, 3, 4, 5];
 console.log(rs.reduce((s, x) => { rs.pop(); return s + x; }, 0), rs);
 const rn = [1, 2, 3, 4];
-console.log(rn.reduce((s, x) => { rn.pop(); return s + x; }), rn);
-console.log([1, 2, 3].reduce((s, x) => s + x));
+console.log(rn.reduce((s, x) => { rn.pop(); return s + x; }, 0), rn);
+console.log([1, 2, 3].reduce((s, x) => s + x, 0));
 
 // some and every
 const sg = [1, 2, 3];

@@ -9,6 +9,6 @@ function grown(n: i64): boolean[] {
 function main(): void {
   const a: boolean[] = grown(3);
   const b: boolean[] = grown(3);
-  console.log(a === a, a === b, a.join() === b.join(), a);
+  console.log(a === a, a === b, a.join(",") === b.join(","), a);
 }
 main();

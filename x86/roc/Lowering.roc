@@ -192,6 +192,9 @@ Lowering :: [].{
 	## code it is (Remarks.roc), which change no byte of it.
 	ProgramLowered : {
 		statements : List(Assembly.Statement),
+		# The same code by its parts, the runtime's units done once kept by
+		# their places (RuntimeBytes.code_of_parts encodes it).
+		parts : List(RuntimePosts.CodePart),
 		inlined : { sites : U64, instructions : U64 },
 		versioned : { loops : U64, instructions : U64 },
 		posts : Str,
@@ -1446,6 +1449,7 @@ finished_lowering = |tried| {
 	finished = finished_code(tried.unposted)
 	{
 		statements: finished.statements,
+		parts: finished.parts,
 		inlined: tried.inlined,
 		versioned: tried.versioned,
 		posts: finished.posts,
@@ -2062,6 +2066,7 @@ Unposted : {
 ## the code with beside them (`WrittenWith`).
 finished_code : Unposted -> {
 	statements : List(Assembly.Statement),
+	parts : List(RuntimePosts.CodePart),
 	posts : Str,
 	registers : List({ index : U64, choice : Lowering.RegistersChosen }),
 	remarks : List(Remarks.Remark),
@@ -2123,6 +2128,7 @@ finished_code = |{ functions, trying, main_label, tail_statements }| {
 	registers = written_with.map(|{ index, statements: _, choice }| { index, choice })
 	{
 		statements: finished.statements,
+		parts: finished.parts,
 		posts: finished.way,
 		registers,
 		remarks: trimmed.remarks,
@@ -9486,6 +9492,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				)
 				(Numbers, "push") | (Integers(_), "push") =>
 					Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Method(name))))
+				# A number's `toString` (BuiltinLowering's `NumberTexted`), and a
+				# string's, the string itself.
+				(Number, "toString") | (Integer(_), "toString") | (String, "toString") =>
+					Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Method(name))))
 				(held, method) if takes_raw_method(held, method) =>
 					Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Method(name))))
 				(Array(Boxed), _) if BuiltinLowering.array_methods.contains(name) =>
@@ -10134,7 +10144,7 @@ expect x86_alone_refuses("let x = Math.random(); console.log(x < 1);")
 expect x86_alone_refuses("console.log(Math.sin(1) < 1);")
 
 ## A refusal of the analysis's is both's.
-expect !x86_alone_refuses("let a = [1]; a.fill(0); console.log(a[0]);")
+expect !x86_alone_refuses("let a = [1]; a.flat(); console.log(a[0]);")
 
 ## A code's context as `items_passes` holds a taken walk's two contexts
 ## equal (`Taken`): the program's codes left out, which versioning changes,

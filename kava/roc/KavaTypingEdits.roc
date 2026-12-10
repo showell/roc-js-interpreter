@@ -1,6 +1,7 @@
 ## This module holds what the builds write for the type rules
 ## (KavaTyping.roc): strip mode's plain JavaScript for kava's conversions,
 ## checked mode's trapping calls, and the helpers they call.
+import js.Ast
 import Edits
 import KavaTypes
 import KavaState
@@ -102,6 +103,57 @@ KavaTypingEdits :: [].{
 				start: closed.start,
 				end: closed.end,
 				text: "))",
+			},
+		]
+	}
+
+	## Each `indexOfFrom(s, t, start)` as `(s).indexOf(t, start)`, in every
+	## build: JavaScript's own search from a position, which reads a negative
+	## start as 0 and one past the end as the end. Each call is given by its
+	## callee's place in the tree (KavaRules.search_calls), so an object's
+	## property of that name is never touched; a program may not declare the
+	## name (KavaTypingShapes.reserved), nor use it but as a call
+	## (KavaRules.searches_held).
+	search_edits : KavaState.State, List(Ast.Where) -> List(Edits.Edit)
+	search_edits = |reader, searches| {
+		var $edits = []
+		for at in searches {
+			name_index = KavaTypingOperands.index_at(reader, at)
+			$edits = List.concat($edits, KavaTypingEdits.search_call_edits(reader, name_index))
+		}
+		$edits
+	}
+
+	## One call's edits: its name and `(` as `(`, its first comma as
+	## `).indexOf(`.
+	search_call_edits : KavaState.State, U64 -> List(Edits.Edit)
+	search_call_edits = |reader, name_index| {
+		named = KavaState.token_at(reader, name_index)
+		open_index = name_index + 1
+		opened = KavaState.token_at(reader, open_index)
+		close_index = KavaState.past_closing(reader, open_index) - 1
+		var $at = open_index + 1
+		var $comma = open_index
+		while $at < close_index and $comma == open_index {
+			kind = KavaState.token_at(reader, $at).kind
+			if kind == Punct(",") {
+				$comma = $at
+			} else if kind == Punct("(") or kind == Punct("[") or kind == Punct("{") {
+				$at = KavaState.past_closing(reader, $at) - 1
+			}
+			$at = $at + 1
+		}
+		comma = KavaState.token_at(reader, $comma)
+		[
+			{
+				start: named.start,
+				end: opened.end,
+				text: "(",
+			},
+			{
+				start: comma.start,
+				end: comma.end,
+				text: ").indexOf(",
 			},
 		]
 	}

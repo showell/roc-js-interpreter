@@ -25,7 +25,7 @@ size wrapped(n) {
 
 function reassigned(xs: i64[]): i64 cost linear(xs.length) {
   let zs = xs;
-  zs = xs.slice(1);
+  zs = xs.slice(1, xs.length);
   let s: i64 = 0;
   for (const z of zs) s += z;
   return s;

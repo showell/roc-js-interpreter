@@ -11,6 +11,7 @@
 ## it, with the scope it sits in.
 import js.Ast
 import js.Parser
+import KavaCoercions
 
 KavaBindings :: [].{
 
@@ -178,6 +179,61 @@ KavaBindings :: [].{
 		counted_tests : Dict(Ast.Where, Ast.Expression),
 		# Each use of the global `Math`, in the order the walk meets them.
 		math_uses : List(KavaBindings.MathUse),
+		# Each call of a builtin by its name, in the order the walk meets them
+		# (KavaRules.arity_held judges their counts).
+		builtin_calls : List(KavaBindings.BuiltinCallSite),
+		# Each key an object literal gives a function, a class's methods
+		# among them: a method of that name may be the program's own.
+		written_methods : Set(Str),
+		# Each write to a builtin's prototype, or to a property of a value whose
+		# kind may be known, by its name (KavaRules.builtins_kept judges them).
+		member_writes : List(KavaBindings.MemberWrite),
+		# The place of each use of the global `indexOfFrom`, kava's own
+		# search, a call's callee among them (KavaRules.searches_held).
+		search_names : List(Ast.Where),
+	}
+
+	## A call kava may judge by its callee's name: a method of any receiver
+	## but a global's (`xs.slice(1)`, `xs?.slice(1)`), with its receiver, a
+	## member of `Math`, or a global function (`parseInt(s)`), with its place
+	## (its `(`'s), its callee's (the name's, or the member's `.`), and its
+	## arguments' count.
+	BuiltinCallSite : {
+		at : Ast.Where,
+		callee_at : Ast.Where,
+		callee : [
+			MethodNamed(
+				{
+					method : Str,
+					receiver : KavaBindings.MethodReceiver,
+					spelled : KavaCoercions.Spelling,
+				},
+			),
+			MathNamed(Str),
+			GlobalNamed(Str),
+		],
+		count : U64,
+		spread : Bool,
+	}
+
+	## A method call's receiver, as far as its kind can be known: an array
+	## or a string written out, a variable of the program (its kind is its
+	## writes', read once the walk has met them all), or anything else.
+	MethodReceiver : [ArrayWritten, TextWritten, OfVariable(KavaBindings.Variable), Unread]
+
+	## The kind of value a receiver is known to be, or `Unknown`.
+	ReceiverKind : [OfArrays, OfTexts, Unknown]
+
+	## A write to a property, at its assignment's place: any property of a
+	## global's prototype (`Array.prototype.slice = f`, `String.prototype =
+	## p`), by the global's name, or a named property of a receiver whose
+	## kind may be known (`xs.slice = f`).
+	MemberWrite : {
+		at : Ast.Where,
+		written : [
+			OfPrototype(Str),
+			PropertyOf({ key : Str, receiver : KavaBindings.MethodReceiver }),
+		],
 	}
 
 	## A parameter that is no plain name, or a rest `...r` in a pattern: the
@@ -260,6 +316,10 @@ KavaBindings :: [].{
 			strict_bounds: [],
 			counted_tests: Dict.empty(),
 			math_uses: [],
+			builtin_calls: [],
+			written_methods: Set.empty(),
+			member_writes: [],
+			search_names: [],
 		},
 		scopes: [0],
 		serial: 0,
@@ -268,6 +328,132 @@ KavaBindings :: [].{
 		openings: Set.empty(),
 		depths: [0],
 		pattern_at: { line: 1, column: 1 },
+	}
+
+	## The walk with a call judged by its callee's name recorded, when it is
+	## one (`BuiltinCallSite`); a member of another global (`console.log`,
+	## `JSON.stringify`) is the global's own, and recorded by no name.
+	with_builtin_call : KavaBindings.Gather,
+	{
+		callee : Ast.Expression,
+		arguments : List(Ast.Element),
+		at : Ast.Where,
+	} -> KavaBindings.Gather
+	with_builtin_call = |walk, { callee, arguments, at }| {
+		named = match callee {
+			Member(
+				Name("Math", Global(_), _),
+				method,
+				member_at,
+			) => Ok((MathNamed(method), member_at))
+			Member(
+				Name(_, Global(_), _),
+				_,
+				_,
+			) => Err(Unnamed)
+			Member(
+				Name(_, Undeclared, _),
+				_,
+				_,
+			) => Err(Unnamed)
+			Member(object, method, member_at) | OptionalMember(object, method, member_at) => {
+				receiver = KavaBindings.receiver_of(walk, object)
+				spelled = KavaCoercions.receiver_spelled(object)
+				Ok((MethodNamed({ method, receiver, spelled }), member_at))
+			}
+			Name(name, Global(_), name_at) => Ok((GlobalNamed(name), name_at))
+			Name(name, Undeclared, name_at) => Ok((GlobalNamed(name), name_at))
+			_ => Err(Unnamed)
+		}
+		match named {
+			Ok((found, callee_at)) => {
+				spread = arguments.any(
+					|argument| match argument {
+						Spread(_, _) => True
+						Single(_) => False
+					},
+				)
+				site = {
+					at,
+					callee_at,
+					callee: found,
+					count: arguments.len(),
+					spread,
+				}
+				bindings = walk.bindings
+				{
+					..walk,
+					bindings: { ..bindings, builtin_calls: bindings.builtin_calls.append(site) },
+				}
+			}
+			Err(Unnamed) => walk
+		}
+	}
+
+	## A method call's receiver, by what is written: an array literal, a
+	## string literal or template, a name the walk can place, or anything
+	## else, whose kind is never read.
+	receiver_of : KavaBindings.Gather, Ast.Expression -> KavaBindings.MethodReceiver
+	receiver_of = |walk, object| match object {
+		ArrayLit(_, _) => ArrayWritten
+		Text(_) => TextWritten
+		Template(_, _, _) => TextWritten
+		Name(_, slot, _) => match KavaBindings.variable_of(walk, slot) {
+			Ok(variable) => OfVariable(variable)
+			Err(Unplaced) => Unread
+		}
+		_ => Unread
+	}
+
+	## The kind a receiver is known to be: an array or a string written out
+	## is one; a variable is one when it is a local (no parameter, no
+	## declared function), written at least once, and its every write gives
+	## an array or a string written out, or another such variable, all of
+	## one kind. Any other write (`+=`, a destructuring, a loop's item, a
+	## call's result) leaves it `Unknown`, since only what is exact is read.
+	receiver_kind : KavaBindings.Bindings, KavaBindings.MethodReceiver -> KavaBindings.ReceiverKind
+	receiver_kind = |bindings, receiver| match receiver {
+		ArrayWritten => OfArrays
+		TextWritten => OfTexts
+		OfVariable(variable) => KavaBindings.variable_kind(bindings, { variable, seen: [] })
+		Unread => Unknown
+	}
+
+	## The kind of `variable`'s every write (`receiver_kind`); `seen` holds
+	## the variables whose writes are being read, so a cycle (`a = b`, `b =
+	## a`) is `Unknown`.
+	variable_kind : KavaBindings.Bindings,
+	{
+		variable : KavaBindings.Variable,
+		seen : List(KavaBindings.Variable),
+	} -> KavaBindings.ReceiverKind
+	variable_kind = |bindings, { variable, seen }| {
+		facts = KavaBindings.facts_of(bindings, variable)
+		is_local = facts.origin == Local and !bindings.declarations.contains(variable)
+		if !is_local or facts.writes.is_empty() or seen.contains(variable) {
+			return Unknown
+		}
+		var $kind = Unknown
+		for write in facts.writes {
+			given = match write.assigned {
+				Given(ArrayLit(_, _)) => OfArrays
+				Given(Text(_)) => OfTexts
+				Given(Template(_, _, _)) => OfTexts
+				Given(Name(name, _, at)) => match KavaBindings.place_at(bindings, { at, name }) {
+					Bound(other) => KavaBindings.variable_kind(
+						bindings,
+						{ variable: other, seen: seen.append(variable) },
+					)
+					Free(_) => Unknown
+				}
+				_ => Unknown
+			}
+			if given == Unknown or ($kind != Unknown and $kind != given) {
+				return Unknown
+			}
+			$kind = given
+		}
+		$kind
 	}
 
 	## The bindings of a program's tree, Resolve's slots read once.
@@ -1288,9 +1474,21 @@ KavaBindings :: [].{
 	} -> KavaBindings.Gather
 	pattern = |walk, { pattern: given, write }| match given {
 		Leaf(ToName(name, slot, at)) => KavaBindings.record_write(walk, { name, slot, at, write })
-		Leaf(ToMember(object, _)) => KavaBindings.expression(walk, object)
+		Leaf(ToMember(object, key)) => KavaBindings.expression(
+			KavaBindings.member_written(
+				walk,
+				{ target: ToMember(object, key), at: walk.pattern_at },
+			),
+			object,
+		)
 		Leaf(ToIndex(object, key)) => KavaBindings.expression(
-			KavaBindings.expression(walk, object),
+			KavaBindings.expression(
+				KavaBindings.member_written(
+					walk,
+					{ target: ToIndex(object, key), at: walk.pattern_at },
+				),
+				object,
+			),
 			key,
 		)
 		ArrayPattern(items, rest_of) => {
@@ -1586,10 +1784,11 @@ KavaBindings :: [].{
 		$walk
 	}
 
-	## The walk over a target an assignment or an update writes.
+	## The walk over a target an assignment or an update writes, at `at`.
 	target : KavaBindings.Gather,
 	{
 		target : Ast.Target,
+		at : Ast.Where,
 		write : [
 			Given(Ast.Expression),
 			Mixed(List(Ast.Where), Str),
@@ -1597,13 +1796,70 @@ KavaBindings :: [].{
 			Bare,
 		],
 	} -> KavaBindings.Gather
-	target = |walk, { target: assigned, write }| match assigned {
+	target = |walk, { target: assigned, write, at: written_at }| match assigned {
 		ToName(name, slot, at) => KavaBindings.record_write(walk, { name, slot, at, write })
-		ToMember(object, _) => KavaBindings.walk_receiver(walk, object)
+		ToMember(object, _) => KavaBindings.walk_receiver(
+			KavaBindings.member_written(walk, { target: assigned, at: written_at }),
+			object,
+		)
 		ToIndex(object, key) => KavaBindings.expression(
-			KavaBindings.walk_receiver(walk, object),
+			KavaBindings.walk_receiver(
+				KavaBindings.member_written(walk, { target: assigned, at: written_at }),
+				object,
+			),
 			key,
 		)
+	}
+
+	## The walk with a property write recorded (`MemberWrite`), when it is
+	## one: a write to a global's prototype, or to a named property of a
+	## receiver whose kind may be known. A computed key of any other value
+	## is no builtin's name kava can read, and is not recorded.
+	member_written : KavaBindings.Gather,
+	{
+		target : Ast.Target,
+		at : Ast.Where,
+	} -> KavaBindings.Gather
+	member_written = |walk, { target: assigned, at }| {
+		key = match assigned {
+			ToMember(_, named) => Named(named)
+			ToIndex(_, Text(named)) => Named(named)
+			_ => Computed
+		}
+		object = match assigned {
+			ToMember(written, _) => written
+			ToIndex(written, _) => written
+			ToName(_, _, _) => Undefined
+		}
+		is_global = |name_slot| match name_slot {
+			Global(_) => True
+			Undeclared => True
+			_ => False
+		}
+		written = match (object, key) {
+			(
+				Member(
+					Name(name, slot, _),
+					"prototype",
+					_,
+				),
+				_,
+			) if is_global(slot) => Ok(OfPrototype(name))
+			(Name(name, slot, _), Named("prototype")) if is_global(slot) => Ok(OfPrototype(name))
+			(_, Named(named)) => match KavaBindings.receiver_of(walk, object) {
+				Unread => Err(Unrecorded)
+				receiver => Ok(PropertyOf({ key: named, receiver }))
+			}
+			(_, Computed) => Err(Unrecorded)
+		}
+		match written {
+			Ok(kind) => {
+				bindings = walk.bindings
+				recorded = bindings.member_writes.append({ at, written: kind })
+				{ ..walk, bindings: { ..bindings, member_writes: recorded } }
+			}
+			Err(Unrecorded) => walk
+		}
 	}
 
 	expression : KavaBindings.Gather, Ast.Expression -> KavaBindings.Gather
@@ -1621,7 +1877,7 @@ KavaBindings :: [].{
 				Err(Unplaced) => False
 			}
 			placed = KavaBindings.place_name(
-				KavaBindings.math_met(walk, { name, slot, at }),
+				KavaBindings.globals_met(walk, { name, slot, at }),
 				{ name, slot, at },
 			)
 			if is_captured {
@@ -1650,6 +1906,19 @@ KavaBindings :: [].{
 		ObjectLit(parts) => {
 			var $walk = walk
 			for part in parts {
+				$walk = match part {
+					Field({ key, value: Function(_) }) => {
+						bindings = $walk.bindings
+						{
+							..$walk,
+							bindings: {
+								..bindings,
+								written_methods: bindings.written_methods.insert(key),
+							},
+						}
+					}
+					_ => $walk
+				}
 				$walk = match part {
 					Field(property) => KavaBindings.hold_in_literal(
 						KavaBindings.expression($walk, property.value),
@@ -1702,17 +1971,32 @@ KavaBindings :: [].{
 			match operator {
 				Set => KavaBindings.target(
 					KavaBindings.expression(stored_held, value),
-					{ target: assigned, write: Given(value) },
+					{
+						target: assigned,
+						write: Given(value),
+						at,
+					},
 				)
 				Logically(_) => KavaBindings.target(
 					KavaBindings.expression(stored_held, value),
-					{ target: assigned, write: Given(value) },
+					{
+						target: assigned,
+						write: Given(value),
+						at,
+					},
 				)
 				Combine(combined) => {
 					(read, places) = KavaBindings.read_places(stored_held, value)
 					spelled = KavaBindings.operator_text(combined)
 					why = "is written by `${spelled}=` at line ${at.line.to_str()}"
-					KavaBindings.target(read, { target: assigned, write: Mixed(places, why) })
+					KavaBindings.target(
+						read,
+						{
+							target: assigned,
+							write: Mixed(places, why),
+							at,
+						},
+					)
 				}
 			}
 		}
@@ -1722,7 +2006,14 @@ KavaBindings :: [].{
 				Decrement => "--"
 			}
 			why = "is written by `${spelled}` at line ${at.line.to_str()}"
-			KavaBindings.target(walk, { target: assigned, write: Mixed([], why) })
+			KavaBindings.target(
+				walk,
+				{
+					target: assigned,
+					write: Mixed([], why),
+					at,
+				},
+			)
 		}
 		Member(
 			Name("Math", Global(index), at),
@@ -1748,9 +2039,10 @@ KavaBindings :: [].{
 			KavaBindings.walk_receiver(walk, object),
 			key,
 		)
-		Call(callee, arguments, _) => {
+		Call(callee, arguments, call_at) => {
 			is_bound = KavaBindings.is_callee_bound(walk, callee)
-			called = KavaBindings.elements(KavaBindings.expression(walk, callee), arguments)
+			sited = KavaBindings.with_builtin_call(walk, { callee, arguments, at: call_at })
+			called = KavaBindings.elements(KavaBindings.expression(sited, callee), arguments)
 			match callee {
 				Member(
 					Name(_, slot, at),
@@ -1875,27 +2167,37 @@ KavaBindings :: [].{
 	walk_receiver : KavaBindings.Gather, Ast.Expression -> KavaBindings.Gather
 	walk_receiver = |walk, object| match object {
 		Name(name, slot, at) => KavaBindings.place_name(
-			KavaBindings.math_met(walk, { name, slot, at }),
+			KavaBindings.globals_met(walk, { name, slot, at }),
 			{ name, slot, at },
 		)
 		_ => KavaBindings.expression(walk, object)
 	}
 
-	## The walk with a use of the global `Math` that is no member read noted
-	## (`MathUse`'s `Other`); any other name leaves it as it was.
-	math_met : KavaBindings.Gather,
+	## The walk with a use of a global a rule judges noted: of `Math`, one
+	## that is no member read (`MathUse`'s `Other`); of `indexOfFrom`, every
+	## one (`search_names`). Any other name leaves it as it was.
+	globals_met : KavaBindings.Gather,
 	{
 		name : Str,
 		slot : Ast.Slot,
 		at : Ast.Where,
 	} -> KavaBindings.Gather
-	math_met = |walk, { name, slot, at }|
+	globals_met = |walk, { name, slot, at }|
 		match (name, slot) {
 			("Math", Global(_)) => {
 				other = { at, use: Other }
 				{
 					..walk,
 					bindings: { ..walk.bindings, math_uses: walk.bindings.math_uses.append(other) },
+				}
+			}
+			("indexOfFrom", Global(_)) | ("indexOfFrom", Undeclared) => {
+				{
+					..walk,
+					bindings: {
+						..walk.bindings,
+						search_names: walk.bindings.search_names.append(at),
+					},
 				}
 			}
 			_ => walk

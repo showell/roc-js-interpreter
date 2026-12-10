@@ -40,6 +40,9 @@ KavaProgram :: [].{
 		# Each integer parameter's interval at entry that a proved `requires`
 		# narrows (KavaContracts' `entry_ranges`), for the backends.
 		required_ranges : KavaContracts.RequiredRanges,
+		# The callee's place of each call of kava's own search, `indexOfFrom`,
+		# which every build writes as JavaScript's (KavaTypingEdits.search_edits).
+		searches : List(Ast.Where),
 	}
 
 	## A program's text and the file it came from; whether an addition whose
@@ -87,6 +90,17 @@ KavaProgram :: [].{
 		bindings = KavaBindings.of(tree)
 		KavaRules.defaults_held(bindings)?
 		KavaRules.math_held(bindings)?
+		KavaRules.searches_held(bindings)?
+		KavaRules.builtins_kept(bindings)?
+		searches = KavaRules.search_calls(bindings)
+		written_methods = bindings.written_methods
+		# Each call's count has one judge. Where the type rules run, theirs,
+		# by each receiver's type; elsewhere KavaRules.arity_held's, by a
+		# global's name or a known array's or string's kind, judged here while
+		# the bindings are held and reported where the type rules' faults
+		# would be.
+		is_typing_run = additions == EnforcedOnly and KavaTyping.is_judged(reader)
+		arity = if (is_typing_run) Ok({}) else KavaRules.arity_held(bindings)
 		found = KavaOwnership.found_in(reader, tree)?
 		KavaRules.handovers_held(reader, bindings)?
 		program_scope = KavaBindings.program_scope(tree)
@@ -108,7 +122,7 @@ KavaProgram :: [].{
 			} else {
 				Contracted(bindings)
 			}
-			proved = KavaTyping.found_in(reader, tree)?
+			proved = KavaTyping.found_in(reader, { tree, written_methods })?
 			required_ranges = match contracted {
 				Contracted(kept) => KavaContracts.proved_in({ reader, tree, bindings: kept })?
 				Uncontracted => Dict.empty()
@@ -117,6 +131,7 @@ KavaProgram :: [].{
 		} else {
 			{ typing: KavaTypingProved.nothing_proved, required_ranges: Dict.empty() }
 		}
+		arity?
 		typing = contracted_typing.typing
 		# The passes read each `expect` as ordinary code; the compilers' tree
 		# has none, as strip mode writes none, so no compiler meets one.
@@ -137,6 +152,7 @@ KavaProgram :: [].{
 				|trap| KavaFacts.trap_messages(reader, trap),
 			),
 			required_ranges: contracted_typing.required_ranges,
+			searches,
 		})
 	}
 
@@ -244,8 +260,8 @@ KavaProgram :: [].{
 
 	## A typed array's copies and a typed literal's readers, the places an
 	## expect below names by line and column: a destructuring's rest, a
-	## Set's source, a spread literal's source (in a literal and in a
-	## `push`), and two literals kept beside them.
+	## Set's source, a spread literal's source, and two literals kept beside
+	## them (a `push` takes one plain value, so it spreads none).
 	proved_copies_program : Str
 	proved_copies_program = Str.join_with(
 		[
@@ -253,7 +269,7 @@ KavaProgram :: [].{
 			"const [first, ...rest] = cells;",
 			"const seen: Set<i32> = new Set([1, 2]);",
 			"const more: boolean[] = [...[false], true];",
-			"more.push(...[true]);",
+			"more.push(true);",
 			"const kept: boolean[] = [false];",
 			"console.log(first, rest, seen.size, more, kept);",
 		],
@@ -276,6 +292,31 @@ KavaProgram :: [].{
 		) == Ok(booleans) and literal(4, 25) == Ok(booleans) and literal(6, 25) == Ok(booleans)
 		consumed = literal(3, 32).is_err() and literal(4, 29).is_err() and literal(5, 14).is_err()
 		rest and kept and consumed
+	}
+
+	## `indexOfFrom` read as a value is refused, and a call of it is a search
+	## call, a property of that name none.
+	expect {
+		bindings_of = |text| {
+			src = text.to_utf8()
+			tokens = KavaTokens.spanned_tokens_of(src) ?? crash "KavaProgram: the expect's tokens"
+			program = KavaReader.program({
+				src,
+				tokens,
+				file: "s.kava",
+				contracts: Proved,
+			})
+			reader = program ?? crash "KavaProgram: the expect's program reads"
+			tree = KavaOwnership.tree_of(reader, ExpectsAsCode) ?? crash "KavaProgram: its tree"
+			KavaBindings.of(tree)
+		}
+		aliased = bindings_of("const f = indexOfFrom;\nconsole.log(f);")
+		declared = "const o = { indexOfFrom: 1 };\n"
+		logged = "console.log(indexOfFrom(\"ab\", \"b\", 1), o.indexOfFrom);"
+		called = bindings_of("${declared}${logged}")
+		refused = KavaRules.searches_held(aliased).is_err()
+		held = KavaRules.searches_held(called) == Ok({})
+		refused and held and KavaRules.search_calls(called) == [{ line: 2, column: 13 }]
 	}
 
 	## A typed place refuses a literal whose item doesn't fit it, where the

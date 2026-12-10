@@ -1619,6 +1619,12 @@ update_compiled = |state, { target, update }|
 		}
 	}
 
+is_undeclared : Compile.State, Ast.Slot -> Bool
+is_undeclared = |state, slot| match reached_of(state, slot).reached {
+	Undeclared => True
+	_ => False
+}
+
 call_compiled : Compile.State, { callee : Ast.Expression, arguments : List(Ast.Element), at : Ast.Where } -> Try(Compile.Compiled, [Unsupported(Str)])
 call_compiled = |state, { callee, arguments, at }| {
 	written = ValueRules.source_text(callee)
@@ -1654,6 +1660,24 @@ call_compiled = |state, { callee, arguments, at }| {
 			}
 			compiled(given.state, List.concat(read, given.ops).append(Do(CallIndexed(site))))
 		}
+		# kava's own `indexOfFrom(s, t, start)`, a name no program declares
+		# (kava's KavaTypingShapes.reserved), is the string's search from a
+		# position, `s.indexOf(t, start)`, as kava's builds write it.
+		Name("indexOfFrom", slot, name_at) if !spreads and is_undeclared(state, slot) =>
+			match arguments {
+				[Single(receiver), target, from] => {
+					searched = {
+						callee: Member(receiver, "indexOf", name_at),
+						arguments: [target, from],
+						at,
+					}
+					call_compiled(state, searched)
+				}
+				_ => {
+					taken = "`indexOfFrom` takes exactly three arguments"
+					Err(Unsupported("unsupported: ${taken}${ValueRules.line_note(at)}"))
+				}
+			}
 		Index(_, _, _) => {
 			refused = "unsupported: a call by a computed key with a spread"
 			Err(Unsupported("${refused}${ValueRules.line_note(at)}"))

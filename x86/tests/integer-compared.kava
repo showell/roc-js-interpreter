@@ -10,14 +10,19 @@ function main() {
     for (let j = -2; j < 3; j++) {
       const less = i < j;
       const atMost = i <= j;
-      kept.push(less, atMost, i > j, i >= j, i === j, i !== j);
+      kept.push(less);
+      kept.push(atMost);
+      kept.push(i > j);
+      kept.push(i >= j);
+      kept.push(i === j);
+      kept.push(i !== j);
     }
   }
   let trues = 0;
   for (const answer of kept) if (answer) trues++;
   const literals = [];
   for (let k = -2; k < 3; k++) {
-    literals.push(k < 0, 0 < k, k <= 1, 2 >= k, k === 1, -1 !== k);
+    for (const v of [k < 0, 0 < k, k <= 1, 2 >= k, k === 1, -1 !== k]) literals.push(v);
   }
   const met = [];
   for (let m = 0; m < 5; m++) {
@@ -25,7 +30,9 @@ function main() {
     const chosen = m >= 2 ? m === 2 : m !== 0;
     let joined = 0;
     if (m === 4 || m < 2) joined = 1;
-    met.push(either, chosen, joined);
+    met.push(either);
+    met.push(chosen);
+    met.push(joined);
   }
   console.log(kept.length, trues, literals.join(","), met.join(","));
 }

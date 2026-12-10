@@ -8,7 +8,9 @@ const keys = [0, -0, 1, 2.5, -7, NaN, 0 / 0, Infinity, "", "a", "0", "NaN", true
 const objectKey = { id: 1 };
 const arrayKey = [1, 2];
 const functionKey = () => 1;
-keys.push(objectKey, arrayKey, functionKey);
+keys.push(objectKey);
+keys.push(arrayKey);
+keys.push(functionKey);
 
 function fill(m, n) {
   for (let i = 0; i < n; i++) m.set(keys[i % keys.length], i);
@@ -18,7 +20,10 @@ function fill(m, n) {
 function probe(m) {
   const got = [];
   for (const k of keys) got.push(m.get(k));
-  got.push(m.get({ id: 1 }), m.get([1, 2]), m.get("missing"), m.get(-1));
+  got.push(m.get({ id: 1 }));
+  got.push(m.get([1, 2]));
+  got.push(m.get("missing"));
+  got.push(m.get(-1));
   return got;
 }
 
@@ -104,7 +109,9 @@ function useAll(r, i) {
     out.push(r.get("k"));
     out.push(r.set("k", i) === r);
   }
-  out.push(r.has("k"), r.has(1), r.has("yes"));
+  out.push(r.has("k"));
+  out.push(r.has(1));
+  out.push(r.has("yes"));
   if (kinds[i] !== "map") out.push(r.add(i));
   out.push(r.delete("k"));
   return out.join("|");

@@ -160,12 +160,14 @@ named_files(WHO, "CHECKED", keys(CHECKED))
 -- store through a class's field, and class-override.kava, the override
 -- rule's near misses, and literal-integer-spelled.kava, whose field's
 -- `2` is the near miss of refused/literal-field-*.kava, so the field is its
--- point); an array's `fill` isn't compiled yet.
+-- point); a string that isn't ASCII isn't compiled yet, which
+-- index-of-from-wide.kava's multi-byte text is the point of
+-- (x86/tests/refused/not-ascii.kava holds the refusal on its own).
 const UNCOMPILED = {
   ["kava/tests/class-override.kava"] = "js-x86: kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 7, column 3)",
   ["kava/tests/classes.kava"] = "js-x86: kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 6, column 3)",
+  ["kava/tests/index-of-from-wide.kava"] = "js-x86: refused: a string that is not ASCII is not compiled yet",
   ["kava/tests/holes-a12_this_field_store.kava"] = "js-x86: kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 2, column 3)",
-  ["kava/tests/holes-p21_fill_range.kava"] = "js-x86: refused: the function `g`, instruction 4: the method `fill` of an array is not compiled yet",
   ["kava/tests/holes-p25_class_field.kava"] = "js-x86: kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 2, column 3)",
   ["kava/tests/literal-integer-spelled.kava"] = "js-x86: kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 10, column 3)",
 }
@@ -241,7 +243,7 @@ function compiled_tests(exe, dir)
       print("FAIL " .. f .. ": it printed\n" .. got.out .. "node printed\n" .. want)
     end
   end
-  say(bad == 0, "kava/tests: " .. (#files - bad) .. " of " .. #files .. " compiled by js-x86 print what node prints (" .. #keys(CHECKED) .. " held to their checked builds' traps, " .. #keys(UNCOMPILED) .. " refused until a declared field is compiled)")
+  say(bad == 0, "kava/tests: " .. (#files - bad) .. " of " .. #files .. " compiled by js-x86 print what node prints (" .. #keys(CHECKED) .. " held to their checked builds' traps, " .. #keys(UNCOMPILED) .. " refused until a declared field or a string past ASCII is compiled)")
   return nil
 end
 

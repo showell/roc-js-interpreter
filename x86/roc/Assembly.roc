@@ -83,10 +83,56 @@ Assembly :: [].{
 		[UnknownLabel(Str), DuplicateLabel(Str)],
 	)
 	laid_out = |items| {
+		{ bytes, marks, references } = Assembly.encoding(items)?
+		var $bytes = bytes
+		for reference in references {
+			match marks.get(reference.label) {
+				Ok(target) => {
+					$bytes = Assembly.patch_field($bytes, { reference, target })
+				}
+				Err(_) => {
+					unknown = references.drop_if(|marked| marks.contains(marked.label))
+					return Err(UnknownLabel(Assembly.unknown_label(unknown)))
+				}
+			}
+		}
+		Ok({ bytes: $bytes, marks })
+	}
+
+	## The label a refusal names among `unknown_fields`, those naming a label
+	## no statement marks, in the statements' order: the first rel32's, else
+	## the first distance's (`laid_out`'s rule, and RuntimeBytes').
+	unknown_label : List(Assembly.Reference) -> Str
+	unknown_label = |unknown_fields| {
+		rel32 = unknown_fields.find_first(|field| field.kind == Rel32)
+		first = rel32 ?? (unknown_fields.first() ?? crash "Assembly.unknown_label: no field")
+		first.label
+	}
+
+	## A field that names a label: a rel32 (a jump's, a call's, a `lea`'s)
+	## that ends at `at`, or a distance's 8 bytes that start at `at`.
+	Reference : {
+		at : U64,
+		kind : Assembly.ReferenceKind,
+		label : Str,
+	}
+
+	ReferenceKind : [Rel32, Distance8]
+
+	## Statements encoded, every field that names a label left 0: the bytes,
+	## each label's place in them, and the fields, in the statements' order.
+	Encoded : {
+		bytes : List(U8),
+		marks : Dict(Str, U64),
+		references : List(Assembly.Reference),
+	}
+
+	## `items` encoded (`Encoded`), or the first label marked twice.
+	encoding : List(Assembly.Statement) -> Try(Assembly.Encoded, [DuplicateLabel(Str)])
+	encoding = |items| {
 		var $bytes = []
 		var $marks = Dict.empty()
-		var $fixups = []
-		var $distances = []
+		var $references = []
 		for item in items {
 			match item {
 				Instruction(instruction) => {
@@ -100,22 +146,22 @@ Assembly :: [].{
 				}
 				JmpTo(label) => {
 					$bytes = X86.append_instruction($bytes, Jmp(0))
-					$fixups = $fixups.append({ end: $bytes.len(), label })
+					$references = $references.append({ at: $bytes.len(), kind: Rel32, label })
 				}
 				JccTo({ condition, label }) => {
 					$bytes = X86.append_instruction($bytes, Jcc({ condition, offset: 0 }))
-					$fixups = $fixups.append({ end: $bytes.len(), label })
+					$references = $references.append({ at: $bytes.len(), kind: Rel32, label })
 				}
 				CallTo(label) => {
 					$bytes = X86.append_instruction($bytes, Call(0))
-					$fixups = $fixups.append({ end: $bytes.len(), label })
+					$references = $references.append({ at: $bytes.len(), kind: Rel32, label })
 				}
 				LeaTo({ to, label }) => {
 					$bytes = X86.append_instruction($bytes, Assembly.lea_of_label(to))
-					$fixups = $fixups.append({ end: $bytes.len(), label })
+					$references = $references.append({ at: $bytes.len(), kind: Rel32, label })
 				}
 				Distance(label) => {
-					$distances = $distances.append({ start: $bytes.len(), label })
+					$references = $references.append({ at: $bytes.len(), kind: Distance8, label })
 					$bytes = $bytes.concat(List.repeat(0, 8))
 				}
 				Data(data) => {
@@ -123,39 +169,34 @@ Assembly :: [].{
 				}
 			}
 		}
-		for fixup in $fixups {
-			match $marks.get(fixup.label) {
-				Ok(target) => {
-					$bytes = patched_rel32(
-						$bytes,
-						{
-							end: fixup.end,
-							distance: target.to_i64_wrap() - fixup.end.to_i64_wrap(),
-						},
-					)
+		Ok({
+			bytes: $bytes,
+			marks: $marks,
+			references: $references,
+		})
+	}
+
+	## `bytes` with the field of `reference` set for its label at `target`:
+	## a rel32 to the distance from its end, a distance to the one from its
+	## start.
+	patch_field : List(U8), { reference : Assembly.Reference, target : U64 } -> List(U8)
+	patch_field = |bytes, { reference, target }| {
+		distance = target.to_i64_wrap() - reference.at.to_i64_wrap()
+		match reference.kind {
+			Rel32 => patched_rel32(bytes, { end: reference.at, distance })
+			Distance8 => {
+				field = X86.append_little_endian([], { value: distance, size: 8 })
+				var $out = bytes
+				for i in 0..<8 {
+					byte = field.get(i) ?? crash "Assembly.patch_field: eight bytes"
+					$out = $out.set(
+						reference.at + i,
+						byte,
+					) ?? crash "Assembly.patch_field: inside the code"
 				}
-				Err(_) => return Err(UnknownLabel(fixup.label))
+				$out
 			}
 		}
-		for distance in $distances {
-			match $marks.get(distance.label) {
-				Ok(target) => {
-					field = X86.append_little_endian(
-						[],
-						{ value: target.to_i64_wrap() - distance.start.to_i64_wrap(), size: 8 },
-					)
-					for i in 0..<8 {
-						byte = field.get(i) ?? crash "Assembly.assemble: a distance has eight bytes"
-						$bytes = $bytes.set(
-							distance.start + i,
-							byte,
-						) ?? crash "Assembly.assemble: the distance lies inside the code"
-					}
-				}
-				Err(_) => return Err(UnknownLabel(distance.label))
-			}
-		}
-		Ok({ bytes: $bytes, marks: $marks })
 	}
 
 	## A jump back to a label behind it: a rel32 back over the `ret` and itself.

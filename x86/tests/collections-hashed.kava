@@ -95,7 +95,7 @@ for (const [k, v] of order) {
 }
 console.log(order.size, walked, last, order.get("n0"), order.get("n1"), order.get("n2"), order.get("n139"));
 console.log([...order.keys()].slice(0, 25).join(" "));
-console.log([...order.keys()].slice(-12).join(" "));
+console.log([...order.keys()].slice(-12, order.size).join(" "));
 
 // Deletes during a walk: an entry deleted ahead is not met, one set during
 // the walk is, and one deleted then set again is met at its new place.

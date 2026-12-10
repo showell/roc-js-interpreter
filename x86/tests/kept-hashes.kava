@@ -108,5 +108,5 @@ fields.k20 = 20;
 fields["k" + "21"] = 21;
 console.log(fields.k0, fields.k3, fields.k17, fields.k19, fields.k21);
 let back = 0;
-for (let i = 0; i <= 21; i++) back += fields[("<k" + i).slice(1)];
+for (let i = 0; i <= 21; i++) back += fields[("<k" + i).slice(1, ("<k" + i).length)];
 console.log(back, fields["k2" + "0"], fields.k22);

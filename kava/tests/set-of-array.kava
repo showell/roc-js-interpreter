@@ -4,7 +4,7 @@
 // The near miss, an array of another type, is
 // refused/set-of-array-other-type.kava.
 function distinct(xs: i64[]): i64 {
-  const seen: Set<i64> = new Set(xs.slice());
+  const seen: Set<i64> = new Set([...xs]);
   seen.add(100);
   return seen.size;
 }

@@ -583,7 +583,8 @@ function blob(out: Poly[], cx: number, cy: number, rx: number, ry: number, sides
 	const pts: number[] = [];
 	for (let k: i32 = 0; k < sides; k++) {
 		const ang: number = 2 * Math.PI * k / sides;
-		pts.push(cx + rx * math_cos(ang), cy + ry * math_sin(ang));
+		pts.push(cx + rx * math_cos(ang));
+		pts.push(cy + ry * math_sin(ang));
 	}
 	emit(out, pts, colour, alpha, layer, add);
 }
@@ -604,7 +605,8 @@ const SHINE: number[] = [0.3, 0.66, 0.7, 0.66, 0.7, 0.69, 0.3, 0.69];
 function placed(shape: number[], x: number, y: number, size: number, k: number): number[] {
 	const pts: number[] = [];
 	for (let i: i32 = 0; i < shape.length; i += 2) {
-		pts.push(x + size * (0.5 + (shape[i] - 0.5) * k), y + size * (0.5 + (shape[i + 1] - 0.5) * k));
+		pts.push(x + size * (0.5 + (shape[i] - 0.5) * k));
+		pts.push(y + size * (0.5 + (shape[i + 1] - 0.5) * k));
 	}
 	return pts;
 }

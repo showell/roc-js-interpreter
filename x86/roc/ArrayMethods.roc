@@ -1381,7 +1381,8 @@ sort_items = {
 	].join()
 }
 
-## `runtime_splice`, `runtime_last_index_of` and `runtime_from_char_codes`.
+## `runtime_splice`, `runtime_last_index_of`, `runtime_fill` and
+## `runtime_from_char_codes`.
 ## splice's frame holds the array (`[rbp - 8]`), the arguments (16), the
 ## start (24), the count removed (32), what is removed (40), the array
 ## that takes the old one's place (48) and the count put in (56). The new
@@ -1622,6 +1623,32 @@ edit_items = {
 				Emit.imm(Rax, RuntimeBuilders.double_bits(-1.0)),
 				Emit.ret,
 			])
+	# Every item of the array `rdi` made the value `rsi`, the array's
+	# element kind kept true of the value once first, since every item is
+	# that one value (an empty array keeps its kind); the array, boxed, is
+	# the answer. r8 the items, r9 the length, rcx the place.
+	fill = [
+		[Emit.mark(Runtime.fill)],
+		RuntimeBuilders.array_check_items,
+		[Emit.mov(Rax, Rdi)],
+		RuntimeBuilders.unboxed_items(Rdi),
+		[
+			Emit.load(R9, Emit.mem(Rdi, 0)),
+			Emit.test(R9, R9),
+			Emit.jcc(E, "runtime_fill_done"),
+			Emit.call(HeapElementKinds.keep_item_kind),
+			Emit.load(R8, Emit.mem(Rdi, 16)),
+			Emit.zero(Rcx),
+			Emit.mark("runtime_fill_item"),
+			Emit.store(RuntimeBuilders.listed_item(Rcx), Rsi),
+			Emit.plus_imm(Rcx, 1),
+			Emit.cmp(Rcx, R9),
+			Emit.jcc(B, "runtime_fill_item"),
+			Emit.mark("runtime_fill_done"),
+			Emit.ret,
+		],
+	]
+		.join()
 	# Each number made a whole one and its low 16 bits taken, as
 	# JavaScript's ToUint16 does; one past ASCII stops the program.
 	# One code is its one-byte string of the table's, no block.
@@ -1813,5 +1840,5 @@ edit_items = {
 				Emit.jcc(E, "runtime_array_from_sized"),
 			])
 			.concat(RuntimeBuilders.stopping_items("runtime_text_array_from_length"))
-	[splice, last_index_of, from_char_codes, array_from].join()
+	[splice, last_index_of, fill, from_char_codes, array_from].join()
 }

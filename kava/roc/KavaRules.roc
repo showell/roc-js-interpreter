@@ -21,10 +21,12 @@
 ## through `$kava_live`, which throws when the name holds the poison, and
 ## the poison at each hand-over KavaOwnership found that the reader didn't
 ## write (`let t = s` of an owned `s`).
+import js.Ast
 import js.Lexer
 import Edits
 import KavaBindings
 import KavaChecks
+import KavaCoercions
 import KavaCost
 import KavaCostSize
 import KavaState
@@ -398,12 +400,6 @@ KavaRules :: [].{
 		Ok({})
 	}
 
-	## The first default value kava refuses (KavaBindings.Defaulted), in
-	## every mode: a parameter's, since a function takes exactly the
-	## parameters it declares and every call passes them all; and a
-	## pattern's that is no literal, since it runs, unseen, each time its
-	## pattern is given `undefined` (on every trip of a loop whose head holds
-	## it), where no rule (a contract's, a cost's) reads it.
 	## The first use of the global `Math` kava refuses, in every program,
 	## typed or not. **The allow-list:** a member read `Math.<name>`, `<name>`
 	## one of KavaCost.math_members; any other use (an alias, a computed
@@ -434,6 +430,123 @@ KavaRules :: [].{
 		}
 	}
 
+	## The first use of the global `indexOfFrom`, kava's own search from a
+	## position, that is no call's callee, in every program: each build writes
+	## a call as JavaScript's search (KavaTypingEdits.search_edits), and no
+	## other use has a JavaScript to be written as. A property of that name,
+	## `o.indexOfFrom`, is an object's own, and no use of the global.
+	searches_held : KavaBindings.Bindings -> Try({}, Lexer.Fault)
+	searches_held = |bindings| {
+		called = KavaRules.search_calls(bindings)
+		match bindings.search_names.drop_if(|at| called.contains(at)).first() {
+			Ok(at) => {
+				called_only = "written only as a call, `indexOfFrom(s, t, start)`"
+				fix = "call it where the search is made"
+				search = "`indexOfFrom` is kava's own search from a position"
+				Err({
+					why: "search: ${search}, ${called_only}: ${fix}",
+					line: at.line,
+					column: at.column,
+				})
+			}
+			Err(ListWasEmpty) => Ok({})
+		}
+	}
+
+	## The first write kava refuses because it replaces a builtin, in every
+	## program: any write to a global's prototype (`Array.prototype.slice =
+	## f`, `String.prototype.myHelper = f`), and a write of a builtin method's
+	## name (KavaCoercions.signature) as a property of a known array or string
+	## (KavaBindings.receiver_kind). kava's builtins are fixed, so a call of
+	## one means what the table says.
+	builtins_kept : KavaBindings.Bindings -> Try({}, Lexer.Fault)
+	builtins_kept = |bindings| {
+		fixed = "kava's builtins are fixed: name your own function instead"
+		for member_write in bindings.member_writes {
+			replaced = match member_write.written {
+				OfPrototype(name) => Ok("into `${name}.prototype`")
+				PropertyOf({ key, receiver }) => {
+					builtin = match KavaBindings.receiver_kind(bindings, receiver) {
+						OfArrays => Ok((OfArray(key), "an array's"))
+						OfTexts => Ok((OfText(key), "a string's"))
+						Unknown => Err(Unjudged)
+					}
+					match builtin {
+						Ok((called, owner)) => match KavaCoercions.signature(called) {
+							Ok(_) => Ok("over ${owner} `${key}`")
+							Err(Unlisted) => Err(Unjudged)
+						}
+						Err(Unjudged) => Err(Unjudged)
+					}
+				}
+			}
+			match replaced {
+				Ok(said) => {
+					at = member_write.at
+					return Err({
+						why: "builtins: this writes ${said}, and ${fixed}",
+						line: at.line,
+						column: at.column,
+					})
+				}
+				Err(Unjudged) => {}
+			}
+		}
+		Ok({})
+	}
+
+	## The place of each call of the global `indexOfFrom`'s name, which every
+	## build writes as JavaScript's search (KavaTypingEdits.search_edits).
+	search_calls : KavaBindings.Bindings -> List(Ast.Where)
+	search_calls = |bindings| {
+		is_search = |site| site.callee == GlobalNamed("indexOfFrom")
+		bindings.builtin_calls.keep_if(is_search).map(|site| site.callee_at)
+	}
+
+	## The first call of a builtin that doesn't pass its one arity
+	## (KavaCoercions.signature), in a program the type rules don't judge
+	## (KavaTyping.is_judged). A judged program's calls are the type rules'
+	## alone, by each receiver's type, so a number's `toString(16)` is never
+	## held to a string's arity. A global and a member of `Math` are held by
+	## their names. A method is held only when its receiver is known to be an
+	## array or a string (KavaBindings.receiver_kind), by that kind's arity:
+	## an allow-list, so a receiver of any other kind, or of none kava can
+	## read, is never judged by the method's name alone.
+	arity_held : KavaBindings.Bindings -> Try({}, Lexer.Fault)
+	arity_held = |bindings| {
+		for site in bindings.builtin_calls {
+			given = {
+				count: site.count,
+				spread: site.spread,
+				receiver: Unspelled,
+			}
+			fault = match site.callee {
+				MethodNamed({ method, receiver, spelled }) => {
+					called = { ..given, receiver: spelled }
+					kind = KavaBindings.receiver_kind(bindings, receiver)
+					match kind {
+						OfArrays => KavaCoercions.arity_fault(OfArray(method), called)
+						OfTexts => KavaCoercions.arity_fault(OfText(method), called)
+						Unknown => Ok({})
+					}
+				}
+				MathNamed(member) => KavaCoercions.arity_fault(OfMath(member), given)
+				GlobalNamed(name) => KavaCoercions.arity_fault(OfGlobal(name), given)
+			}
+			match fault {
+				Ok({}) => {}
+				Err(why) => return Err({ why, line: site.at.line, column: site.at.column })
+			}
+		}
+		Ok({})
+	}
+
+	## The first default value kava refuses (KavaBindings.Defaulted), in
+	## every mode: a parameter's, since a function takes exactly the
+	## parameters it declares and every call passes them all; and a
+	## pattern's that is no literal, since it runs, unseen, each time its
+	## pattern is given `undefined` (on every trip of a loop whose head holds
+	## it), where no rule (a contract's, a cost's) reads it.
 	defaults_held : KavaBindings.Bindings -> Try({}, Lexer.Fault)
 	defaults_held = |bindings| match bindings.defaults.first() {
 		Ok({ at, kind: ParameterDefault({ function, parameter }) }) => {

@@ -28,5 +28,5 @@ for (const n of [63, 64, 65, 130]) {
   const down = made(n, 3).sort((a, b) => a.k < b.k);
   console.log(n, down.map((p) => p.i).join(","));
   const texts = made(n, 9).map((p) => p.i * 3 + p.k);
-  console.log(n, texts.sort().join(","));
+  console.log(n, texts.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).join(","));
 }

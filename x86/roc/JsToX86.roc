@@ -79,6 +79,7 @@ import LoweringWork
 import Moves
 import Registers
 import Remarks
+import RuntimeBytes
 import RuntimeCode
 import RuntimePosts
 import X86
@@ -219,7 +220,8 @@ write_stopped! = |src, phase| {
 ## nothing, `parse`, `compile`, `lower` (Lowering with its post-passes),
 ## `assemble`, `elf` and `hex` each run the phases before them too. The
 ## rest measure one piece: `runtime-assemble` encodes the runtime's fixed
-## statements alone, `runtime-posts` runs the post-passes over them alone,
+## statements alone, `runtime-bytes` reads the runtime's units encoded when
+## js-x86 is built (RuntimeBytes), `runtime-posts` runs the post-passes over them alone,
 ## and `jumps-again`, `forwarding-again`, `moves-again` and `posts-again`
 ## lower the program and then run that post-pass (or all four, in
 ## Lowering's order) over its statements once more.
@@ -239,12 +241,11 @@ stopped_at = |src, phase| {
 			Ok(program.codes.len())
 		}
 		"stop=lower" => Ok(lowering_of(src, { flip: False })?.statements.len())
-		"stop=assemble" => Ok(code_of(lowering_of(src, { flip: False })?.statements)?.len())
-		"stop=elf" => Ok(
-			Elf.executable(code_of(lowering_of(src, { flip: False })?.statements)?).len(),
-		)
+		"stop=assemble" => Ok(code_placed(lowering_of(src, { flip: False })?)?.len())
+		"stop=elf" => Ok(Elf.executable(code_placed(lowering_of(src, { flip: False })?)?).len())
 		"stop=hex" => Ok(X86.hex_text(executable_of(src)?).count_utf8_bytes())
-		"stop=runtime-assemble" => Ok(code_of(RuntimeCode.items)?.len())
+		"stop=runtime-assemble" => Ok(laid_of(RuntimeCode.items)?.bytes.len())
+		"stop=runtime-bytes" => Ok(RuntimeBytes.length)
 		"stop=runtime-posts" => Ok(RuntimePosts.posts_of_whole(RuntimeCode.items).len())
 		"stop=jumps-again" => Ok(
 			Jumps.thread_jumps(lowering_of(src, { flip: False })?.statements).len(),
@@ -261,10 +262,6 @@ stopped_at = |src, phase| {
 		_ => Err("no phase ${phase}")
 	}
 }
-
-## The code for `statements`, or why it has none.
-code_of : List(Assembly.Statement) -> Try(List(U8), Str)
-code_of = |statements| laid_of(statements).map_ok(|laid| laid.bytes)
 
 ## Code laid out: its bytes, and each label's offset in them
 ## (Assembly.laid_out).
@@ -322,7 +319,7 @@ views_of = |lowered| {
 	laid = laid_of(lowered.statements)
 	plan = Counter.plan(lowered.statements)
 	[
-		("default", executable_text(laid)),
+		("default", executable_hex(code_placed(lowered))),
 		("inlined", Ok(inlined_text(lowered))),
 		("versioned", Ok(versioned_text(lowered))),
 		("posts", Ok("posts: ${lowered.posts}\n")),
@@ -364,11 +361,22 @@ write_views! = |src| {
 ## (LoweringBasics.Versions' `flip`), so the exits run and the program must
 ## still print node's lines.
 program_view : Lowering.ProgramLowered -> View
-program_view = |lowered| executable_text(laid_of(lowered.statements))
+program_view = |lowered| executable_hex(code_placed(lowered))
 
-## The hex of the executable of the code laid out, or why it has none.
-executable_text : Try(Laid, Str) -> View
-executable_text = |laid| laid.map_ok(|it| X86.hex_text(Elf.executable(it.bytes)))
+## The hex of the executable of `code`, or why it has none.
+executable_hex : Try(List(U8), Str) -> View
+executable_hex = |code| code.map_ok(|bytes| X86.hex_text(Elf.executable(bytes)))
+
+## A program's code from its lowering's parts, the runtime's units done
+## once copied as js-x86 was built (RuntimeBytes.code_of_parts): the bytes
+## `laid_of` makes of its statements, or why it has none (its words).
+code_placed : Lowering.ProgramLowered -> Try(List(U8), Str)
+code_placed = |lowered|
+	match RuntimeBytes.code_of_parts(lowered.parts) {
+		Ok(bytes) => Ok(bytes)
+		Err(UnknownLabel(label)) => Err("no label ${label}")
+		Err(DuplicateLabel(label)) => Err("the label ${label} is marked twice")
+	}
 
 ## The code for `statements` with each label's place in it, or why it has
 ## none.
@@ -437,7 +445,7 @@ labels_text = |laid|
 ## with a counter at each block's start, which writes `x86.counts` in its
 ## working folder.
 counted_text : Counter.Plan -> View
-counted_text = |plan| executable_text(laid_of(plan.counted))
+counted_text = |plan| executable_hex(laid_of(plan.counted).map_ok(|laid| laid.bytes))
 
 ## Each view `views` prints is the text its own mode prints: the default's
 ## the executable's, the rest by their names, a mode each.
@@ -486,7 +494,7 @@ expect {
 executable_of : Source -> Try(List(U8), Str)
 executable_of = |src| {
 	lowered = lowering_of(src, { flip: False })?
-	Ok(Elf.executable(code_of(lowered.statements)?))
+	Ok(Elf.executable(code_placed(lowered)?))
 }
 
 ## A program's lowering, its side exits taken often with `flip`
@@ -576,7 +584,7 @@ layout_program = |used|
 ## and a field read gives one no maker made. (Plants: an allow-list entry
 ## dropped fails the first; a field read let through fails the last.)
 expect {
-	laid = layout_program("  a[1] = a[0];\n  console.log(a.length, a.join(), a);")
+	laid = layout_program("  a[1] = a[0];\n  console.log(a.length, a.join(\",\"), a);")
 	stored = Str.concat("  const o: { f: boolean[] } = { f: a };\n", "  console.log(o.f.length);")
 	layout_miss(laid) == Err(LaidOut)
 		and layout_miss(layout_program("  for (const f of a) console.log(f);")) == Err(LaidOut)
