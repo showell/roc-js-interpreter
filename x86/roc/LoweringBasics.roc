@@ -655,10 +655,11 @@ LoweringBasics :: [].{
 
 	## **ONE RECEIVER FOR EACH ARM OF `item_read_kind`, ITS ONE HOME**, the
 	## last its `_`: what CountedWalks' `item_may_be_walked` reads, so every
-	## kind an item read gives is weighed there. It is a list because Roc
-	## can't enumerate a match's arms; an arm added to `item_read_kind` adds
-	## its receiver here, and the expect below fails while two receivers
-	## share an arm.
+	## kind an item read gives is weighed there. The expect below pins each
+	## receiver's answer, so an arm whose answer changes fails it. **IT CAN'T
+	## SEE AN ARM ADDED WITH NO RECEIVER**: Roc can't enumerate a match's arms
+	## or a union's tags, so nothing fails then; an arm added to
+	## `item_read_kind` must add its receiver here by hand.
 	item_read_receivers : List(LoweringBasics.Kind)
 	item_read_receivers = [
 		Integers({
@@ -671,10 +672,25 @@ LoweringBasics :: [].{
 		Value,
 	]
 
-	## An `Integer` of 32 bits, signed, its one home: an `i32`'s range, what
-	## a guard proves of a slot and an `Int32Items` array's item.
+	## **EVERY SIGNED 32-BIT INTEGER, ITS ONE HOME**: an `i32`'s range.
+	int32_range : { low : I64, high : I64 }
+	int32_range = { low: -2147483648, high: 2147483647 }
+
+	## An `Integer` of 32 bits, signed (`int32_range`): what a guard proves of
+	## a slot and an `Int32Items` array's item.
 	int32_integer : LoweringBasics.Kind
-	int32_integer = Integer({ low: -2147483648, high: 2147483647 })
+	int32_integer = Integer(LoweringBasics.int32_range)
+
+	## Whether a kind is an `Integer` within `int32_range`.
+	is_int32 : LoweringBasics.Kind -> Bool
+	is_int32 = |kind|
+		match kind {
+			Integer({ low, high }) => {
+				i32 = LoweringBasics.int32_range
+				low >= i32.low and high <= i32.high
+			}
+			_ => False
+		}
 
 	## A call of a function by its code, with its arguments' kinds.
 	CallKinds : { code : U64, kinds : List(LoweringBasics.Kind) }
@@ -1791,10 +1807,6 @@ integer_remainder = |dividend, divisor| {
 ## A range of integers, as an `Integer` holds one.
 WordRange : { low : I64, high : I64 }
 
-## Every signed 32-bit integer.
-every_signed : WordRange
-every_signed = { low: -2147483648, high: 2147483647 }
-
 ## Every unsigned 32-bit integer.
 every_unsigned : WordRange
 every_unsigned = { low: 0, high: 4294967295 }
@@ -1804,8 +1816,8 @@ every_unsigned = { low: 0, high: 4294967295 }
 signed_range : LoweringBasics.Kind -> WordRange
 signed_range = |kind|
 	match kind {
-		Integer(range) if range.low >= every_signed.low and range.high <= every_signed.high => range
-		_ => every_signed
+		Integer(range) if LoweringBasics.is_int32(kind) => range
+		_ => LoweringBasics.int32_range
 	}
 
 ## The unsigned 32-bit integers `>>>`'s first operand of this kind is made:
@@ -1836,7 +1848,7 @@ anded_range = |one, other|
 	} else if other.low >= 0 {
 		{ low: 0, high: other.high }
 	} else {
-		every_signed
+		LoweringBasics.int32_range
 	}
 
 ## `|` or `^` of two ranges: two sides that can't be negative give an answer
@@ -1846,7 +1858,7 @@ united_range = |one, other|
 	if one.low >= 0 and other.low >= 0 {
 		{ low: 0, high: ones_through(I64.max(one.high, other.high)) }
 	} else {
-		every_signed
+		LoweringBasics.int32_range
 	}
 
 ## The least `2^k - 1` at least `most`, at least 0: every bit up to
@@ -1868,13 +1880,13 @@ left_shifted_range = |range, count|
 		Ok(by) => {
 			low = range.low.shl_wrap(by)
 			high = range.high.shl_wrap(by)
-			if low >= every_signed.low and high <= every_signed.high {
+			if LoweringBasics.is_int32(Integer({ low, high })) {
 				{ low, high }
 			} else {
-				every_signed
+				LoweringBasics.int32_range
 			}
 		}
-		Err(Unknown) => every_signed
+		Err(Unknown) => LoweringBasics.int32_range
 	}
 
 ## `>>` of a range: each end shifted by a known count (rounding down, as
@@ -2159,8 +2171,8 @@ expect {
 		)
 }
 
-## Each of `item_read_receivers` reaches its own arm of `item_read_kind`,
-## the last the `_` arm's `Value`.
+## Each of `item_read_receivers` gives its arm's answer of `item_read_kind`,
+## the last the `_` arm's `Value` (an arm with no receiver is not seen).
 expect {
 	answers = LoweringBasics.item_read_receivers.map(LoweringBasics.item_read_kind)
 	answers == [

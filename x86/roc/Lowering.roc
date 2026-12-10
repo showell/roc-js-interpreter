@@ -1537,11 +1537,11 @@ laid_lowering = |compiled, { flip, limits, proved }| {
 
 ## A lowering's answer after the lowerings tried before it (`earlier_attempts`),
 ## which come first in its work, or its refusal (`as_refusal`).
-lowered_after : Try(
+lowered_after : Try(Tried, [Unlowered(Unlowered)]),
+List(LoweringWork.Attempt) -> Try(
 	Tried,
-	[Unlowered(Unlowered)],
-),
-List(LoweringWork.Attempt) -> Try(Tried, [Refused(Str)])
+	[Refused(Str)],
+)
 lowered_after = |answer, earlier_attempts|
 	match answer {
 		Ok(tried) => Ok({
@@ -1772,8 +1772,8 @@ replaced_remarks = |remarks, placed|
 ## that lowering's code when it lowers, else the program's as it was. The
 ## Inlining remarks of `program` join the lowering's, each moved where
 ## versioning placed its call (`placed_remarks`). Its work is `attempts`,
-## every lowering its `inlined_lowering` tried before (LoweringWork; an
-## earlier one's go first, `lowered_after`), and Versioning's.
+## every lowering its `inlined_lowering` tried before (LoweringWork), and
+## Versioning's; `lowered_after` puts an earlier lowering's attempts first.
 versions_tried : Bytecode.Program,
 {
 	lowered : RulesLowered,
@@ -7871,17 +7871,12 @@ literal_element = |{ made_kind, item_kinds, unconverted }| {
 	if LoweringBasics.holds_numbers(made_kind) {
 		return Numbers
 	}
-	is_int32 = |kind|
-		match kind {
-			Integer(range) => range.low >= -2147483648 and range.high <= 2147483647
-			_ => False
-		}
 	may_be_number = |kind|
 		match kind {
 			Number | Integer(_) | Value => True
 			_ => False
 		}
-	if unconverted.all(is_int32) {
+	if unconverted.all(LoweringBasics.is_int32) {
 		Int32
 	} else if item_kinds.all(may_be_number) {
 		Found
@@ -8692,8 +8687,8 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			done = LoweringBasics.inner_label(site, "done")
 			value = LoweringBasics.kind_below(state, 0)
 			int32 = match unconverted.last() {
-				Ok(Integer(range)) => range.low >= -2147483648 and range.high <= 2147483647
-				_ => False
+				Ok(kind) => LoweringBasics.is_int32(kind)
+				Err(_) => False
 			}
 			Ok({
 				statements: LoweringBasics.site_items(
