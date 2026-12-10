@@ -1076,6 +1076,7 @@ KavaTypingExpressions :: [].{
 		arguments : List(Ast.Element),
 		at : Ast.Where,
 		skip : U64,
+		receiver : KavaCoercions.Spelling,
 	} -> KavaTypingSweep.Sweep
 	builtin_called = |walk, call| KavaTypingExpressions.builtin_read(walk, call).walk
 
@@ -1087,8 +1088,9 @@ KavaTypingExpressions :: [].{
 		arguments : List(Ast.Element),
 		at : Ast.Where,
 		skip : U64,
+		receiver : KavaCoercions.Spelling,
 	} -> { walk : KavaTypingSweep.Sweep, given : List(KavaTypingTypes.Known) }
-	builtin_read = |walk, { builtin, arguments, at, skip }| {
+	builtin_read = |walk, { builtin, arguments, at, skip, receiver }| {
 		held = if !KavaTypingSweep.is_held_code(walk) {
 			Unheld
 		} else {
@@ -1104,7 +1106,7 @@ KavaTypingExpressions :: [].{
 		counted = if skip != 0 {
 			walk
 		} else {
-			match KavaCoercions.arity_fault(builtin, { count: arguments.len(), spread }) {
+			match KavaCoercions.arity_fault(builtin, { count: arguments.len(), spread, receiver }) {
 				Ok({}) => walk
 				Err(why) => KavaTypingSweep.with_said_refusal(walk, { at, why })
 			}
@@ -1162,9 +1164,11 @@ KavaTypingExpressions :: [].{
 		method : Str,
 		arguments : List(Ast.Element),
 		at : Ast.Where,
+		receiver : KavaCoercions.Spelling,
 	} -> KavaTypingSweep.Sweep
-	array_counted = |walk, { method, arguments, at }| {
-		given = { count: arguments.len(), spread: KavaTypingExpressions.has_spread(arguments) }
+	array_counted = |walk, { method, arguments, at, receiver }| {
+		spread = KavaTypingExpressions.has_spread(arguments)
+		given = { count: arguments.len(), spread, receiver }
 		match KavaCoercions.arity_fault(OfArray(method), given) {
 			Ok({}) => walk
 			Err(why) => KavaTypingSweep.with_said_refusal(walk, { at, why })
@@ -2301,6 +2305,7 @@ KavaTypingExpressions :: [].{
 								arguments,
 								at,
 								skip: 0,
+								receiver: Unspelled,
 							}
 							after = match slot {
 								Global(_) => KavaTypingExpressions.builtin_called(here, global)
@@ -2352,6 +2357,7 @@ KavaTypingExpressions :: [].{
 							arguments,
 							at,
 							skip: 0,
+							receiver: KavaCoercions.receiver_spelled(object),
 						},
 					)
 					Plain(Text) => KavaTypingExpressions.builtin_called(
@@ -2361,6 +2367,7 @@ KavaTypingExpressions :: [].{
 							arguments,
 							at,
 							skip: 0,
+							receiver: KavaCoercions.receiver_spelled(object),
 						},
 					)
 					# An inferred array's `join` holds its items as a declared
@@ -2372,7 +2379,12 @@ KavaTypingExpressions :: [].{
 								after,
 								{ values: arguments, place },
 							),
-							{ method, arguments, at },
+							{
+								method,
+								arguments,
+								at,
+								receiver: KavaCoercions.receiver_spelled(object),
+							},
 						)
 						match method {
 							"join" => KavaTypingArguments.item_coerced(
@@ -2391,6 +2403,7 @@ KavaTypingExpressions :: [].{
 								arguments,
 								text,
 								at,
+								receiver: KavaCoercions.receiver_spelled(object),
 							},
 						)
 					}
@@ -2465,7 +2478,8 @@ KavaTypingExpressions :: [].{
 						reached = match known {
 							Unknown(_) if !here.facts.written_methods.contains(method) => {
 								spread = KavaTypingExpressions.has_spread(arguments)
-								given = { count: arguments.len(), spread }
+								receiver = KavaCoercions.receiver_spelled(object)
+								given = { count: arguments.len(), spread, receiver }
 								match KavaCoercions.method_arity_fault(method, given) {
 									Ok({}) => untyped
 									Err(why) => KavaTypingSweep.with_said_refusal(
@@ -2541,6 +2555,7 @@ KavaTypingExpressions :: [].{
 		arguments : List(Ast.Element),
 		text : Str,
 		at : Ast.Where,
+		receiver : KavaCoercions.Spelling,
 	} -> (KavaTypingSweep.Sweep, KavaTypingTypes.Known)
 	array_method = |
 		given,
@@ -2550,6 +2565,7 @@ KavaTypingExpressions :: [].{
 			arguments,
 			text,
 			at,
+			receiver,
 		},
 	| {
 		walk = KavaTypingArguments.comparator_placed(given, { method, arguments, item })
@@ -2567,6 +2583,7 @@ KavaTypingExpressions :: [].{
 				arguments,
 				at,
 				skip: 0,
+				receiver,
 			},
 		)
 		items_held = if hands_over and [
@@ -2620,14 +2637,14 @@ KavaTypingExpressions :: [].{
 			# written there takes the item's type), and the call's count is held.
 			"push" => (
 				KavaTypingExpressions.hold_stores(
-					KavaTypingExpressions.array_counted(walk, { method, arguments, at }),
+					KavaTypingExpressions.array_counted(walk, { method, arguments, at, receiver }),
 					{ item_type: item, arguments },
 				),
 				Declared(Whole64),
 			)
 			"unshift" => (
 				KavaTypingExpressions.hold_stores(
-					KavaTypingExpressions.array_counted(walk, { method, arguments, at }),
+					KavaTypingExpressions.array_counted(walk, { method, arguments, at, receiver }),
 					{ item_type: item, arguments },
 				),
 				Declared(Whole64),
@@ -2636,7 +2653,7 @@ KavaTypingExpressions :: [].{
 			# or a spread, its count is refused here.
 			"fill" => {
 				filled = KavaTypingExpressions.hold_stores(
-					KavaTypingExpressions.array_counted(walk, { method, arguments, at }),
+					KavaTypingExpressions.array_counted(walk, { method, arguments, at, receiver }),
 					{ item_type: item, arguments: arguments.take_first(1) },
 				)
 				(
@@ -2647,6 +2664,7 @@ KavaTypingExpressions :: [].{
 							arguments,
 							at,
 							skip: 1,
+							receiver,
 						},
 					),
 					Declared(Items(item)),
@@ -3132,7 +3150,8 @@ KavaTypingExpressions :: [].{
 	math_call = |here, { method, arguments, at, text }| {
 		# The call's count is held first (KavaCoercions.arity_fault), the
 		# member's arity, `Math.max(a, b)`'s two.
-		counted = { count: arguments.len(), spread: KavaTypingExpressions.has_spread(arguments) }
+		spread = KavaTypingExpressions.has_spread(arguments)
+		counted = { count: arguments.len(), spread, receiver: Unspelled }
 		var $walk = match KavaCoercions.arity_fault(OfMath(method), counted) {
 			Ok({}) => here
 			Err(why) => KavaTypingSweep.with_said_refusal(here, { at, why })
@@ -3264,6 +3283,7 @@ KavaTypingExpressions :: [].{
 				arguments,
 				at,
 				skip: 0,
+				receiver: Unspelled,
 			}
 			return (KavaTypingExpressions.builtin_called(walk, searched), Declared(Whole64))
 		}

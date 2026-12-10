@@ -90,6 +90,7 @@ KavaProgram :: [].{
 		KavaRules.defaults_held(bindings)?
 		KavaRules.math_held(bindings)?
 		KavaRules.searches_held(bindings)?
+		KavaRules.builtins_kept(bindings)?
 		searches = KavaRules.search_calls(bindings)
 		written_methods = bindings.written_methods
 		# Each call's count has one judge. Where the type rules run, theirs,

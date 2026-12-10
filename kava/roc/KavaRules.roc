@@ -453,6 +453,48 @@ KavaRules :: [].{
 		}
 	}
 
+	## The first write kava refuses because it replaces a builtin, in every
+	## program: any write to a global's prototype (`Array.prototype.slice =
+	## f`, `String.prototype.myHelper = f`), and a write of a builtin method's
+	## name (KavaCoercions.signature) as a property of a known array or string
+	## (KavaBindings.receiver_kind). kava's builtins are fixed, so a call of
+	## one means what the table says.
+	builtins_kept : KavaBindings.Bindings -> Try({}, Lexer.Fault)
+	builtins_kept = |bindings| {
+		fixed = "kava's builtins are fixed: name your own function instead"
+		for member_write in bindings.member_writes {
+			replaced = match member_write.written {
+				OfPrototype(name) => Ok("into `${name}.prototype`")
+				PropertyOf({ key, receiver }) => {
+					builtin = match KavaBindings.receiver_kind(bindings, receiver) {
+						OfArrays => Ok((OfArray(key), "an array's"))
+						OfTexts => Ok((OfText(key), "a string's"))
+						Unknown => Err(Unjudged)
+					}
+					match builtin {
+						Ok((called, owner)) => match KavaCoercions.signature(called) {
+							Ok(_) => Ok("over ${owner} `${key}`")
+							Err(Unlisted) => Err(Unjudged)
+						}
+						Err(Unjudged) => Err(Unjudged)
+					}
+				}
+			}
+			match replaced {
+				Ok(said) => {
+					at = member_write.at
+					return Err({
+						why: "builtins: this writes ${said}, and ${fixed}",
+						line: at.line,
+						column: at.column,
+					})
+				}
+				Err(Unjudged) => {}
+			}
+		}
+		Ok({})
+	}
+
 	## The place of each call of the global `indexOfFrom`'s name, which every
 	## build writes as JavaScript's search (KavaTypingEdits.search_edits).
 	search_calls : KavaBindings.Bindings -> List(Ast.Where)
@@ -473,13 +515,18 @@ KavaRules :: [].{
 	arity_held : KavaBindings.Bindings -> Try({}, Lexer.Fault)
 	arity_held = |bindings| {
 		for site in bindings.builtin_calls {
-			given = { count: site.count, spread: site.spread }
+			given = {
+				count: site.count,
+				spread: site.spread,
+				receiver: Unspelled,
+			}
 			fault = match site.callee {
-				MethodNamed({ method, receiver }) => {
+				MethodNamed({ method, receiver, spelled }) => {
+					called = { ..given, receiver: spelled }
 					kind = KavaBindings.receiver_kind(bindings, receiver)
 					match kind {
-						OfArrays => KavaCoercions.arity_fault(OfArray(method), given)
-						OfTexts => KavaCoercions.arity_fault(OfText(method), given)
+						OfArrays => KavaCoercions.arity_fault(OfArray(method), called)
+						OfTexts => KavaCoercions.arity_fault(OfText(method), called)
 						Unknown => Ok({})
 					}
 				}

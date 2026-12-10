@@ -12,6 +12,7 @@
 ## match: what a site takes, then the words of a refusal, each a porting
 ## instruction.
 import KavaTypes
+import js.Ast
 
 KavaCoercions :: [].{
 
@@ -232,7 +233,7 @@ KavaCoercions :: [].{
 	## parameters, or nothing: each built-in has one arity, in every program
 	## (kava/LANGUAGE.md, "Exactly N parameters"). A spread passes a count
 	## no one can read at the call, so it is refused too.
-	arity_fault : KavaCoercions.BuiltinCall, { count : U64, spread : Bool } -> Try({}, Str)
+	arity_fault : KavaCoercions.BuiltinCall, KavaCoercions.CallGiven -> Try({}, Str)
 	arity_fault = |builtin, given|
 		match KavaCoercions.signature(builtin) {
 			Err(Unlisted) => Ok({})
@@ -242,7 +243,7 @@ KavaCoercions :: [].{
 					{
 						named,
 						wanted: fixed.len(),
-						instead: KavaCoercions.arity_fix(builtin),
+						instead: KavaCoercions.arity_fix(builtin, given.receiver),
 					},
 					given,
 				)
@@ -253,14 +254,14 @@ KavaCoercions :: [].{
 	## program the type rules judge, by its name: the array's arity, or the
 	## string's, or the one both share. A name whose array's and string's
 	## arities differ is not held, since the receiver decides which is meant.
-	method_arity_fault : Str, { count : U64, spread : Bool } -> Try({}, Str)
+	method_arity_fault : Str, KavaCoercions.CallGiven -> Try({}, Str)
 	method_arity_fault = |method, given|
 		match (KavaCoercions.signature(OfArray(method)), KavaCoercions.signature(OfText(method))) {
 			(Ok(_), Err(Unlisted)) => KavaCoercions.arity_fault(OfArray(method), given)
 			(Err(Unlisted), Ok(_)) => KavaCoercions.arity_fault(OfText(method), given)
 			(Ok(of_array), Ok(of_text)) if of_array.len() == of_text.len() => {
 				named = "an array's or a string's ${method}"
-				instead = KavaCoercions.shared_fix(method)
+				instead = KavaCoercions.shared_fix(method, given.receiver)
 				KavaCoercions.count_fault({ named, wanted: of_array.len(), instead }, given)
 			}
 			_ => Ok({})
@@ -275,8 +276,8 @@ KavaCoercions :: [].{
 		wanted : U64,
 		instead : Str,
 	},
-	{ count : U64, spread : Bool } -> Try({}, Str)
-	count_fault = |{ named, wanted, instead }, { count, spread }| {
+	KavaCoercions.CallGiven -> Try({}, Str)
+	count_fault = |{ named, wanted, instead }, { count, spread, receiver: _ }| {
 		noun = if (wanted == 1) "argument" else "arguments"
 		wanted_said = if (wanted == 0) "no arguments" else "exactly ${wanted.to_str()} ${noun}"
 		said = "arity: `${named}` takes ${wanted_said}"
@@ -289,70 +290,139 @@ KavaCoercions :: [].{
 		}
 	}
 
-	## What to write instead of a call of another count.
-	arity_fix : KavaCoercions.BuiltinCall -> Str
-	arity_fix = |builtin| match builtin {
-		OfArray("reduce") => "pass the function and the initial value, `reduce(f, initial)`"
-		OfText("padStart") => "pass the width and the fill, `padStart(n, \" \")`"
-		OfText("padEnd") => "pass the width and the fill, `padEnd(n, \" \")`"
-		OfText("substring") => "pass both ends, `substring(start, s.length)`"
-		OfText("startsWith") => "test at a position with `indexOfFrom(s, t, start) === start`"
-		OfText("endsWith") => "test before a position with `s.slice(0, end).endsWith(t)`"
-		OfText("lastIndexOf") => "search back with `s.slice(0, from + t.length).lastIndexOf(t)`"
-		OfArray("lastIndexOf") => "search back from a position with a loop"
-		OfText("concat") => "concatenate one string a call, or with `+`, `a + b + c`"
-		OfText("toString") => Str.join_with(
-			[
-				"a string is its own text, so drop the argument; ",
-				"a number's text in a radix, `n.toString(16)`, is read in typed code, ",
-				"where `n`'s type says it is a number",
-			],
-			"",
-		)
-		OfArray("push") => "push one value a call, a loop for many"
-		OfArray("unshift") => "unshift one value a call, a loop for many"
-		OfArray("sort") => "kava's sort wants a comparator, written at the call"
-		OfArray("concat") => "concatenate one array a call, `xs.concat(ys)`"
-		OfArray("fill") => "fill the whole array with one value, `fill(v)`, or a part with a loop"
-		OfArray("splice") => "pass the start and the count to remove; insert into a new array"
-		OfMath("max") => "compare two at a time, `Math.max(a, Math.max(b, c))`"
-		OfMath("min") => "compare two at a time, `Math.min(a, Math.min(b, c))`"
-		OfGlobal("parseInt") => "pass the text and its radix, `parseInt(s, 10)`"
-		OfArray("slice") => "pass both ends, `slice(start, xs.length)`, or copy with `[...xs]`"
-		OfText("slice") => "pass both ends, `slice(start, s.length)`"
-		OfArray("join") => "pass the separator, `join(\",\")`"
-		OfArray("indexOf") => "search from a position with a loop"
-		OfText("indexOf") => "search from a position with `indexOfFrom(s, t, start)`"
-		OfArray("includes") => "search from a position with a loop"
-		OfText("includes") => "search from a position with `indexOfFrom(s, t, start) >= 0`"
-		_ => match KavaCoercions.signature(builtin) {
-			Ok([]) => "call it with none"
-			_ => "pass exactly those"
+	## A call as given: its arguments' count, whether one is a spread, and
+	## how its receiver is spelled, for the fix to name it.
+	CallGiven : {
+		count : U64,
+		spread : Bool,
+		receiver : KavaCoercions.Spelling,
+	}
+
+	## A receiver as the program spells it, when that is short: a name
+	## (`words`), a name's property (`line.text`), or a short string literal
+	## with nothing to escape (`"abc"`). Anything else, a long literal, a
+	## call's answer, an array written out, is `Unspelled`, and a fix names
+	## it with a neutral word (`spelled_or`).
+	Spelling : [Spelled(Str), Unspelled]
+
+	receiver_spelled : Ast.Expression -> KavaCoercions.Spelling
+	receiver_spelled = |object| match object {
+		Name(name, _, _) => Spelled(name)
+		Member(
+			Name(name, _, _),
+			key,
+			_,
+		) => Spelled("${name}.${key}")
+		Text(text) => {
+			bytes = text.to_utf8()
+			is_plain = bytes.all(|byte| byte >= 32 and byte < 127 and byte != '"' and byte != '\\')
+			if (is_plain and bytes.len() <= 12) Spelled("\"${text}\"") else Unspelled
+		}
+		_ => Unspelled
+	}
+
+	## A receiver's spelling, or the neutral word for its kind.
+	spelled_or : KavaCoercions.Spelling, Str -> Str
+	spelled_or = |receiver, neutral| match receiver {
+		Spelled(spelled) => spelled
+		Unspelled => neutral
+	}
+
+	## What to write instead of a call of another count, naming its receiver
+	## as the call spells it (`spelled_or`; `xs` for an array, `s` for a
+	## string where it can't).
+	arity_fix : KavaCoercions.BuiltinCall, KavaCoercions.Spelling -> Str
+	arity_fix = |builtin, receiver| {
+		neutral = match builtin {
+			OfArray(_) => "xs"
+			OfText(_) => "s"
+			_ => "v"
+		}
+		name = KavaCoercions.spelled_or(receiver, neutral)
+		match builtin {
+			OfArray("reduce") => "pass the function and the initial value, `reduce(f, initial)`"
+			OfText("padStart") => "pass the width and the fill, `padStart(n, \" \")`"
+			OfText("padEnd") => "pass the width and the fill, `padEnd(n, \" \")`"
+			OfText("substring") => "pass both ends, `substring(start, ${name}.length)`"
+			OfText("startsWith") => Str.concat(
+				"test at a position with ",
+				"`indexOfFrom(${name}, t, start) === start`",
+			)
+			OfText("endsWith") => "test before a position with `${name}.slice(0, end).endsWith(t)`"
+			OfText("lastIndexOf") => Str.concat(
+				"search back with ",
+				"`${name}.slice(0, from + t.length).lastIndexOf(t)`",
+			)
+			OfArray("lastIndexOf") => "search back from a position with a loop"
+			OfText("concat") => "concatenate one string a call, or with `+`, `a + b + c`"
+			OfText("toString") => Str.join_with(
+				[
+					"a string is its own text, so drop the argument; ",
+					"a number's text in a radix, `n.toString(16)`, is read in typed code, ",
+					"where `n`'s type says it is a number",
+				],
+				"",
+			)
+			OfArray("push") => "push one value a call, a loop for many"
+			OfArray("unshift") => "unshift one value a call, a loop for many"
+			OfArray("sort") => "kava's sort wants a comparator, written at the call"
+			OfArray("concat") => "concatenate one array a call, `${name}.concat(ys)`"
+			OfArray("fill") => Str.concat(
+				"fill the whole array with one value, `fill(v)`, ",
+				"or a part with a loop",
+			)
+			OfArray("splice") => "pass the start and the count to remove; insert into a new array"
+			OfMath("max") => "compare two at a time, `Math.max(a, Math.max(b, c))`"
+			OfMath("min") => "compare two at a time, `Math.min(a, Math.min(b, c))`"
+			OfGlobal("parseInt") => "pass the text and its radix, `parseInt(s, 10)`"
+			OfArray("slice") => Str.concat(
+				"pass both ends, `slice(start, ${name}.length)`, ",
+				"or copy with `[...${name}]`",
+			)
+			OfText("slice") => "pass both ends, `slice(start, ${name}.length)`"
+			OfArray("join") => "pass the separator, `join(\",\")`"
+			OfArray("indexOf") => "search from a position with a loop"
+			OfText("indexOf") => "search from a position with `indexOfFrom(${name}, t, start)`"
+			OfArray("includes") => "search from a position with a loop"
+			OfText("includes") => Str.concat(
+				"search from a position with ",
+				"`indexOfFrom(${name}, t, start) >= 0`",
+			)
+			_ => match KavaCoercions.signature(builtin) {
+				Ok([]) => "call it with none"
+				_ => "pass exactly those"
+			}
 		}
 	}
 
 	## What to write instead of a call of another count, for a method of a
 	## receiver of no proved kind, held by a name an array and a string
 	## share: a fix right for both.
-	shared_fix : Str -> Str
-	shared_fix = |method| match method {
-		"slice" => "pass both ends, `slice(start, v.length)`, or copy an array with `[...xs]`"
-		"indexOf" => Str.concat(
-			"search a string from a position with `indexOfFrom(s, t, start)`, ",
-			"an array with a loop",
-		)
-		"includes" => Str.concat(
-			"search a string from a position with `indexOfFrom(s, t, start) >= 0`, ",
-			"an array with a loop",
-		)
-		"concat" => "concatenate one array a call, `xs.concat(ys)`, and strings with `+`"
-		_ => {
-			of_array = KavaCoercions.arity_fix(OfArray(method))
-			of_text = KavaCoercions.arity_fix(OfText(method))
-			if of_array == of_text {
-				of_array
-			} else {
-				"for an array, ${of_array}; for a string, ${of_text}"
+	shared_fix : Str, KavaCoercions.Spelling -> Str
+	shared_fix = |method, receiver| {
+		name = KavaCoercions.spelled_or(receiver, "v")
+		match method {
+			"slice" => Str.concat(
+				"pass both ends, `slice(start, ${name}.length)`, ",
+				"or copy an array with `[...${name}]`",
+			)
+			"indexOf" => Str.concat(
+				"search a string from a position with `indexOfFrom(${name}, t, start)`, ",
+				"an array with a loop",
+			)
+			"includes" => Str.concat(
+				"search a string from a position with `indexOfFrom(${name}, t, start) >= 0`, ",
+				"an array with a loop",
+			)
+			"concat" => "concatenate one array a call, `${name}.concat(ys)`, and strings with `+`"
+			_ => {
+				of_array = KavaCoercions.arity_fix(OfArray(method), receiver)
+				of_text = KavaCoercions.arity_fix(OfText(method), receiver)
+				if of_array == of_text {
+					of_array
+				} else {
+					"for an array, ${of_array}; for a string, ${of_text}"
+				}
 			}
 		}
 	}
