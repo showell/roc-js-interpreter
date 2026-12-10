@@ -349,7 +349,7 @@ KavaTypingClasses :: [].{
 			Number(value, spelling) => KavaTypingShapes.is_integer_literal(value, spelling)
 			_ => False
 		}
-		i32_high = KavaTypes.int32_range.high.to_f64()
+		i32_high = KavaTypes.i32_range.high.to_f64()
 		fits = match (field.shape, first) {
 			(Number, Number(_, _)) => count == 1
 			(Number, Punct("-")) => count == 2

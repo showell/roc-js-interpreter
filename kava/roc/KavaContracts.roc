@@ -175,7 +175,7 @@ KavaContracts :: [].{
 	most_differences = 64
 
 	whole32 : KavaContracts.Bounds
-	whole32 = KavaTypes.int32_range
+	whole32 = KavaTypes.i32_range
 
 	whole64 : KavaContracts.Bounds
 	whole64 = { low: KavaContracts.least, high: KavaContracts.most }

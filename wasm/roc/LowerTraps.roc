@@ -389,7 +389,7 @@ expect {
 	trap = {
 		at: { line: 1, column: 1 },
 		scalar: Whole32,
-		range: KavaTypes.int32_range,
+		range: KavaTypes.i32_range,
 		kind: Divided,
 		overflow: "o",
 		zero: "z",

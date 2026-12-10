@@ -253,10 +253,10 @@ KavaTypingEdits :: [].{
 	}
 
 	## `$kava_i32`'s and `$kava_to_i32`'s test, an `i32`'s range (KavaTypes'
-	## `int32_range`).
+	## `i32_range`).
 	i32_range_test : Str
 	i32_range_test = {
-		i32 = KavaTypes.int32_range
+		i32 = KavaTypes.i32_range
 		"v >= ${i32.low.to_str()} && v <= ${i32.high.to_str()}"
 	}
 

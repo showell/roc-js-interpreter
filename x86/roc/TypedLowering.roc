@@ -1314,7 +1314,7 @@ TypedLowering :: [].{
 		trap = {
 			at: { line: 3, column: 7 },
 			scalar: Whole32,
-			range: KavaTypes.int32_range,
+			range: KavaTypes.i32_range,
 			kind: Divided,
 			overflow: "kava: i32 overflow: divTrunc(a, b) (f.kava, line 3)",
 			zero: "kava: i32 division by zero: divTrunc(a, b) (f.kava, line 3)",
@@ -1374,7 +1374,7 @@ TypedLowering :: [].{
 			Emit.mov(Rsi, Rax),
 			Emit.jmp(TypedLowering.trap_routine),
 		],
-		power_routine_items(Whole32, KavaTypes.int32_range),
+		power_routine_items(Whole32, KavaTypes.i32_range),
 		power_routine_items(Whole64, QuotientRange.any_integer),
 	].join()
 

@@ -99,7 +99,7 @@ IntegerPower :: [].{
 ## past a square it never makes (2^31 - 1 isn't a power, so (-2)^31, whose
 ## last square would be 2^32).
 expect {
-	i32 = KavaTypes.int32_range
+	i32 = KavaTypes.i32_range
 	powers = [
 		IntegerPower.power({
 			base: 2,

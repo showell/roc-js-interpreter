@@ -1985,7 +1985,7 @@ radix_items = {
 		Emit.imm(R9, 1),
 		Instruction(Neg(Rcx)),
 		Emit.mark("runtime_number_radix_size"),
-		Emit.imm(Rdx, 9007199254740992),
+		Emit.imm(Rdx, KavaTypes.exact_double_limit),
 		Emit.cmp(Rcx, Rdx),
 		Emit.jcc(A, number_stop),
 		Emit.minus_imm(Rsp, 64),

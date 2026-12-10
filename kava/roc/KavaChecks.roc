@@ -270,10 +270,10 @@ KavaChecks :: [].{
 		Str.join_with($parts, " ")
 	}
 
-	## `$kava_is_i32`'s test, an `i32`'s range (KavaTypes' `int32_range`).
+	## `$kava_is_i32`'s test, an `i32`'s range (KavaTypes' `i32_range`).
 	i32_range_test : Str
 	i32_range_test = {
-		i32 = KavaTypes.int32_range
+		i32 = KavaTypes.i32_range
 		"  return Number.isInteger(v) && v >= ${i32.low.to_str()} && v <= ${i32.high.to_str()}"
 	}
 

@@ -190,7 +190,7 @@ KavaTypingShapes :: [].{
 		Number => True
 		Whole64 => True
 		Whole32 => {
-			i32 = KavaTypes.int32_range
+			i32 = KavaTypes.i32_range
 			value >= i32.low.to_f64() and value <= i32.high.to_f64()
 		}
 		_ => False

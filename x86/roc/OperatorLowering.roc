@@ -2513,7 +2513,7 @@ is_low_word : LoweringBasics.Kind, Try(I64, [Unknown]) -> Bool
 is_low_word = |kind, constant|
 	match (kind, constant) {
 		(_, Ok(word)) => word >= 0
-		(Integer({ low, high }), _) => low >= 0 and high <= KavaTypes.int32_range.high
+		(Integer({ low, high }), _) => low >= 0 and high <= KavaTypes.i32_range.high
 		_ => False
 	}
 
