@@ -218,7 +218,7 @@ Assembly :: [].{
 ## is far below the 2 GiB a rel32 reaches, so a distance past it is a bug.
 patched_rel32 : List(U8), { end : U64, distance : I64 } -> List(U8)
 patched_rel32 = |bytes, { end, distance }| {
-	if distance < -2147483648 or distance > 2147483647 {
+	if !X86.fits_imm32(distance) {
 		crash "Assembly.patched_rel32: a jump past the reach of a rel32"
 	}
 	field = X86.append_little_endian([], { value: distance, size: 4 })

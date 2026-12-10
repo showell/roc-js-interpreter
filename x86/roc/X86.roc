@@ -220,6 +220,16 @@ X86 :: [].{
 		MovqFromXmm({ to : X86.Register, from : X86.Xmm }),
 	]
 
+	## **A SIGNED 32-BIT FIELD'S RANGE, ITS ONE HOME**: what an imm32, a disp32
+	## or a rel32 holds, sign-extended to 64 bits. An encoding's fact, not
+	## kava's i32 (LoweringBasics.int32_range), though the numbers are the same.
+	imm32_range : { low : I64, high : I64 }
+	imm32_range = { low: -2147483648, high: 2147483647 }
+
+	## Whether `value` fits a signed 32-bit field (`imm32_range`).
+	fits_imm32 : I64 -> Bool
+	fits_imm32 = |value| value >= X86.imm32_range.low and value <= X86.imm32_range.high
+
 	## The bytes of `instruction` appended to `out`.
 	append_instruction : List(U8), X86.Instruction -> List(U8)
 	append_instruction = |out, instruction|
@@ -233,7 +243,7 @@ X86 :: [].{
 				}),
 			)
 			MovRegImm({ to, value }) =>
-				if value >= -2147483648 and value <= 2147483647 {
+				if X86.fits_imm32(value) {
 					append_encoded(
 						out,
 						{ ..integer_layout({

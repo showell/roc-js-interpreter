@@ -632,7 +632,7 @@ one_move_of = |first, { next, after }| {
 		if reads_through(from) and !reads_through(to) =>
 			Ok(Imul({ to, from: source }))
 		(MovRegImm({ to: _, value }), Alu({ operation, to, from }))
-		if reads_through(from) and !reads_through(to) and fits_i32(value) =>
+		if reads_through(from) and !reads_through(to) and X86.fits_imm32(value) =>
 			Ok(AluImm({ operation, to, value: value.to_i32_wrap() }))
 		# A compare writes neither register, so its first may be read
 		# through one too.
@@ -735,10 +735,6 @@ frame_load_sunk = |load, followers| {
 	}
 	Err(Apart)
 }
-
-## Whether an immediate fits an instruction's sign-extended 32 bits.
-fits_i32 : I64 -> Bool
-fits_i32 = |value| value >= -2147483648 and value <= 2147483647
 
 ## The statements, walked backward, with each plain move whose register
 ## nothing reads after taken out, and each pair `one_move_of` joins made one.

@@ -2442,10 +2442,12 @@ integer_operation : {
 	depth : U64,
 } -> OperatorLowering.IntegerOperation
 integer_operation = |{ operator, right, checked, depth }| {
+	imm32_low = X86.imm32_range.low.to_f64()
+	imm32_high = X86.imm32_range.high.to_f64()
 	literal =
 		if checked.origins.len() == depth {
 			match checked.origins.last() {
-				Ok(Literal(number)) if number >= -2147483648.0 and number <= 2147483647.0 =>
+				Ok(Literal(number)) if number >= imm32_low and number <= imm32_high =>
 					Ok(LoweringBasics.whole_of_literal(number))
 				_ => Err(Unknown)
 			}
@@ -2510,7 +2512,7 @@ is_low_word : LoweringBasics.Kind, Try(I64, [Unknown]) -> Bool
 is_low_word = |kind, constant|
 	match (kind, constant) {
 		(_, Ok(word)) => word >= 0
-		(Integer({ low, high }), _) => low >= 0 and high <= 2147483647
+		(Integer({ low, high }), _) => low >= 0 and high <= LoweringBasics.int32_range.high
 		_ => False
 	}
 
@@ -2696,7 +2698,8 @@ integer_remainder_way : {
 integer_remainder_way = |{ dividend, divisor }|
 	match MagicDivision.constant_size(divisor).map_ok(|size| (size, ConstantDivisor.way_of(size))) {
 		Ok((_, One)) => ByOne
-		Ok((size, Power(_))) if size <= 2147483648 => Masked((size - 1).to_i64_wrap())
+		Ok((size, Power(_))) if X86.fits_imm32((size - 1).to_i64_wrap()) =>
+			Masked((size - 1).to_i64_wrap())
 		Ok((size, _)) => Magic(size)
 		Err(Unknown) if TypedLowering.fits_div32({ dividend, divisor }) => Divided32
 		Err(Unknown) => Divided64
