@@ -1851,25 +1851,51 @@ ways_met = |one, other|
 		}
 	}
 
-## Two sorted lists of stores as one, sorted, each once.
+## Two sorted lists of stores as one, sorted, each once: one merge of
+## the two, each list walked once (every list of stores is made sorted,
+## each once, by a store or by this join).
 stores_joined : List(U64), List(U64) -> List(U64)
-stores_joined = |one, theirs| {
-	var $joined = one
-	for store in theirs {
-		if !$joined.contains(store) {
-			$joined = $joined.append(store)
+stores_joined = |one, theirs|
+	if one == theirs {
+		one
+	} else {
+		var $joined = List.with_capacity(one.len() + theirs.len())
+		var $left = 0
+		var $right = 0
+		while $left < one.len() or $right < theirs.len() {
+			match (one.get($left), theirs.get($right)) {
+				(Ok(mine), Ok(other)) if mine < other => {
+					$joined = $joined.append(mine)
+					$left = $left + 1
+				}
+				(Ok(mine), Ok(other)) if mine > other => {
+					$joined = $joined.append(other)
+					$right = $right + 1
+				}
+				(Ok(mine), Ok(_)) => {
+					$joined = $joined.append(mine)
+					$left = $left + 1
+					$right = $right + 1
+				}
+				(Ok(mine), Err(_)) => {
+					$joined = $joined.append(mine)
+					$left = $left + 1
+				}
+				(Err(_), Ok(other)) => {
+					$joined = $joined.append(other)
+					$right = $right + 1
+				}
+				(Err(_), Err(_)) => {
+					$left = one.len()
+					$right = theirs.len()
+				}
+			}
 		}
+		$joined
 	}
-	$joined.sort_with(
-		|left, right| if left < right {
-			Before
-		} else if left > right {
-			After
-		} else {
-			Same
-		},
-	)
-}
+
+## Two sorted lists met: each store once, in order.
+expect stores_joined([1, 4, 9], [2, 4, 10, 12]) == [1, 2, 4, 9, 10, 12] and stores_joined([3], [3]) == [3]
 
 ## A store reaches the load after it; two ways' stores meet at a label; a
 ## loop's head is reached by the store before it and the one in its body.
