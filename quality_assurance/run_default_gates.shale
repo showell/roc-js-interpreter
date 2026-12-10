@@ -99,15 +99,17 @@ named_files(WHO, "ROOTS", ROOTS)
 -- The roots whose expects `roc test` runs, one for each set of expects,
 -- each held to all of them passing (no count is held). Each other root's
 -- expects are a subset of one of these, listed by `roc test --verbose`
--- (2026-12-05): JsVm.roc's, JsCanvas.roc's, JsDump.roc's and Kava.roc's run
--- under JsApp.roc's, and WasmStructure.roc's under JsToWasm.roc's.
+-- (2026-12-05): JsVm.roc's, JsCanvas.roc's and JsDump.roc's run under
+-- JsApp.roc's, and WasmStructure.roc's under JsToWasm.roc's. Kava.roc is
+-- tested itself since its oracle modes (2026-12-10): the printers'
+-- expects (js/roc/TokenLines.roc, AstLines.roc) are reached by it alone.
 -- JsToX86.roc's run in x86/fib.shale, and Hello.roc's are a subset of them.
 -- The book's app and the Roc races' contestants (rocco, squares' examples,
 -- textrace, and city's, a root of its own since city-roc) hold
 -- expects of their own, which no other root reaches.
 -- tools/check_every_expect_is_reached.shale holds every expect to a root here or one an
 -- x86 script tests.
-const TESTED = {"js/roc/JsApp.roc", "wasm/roc/JsToWasm.roc", "js-book/app/main.roc", "benchmark_roc_programs/rocco.roc", "benchmark_roc_programs/squares_examples.roc", "benchmark_roc_programs/textrace.roc", "benchmark_roc_programs/city.roc"}
+const TESTED = {"js/roc/JsApp.roc", "kava/roc/Kava.roc", "wasm/roc/JsToWasm.roc", "js-book/app/main.roc", "benchmark_roc_programs/rocco.roc", "benchmark_roc_programs/squares_examples.roc", "benchmark_roc_programs/textrace.roc", "benchmark_roc_programs/city.roc"}
 named_files(WHO, "TESTED", TESTED)
 -- The roots the run's tiers build, each built here first, on the dev
 -- backend, through tools/roc_build.shale (the prelude's built_roc), by the

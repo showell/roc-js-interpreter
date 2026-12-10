@@ -13,16 +13,18 @@
 --
 --   shale tools/check_every_expect_is_reached.shale
 --
--- Its plant runs each time: JsApp.roc without its `import kava.KavaOutput`
--- must leave KavaOutput.roc's expects unreached, since no other tested
--- root imports it.
+-- Its plant runs each time: Kava.roc without its `import KavaPortOracles`
+-- must leave js/roc/AstLines.roc's expects unreached, since nothing else
+-- imports it. (Until Kava.roc was tested, 2026-12-10, the plant was
+-- JsApp.roc without its `import kava.KavaOutput`, which Kava.roc reaches
+-- too.)
 
 use("./roc_imports.shale")
 
 const WHO = "tools/check_every_expect_is_reached.shale"
-const PLANT_ROOT = "js/roc/JsApp.roc"
-const PLANT_IMPORT = "import kava.KavaOutput\n"
-const PLANT_UNREACHED = "kava/roc/KavaOutput.roc"
+const PLANT_ROOT = "kava/roc/Kava.roc"
+const PLANT_IMPORT = "import KavaPortOracles\n"
+const PLANT_UNREACHED = "js/roc/AstLines.roc"
 
 -- The roots the gates `roc test`: run_default_gates.shale's TESTED and each
 -- root an x86
@@ -47,7 +49,7 @@ function text_of(path, plant)
   local text = read(path)
   if plant and path == PLANT_ROOT then
     if find(text, PLANT_IMPORT) == nil then fail(WHO .. ": " .. PLANT_ROOT .. " has no line " .. json_write(PLANT_IMPORT) .. " for the plant to take out") end
-    text = re_replace(text, "import kava\\.KavaOutput\n", "")
+    text = join(split(text, PLANT_IMPORT), "")
   end
   return text
 end
@@ -134,7 +136,7 @@ function main()
   local planted = unreached(true)
   local caught = has_item(planted, PLANT_UNREACHED) and not has_item(found, PLANT_UNREACHED)
   for f in found do print("FAIL " .. f .. ": its expects are reached by no root a gate runs `roc test` on") end
-  if not caught then print("FAIL the plant (" .. PLANT_ROOT .. " without its `import kava.KavaOutput`) went unseen") end
+  if not caught then print("FAIL the plant (" .. PLANT_ROOT .. " without its " .. json_write(PLANT_IMPORT) .. ") went unseen") end
   if #found > 0 or not caught then fail(WHO .. ": " .. #found .. " files' expects unreached" .. (caught and "" or "; the plant went unseen")) end
   print("PASS  every tracked file with an expect is reached by a tested root (" .. #tested_roots() .. " roots), its plant caught")
 end

@@ -11,37 +11,70 @@
 ##   <the text's n bytes, as they are> \n
 ##
 ## A text is printed raw, not escaped: its byte count says where it ends.
+import js.AstLines
 import js.Lexer
 import KavaOwnership
 import KavaReader
-import KavaState
 import KavaTokens
 
 KavaPortOracles :: [].{
-	header : Str
-	header = "kava-blanked 1"
 
-	## The program's reader, as KavaProgram.read makes it in every mode of
-	## kava, or its refusal. No rule after the reader is judged.
-	reader_of : Str, Str -> Try(KavaState.State, Lexer.Fault)
-	reader_of = |file, text| {
-		src = text.to_utf8()
-		tokens = KavaTokens.spanned_tokens_of(src)?
-		KavaReader.program({ src, tokens, file, contracts: Proved })
+	## A mode's lines for the program in `file`: `Tree` and `TreeUnresolved`
+	## take a `.js` file's text as given, or a `.kava` file's ExpectsAsCode
+	## text; `Blanked` takes a `.kava` file and gives both texts (the format
+	## above). A `.kava` program its reader refuses is `Refused`, as
+	## KavaProgram.read reads it in every mode of kava, no rule after the
+	## reader judged.
+	lines_of : {
+		file : Str,
+		text : Str,
+		mode : [Tree, TreeUnresolved, Blanked],
+	} -> Try(Str, [Refused(Lexer.Fault), WrongKind(Str)])
+	lines_of = |{ file, text, mode }| {
+		is_kava = file.ends_with(".kava")
+		match mode {
+			Blanked => {
+				if !is_kava {
+					return Err(WrongKind("blanked takes a .kava file, not ${file}"))
+				}
+				{ as_code, cut } = KavaPortOracles.texts_of(file, text)?
+				as_code_lines = KavaPortOracles.text_lines("ExpectsAsCode", as_code)
+				cut_lines = KavaPortOracles.text_lines("ExpectsCut", cut)
+				Ok("kava-blanked 1\n${as_code_lines}${cut_lines}")
+			}
+			Tree | TreeUnresolved => {
+				parsed = if is_kava {
+					KavaPortOracles.texts_of(file, text)?.as_code
+				} else if file.ends_with(".js") {
+					text
+				} else {
+					return Err(WrongKind("tree takes a .js or a .kava file, not ${file}"))
+				}
+				if mode == Tree {
+					Ok(AstLines.resolved_lines_of(parsed))
+				} else {
+					Ok(AstLines.unresolved_lines_of(parsed))
+				}
+			}
+		}
 	}
 
-	## The two texts in the format above.
-	blanked_lines_of : KavaState.State -> Str
-	blanked_lines_of = |reader| {
-		as_code = KavaPortOracles.text_lines(
-			"ExpectsAsCode",
-			KavaOwnership.blanked_text(reader, ExpectsAsCode),
-		)
-		cut = KavaPortOracles.text_lines(
-			"ExpectsCut",
-			KavaOwnership.blanked_text(reader, ExpectsCut),
-		)
-		"${KavaPortOracles.header}\n${as_code}${cut}"
+	## The two texts KavaOwnership.tree_of hands the parser, or the reader's
+	## refusal.
+	texts_of : Str, Str -> Try({ as_code : Str, cut : Str }, [Refused(Lexer.Fault)])
+	texts_of = |file, text| {
+		src = text.to_utf8()
+		read = match KavaTokens.spanned_tokens_of(src) {
+			Ok(tokens) => KavaReader.program({ src, tokens, file, contracts: Proved })
+			Err(fault) => Err(fault)
+		}
+		match read {
+			Ok(reader) => Ok({
+				as_code: KavaOwnership.blanked_text(reader, ExpectsAsCode),
+				cut: KavaOwnership.blanked_text(reader, ExpectsCut),
+			})
+			Err(fault) => Err(Refused(fault))
+		}
 	}
 
 	text_lines : Str, Str -> Str

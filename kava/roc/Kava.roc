@@ -59,9 +59,7 @@ app [main!] { js: "../../js/roc/main.roc", pf: platform "../../native/platform/m
 # as js-to-wasm's does (the prelude's `program_argv`).
 import pf.Echo
 import KavaOutput
-import KavaOwnership
 import KavaPortOracles
-import js.AstLines
 import js.Lexer
 import js.TokenLines
 
@@ -82,11 +80,24 @@ main! = |arguments| {
 			Echo.write!(TokenLines.lines_of(text))
 			Ok({})
 		}
-		(Ok("tree"), Ok(file), True) => write_tree!({ file, text, stop: Resolved })
-		(Ok("tree-unresolved"), Ok(file), True) => write_tree!({ file, text, stop: Unresolved })
-		(Ok("blanked"), Ok(file), True) => write_blanked!({ file, text })
+		(
+			Ok("tree"),
+			Ok(file),
+			True,
+		) => write_oracle!(KavaPortOracles.lines_of({ file, text, mode: Tree }))
+		(
+			Ok("tree-unresolved"),
+			Ok(file),
+			True,
+		) => write_oracle!(KavaPortOracles.lines_of({ file, text, mode: TreeUnresolved }))
+		(
+			Ok("blanked"),
+			Ok(file),
+			True,
+		) => write_oracle!(KavaPortOracles.lines_of({ file, text, mode: Blanked }))
 		_ => {
-			Echo.write!("usage: kava strip|checked|counted|test|tokens|tree|tree-unresolved|blanked <file> \"<program>\"...\n")
+			modes = "strip|checked|counted|test|tokens|tree|tree-unresolved|blanked"
+			Echo.write!("usage: kava ${modes} <file> \"<program>\"...\n")
 			Err(Exit(2))
 		}
 	}
@@ -114,58 +125,21 @@ write_output! = |{ file, text, mode }| {
 	}
 }
 
-## The tree of a `.js` file's text, or of a `.kava` file's text as its
-## parse reads it (the expects read as code), resolved or not.
-write_tree! : {
-	file : Str,
-	text : Str,
-	stop : [Resolved, Unresolved],
-} => Try({}, [Exit(I8)])
-write_tree! = |{ file, text, stop }| {
-	parsed_text = if file.ends_with(".kava") {
-		match KavaPortOracles.reader_of(file, text) {
-			Ok(reader) => Ok(KavaOwnership.blanked_text(reader, ExpectsAsCode))
-			Err(fault) => Err(fault)
-		}
-	} else if file.ends_with(".js") {
-		Ok(text)
-	} else {
-		Echo.write!("kava: tree takes a .js or a .kava file, not ${file}\n")
-		return Err(Exit(2))
+## An oracle mode's lines (KavaPortOracles.lines_of), or kava's refusal
+## of the program (exit 1) or of a file of the wrong kind (exit 2).
+write_oracle! : Try(Str, [Refused(Lexer.Fault), WrongKind(Str)]) => Try({}, [Exit(I8)])
+write_oracle! = |oracle| match oracle {
+	Ok(lines) => {
+		Echo.write!(lines)
+		Ok({})
 	}
-	match parsed_text {
-		Ok(parsed) => {
-			lines = match stop {
-				Resolved => AstLines.resolved_lines_of(parsed)
-				Unresolved => AstLines.unresolved_lines_of(parsed)
-			}
-			Echo.write!(lines)
-			Ok({})
-		}
-		Err(fault) => refused!(fault)
+	Err(Refused(fault)) => {
+		place = "line ${fault.line.to_str()}, column ${fault.column.to_str()}"
+		Echo.write!("kava: ${fault.why} (${place})\n")
+		Err(Exit(1))
 	}
-}
-
-## A `.kava` file's two texts its parse reads.
-write_blanked! : { file : Str, text : Str } => Try({}, [Exit(I8)])
-write_blanked! = |{ file, text }| {
-	if !file.ends_with(".kava") {
-		Echo.write!("kava: blanked takes a .kava file, not ${file}\n")
-		return Err(Exit(2))
+	Err(WrongKind(why)) => {
+		Echo.write!("kava: ${why}\n")
+		Err(Exit(2))
 	}
-	match KavaPortOracles.reader_of(file, text) {
-		Ok(reader) => {
-			Echo.write!(KavaPortOracles.blanked_lines_of(reader))
-			Ok({})
-		}
-		Err(fault) => refused!(fault)
-	}
-}
-
-## kava's refusal line, exit 1.
-refused! : Lexer.Fault => Try({}, [Exit(I8)])
-refused! = |fault| {
-	place = "line ${fault.line.to_str()}, column ${fault.column.to_str()}"
-	Echo.write!("kava: ${fault.why} (${place})\n")
-	Err(Exit(1))
 }

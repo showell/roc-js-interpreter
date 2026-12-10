@@ -50,8 +50,20 @@ TokenLines :: [].{
 		match Lexer.tokens_of(text) {
 			Ok(tokens) => {
 				var $out = "${TokenLines.header}\n"
-				for token in tokens {
-					$out = Str.concat($out, TokenLines.token_line(token))
+				for { kind, line, column, before, opens } in tokens {
+					before_text = match before {
+						SameLine => "SameLine"
+						NewLine => "NewLine"
+					}
+					place_fields = [
+						line.to_str(),
+						column.to_str(),
+						before_text,
+						opens.line.to_str(),
+						opens.column.to_str(),
+					]
+					fields = TokenLines.kind_fields(kind).concat(place_fields)
+					$out = Str.concat($out, "token\t${Str.join_with(fields, "\t")}\n")
 				}
 				$out
 			}
@@ -62,25 +74,7 @@ TokenLines :: [].{
 	## A fault's line: `fault`, its line, its column and its why, as it is.
 	fault_line : Lexer.Fault -> Str
 	fault_line = |{ why, line, column }| {
-		fields = ["fault", line.to_str(), column.to_str(), TokenLines.escaped(why)]
-		"${Str.join_with(fields, "\t")}\n"
-	}
-
-	token_line : Lexer.Token -> Str
-	token_line = |{ kind, line, column, before, opens }| {
-		fields = List.concat(
-			["token"],
-			List.concat(
-				TokenLines.kind_fields(kind),
-				[
-					line.to_str(),
-					column.to_str(),
-					TokenLines.break_text(before),
-					opens.line.to_str(),
-					opens.column.to_str(),
-				],
-			),
-		)
+		fields = ["fault", line.to_str(), column.to_str(), TokenLines.escaped_text(why)]
 		"${Str.join_with(fields, "\t")}\n"
 	}
 
@@ -91,13 +85,13 @@ TokenLines :: [].{
 			TokenLines.f64_bits(value),
 			TokenLines.spelling_text(spelling),
 		]
-		Text(text) => ["Text", TokenLines.escaped(text)]
-		Name(text) => ["Name", TokenLines.escaped(text)]
-		Punct(text) => ["Punct", TokenLines.escaped(text)]
-		TemplateWhole(text) => ["TemplateWhole", TokenLines.escaped(text)]
-		TemplateHead(text) => ["TemplateHead", TokenLines.escaped(text)]
-		TemplateMiddle(text) => ["TemplateMiddle", TokenLines.escaped(text)]
-		TemplateTail(text) => ["TemplateTail", TokenLines.escaped(text)]
+		Text(text) => ["Text", TokenLines.escaped_text(text)]
+		Name(text) => ["Name", TokenLines.escaped_text(text)]
+		Punct(text) => ["Punct", TokenLines.escaped_text(text)]
+		TemplateWhole(text) => ["TemplateWhole", TokenLines.escaped_text(text)]
+		TemplateHead(text) => ["TemplateHead", TokenLines.escaped_text(text)]
+		TemplateMiddle(text) => ["TemplateMiddle", TokenLines.escaped_text(text)]
+		TemplateTail(text) => ["TemplateTail", TokenLines.escaped_text(text)]
 		End => ["End"]
 	}
 
@@ -105,12 +99,6 @@ TokenLines :: [].{
 	spelling_text = |spelling| match spelling {
 		Integer => "Integer"
 		Decimal => "Decimal"
-	}
-
-	break_text : Lexer.Break -> Str
-	break_text = |before| match before {
-		SameLine => "SameLine"
-		NewLine => "NewLine"
 	}
 
 	## An F64's 64 bits as 16 lowercase hex digits, most significant first.
@@ -127,20 +115,20 @@ TokenLines :: [].{
 
 	## The ASCII byte of a hex digit, 0 to 15, lowercase.
 	hex_digit : U8 -> U8
-	hex_digit = |n| if n < 10 {
-		'0' + n
+	hex_digit = |digit| if digit < 10 {
+		'0' + digit
 	} else {
-		'a' + n - 10
+		'a' + digit - 10
 	}
 
 	## A string with the escapes of the format above.
-	escaped : Str -> Str
-	escaped = |text| {
+	escaped_text : Str -> Str
+	escaped_text = |text| {
 		var $out = []
 		for byte in text.to_utf8() {
 			$out = List.concat($out, TokenLines.escaped_byte(byte))
 		}
-		Str.from_utf8($out) ?? crash "TokenLines.escaped: only ASCII bytes are replaced"
+		Str.from_utf8($out) ?? crash "TokenLines.escaped_text: only ASCII bytes are replaced"
 	}
 
 	escaped_byte : U8 -> List(U8)
@@ -164,5 +152,16 @@ TokenLines :: [].{
 	}
 }
 
+## An F64 is printed as its bits: 1.0 is 0x3ff0000000000000.
 expect TokenLines.f64_bits(1.0) == "3ff0000000000000"
-expect TokenLines.escaped("a\tb\nc\\d\r") == "a\\tb\\nc\\\\d\\x0d"
+
+## A string's tab, newline, backslash and carriage return are escaped.
+expect TokenLines.escaped_text("a\tb\nc\\d\r") == "a\\tb\\nc\\\\d\\x0d"
+
+## A text's tokens, a template's pieces among them, and a lexer's fault.
+expect {
+	tokens = TokenLines.lines_of("`a\${b}`")
+	head = "token\tTemplateHead\ta\t1\t1\tNewLine\t1\t3\n"
+	fault = TokenLines.lines_of("\"open")
+	tokens.contains(head) and fault == "kava-tokens 1\nfault\t1\t1\ta string that never ends\n"
+}
