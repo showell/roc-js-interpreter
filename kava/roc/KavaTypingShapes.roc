@@ -160,7 +160,8 @@ KavaTypingShapes :: [].{
 	## rule; every kava place that asks reads it.
 	is_integer_literal : F64, Lexer.Spelling -> Bool
 	is_integer_literal = |value, spelling| {
-		is_safe = value <= 9007199254740991.0 and value >= -9007199254740991.0
+		safe = KavaTypes.safe_integer_range
+		is_safe = value <= safe.high.to_f64() and value >= safe.low.to_f64()
 		spelling == Integer and is_safe
 	}
 

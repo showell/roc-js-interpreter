@@ -1394,11 +1394,9 @@ KavaTypingExpressions :: [].{
 					# A literal past 2^53 in size, beside an integer: no integer type
 					# holds it (a double that large is a whole number), so it is out
 					# of range, as a literal elsewhere is.
+					safe = KavaTypes.safe_integer_range
 					is_past = |code| match code {
-						Number(
-							value,
-							_,
-						) => value > 9007199254740991.0 or value < -9007199254740991.0
+						Number(value, _) => value > safe.high.to_f64() or value < safe.low.to_f64()
 						_ => False
 					}
 					out_of_range = match (

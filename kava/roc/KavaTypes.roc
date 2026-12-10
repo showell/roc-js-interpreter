@@ -220,13 +220,19 @@ KavaTypes :: [].{
 		)
 	}
 
+	## **EVERY SAFE INTEGER, ITS ONE HOME**: an `i64`'s range, ±(2^53 - 1),
+	## the whole numbers a double holds exactly with both neighbors. Every
+	## place in kava, js-x86 and js-to-wasm that knows the range reads it here.
+	safe_integer_range : { low : I64, high : I64 }
+	safe_integer_range = { low: -9007199254740991, high: 9007199254740991 }
+
 	## An integer type's range: an `i32`'s, or an `i64`'s, a safe integer's
-	## (±(2^53 - 1)). It is the ranges' one home: kava's facts carry it to
-	## the backends (KavaProved's `Whole` kind and its traps' `range`).
+	## (`safe_integer_range`). It is the ranges' one home: kava's facts carry
+	## it to the backends (KavaProved's `Whole` kind and its traps' `range`).
 	integer_range : [Whole32, Whole64] -> { low : I64, high : I64 }
 	integer_range = |scalar| match scalar {
 		Whole32 => { low: -2147483648, high: 2147483647 }
-		Whole64 => { low: -9007199254740991, high: 9007199254740991 }
+		Whole64 => KavaTypes.safe_integer_range
 	}
 
 	named_shape : Str -> KavaTypes.Shape

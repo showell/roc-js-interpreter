@@ -20,6 +20,7 @@ import KavaReader
 import KavaRules
 import KavaState
 import KavaTokens
+import KavaTypes
 import KavaTyping
 import KavaTypingProved
 
@@ -413,7 +414,7 @@ KavaProgram :: [].{
 	## (`0 <= x`, `x > 0`), above by a constant (`x < 10`, a top-level
 	## `const`), and both (`&&`), which leaves `y` alone.
 	expect {
-		safe = 9007199254740991
+		safe = KavaTypes.safe_integer_range.high
 		ranges = |clause| KavaProgram.required_ranges_of_clause(clause)
 		ranges("0 <= x") == [("x", { low: 0, high: safe })]
 			and ranges("x > 0") == [("x", { low: 1, high: safe })]
