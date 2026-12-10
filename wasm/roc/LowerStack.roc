@@ -6,6 +6,7 @@
 ## holds.
 
 import js.Bytecode
+import kava.KavaTypes
 import Strings
 import Wasm
 import LowerTypes
@@ -707,7 +708,10 @@ changed_slot = |context, { low, slot }| match written_use(context, slot) {
 	Constant(_) | Captured => Err("a variable a closure captures")
 }
 
-## Whether an integer is within 2^53 - 1 of 0, where a double holds every
-## integer exactly.
+## Whether an integer is a safe integer (KavaTypes' `safe_integer_range`),
+## where a double holds every integer exactly.
 is_exact : I64 -> Bool
-is_exact = |whole| whole >= -9007199254740991 and whole <= 9007199254740991
+is_exact = |whole| {
+	safe = KavaTypes.safe_integer_range
+	whole >= safe.low and whole <= safe.high
+}

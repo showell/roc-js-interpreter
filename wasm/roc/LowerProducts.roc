@@ -11,6 +11,7 @@ import LowerTypes
 import LowerStack
 import LowerLoops
 import LowerTraps
+import kava.KavaTypes
 
 ## The lowering's types, each in its one home, LowerTypes.roc.
 Context : LowerTypes.Context
@@ -191,8 +192,8 @@ product_range = |left, right| {
 	first = left.low.to_i128() * right.low.to_i128()
 	least = corners.fold(first, |so_far, corner| I128.min(so_far, corner))
 	most = corners.fold(first, |so_far, corner| I128.max(so_far, corner))
-	limit = 9007199254740991
-	if least >= 0 - limit and most <= limit {
+	safe = KavaTypes.safe_integer_range
+	if least >= safe.low.to_i128() and most <= safe.high.to_i128() {
 		Ok({ low: least.to_i64_wrap(), high: most.to_i64_wrap() })
 	} else {
 		Err(Unbounded)

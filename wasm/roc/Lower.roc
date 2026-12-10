@@ -218,7 +218,7 @@ Lower :: [].{
 			# shape's one home): a whole number from 0 below 2^53.
 			counted = |index|
 				CountedWalks.counted_places(LowerTypes.item_at(facts.program.codes, index)).map(
-					|slot| { slot, range: { low: 0, high: 9007199254740991 } },
+					|slot| { slot, range: { low: 0, high: KavaTypes.safe_integer_range.high } },
 				)
 			whole_locals = declared.map_with_index(
 				|wholes, index| List.join([wholes, inlined(index), counted(index)]),
