@@ -1,4 +1,4 @@
-lowering plain: rule number-items refused (the program, instruction 281: an array of numbers may escape here): 2 passes, 4 walks (3 walked, 1 kept, 0 trailed, 0 carried)
+lowering plain: rule number-items refused (the program, instruction 283: an array of numbers may escape here): 2 passes, 4 walks (3 walked, 1 kept, 0 trailed, 0 carried)
 lowering plain: rule any-items kept: 2 passes, 4 walks (1 walked, 2 kept, 1 trailed, 0 carried)
 versioning: no loops
 total: 1 setups, 2 runs, 4 passes, 8 walks (4 walked, 3 kept, 1 trailed, 0 carried)
