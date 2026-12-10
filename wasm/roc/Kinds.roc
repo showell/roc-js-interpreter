@@ -77,9 +77,10 @@ Kinds :: [].{
 		inlined_parameters : List(LoweringBasics.InlinedParameter),
 	}
 
-	## Which walks a program's facts count: those certainly not of an array
-	## left as they were, under kava's `proved` (CountedWalks'
-	## `counted_array_walks`), or none.
+	## Which walks a program's facts count. `Counted(proved)`: every walk
+	## CountedWalks' `counted_array_walks` counts under kava's `proved`, which
+	## leaves a walk certainly not of an array as it was. `Uncounted`: none,
+	## the program js-x86 lowers when the counted one is refused.
 	Walks : [Counted(LoweringBasics.Proved), Uncounted]
 
 	## The facts of a compiled program (the header), its walks counted under

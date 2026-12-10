@@ -1718,8 +1718,9 @@ allocating_codes : Str -> List(U64)
 allocating_codes = |src| {
 	tree = Parser.program_of(src, Core) ?? crash "Lower.allocating_codes: a program that parses"
 	program = Compile.program(tree) ?? crash "Lower.allocating_codes: a program that compiles"
-	proved = LoweringBasics.unannotated
-	facts = Kinds.facts_of(program, proved) ?? crash "Lower.allocating_codes: a program's facts"
+	facts =
+		Kinds.facts_of(program, LoweringBasics.unannotated)
+			?? crash "Lower.allocating_codes: a program's facts"
 	top_scope = scope_size(tree)
 	made = program_module(
 		facts,

@@ -39,12 +39,12 @@
 ## (`counted_array_walks`, the one entry, js-x86's and js-to-wasm's), so its
 ## refusal below costs no second lowering. For any other walk the lowering
 ## takes the counted program first and the program as it was when that one
-## is refused (Lowering's `program_lowering_with`), and it refuses a counted walk
-## whose walked value isn't known to be an array or a string, which
-## `IterStart` makes an array (`is_counted_start`). That refusal under the last rule for arrays
-## of numbers, whose arrays are all one kind, ends every counted lowering
-## at once (Lowering's `inlined_lowering`), so the program is lowered once
-## more, with no walk counted. So a walk of anything else is lowered as it
+## is refused (Lowering's `program_lowering_with`), and it refuses a
+## counted walk whose walked value isn't known to be an array or a string,
+## which `IterStart` makes an array (`is_counted_start`). That refusal under
+## the last rule for arrays of numbers, whose arrays are all one kind, ends
+## every counted lowering at once (Lowering's `inlined_lowering`), so the
+## program is lowered once more, with no walk counted. So a walk of anything else is lowered as it
 ## was, and counting never refuses a program. x86/tests/counted-walks.kava
 ## holds walks that push, shorten and hold `undefined` to node.
 import js.Ast
