@@ -1488,55 +1488,43 @@ laid_lowering = |compiled, { flip, limits, proved }| {
 	counted = CountedWalks.counted_array_walks(threaded, proved)
 	var $earlier = []
 	if counted.walks > 0 {
-		tried = inlined_lowering(
-			counted.program,
-			{
-				flip,
-				limits,
-				proved,
-				recount: True,
-				earlier_attempts: [],
-				steps: [Counted],
-			},
-		)
-		match tried.answer {
+		match inlined_lowering(counted.program, { flip, limits, proved, recount: True, steps: [Counted] }) {
 			Ok(lowered) => return Ok(lowered)
-			Err(Uncountable) => return as_refused(
-				inlined_lowering(
-					threaded,
-					{
-						flip,
-						limits,
-						proved,
-						recount: False,
-						earlier_attempts: tried.attempts,
-						steps: [],
-					},
-				).answer,
-			)
-			Err(Refused(_)) => {
-				$earlier = tried.attempts
-			}
+			Err(Unlowered(unlowered)) =>
+				match unlowered.refusal {
+					Uncountable => return lowered_after(
+						inlined_lowering(threaded, { flip, limits, proved, recount: False, steps: [] }),
+						unlowered.attempts,
+					)
+					Refused(_) => {
+						$earlier = unlowered.attempts
+					}
+				}
 		}
 	}
-	as_refused(
-		inlined_lowering(
-			threaded,
-			{
-				flip,
-				limits,
-				proved,
-				recount: True,
-				earlier_attempts: $earlier,
-				steps: [],
-			},
-		).answer,
+	lowered_after(
+		inlined_lowering(threaded, { flip, limits, proved, recount: True, steps: [] }),
+		$earlier,
 	)
 }
 
-## A lowering's answer with an `Uncountable` a refusal (`as_refusal`).
-as_refused : Try(Tried, [Refused(Str), Uncountable]) -> Try(Tried, [Refused(Str)])
-as_refused = |answer| answer.map_err(as_refusal)
+## A lowering's answer after the `earlier` lowerings tried, which come first
+## in its work, or its refusal (`as_refusal`).
+lowered_after : Try(Tried, [Unlowered(Unlowered)]), List(LoweringWork.Attempt) -> Try(Tried, [Refused(Str)])
+lowered_after = |answer, earlier|
+	match answer {
+		Ok(tried) => Ok({ ..tried, work: { ..tried.work, attempts: earlier.concat(tried.work.attempts) } })
+		Err(Unlowered(unlowered)) => Err(as_refusal(unlowered.refusal))
+	}
+
+## **AN ATTEMPT LIST'S ONE HOME ON A REFUSAL**: a lowering refused, as
+## `Refused` or `Uncountable` (`inlined_lowering`'s), with every lowering
+## it tried (LoweringWork). A lowering that lowers holds its own in its
+## `Tried`'s work, and nowhere else.
+Unlowered : {
+	refusal : [Refused(Str), Uncountable],
+	attempts : List(LoweringWork.Attempt),
+}
 
 ## **AN `Uncountable`'S REFUSAL, ITS ONE HOME**: of a lowering whose walks
 ## were not counted, so it holds none, a counted walk's words
@@ -1562,34 +1550,20 @@ as_refusal = |refusal|
 ## inlined program, whose walks are the ones counted before inlining, which
 ## may not hold that one.
 ##
-## `attempts` is every lowering tried, `earlier_attempts` first
-## (LoweringWork), and a lowering's `Tried` holds them all; `steps` is how
-## its program was made.
+## Every lowering it tries is in its `Tried`'s work, or in its refusal
+## (`Unlowered`), in order (LoweringWork); `steps` is how its program was
+## made.
 inlined_lowering : Bytecode.Program,
 {
 	flip : Bool,
 	limits : LoweringBasics.Limits,
 	proved : LoweringBasics.Proved,
 	recount : Bool,
-	earlier_attempts : List(LoweringWork.Attempt),
 	steps : List(LoweringWork.ProgramStep),
-} -> {
-	answer : Try(Tried, [Refused(Str), Uncountable]),
-	attempts : List(LoweringWork.Attempt),
-}
-inlined_lowering = |
-	threaded,
-	{
-		flip,
-		limits,
-		proved: as_given,
-		recount,
-		earlier_attempts,
-		steps,
-	},
-| {
+} -> Try(Tried, [Unlowered(Unlowered)])
+inlined_lowering = |threaded, { flip, limits, proved: as_given, recount, steps }| {
 	inlining = Inlining.inlined_program(threaded)
-	var $attempts = earlier_attempts
+	var $attempts = []
 	if inlining.sites > 0 {
 		# The inlined bodies' parameters' slots, for `inlined_integers`.
 		proved = { ..as_given, inlined_parameters: inlining.parameters }
@@ -1611,26 +1585,23 @@ inlined_lowering = |
 				)
 				$attempts = $attempts.concat(ruled.attempts)
 				match ruled.answer {
-					Ok(replaced) => return {
-						answer: Ok(
-							versions_tried(
-								replaced.program,
-								{
-									lowered: replaced.lowered,
-									inlined: {
-										sites: inlining.sites,
-										instructions: inlining.instructions,
-									},
-									inlining_remarks: replaced.remarks,
-									flip,
-									limits,
-									proved,
-									attempts: $attempts,
+					Ok(replaced) => return Ok(
+						versions_tried(
+							replaced.program,
+							{
+								lowered: replaced.lowered,
+								inlined: {
+									sites: inlining.sites,
+									instructions: inlining.instructions,
 								},
-							),
+								inlining_remarks: replaced.remarks,
+								flip,
+								limits,
+								proved,
+								attempts: $attempts,
+							},
 						),
-						attempts: $attempts,
-					}
+					)
 					Err(_) => {}
 				}
 			}
@@ -1646,33 +1617,30 @@ inlined_lowering = |
 		)
 		$attempts = $attempts.concat(ruled.attempts)
 		match ruled.answer {
-			Ok(replaced) => return {
-				answer: Ok(
-					versions_tried(
-						replaced.program,
-						{
-							lowered: replaced.lowered,
-							inlined: { sites: inlining.sites, instructions: inlining.instructions },
-							inlining_remarks: replaced.remarks,
-							flip,
-							limits,
-							proved,
-							attempts: $attempts,
-						},
-					),
+			Ok(replaced) => return Ok(
+				versions_tried(
+					replaced.program,
+					{
+						lowered: replaced.lowered,
+						inlined: { sites: inlining.sites, instructions: inlining.instructions },
+						inlining_remarks: replaced.remarks,
+						flip,
+						limits,
+						proved,
+						attempts: $attempts,
+					},
 				),
-				attempts: $attempts,
-			}
-			Err(Uncountable) => return { answer: Err(Uncountable), attempts: $attempts }
+			)
+			Err(Uncountable) => return Err(Unlowered({ refusal: Uncountable, attempts: $attempts }))
 			Err(Refused(_)) => {}
 		}
 	}
 	proved = as_given
 	ruled = replaced_rules(threaded, { limits, proved, remarks: inlining.plain_remarks, steps })
 	attempts = $attempts.concat(ruled.attempts)
-	{
-		answer: ruled.answer.map_ok(
-			|replaced| versions_tried(
+	match ruled.answer {
+		Ok(replaced) => Ok(
+			versions_tried(
 				replaced.program,
 				{
 					lowered: replaced.lowered,
@@ -1684,8 +1652,8 @@ inlined_lowering = |
 					attempts,
 				},
 			),
-		),
-		attempts,
+		)
+		Err(refusal) => Err(Unlowered({ refusal, attempts }))
 	}
 }
 
@@ -1764,7 +1732,8 @@ replaced_remarks = |remarks, placed|
 ## that lowering's code when it lowers, else the program's as it was. The
 ## Inlining remarks of `program` join the lowering's, each moved where
 ## versioning placed its call (`placed_remarks`). Its work is `attempts`,
-## every lowering tried before (LoweringWork), and Versioning's.
+## every lowering its `inlined_lowering` tried before (LoweringWork; an
+## earlier one's go first, `lowered_after`), and Versioning's.
 versions_tried : Bytecode.Program,
 {
 	lowered : RulesLowered,
