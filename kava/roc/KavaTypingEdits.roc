@@ -200,6 +200,14 @@ KavaTypingEdits :: [].{
 		"  if (v >= ${safe.low.to_str()} && v <= ${safe.high.to_str()}) return v + 0;"
 	}
 
+	## `$kava_i32`'s and `$kava_to_i32`'s test, an `i32`'s range (KavaTypes'
+	## `int32_range`).
+	i32_range_test : Str
+	i32_range_test = {
+		i32 = KavaTypes.int32_range
+		"v >= ${i32.low.to_str()} && v <= ${i32.high.to_str()}"
+	}
+
 	## The functions a checked build's traps call, after the program. A trap
 	## writes its message and ends the program, exit 1: nothing catches it
 	## (general policy; a typed program has no `try`). Each helper that gives
@@ -216,7 +224,7 @@ KavaTypingEdits :: [].{
 			"  process.exit(1);",
 			"}",
 			"function $kava_i32(v, what, place) {",
-			"  if (v >= -2147483648 && v <= 2147483647) return v + 0;",
+			"  if (${KavaTypingEdits.i32_range_test}) return v + 0;",
 			"  $kava_trap(\"i32 overflow: \" + what, place);",
 			"}",
 			"function $kava_i64(v, what, place) {",
@@ -271,7 +279,7 @@ KavaTypingEdits :: [].{
 			"  return $kava_i64(Math.trunc(a / b), what, place);",
 			"}",
 			"function $kava_to_i32(v, place) {",
-			"  if (Number.isInteger(v) && v >= -2147483648 && v <= 2147483647) return v + 0;",
+			"  if (Number.isInteger(v) && ${KavaTypingEdits.i32_range_test}) return v + 0;",
 			"  $kava_trap(\"toI32 of \" + v + \" traps: no i32 holds it\", place);",
 			"}",
 			"function $kava_item(xs, i, what, place) {",

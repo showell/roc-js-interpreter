@@ -4,6 +4,7 @@
 ## `===` of strings, a template literal's parts and the unary operators.
 
 import js.Ast
+import kava.KavaTypes
 import x86.ConstantDivisor
 import x86.IntegerPower
 import x86.QuotientRange
@@ -667,10 +668,6 @@ LowerOperators :: [].{
 	}
 }
 
-## The largest double up to which every integer is exact, 2^53.
-exact_limit : F64
-exact_limit = 9007199254740992.0
-
 ## The code that leaves 1 when the number on top is truthy (neither 0, -0
 ## nor NaN), through the first scratch local.
 truthy_instructions : U64 -> List(Wasm.Instruction)
@@ -694,7 +691,7 @@ whole_instructions = |local| [
 	F64Eq,
 	LocalGet(local),
 	F64Abs,
-	F64Const(exact_limit),
+	F64Const(KavaTypes.exact_double_limit.to_f64()),
 	F64Le,
 	I32And,
 ]

@@ -349,13 +349,14 @@ KavaTypingClasses :: [].{
 			Number(value, spelling) => KavaTypingShapes.is_integer_literal(value, spelling)
 			_ => False
 		}
+		i32_high = KavaTypes.int32_range.high.to_f64()
 		fits = match (field.shape, first) {
 			(Number, Number(_, _)) => count == 1
 			(Number, Punct("-")) => count == 2
 			(
 				Whole32,
 				Number(value, _),
-			) => count == 1 and is_integer_token(first) and value <= 2147483647.0
+			) => count == 1 and is_integer_token(first) and value <= i32_high
 			(Whole32, Punct("-")) => count == 2 and is_integer_token(second)
 			(Whole64, Number(_, _)) => count == 1 and is_integer_token(first)
 			(Whole64, Punct("-")) => count == 2 and is_integer_token(second)

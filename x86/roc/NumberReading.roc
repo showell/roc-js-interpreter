@@ -24,6 +24,7 @@
 ##
 ## Each routine changes only the registers a runtime routine may (`rax`,
 ## `rcx`, `rdx`, `rsi`, `rdi`, `r8` to `r11`, `xmm0` and `xmm1`).
+import kava.KavaTypes
 import Assembly
 import Boxing
 import Emit
@@ -561,7 +562,7 @@ parse_integer_items = {
 			Emit.plus_imm(R11, 1),
 			Emit.plus_imm(Rsi, 1),
 			# At most 2^53 before a digit, so the product stays far below 2^63.
-			Emit.imm(Rcx, 9007199254740992),
+			Emit.imm(Rcx, KavaTypes.exact_double_limit),
 			Emit.cmp(Rax, Rcx),
 			Emit.jcc(A, "${start}_past"),
 			Emit.jmp("${start}_digit"),

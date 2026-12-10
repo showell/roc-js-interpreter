@@ -15,6 +15,7 @@ import js.Ast
 import js.Bytecode
 import kava.KavaProved
 import kava.KavaTypingProved
+import kava.KavaTypes
 import Assembly
 import Boxing
 import Emit
@@ -672,17 +673,17 @@ LoweringBasics :: [].{
 		Value,
 	]
 
-	## An `Integer` of 32 bits, signed (`IntegerSlots.int32_range`): what a guard proves of
+	## An `Integer` of 32 bits, signed (`KavaTypes.int32_range`): what a guard proves of
 	## a slot and an `Int32Items` array's item.
 	int32_integer : LoweringBasics.Kind
-	int32_integer = Integer(IntegerSlots.int32_range)
+	int32_integer = Integer(KavaTypes.int32_range)
 
-	## Whether a kind is an `Integer` within `IntegerSlots.int32_range`.
+	## Whether a kind is an `Integer` within `KavaTypes.int32_range`.
 	is_int32 : LoweringBasics.Kind -> Bool
 	is_int32 = |kind|
 		match kind {
 			Integer({ low, high }) => {
-				i32 = IntegerSlots.int32_range
+				i32 = KavaTypes.int32_range
 				low >= i32.low and high <= i32.high
 			}
 			_ => False
@@ -813,10 +814,11 @@ LoweringBasics :: [].{
 			_ => crash "LoweringBasics.integer_hull: two Integers"
 		}
 
-	## The most an `Integer` may hold either side of 0, 2^53: every whole number
-	## up to it is exactly a double.
+	## The most an `Integer` may hold either side of 0: the exact-double limit,
+	## 2^53 (`KavaTypes.exact_double_limit`), so every whole number up to it is
+	## exactly a double.
 	integer_limit : I64
-	integer_limit = 9007199254740992
+	integer_limit = KavaTypes.exact_double_limit
 
 	## An `Integer` of the whole range, as a loop's head widens one whose range
 	## grows on the way back.
@@ -1813,7 +1815,7 @@ signed_range : LoweringBasics.Kind -> WordRange
 signed_range = |kind|
 	match kind {
 		Integer(range) if LoweringBasics.is_int32(kind) => range
-		_ => IntegerSlots.int32_range
+		_ => KavaTypes.int32_range
 	}
 
 ## The unsigned 32-bit integers `>>>`'s first operand of this kind is made:
@@ -1844,7 +1846,7 @@ anded_range = |one, other|
 	} else if other.low >= 0 {
 		{ low: 0, high: other.high }
 	} else {
-		IntegerSlots.int32_range
+		KavaTypes.int32_range
 	}
 
 ## `|` or `^` of two ranges: two sides that can't be negative give an answer
@@ -1854,7 +1856,7 @@ united_range = |one, other|
 	if one.low >= 0 and other.low >= 0 {
 		{ low: 0, high: ones_through(I64.max(one.high, other.high)) }
 	} else {
-		IntegerSlots.int32_range
+		KavaTypes.int32_range
 	}
 
 ## The least `2^k - 1` at least `most`, at least 0: every bit up to
@@ -1879,10 +1881,10 @@ left_shifted_range = |range, count|
 			if LoweringBasics.is_int32(Integer({ low, high })) {
 				{ low, high }
 			} else {
-				IntegerSlots.int32_range
+				KavaTypes.int32_range
 			}
 		}
-		Err(Unknown) => IntegerSlots.int32_range
+		Err(Unknown) => KavaTypes.int32_range
 	}
 
 ## `>>` of a range: each end shifted by a known count (rounding down, as
@@ -2025,7 +2027,7 @@ expect {
 	unsigned = ranged(ShiftRightUnsigned)
 	signed = ranged(ShiftRight)
 	shifted = ranged(ShiftLeft)
-	i32 = IntegerSlots.int32_range
+	i32 = KavaTypes.int32_range
 	every = whole(i32.low, i32.high)
 	numbered(BitAnd)((255, 255)) == whole(0, 255)
 		and anded((0, 1000), (0, 15)) == whole(0, 15)
@@ -2053,7 +2055,7 @@ expect {
 	limit = LoweringBasics.integer_limit
 	literal = LoweringBasics.integer_of_literal
 	literal(7.0) == between(7, 7)
-		and literal(-9007199254740992.0) == between(0 - limit, 0 - limit)
+		and literal((0 - limit).to_f64()) == between(0 - limit, 0 - limit)
 		and literal(9007199254740994.0) == Err(NotInteger)
 		and literal(-0.0) == Err(NotInteger)
 		and literal(2.5) == Err(NotInteger)
@@ -2064,7 +2066,7 @@ expect {
 ## `Integer` only where its answer can't be -0, and none past ±2^53 is one.
 expect {
 	limit = LoweringBasics.integer_limit
-	i32 = IntegerSlots.int32_range
+	i32 = KavaTypes.int32_range
 	negated = |low, high, zero|
 		LoweringBasics.integer_negation({ operand: Integer({ low, high }), zero })
 	negated(1, 1, False) == between(-1, -1)

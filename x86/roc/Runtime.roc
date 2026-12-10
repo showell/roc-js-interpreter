@@ -20,6 +20,7 @@
 ## A number is written as node writes it: an integer of at most 2^53 in size
 ## by its digits, NaN, an infinity and -0 by their texts, and any other by
 ## `NumberShortest`, the shortest digits that read back as it.
+import kava.KavaTypes
 import Assembly
 import Boxing
 import X86
@@ -1874,7 +1875,7 @@ number_items = {
 			Emit.imm(R9, 1),
 			Instruction(Neg(Rcx)),
 			Emit.mark("runtime_number_size"),
-			Emit.imm(Rdx, 9007199254740992),
+			Emit.imm(Rdx, KavaTypes.exact_double_limit),
 			Emit.cmp(Rcx, Rdx),
 			Emit.jcc(A, NumberShortest.label),
 			Emit.minus_imm(Rsp, 32),

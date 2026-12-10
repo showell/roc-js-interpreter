@@ -8,6 +8,7 @@
 ## because its routines call Runtime's names, so it imports Runtime; Roc
 ## forbids an import cycle, so Runtime cannot list it in its own routines,
 ## and `RuntimeCode` puts the two together.
+import kava.KavaTypes
 import Assembly
 import Boxing
 import Emit
@@ -719,15 +720,25 @@ search_items = {
 			Instruction(Ucomisd({ left: Xmm0, right: Xmm0 })),
 			Emit.jcc(P, "runtime_index_of_started"),
 		])
-		.concat(RuntimeBuilders.double_items({ to: Xmm1, value: 9007199254740992.0 }))
+		.concat(
+			RuntimeBuilders.double_items({
+				to: Xmm1,
+				value: KavaTypes.exact_double_limit.to_f64(),
+			}),
+		)
 		.concat([
-			Emit.imm(R9, 9007199254740992),
+			Emit.imm(R9, KavaTypes.exact_double_limit),
 			Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
 			Emit.jcc(Ae, "runtime_index_of_started"),
 		])
-		.concat(RuntimeBuilders.double_items({ to: Xmm1, value: -9007199254740992.0 }))
+		.concat(
+			RuntimeBuilders.double_items({
+				to: Xmm1,
+				value: (0 - KavaTypes.exact_double_limit).to_f64(),
+			}),
+		)
 		.concat([
-			Emit.imm(R9, -9007199254740992),
+			Emit.imm(R9, 0 - KavaTypes.exact_double_limit),
 			Instruction(Ucomisd({ left: Xmm1, right: Xmm0 })),
 			Emit.jcc(Ae, "runtime_index_of_started"),
 			Instruction(Cvttsd2si({ to: R9, from: Xmm0 })),

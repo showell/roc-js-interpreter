@@ -226,12 +226,27 @@ KavaTypes :: [].{
 	safe_integer_range : { low : I64, high : I64 }
 	safe_integer_range = { low: -9007199254740991, high: 9007199254740991 }
 
-	## An integer type's range: an `i32`'s, or an `i64`'s, a safe integer's
-	## (`safe_integer_range`). It is the ranges' one home: kava's facts carry
-	## it to the backends (KavaProved's `Whole` kind and its traps' `range`).
+	## **THE EXACT-DOUBLE LIMIT, ITS ONE HOME**: 2^53, the first integer a
+	## double can't step past exactly (2^53 + 1 is no double). It is one past
+	## `safe_integer_range`'s high, a different fact: an integer's size held
+	## to it stays exact in a double. Every place in js-x86 and js-to-wasm
+	## that bounds an integer by it reads it here, the immediates their
+	## runtimes emit too.
+	exact_double_limit : I64
+	exact_double_limit = 9007199254740992
+
+	## **EVERY SIGNED 32-BIT INTEGER, ITS ONE HOME**: an `i32`'s range,
+	## -2^31 to 2^31 - 1. Every place in kava, js-x86 and js-to-wasm that
+	## knows the range reads it here.
+	int32_range : { low : I64, high : I64 }
+	int32_range = { low: -2147483648, high: 2147483647 }
+
+	## An integer type's range: an `i32`'s (`int32_range`), or an `i64`'s, a
+	## safe integer's (`safe_integer_range`). kava's facts carry it to the
+	## backends (KavaProved's `Whole` kind and its traps' `range`).
 	integer_range : [Whole32, Whole64] -> { low : I64, high : I64 }
 	integer_range = |scalar| match scalar {
-		Whole32 => { low: -2147483648, high: 2147483647 }
+		Whole32 => KavaTypes.int32_range
 		Whole64 => KavaTypes.safe_integer_range
 	}
 

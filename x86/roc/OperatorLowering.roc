@@ -47,12 +47,12 @@
 import js.Ast
 import js.Bytecode
 import js.ValueRules
+import kava.KavaTypes
 import Assembly
 import Boxing
 import ConstantDivisor
 import Emit
 import IndexLowering
-import IntegerSlots
 import LoweringBasics
 import MagicDivision
 import Runtime
@@ -2513,7 +2513,7 @@ is_low_word : LoweringBasics.Kind, Try(I64, [Unknown]) -> Bool
 is_low_word = |kind, constant|
 	match (kind, constant) {
 		(_, Ok(word)) => word >= 0
-		(Integer({ low, high }), _) => low >= 0 and high <= IntegerSlots.int32_range.high
+		(Integer({ low, high }), _) => low >= 0 and high <= KavaTypes.int32_range.high
 		_ => False
 	}
 
@@ -2675,7 +2675,8 @@ known_divisor = |site, { state, checked }| {
 	} else {
 		number
 	}
-	if size >= 1.0 and size <= 9007199254740992.0 and size.div_trunc_by(1.0) == size {
+	exact_limit = KavaTypes.exact_double_limit.to_f64()
+	if size >= 1.0 and size <= exact_limit and size.div_trunc_by(1.0) == size {
 		match size.to_u64_try() {
 			Ok(whole) => Ok(whole)
 			Err(_) => Err(Unknown)

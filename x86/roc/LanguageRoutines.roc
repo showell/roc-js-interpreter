@@ -10,6 +10,7 @@
 ## `Runtime.new_error`, `Runtime.math_routine` ...), so it imports Runtime;
 ## Roc forbids an import cycle, so Runtime cannot list it in its own
 ## routines, and `RuntimeCode` puts the two together.
+import kava.KavaTypes
 import Assembly
 import Boxing
 import Emit
@@ -203,10 +204,10 @@ program_arguments_items = {
 language_items : List(Assembly.Statement)
 language_items = {
 	magnitude_held = |reg| [
-		Emit.imm(Rcx, 9007199254740992),
+		Emit.imm(Rcx, KavaTypes.exact_double_limit),
 		Emit.cmp(reg, Rcx),
 		Emit.jcc(G, "runtime_power_stop"),
-		Emit.imm(Rcx, -9007199254740992),
+		Emit.imm(Rcx, 0 - KavaTypes.exact_double_limit),
 		Emit.cmp(reg, Rcx),
 		Emit.jcc(L, "runtime_power_stop"),
 	]
