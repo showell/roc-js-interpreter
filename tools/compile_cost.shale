@@ -1,0 +1,187 @@
+-- budget: steps=1500000000 arena_bytes=600000000 read_bytes=300000000 change_bytes=200000000
+-- tools/compile_cost.shale: where js-x86's or js-to-wasm's compile of one
+-- program spends its instructions, by phase and by Roc function, named, and
+-- what js-x86's lowering threw away: the first command of a slowness chase.
+-- From the repository's root:
+--
+--   shale tools/compile_cost.shale program=x86/fib.js
+--   shale tools/compile_cost.shale program=kava/tests/wasm/fib-iterative.kava compiler=wasm
+--   shale tools/compile_cost.shale program=benchmark_races/rocco/rocco.js parts=phases,work top=20
+--
+-- - `program` is one source file; a `.kava` one is read in kava mode (the
+--   prelude's `driver_argument`), as js-x86's `kava` mode and js-to-wasm
+--   read it.
+-- - `compiler` is `x86` (js-x86, unset) or `wasm` (js-to-wasm), each this
+--   tree's dev build (the prelude's `built_roc`).
+-- - `parts` is any of `phases`, `functions` and `work`, joined by `,` (all
+--   three unset); `top` (15) is the rows each function table shows.
+--
+-- First the compile must finish (`stop=elf`, `stop=emitted`): a refusal
+-- stops the run, named, since a refused compile's counts measure the
+-- refusal. Then, each an instruction count, never a time, so the box's load
+-- can't move them:
+--
+-- - **phases**: the compile stopped after each phase (js-x86's `stop=`:
+--   start, parse, compile, lower, assemble, elf, x86/roc/JsToX86.roc's
+--   `stopped_at`; js-to-wasm's: typed, compiled, analysed, lowered,
+--   emitted, wasm/roc/JsToWasm.roc's `phase_line`), each run under
+--   cachegrind in the prelude's pinned environment (`counted_argv`), a
+--   phase's own count its run's less the run before. js-to-wasm's `lowered`
+--   compiles and analyses the program again inside the lowering, so a last
+--   line gives the lowering alone (lowered less analysed, less a compile).
+--   One run each: x86/fib.js's seven take about 20 s in all.
+-- - **functions**: the whole compile under callgrind, its rows named as the
+--   Roc source names them (tools/callgrind_names.shale, after
+--   tools/profile.shale, whose header says what to trust): the top functions
+--   by self cost (exact) with how many times each was called, and by
+--   inclusive cost (direction only: recursion folds callers into callees).
+--   Callgrind runs some 50 times as slow as the compile: about 20 s for
+--   x86/fib.js, minutes for rocco.js, several more for city. It takes a
+--   slot of the box's heavy lock.
+-- - **work** (js-x86 alone): `js-x86 "<program>" work`
+--   (x86/roc/LoweringWork.roc, x86/README.md, "The lowering's work"):
+--   each lowering tried, kept or refused, its passes and walks, and the
+--   post-passes' tries; then the prelude's `lowering_work_verdict`, the one
+--   line of what was thrown away. Instant.
+--
+-- Its files are under build:roc-js-interpreter/compile_cost/<checkout>/
+-- (cachegrind's logs, `<compiler>-<program>.cg`), never the repository; the
+-- patched copy callgrind reads is tools/callgrind_names.shale's.
+
+use("./elf_loads.shale")
+use("./callgrind_names.shale")
+
+const WHO = "tools/compile_cost.shale"
+const WANT_COUNT = "compile-cost: cachegrind counts each phase's instructions"
+const COMPILERS = {
+  x86 = {name = "js-x86", app = "x86/roc/JsToX86.roc", whole = "elf", phases = {"start", "parse", "compile", "lower", "assemble", "elf"}},
+  wasm = {name = "js-to-wasm", app = "wasm/roc/JsToWasm.roc", whole = "emitted", phases = {"typed", "compiled", "analysed", "lowered", "emitted"}},
+}
+local app_paths = {} for k in keys(COMPILERS) do push(app_paths, COMPILERS[k].app) end named_files(WHO, "COMPILERS", app_paths)
+
+-- The compiler's argv after its executable for `path`'s program, its last
+-- argument `stop=<phase>`.
+function stopped_args(compiler, path, phase)
+  local text = read(path)
+  local out = {}
+  if compiler == "wasm" then
+    out = program_argv(WHO, {"file=" .. basename(path)}, text)
+  elseif ends_with(path, ".kava") then
+    out = {"kava", "file=" .. basename(path), text}
+  else
+    out = {text}
+  end
+  push(out, "stop=" .. phase)
+  return out
+end
+
+-- The instructions of the compile stopped after `phase`, by cachegrind.
+function counted_phase(exe, compiler, path, phase, log)
+  local argv = counted_argv({"valgrind", "--tool=cachegrind", "--cache-sim=no", "--cachegrind-out-file=/dev/null", "--log-file=" .. real(dirname(log)) .. "/" .. basename(log), exe})
+  for a in stopped_args(compiler, path, phase) do push(argv, a) end
+  local r = run(argv, {timeout_ms = 1800000, tail = 3, want = WANT_COUNT, nice = 19})
+  if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": stop=" .. phase .. " under cachegrind ended " .. r.ended .. " " .. get(r, "code", -1) .. ": " .. trim(r.out)) end
+  local m = re_find(read(log), "I\\s+refs:\\s+([0-9,]+)")
+  if m == nil then fail(WHO .. ": no instruction count in " .. log) end
+  return tonumber(join(split(m.groups[1], ","), ""))
+end
+
+function phases(exe, compiler, path, dir)
+  local c = COMPILERS[compiler]
+  print("== phases (instructions; own: the run stopped after it less the run before)")
+  local rows = {}
+  local whole = {}
+  local before = 0
+  for p in c.phases do
+    local n = counted_phase(exe, compiler, path, p, dir .. "/" .. compiler .. "-" .. basename(path) .. "-" .. p .. ".log")
+    whole[p] = n
+    push(rows, {phase = p, own = n - before, whole = n})
+    before = n
+  end
+  for r in rows do r.permille = permille(r.own, before) end
+  print(table(rows, {"phase", "own", "permille", "whole"}))
+  if compiler == "wasm" then
+    print("the lowering alone (lowered less analysed, less a compile): " .. (whole.lowered - whole.analysed - (whole.compiled - whole.typed)))
+  end
+end
+
+function functions(exe, compiler, path, dir, top)
+  local cg = real(dir) .. "/" .. compiler .. "-" .. basename(path) .. ".cg"
+  local r = callgrind_run(WHO, elf_readable_copy(WHO, exe), stopped_args(compiler, path, COMPILERS[compiler].whole), cg, compiler .. " " .. basename(path), 19)
+  print("== functions (callgrind, " .. (r.cpu_ms // 1000) .. " s of CPU; " .. cg .. ")")
+  local names = roc_names(exe)
+  local self = annotate(WHO, cg, "no")
+  local incl = annotate(WHO, cg, "yes")
+  local calls = call_counts(cg, names)
+  local total = self.total
+  local unnamed = 0
+  local agg = {}
+  local specs = {}
+  for row in self.rows do
+    if starts_with(row.fn, "0x") or starts_with(row.fn, "???") then unnamed = unnamed + row.count end
+    local n = roc_name_of(row.fn, names)
+    incr(agg, n, row.count)
+    incr(specs, n)
+  end
+  print("total " .. total .. " instructions; unnamed (0x...) " .. permille(unnamed, total) .. " permille")
+  local rows = {}
+  for k in keys(agg) do push(rows, {k = k, v = agg[k]}) end
+  sort(rows, "v", "desc")
+  print("-- self (exact): permille, instructions, calls, symbols, Roc function")
+  for i = 1, top do
+    if rows[i] ~= nil then print(permille(rows[i].v, total) .. "  " .. rows[i].v .. "  " .. get(calls, rows[i].k, 0) .. "x  x" .. specs[rows[i].k] .. "  " .. rows[i].k) end
+  end
+  print("-- inclusive (direction only): permille, instructions, calls, Roc function")
+  local seen = {}
+  local listed = 0
+  for row in incl.rows do
+    local n = roc_name_of(row.fn, names)
+    -- valgrind's `(below main)` is cut at its space by the rows' pattern.
+    if listed < top and not has_key(seen, n) and not starts_with(n, "(") then
+      seen[n] = true
+      print(permille(row.count, total) .. "  " .. row.count .. "  " .. get(calls, n, 0) .. "x  " .. n)
+      listed = listed + 1
+    end
+  end
+end
+
+function work(exe, compiler, path)
+  print("== work")
+  if compiler ~= "x86" then
+    print("(js-to-wasm has no work view: x86/roc/LoweringWork.roc is js-x86's)")
+    return nil
+  end
+  local r = driver_run(exe, driver_argument(path), "work")
+  if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": js-x86 work of " .. path .. " exited " .. r.code .. ": " .. trim(sub(r.out, 1, 400))) end
+  print(trim(r.out))
+  print(lowering_work_verdict(WHO, r.out))
+end
+
+function main()
+  local path = arg("program", "")
+  if path == "" or not exists(path) then fail(WHO .. ": program= names one source file, not `" .. path .. "`") end
+  local compiler = arg("compiler", "x86")
+  if not has_key(COMPILERS, compiler) then fail(WHO .. ": compiler= is x86 or wasm, not " .. compiler) end
+  local parts = split(arg("parts", "phases,functions,work"), ",")
+  for p in parts do
+    if p ~= "phases" and p ~= "functions" and p ~= "work" then fail(WHO .. ": parts= are phases, functions and work, not " .. p) end
+  end
+  local top = arg("top", 15)
+  local c = COMPILERS[compiler]
+  local exe = built_roc(WHO, c.app, c.name, "dev")
+  local dir = "build:roc-js-interpreter/compile_cost/" .. basename(real("."))
+  mkdir(dir)
+  -- A refused compile's counts are the refusal's: it must finish first.
+  local argv = {exe}
+  for a in stopped_args(compiler, path, c.whole) do push(argv, a) end
+  local done = run(argv, {timeout_ms = driver_guard_ms(), whole = 100000, want = WANT_COUNT})
+  if done.ended ~= "exit" or done.code ~= 0 then fail(WHO .. ": " .. c.name .. " doesn't compile " .. path .. ": " .. trim(sub(done.out, 1, 400))) end
+  print(path .. ", " .. c.name .. " (dev): " .. trim(done.out))
+  for p in parts do
+    if p == "phases" then phases(exe, compiler, path, dir) end
+    if p == "functions" then functions(exe, compiler, path, dir, top) end
+    if p == "work" then work(exe, compiler, path) end
+  end
+end
+
+main()

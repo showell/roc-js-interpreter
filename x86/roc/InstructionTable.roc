@@ -1609,7 +1609,7 @@ form_index : X86.Instruction -> U64
 form_index = |instruction|
 	match instruction {
 		MovRegReg(_) => 0
-		MovRegImm({ to: _, value }) => if value >= -2147483648 and value <= 2147483647 {
+		MovRegImm({ to: _, value }) => if X86.fits_imm32(value) {
 			1
 		} else {
 			2

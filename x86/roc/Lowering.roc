@@ -1488,38 +1488,39 @@ laid_lowering = |compiled, { flip, limits, proved }| {
 	counted = CountedWalks.counted_array_walks(threaded, proved)
 	var $earlier = []
 	if counted.walks > 0 {
-		tried = inlined_lowering(
+		match inlined_lowering(
 			counted.program,
 			{
 				flip,
 				limits,
 				proved,
 				recount: True,
-				earlier_attempts: [],
 				steps: [Counted],
 			},
-		)
-		match tried.answer {
+		) {
 			Ok(lowered) => return Ok(lowered)
-			Err(Uncountable) => return as_refused(
-				inlined_lowering(
-					threaded,
-					{
-						flip,
-						limits,
-						proved,
-						recount: False,
-						earlier_attempts: tried.attempts,
-						steps: [],
-					},
-				).answer,
-			)
-			Err(Refused(_)) => {
-				$earlier = tried.attempts
-			}
+			Err(Unlowered(unlowered)) =>
+				match unlowered.refusal {
+					Uncountable => return lowered_after(
+						inlined_lowering(
+							threaded,
+							{
+								flip,
+								limits,
+								proved,
+								recount: False,
+								steps: [],
+							},
+						),
+						unlowered.attempts,
+					)
+					Refused(_) => {
+						$earlier = unlowered.attempts
+					}
+				}
 		}
 	}
-	as_refused(
+	lowered_after(
 		inlined_lowering(
 			threaded,
 			{
@@ -1527,21 +1528,43 @@ laid_lowering = |compiled, { flip, limits, proved }| {
 				limits,
 				proved,
 				recount: True,
-				earlier_attempts: $earlier,
 				steps: [],
 			},
-		).answer,
+		),
+		$earlier,
 	)
 }
 
-## A lowering's answer with an `Uncountable` (of a lowering whose walks were
-## not counted, so it holds none) a refusal.
-as_refused : Try(Tried, [Refused(Str), Uncountable]) -> Try(Tried, [Refused(Str)])
-as_refused = |answer|
+## A lowering's answer after the lowerings tried before it (`earlier_attempts`),
+## which come first in its work, or its refusal (`as_refusal`).
+lowered_after : Try(Tried, [Unlowered(Unlowered)]),
+List(LoweringWork.Attempt) -> Try(
+	Tried,
+	[Refused(Str)],
+)
+lowered_after = |answer, earlier_attempts|
 	match answer {
-		Ok(lowered) => Ok(lowered)
-		Err(Refused(why)) => Err(Refused(why))
-		Err(Uncountable) => Err(Refused(uncounted_walk_text))
+		Ok(tried) => Ok({
+			..tried,
+			work: { ..tried.work, attempts: earlier_attempts.concat(tried.work.attempts) },
+		})
+		Err(Unlowered(unlowered)) => Err(as_refusal(unlowered.refusal))
+	}
+
+## **AN ATTEMPT LIST'S ONE HOME ON A REFUSAL**: a lowering refused, as
+## `Refused` or `Uncountable` (`inlined_lowering`'s), with every lowering
+## it tried (LoweringWork). A lowering that lowers holds its own in its
+## `Tried`'s work, and nowhere else.
+Unlowered : { refusal : [Refused(Str), Uncountable], attempts : List(LoweringWork.Attempt) }
+
+## **AN `Uncountable`'S REFUSAL, ITS ONE HOME**: of a lowering whose walks
+## were not counted, so it holds none, a counted walk's words
+## (`uncounted_walk_text`); any other refusal is its own.
+as_refusal : [Refused(Str), Uncountable] -> [Refused(Str)]
+as_refusal = |refusal|
+	match refusal {
+		Refused(why) => Refused(why)
+		Uncountable => Refused(uncounted_walk_text)
 	}
 
 ## A program lowered by `program_lowering_with`'s rule after its walks are
@@ -1558,21 +1581,17 @@ as_refused = |answer|
 ## inlined program, whose walks are the ones counted before inlining, which
 ## may not hold that one.
 ##
-## `attempts` is every lowering tried, `earlier_attempts` first
-## (LoweringWork), and a lowering's `Tried` holds them all; `steps` is how
-## its program was made.
+## Every lowering it tries is in its `Tried`'s work, or in its refusal
+## (`Unlowered`), in order (LoweringWork); `steps` is how its program was
+## made.
 inlined_lowering : Bytecode.Program,
 {
 	flip : Bool,
 	limits : LoweringBasics.Limits,
 	proved : LoweringBasics.Proved,
 	recount : Bool,
-	earlier_attempts : List(LoweringWork.Attempt),
 	steps : List(LoweringWork.ProgramStep),
-} -> {
-	answer : Try(Tried, [Refused(Str), Uncountable]),
-	attempts : List(LoweringWork.Attempt),
-}
+} -> Try(Tried, [Unlowered(Unlowered)])
 inlined_lowering = |
 	threaded,
 	{
@@ -1580,12 +1599,11 @@ inlined_lowering = |
 		limits,
 		proved: as_given,
 		recount,
-		earlier_attempts,
 		steps,
 	},
 | {
 	inlining = Inlining.inlined_program(threaded)
-	var $attempts = earlier_attempts
+	var $attempts = []
 	if inlining.sites > 0 {
 		# The inlined bodies' parameters' slots, for `inlined_integers`.
 		proved = { ..as_given, inlined_parameters: inlining.parameters }
@@ -1607,26 +1625,23 @@ inlined_lowering = |
 				)
 				$attempts = $attempts.concat(ruled.attempts)
 				match ruled.answer {
-					Ok(replaced) => return {
-						answer: Ok(
-							versions_tried(
-								replaced.program,
-								{
-									lowered: replaced.lowered,
-									inlined: {
-										sites: inlining.sites,
-										instructions: inlining.instructions,
-									},
-									inlining_remarks: replaced.remarks,
-									flip,
-									limits,
-									proved,
-									attempts: $attempts,
+					Ok(replaced) => return Ok(
+						versions_tried(
+							replaced.program,
+							{
+								lowered: replaced.lowered,
+								inlined: {
+									sites: inlining.sites,
+									instructions: inlining.instructions,
 								},
-							),
+								inlining_remarks: replaced.remarks,
+								flip,
+								limits,
+								proved,
+								attempts: $attempts,
+							},
 						),
-						attempts: $attempts,
-					}
+					)
 					Err(_) => {}
 				}
 			}
@@ -1642,33 +1657,30 @@ inlined_lowering = |
 		)
 		$attempts = $attempts.concat(ruled.attempts)
 		match ruled.answer {
-			Ok(replaced) => return {
-				answer: Ok(
-					versions_tried(
-						replaced.program,
-						{
-							lowered: replaced.lowered,
-							inlined: { sites: inlining.sites, instructions: inlining.instructions },
-							inlining_remarks: replaced.remarks,
-							flip,
-							limits,
-							proved,
-							attempts: $attempts,
-						},
-					),
+			Ok(replaced) => return Ok(
+				versions_tried(
+					replaced.program,
+					{
+						lowered: replaced.lowered,
+						inlined: { sites: inlining.sites, instructions: inlining.instructions },
+						inlining_remarks: replaced.remarks,
+						flip,
+						limits,
+						proved,
+						attempts: $attempts,
+					},
 				),
-				attempts: $attempts,
-			}
-			Err(Uncountable) => return { answer: Err(Uncountable), attempts: $attempts }
+			)
+			Err(Uncountable) => return Err(Unlowered({ refusal: Uncountable, attempts: $attempts }))
 			Err(Refused(_)) => {}
 		}
 	}
 	proved = as_given
 	ruled = replaced_rules(threaded, { limits, proved, remarks: inlining.plain_remarks, steps })
 	attempts = $attempts.concat(ruled.attempts)
-	{
-		answer: ruled.answer.map_ok(
-			|replaced| versions_tried(
+	match ruled.answer {
+		Ok(replaced) => Ok(
+			versions_tried(
 				replaced.program,
 				{
 					lowered: replaced.lowered,
@@ -1680,8 +1692,8 @@ inlined_lowering = |
 					attempts,
 				},
 			),
-		),
-		attempts,
+		)
+		Err(refusal) => Err(Unlowered({ refusal, attempts }))
 	}
 }
 
@@ -1760,7 +1772,8 @@ replaced_remarks = |remarks, placed|
 ## that lowering's code when it lowers, else the program's as it was. The
 ## Inlining remarks of `program` join the lowering's, each moved where
 ## versioning placed its call (`placed_remarks`). Its work is `attempts`,
-## every lowering tried before (LoweringWork), and Versioning's.
+## every lowering its `inlined_lowering` tried before (LoweringWork), and
+## Versioning's; `lowered_after` puts an earlier lowering's attempts first.
 versions_tried : Bytecode.Program,
 {
 	lowered : RulesLowered,
@@ -2015,8 +2028,7 @@ items_with_numbers = |program, { arrays, versions }| {
 		},
 	).answer {
 		Ok(lowered) => Ok({ statements: finished_code(lowered.unposted).statements })
-		Err(Refused(why)) => Err(Refused(why))
-		Err(Uncountable) => Err(Refused(uncounted_walk_text))
+		Err(refusal) => Err(as_refusal(refusal))
 	}
 }
 
@@ -2230,7 +2242,7 @@ Halt : [Refused(Str), UncountedWalk({ named : Str, at : U64 })]
 ## Each pass's kinds and each code's walk under them, by the pass, of the
 ## rule `rules_items` tried before. **A CODE WITH NO ARRAY LITERAL READS NO
 ## RULE:** a walk reads the rule for arrays of numbers only at a `MakeArray`
-## of its own code (`literal_array_kind`) and at a number literal that such
+## of its own code (`boxed_literal_kind`) and at a number literal that such
 ## a `MakeArray` takes (`integer_literal`), and all else it reads but the
 ## passes' kinds is the program's (`Setup`), the same under every rule. So
 ## such a code's walk at a pass of the next rule is its walk at the same pass
@@ -5243,7 +5255,7 @@ guard_items = |site, { state, guard, demoted }| {
 			)
 			$slots = $slots.set(
 				to,
-				Ready(int32_integer),
+				Ready(LoweringBasics.int32_integer),
 			) ?? crash "Lowering.guard_items: a fast slot"
 		} else {
 			copy = copied({ from, to, kind })
@@ -5773,10 +5785,6 @@ keeps_element_kinds = |instruction, before|
 		_ => False
 	}
 
-## An `Integer` of 32 bits, signed: what a guard proves of a slot.
-int32_integer : LoweringBasics.Kind
-int32_integer = Integer({ low: -2147483648, high: 2147483647 })
-
 ## The value or number at `from` tested for a whole number of 32 bits, not
 ## -0, and stored at `to` as the integer it is; a jump to `failed` when it
 ## isn't one. The double made back from its 32-bit integer has its bits only
@@ -6215,7 +6223,7 @@ remainder_outcome = |dividend, divisor|
 				Ok(Missed(DividendSigned))
 			} else if !is_power_way(ConstantDivisor.way_of(size)) {
 				Ok(Missed(NotPowerOfTwo))
-			} else if size > 2147483648 {
+			} else if !X86.fits_imm32((size - 1).to_i64_wrap()) {
 				Ok(Missed(MaskPastImmediate))
 			} else {
 				Ok(Applied(Mask))
@@ -7761,17 +7769,17 @@ integer_items_widened = |{ instruction, state, unconverted }| {
 }
 
 ## The kind an array literal makes of its items' kinds (`NUMBER-ONLY
-## ARRAYS` and `INTEGER ARRAYS` in the header): `Integers` when its items
-## were `Integer`s before they were made doubles (`unconverted`), within
-## their hull; `Numbers` when they are known numbers, or none; else `Array`.
-literal_array_kind : LoweringBasics.Site,
-{
+## ARRAYS` and `INTEGER ARRAYS` in the header) under the lowering's `rule`:
+## `Integers` within their `hull` when they were `Integer`s before they were
+## made doubles (`literal_hull`); `Numbers` when they are known numbers, or
+## none; else `Array`.
+boxed_literal_kind : {
+	hull : Try({ low : I64, high : I64 }, [NotWhole]),
+	rule : LoweringBasics.ArrayRule,
 	item_kinds : List(LoweringBasics.Kind),
-	unconverted : List(LoweringBasics.Kind),
 } -> LoweringBasics.Kind
-literal_array_kind = |site, { item_kinds, unconverted }| {
-	rule = site.context.arrays
-	match literal_hull(site, unconverted) {
+boxed_literal_kind = |{ hull, rule, item_kinds }|
+	match hull {
 		Ok({ low, high }) => Integers({ low, high, laid: Boxed })
 		Err(NotWhole) =>
 			if rule != AnyItems and item_kinds.all(|kind| kind == Number) {
@@ -7780,13 +7788,56 @@ literal_array_kind = |site, { item_kinds, unconverted }| {
 				Array(Boxed)
 			}
 	}
+
+## The kind a literal laid out raw makes (`raw_made`) in `layout`: an
+## `i64[]`'s words of whole-number literals take their `hull`.
+raw_literal_kind : ItemLayouts.ItemLayout,
+Try(
+	{ low : I64, high : I64 },
+	[NotWhole],
+) -> LoweringBasics.Kind
+raw_literal_kind = |layout, hull|
+	match (layout, hull) {
+		(Words64, Ok({ low, high })) => Integers({ low, high, laid: Words64 })
+		_ => Array(layout)
+	}
+
+## **A LITERAL KEEPS THE LAYOUT KAVA PROVES IT.** `proved_after` reads
+## MakeArray's proof, and a laid-out kind of another layout than the proof's
+## would meet it as a `Value` (`LoweringBasics.proved_top`): for each layout
+## kava proves an array literal (boxed values, or a type's on
+## ItemLayouts' `laid_out_items`), every kind the lowering lays the literal
+## out as, raw (`raw_literal_kind`) or boxed (`boxed_literal_kind`, under
+## every rule), keeps it.
+expect {
+	hulls = [Ok({ low: 0, high: 1 }), Err(NotWhole)]
+	boxed_kinds =
+		[IntegerItems, NumberItems, AnyItems].join_map(
+			|rule|
+				hulls.join_map(
+					|hull| [[Number], [Value]].map(
+						|item_kinds| boxed_literal_kind({ hull, rule, item_kinds }),
+					),
+				),
+		)
+	proofs = [Boxed].concat(ItemLayouts.laid_out_items.map(ItemLayouts.stored_layout))
+	proofs.all(
+		|layout| {
+			proved = Array(layout)
+			laid = match RawArrays.of_kind(proved) {
+				Ok(lowering) => hulls.map(|hull| raw_literal_kind(lowering.layout, hull))
+				Err(NotRaw) => boxed_kinds
+			}
+			laid.all(|kind| LoweringBasics.proved_top(kind, proved) == Err(Kept))
+		},
+	)
 }
 
 ## The hull of an array literal's items under the `IntegerItems` rule
 ## (`INTEGER ARRAYS` in the header, the one home of an array's item range),
 ## when each was an `Integer` before it was made a double (`unconverted`);
 ## `NotWhole` under any other rule or for any other items. A boxed literal
-## (`literal_array_kind`) and an `i64[]`'s words (`raw_made`) take it.
+## (`boxed_literal_kind`) and an `i64[]`'s words (`raw_made`) take it.
 literal_hull : LoweringBasics.Site,
 List(LoweringBasics.Kind) -> Try(
 	{ low : I64, high : I64 },
@@ -7820,17 +7871,12 @@ literal_element = |{ made_kind, item_kinds, unconverted }| {
 	if LoweringBasics.holds_numbers(made_kind) {
 		return Numbers
 	}
-	is_int32 = |kind|
-		match kind {
-			Integer(range) => range.low >= -2147483648 and range.high <= 2147483647
-			_ => False
-		}
 	may_be_number = |kind|
 		match kind {
 			Number | Integer(_) | Value => True
 			_ => False
 		}
-	if unconverted.all(is_int32) {
+	if unconverted.all(LoweringBasics.is_int32) {
 		Int32
 	} else if item_kinds.all(may_be_number) {
 		Found
@@ -7881,11 +7927,7 @@ raw_made :
 		unconverted : List(LoweringBasics.Kind),
 	} -> LoweringBasics.Lowered
 raw_made = |site, { lowering, state, count, unconverted }| {
-	made_kind =
-		match (lowering.layout, literal_hull(site, unconverted)) {
-			(Words64, Ok({ low, high })) => Integers({ low, high, laid: Words64 })
-			_ => Array(lowering.layout)
-		}
+	made_kind = raw_literal_kind(lowering.layout, literal_hull(site, unconverted))
 	base = state.stack_kinds.len() - count
 	LoweringBasics.falling(
 		LoweringBasics.site_items(
@@ -8427,7 +8469,11 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			base = depth - count
 			item_kinds = state.stack_kinds.drop_first(base)
 			made_of = { item_kinds, unconverted: unconverted.drop_first(base) }
-			made_kind = literal_array_kind(site, made_of)
+			made_kind = boxed_literal_kind({
+				hull: literal_hull(site, made_of.unconverted),
+				rule: site.context.arrays,
+				item_kinds,
+			})
 			# The array starts at the element kind its items hold (`Heap`'s
 			# header): known here, or found from them as the program runs.
 			Ok(
@@ -8641,8 +8687,8 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			done = LoweringBasics.inner_label(site, "done")
 			value = LoweringBasics.kind_below(state, 0)
 			int32 = match unconverted.last() {
-				Ok(Integer(range)) => range.low >= -2147483648 and range.high <= 2147483647
-				_ => False
+				Ok(kind) => LoweringBasics.is_int32(kind)
+				Err(_) => False
 			}
 			Ok({
 				statements: LoweringBasics.site_items(

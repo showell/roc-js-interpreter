@@ -173,7 +173,12 @@ Escapes :: [].{
 						)
 					Err(Unknown) => Err(Unknown)
 				}
-				places = found.to_list().sort_with(|(one, _), (other, _)| place_order(one, other))
+				places = found.to_list().sort_with(
+					|
+						(one, _),
+						(other, _),
+					| LoweringBasics.place_order(one, other),
+				)
 				places.map(
 					|(at, kind)| {
 						# A code the walk refuses: its sites escape, and no
@@ -544,7 +549,7 @@ outcome_of = |events, at| {
 			if $callees.is_empty() {
 				Local
 			} else {
-				PassedDown($callees.sort_with(place_order))
+				PassedDown($callees.sort_with(LoweringBasics.place_order))
 			}
 		}
 	}
@@ -1372,16 +1377,6 @@ step_of = |context, { at, instruction, walk }| {
 		EnterTry(_) | LeaveTry | Rethrow => Err(Unknown)
 	}
 }
-
-place_order : U64, U64 -> [Before, Same, After]
-place_order = |one, other|
-	if one < other {
-		Before
-	} else if one > other {
-		After
-	} else {
-		Same
-	}
 
 ## The program a text compiles to, with what the walk knows of it, for the
 ## expects.
