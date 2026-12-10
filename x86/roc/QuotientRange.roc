@@ -48,20 +48,20 @@ expect {
 ## An i32's quotient of any integer is tested (the near miss): -2^31 by -1
 ## is 2^31, past i32's 2^31 - 1, and an i32's dividend is no smaller here.
 expect {
-	i32 = { low: -2147483648, high: 2147483647 }
+	i32 = IntegerSlots.int32_range
 	QuotientRange.is_tested({ dividend: QuotientRange.any_integer, trap: i32 })
 }
 
 ## An i32's quotient of an i32 is tested: -2^31's size passes the high edge.
 expect {
-	i32 = { low: -2147483648, high: 2147483647 }
+	i32 = IntegerSlots.int32_range
 	QuotientRange.is_tested({ dividend: i32, trap: i32 })
 }
 
 ## An i32's quotient of a dividend above -2^31 is not: its sizes all fit.
 expect {
-	i32 = { low: -2147483648, high: 2147483647 }
-	!QuotientRange.is_tested({ dividend: { low: -2147483647, high: 2147483647 }, trap: i32 })
+	i32 = IntegerSlots.int32_range
+	!QuotientRange.is_tested({ dividend: { low: i32.low + 1, high: i32.high }, trap: i32 })
 }
 
 ## A size past 2^63 - 1 (-2^63's) is held to it.

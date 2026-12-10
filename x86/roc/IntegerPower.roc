@@ -8,6 +8,8 @@
 ## to Roc's answers, and kava's checked mode (`$kava_pow` in
 ## KavaTypingEdits.helpers) is its JavaScript twin. It is pure, and imports
 ## no backend's module, so each reads one copy.
+import IntegerSlots
+import QuotientRange
 
 IntegerPower :: [].{
 
@@ -97,7 +99,7 @@ IntegerPower :: [].{
 ## past a square it never makes (2^31 - 1 isn't a power, so (-2)^31, whose
 ## last square would be 2^32).
 expect {
-	i32 = { low: -2147483648, high: 2147483647 }
+	i32 = IntegerSlots.int32_range
 	powers = [
 		IntegerPower.power({
 			base: 2,
@@ -143,7 +145,7 @@ expect {
 	powers == [
 		Ok(1073741824),
 		Err(Overflow),
-		Ok(-2147483648),
+		Ok(i32.low),
 		Err(Overflow),
 		Ok(2147395600),
 		Ok(1),
@@ -155,7 +157,7 @@ expect {
 ## i64's checked range, 2^53 - 1 each side: 2^52 fits and 2^53 traps; and
 ## the negative exponents by base.
 expect {
-	i64 = { low: -9007199254740991, high: 9007199254740991 }
+	i64 = QuotientRange.any_integer
 	powers = [
 		IntegerPower.power({
 			base: 2,
