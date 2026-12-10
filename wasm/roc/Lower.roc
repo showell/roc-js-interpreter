@@ -242,12 +242,12 @@ Lower :: [].{
 		# `walked_facts`): a walk of a string is no array's. When that one
 		# is refused too, the counted one's refusal stands.
 		size = |facts| facts.program.codes.map(|code| code.ops.len()).sum()
-		match Kinds.facts_of(program) {
+		match Kinds.facts_of(program, proved) {
 			Ok(facts) =>
 				match made(facts) {
 					Ok(lowered) => Ok(lowered)
 					Err(why) =>
-						match Kinds.walked_facts(program, { counted: False }) {
+						match Kinds.walked_facts(program, Uncounted) {
 							Ok(plain) if size(plain) != size(facts) => made(plain).map_err(|_| why)
 							_ => Err(why)
 						}
@@ -1718,7 +1718,7 @@ allocating_codes : Str -> List(U64)
 allocating_codes = |src| {
 	tree = Parser.program_of(src, Core) ?? crash "Lower.allocating_codes: a program that parses"
 	program = Compile.program(tree) ?? crash "Lower.allocating_codes: a program that compiles"
-	facts = Kinds.facts_of(program) ?? crash "Lower.allocating_codes: a program's facts"
+	facts = Kinds.facts_of(program, LoweringBasics.unannotated) ?? crash "Lower.allocating_codes: a program's facts"
 	top_scope = scope_size(tree)
 	made = program_module(
 		facts,

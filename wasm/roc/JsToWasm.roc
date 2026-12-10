@@ -208,7 +208,7 @@ phase_line = |given, phase| {
 		"typed" => Ok("typed: ${typed.tree.statements.len().to_str()} statements")
 		"compiled" => Ok("compiled: ${codes} codes")
 		"analysed" => {
-			facts = Kinds.facts_of(program) ? |why| "refused: ${why}"
+			facts = Kinds.facts_of(program, typed.proved) ? |why| "refused: ${why}"
 			analysed = facts.program.codes.len().to_str()
 			Ok("analysed: ${analysed} codes, ${codes} compiled")
 		}

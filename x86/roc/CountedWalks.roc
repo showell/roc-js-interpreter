@@ -35,11 +35,11 @@
 ## lowering knows. A walk certainly not of an array (`may_walk_an_array`:
 ## every value it may walk an iterator a `keys`, `values` or `entries` call
 ## gives, a new Map or Set, an item read kava doesn't prove an array, or a
-## value kava proves is neither an array nor a string) is not counted in
-## js-x86's program (`counted_array_walks`), so its refusal below costs no
-## second lowering. For any other walk the lowering takes the counted
-## program first and the program as it was when that one is refused
-## (Lowering's `program_lowering_with`), and it refuses a counted walk
+## value kava proves is neither an array nor a string) is not counted
+## (`counted_array_walks`, the one entry, js-x86's and js-to-wasm's), so its
+## refusal below costs no second lowering. For any other walk the lowering
+## takes the counted program first and the program as it was when that one
+## is refused (Lowering's `program_lowering_with`), and it refuses a counted walk
 ## whose walked value isn't known to be an array or a string, which
 ## `IterStart` makes an array (`is_counted_start`). That refusal under the last rule for arrays
 ## of numbers, whose arrays are all one kind, ends every counted lowering
@@ -71,15 +71,11 @@ CountedWalks :: [].{
 		steps : List(List(U64)),
 	}
 
-	## The program with each walk whose `IterStart` sets its slot counted:
-	## wasm's (wasm/roc/Kinds.roc), which leaves no walk as it was.
-	counted_program : Bytecode.Program -> CountedWalks.Counted
-	counted_program = |program| counted_by(program, |_, _| Err(Unknown))
-
-	## js-x86's counted program: each walk whose `IterStart` sets its slot
-	## counted but one certainly not of an array (`may_walk_an_array`),
-	## whose counted lowering would be refused, `proved` kava's facts
-	## (`LoweringBasics.unannotated` for JavaScript).
+	## The counted program, js-x86's and js-to-wasm's (wasm/roc/Kinds.roc):
+	## each walk whose `IterStart` sets its slot counted but one certainly
+	## not of an array (`may_walk_an_array`), whose counted lowering would be
+	## refused, `proved` kava's facts (`LoweringBasics.unannotated` for
+	## JavaScript).
 	counted_array_walks : Bytecode.Program, LoweringBasics.Proved -> CountedWalks.Counted
 	counted_array_walks = |program, proved| {
 		known = KnownFunctions.makers_of(program).map_ok(
@@ -487,7 +483,7 @@ expect {
 	places_of = |text| {
 		tree = Parser.program_of(text, Core) ?? crash "CountedWalks: a program that parses"
 		program = Compile.program(tree) ?? crash "CountedWalks: a program that compiles"
-		counted = CountedWalks.counted_program(program)
+		counted = CountedWalks.counted_array_walks(program, LoweringBasics.unannotated)
 		code = counted.program.codes.get(counted.program.main) ?? crash "CountedWalks: main"
 		CountedWalks.counted_places(code).len()
 	}
@@ -546,7 +542,6 @@ expect {
 	proved = { ..js, kinds }
 	CountedWalks.counted_array_walks(program, js).walks == 0
 		and CountedWalks.counted_array_walks(program, proved).walks == 1
-		and CountedWalks.counted_program(program).walks == 1
 }
 
 ## Near misses of `never_arrays`: `Object.keys(o)` and `Object.values(o)`
