@@ -15,6 +15,7 @@ import js.Parser
 import SlotEffects
 import LowerTypes
 import js.InstructionSamples
+import kava.KavaTypes
 
 ## The lowering's types, each in its one home, LowerTypes.roc.
 Context : LowerTypes.Context
@@ -224,11 +225,14 @@ LowerLoops :: [].{
 		$found
 	}
 
-	## Whether a literal is whole and within 2^53 - 1, an `i64`'s.
+	## Whether a literal is whole and a safe integer, an `i64`'s
+	## (KavaTypes' `safe_integer_range`).
 	is_safe_whole : F64 -> Bool
 	is_safe_whole = |x| match x.to_i64_try() {
-		Ok(whole) =>
-			whole.to_f64() == x and whole <= 9007199254740991 and whole >= -9007199254740991
+		Ok(whole) => {
+			safe = KavaTypes.safe_integer_range
+			whole.to_f64() == x and whole <= safe.high and whole >= safe.low
+		}
 		Err(_) => False
 	}
 
@@ -503,8 +507,9 @@ expect {
 
 ## 2^53 - 1 is a safe whole literal; 2^53 and a fraction aren't.
 expect {
-	largest = LowerLoops.is_safe_whole(9007199254740991.0)
-	largest and !LowerLoops.is_safe_whole(9007199254740992.0) and !LowerLoops.is_safe_whole(0.5)
+	most = KavaTypes.safe_integer_range.high
+	largest = LowerLoops.is_safe_whole(most.to_f64())
+	largest and !LowerLoops.is_safe_whole((most + 1).to_f64()) and !LowerLoops.is_safe_whole(0.5)
 }
 
 ## `jump_targets`' fast way past the kinds that land nowhere loses nothing:

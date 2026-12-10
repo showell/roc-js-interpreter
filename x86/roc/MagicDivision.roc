@@ -16,6 +16,7 @@ import Assembly
 import ConstantDivisor
 import Emit
 import LoweringBasics
+import kava.KavaTypes
 
 MagicDivision :: [].{
 
@@ -261,7 +262,7 @@ expect {
 ## and every dividend an i64 holds near 0, at its edges, and either side of
 ## the divisor's first two multiples.
 expect {
-	most = 9007199254740991
+	most = KavaTypes.safe_integer_range.high
 	sizes = [
 		1,
 		2,

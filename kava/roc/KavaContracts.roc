@@ -181,7 +181,7 @@ KavaContracts :: [].{
 	whole64 = { low: KavaContracts.least, high: KavaContracts.most }
 
 	lengths : KavaContracts.Bounds
-	lengths = { low: 0, high: 9007199254740991 }
+	lengths = { low: 0, high: KavaTypes.safe_integer_range.high }
 
 	open_subst : KavaContracts.Subst
 	open_subst = {

@@ -10,13 +10,15 @@
 ## there and an i32's always is. It is pure, and imports no backend's
 ## module, so each reads one copy.
 import IntegerSlots
+import kava.KavaTypes
 
 QuotientRange :: [].{
 
 	## Every `Integer`'s range, both backends': a typed integer's value lies
-	## within ±(2^53 - 1), each write past it trapped.
+	## within ±(2^53 - 1) (KavaTypes' `safe_integer_range`), each write past
+	## it trapped.
 	any_integer : IntegerSlots.TypeRange
-	any_integer = { low: -9007199254740991, high: 9007199254740991 }
+	any_integer = KavaTypes.safe_integer_range
 
 	## The largest size, distance from 0, of any whole number of `range`, held
 	## to the signed 64-bit range (2^63 - 1 for -2^63): the bound on its

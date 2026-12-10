@@ -2,6 +2,7 @@
 ## (KavaTyping.roc): strip mode's plain JavaScript for kava's conversions,
 ## checked mode's trapping calls, and the helpers they call.
 import Edits
+import KavaTypes
 import KavaState
 import KavaTypingOperands
 import KavaTypingPatches
@@ -192,6 +193,13 @@ KavaTypingEdits :: [].{
 		$edits
 	}
 
+	## `$kava_i64`'s test, a safe integer's (KavaTypes' `safe_integer_range`).
+	i64_range_test : Str
+	i64_range_test = {
+		safe = KavaTypes.safe_integer_range
+		"  if (v >= ${safe.low.to_str()} && v <= ${safe.high.to_str()}) return v + 0;"
+	}
+
 	## The functions a checked build's traps call, after the program. A trap
 	## writes its message and ends the program, exit 1: nothing catches it
 	## (general policy; a typed program has no `try`). Each helper that gives
@@ -212,7 +220,7 @@ KavaTypingEdits :: [].{
 			"  $kava_trap(\"i32 overflow: \" + what, place);",
 			"}",
 			"function $kava_i64(v, what, place) {",
-			"  if (v >= -9007199254740991 && v <= 9007199254740991) return v + 0;",
+			KavaTypingEdits.i64_range_test,
 			"  $kava_trap(\"i64 overflow: \" + what, place);",
 			"}",
 			"function $kava_rem_i32(a, b, what, place) {",
