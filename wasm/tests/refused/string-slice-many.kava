@@ -1,2 +1,2 @@
-// refused: refused: `slice` of 3 arguments isn't compiled yet: only `slice` of at most two numbers is (code 0, instruction 7)
+// refused: kava: arity: `a string's slice` takes exactly 2 arguments, and is given 3: pass both ends, `slice(start, "hello".length)` (line 2, column 26)
 console.log("hello".slice(1, 2, 3));

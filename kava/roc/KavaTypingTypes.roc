@@ -214,6 +214,11 @@ KavaTypingTypes :: [].{
 		# operator's place ("" for a side that is no number literal): a
 		# refusal quotes them, never the double a literal past 2^53 rounds to.
 		power_literals : Dict(Ast.Where, { left : Str, right : Str }),
+		# Each key an object literal of the program gives a function, a
+		# class's methods among them (KavaBindings' `written_methods`): a
+		# method of that name, of a receiver of no proved type, may be the
+		# program's own, so its count isn't held by its name.
+		written_methods : Set(Str),
 	}
 
 	## Each variable's binding, set where the walk meets its declaration.

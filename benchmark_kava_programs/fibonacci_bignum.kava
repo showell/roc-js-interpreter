@@ -134,9 +134,9 @@ function race(n: i64): void {
 
   const digits: string = digitsOf(hi);
   console.log(f100 === F100 ? "F(100) is " + F100 + ", as expected" : "F(100) is " + f100 + ", not " + F100);
-  console.log("F(1000) ends " + f1000.slice(f1000.length - 12));
+  console.log("F(1000) ends " + f1000.slice(f1000.length - 12, f1000.length));
   console.log("F(" + n + "): " + digitCount(hi) + " digits");
-  console.log("first digits " + digits.slice(0, 20) + ", last digits " + digits.slice(digits.length - 20));
+  console.log("first digits " + digits.slice(0, 20) + ", last digits " + digits.slice(digits.length - 20, digits.length));
   console.log(digits);
 }
 

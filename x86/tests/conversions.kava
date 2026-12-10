@@ -9,7 +9,7 @@ s += plain;
 console.log(s);
 // valueOf alone: String, a template and join call toString, not valueOf.
 const valued = { valueOf() { return 5; } };
-console.log(String(valued), `${valued}`, [valued].join());
+console.log(String(valued), `${valued}`, [valued].join(","));
 // A class without either method.
 class Point { constructor(x) { this.x = x; } norm() { return this.x; } }
 const p = new Point(3);

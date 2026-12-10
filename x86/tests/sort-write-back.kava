@@ -51,4 +51,4 @@ big.sort((x, y) => {
   big.pop();
   return x - y;
 });
-console.log(big.length, big.slice(0, 3).join(","), big.slice(66).join(","));
+console.log(big.length, big.slice(0, 3).join(","), big.slice(66, big.length).join(","));

@@ -1,0 +1,3 @@
+// refused: arity: `an array's includes` takes exactly 1 argument, and is given 2: search from a position with a loop (line 3, column 24)
+const xs: i64[] = [1, 2, 3];
+console.log(xs.includes(1, 1));

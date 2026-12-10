@@ -40,11 +40,14 @@ function rounds(v) {
   const out = [];
   out.push(sum(st));
   flip(st, 100, 0);
-  out.push(sum(st), reader(st));
+  out.push(sum(st));
+  out.push(reader(st));
   flip(st, 3, v);
-  out.push(reader(st), st.a.length);
+  out.push(reader(st));
+  out.push(st.a.length);
   st.a.push(5);
-  out.push(st.a.indexOf(5), st.a.join(" "));
+  out.push(st.a.indexOf(5));
+  out.push(st.a.join(" "));
   return out;
 }
 

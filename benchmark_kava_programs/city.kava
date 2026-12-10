@@ -71,7 +71,7 @@ function mergeSort(items: Resident[]): Resident[] {
   if (items.length <= 1) return items;
   const middle = divTrunc(items.length, 2);
   const left = mergeSort(items.slice(0, middle));
-  const right = mergeSort(items.slice(middle));
+  const right = mergeSort(items.slice(middle, items.length));
   const merged: Resident[] = [];
   let i: i64 = 0;
   let j: i64 = 0;
@@ -79,7 +79,7 @@ function mergeSort(items: Resident[]): Resident[] {
     if (byDistrictThenAge(left[i], right[j]) <= 0) merged.push(left[i++]);
     else merged.push(right[j++]);
   }
-  return [...merged, ...left.slice(i), ...right.slice(j)];
+  return [...merged, ...left.slice(i, left.length), ...right.slice(j, right.length)];
 }
 
 // node's layout of a value's parts inside `open` and `close`, as
@@ -422,7 +422,7 @@ function day(seed: i32, talk: boolean): Day {
     const most: string[] = [];
     for (let k: i64 = 0; k < Math.min(4, ranked.length); k++) most.push(laidOut([`'${ranked[k].word}'`, `${ranked[k].count}`], "[", "]", 2));
     console.log(`most used: ${laidOut(most, "[", "]", 0)}`);
-    console.log(`${"headline:".padEnd(12)}${newsletter.slice(0, newsletter.indexOf(".") + 1)}`);
+    console.log(`${"headline:".padEnd(12, " ")}${newsletter.slice(0, newsletter.indexOf(".") + 1)}`);
   }
 
   // ── The evening's count: the lights on at each hour, 19:00 to 22:00 ──

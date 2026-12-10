@@ -4,7 +4,7 @@
 const args = process.argv;
 console.log(args.length);
 console.log(typeof args[0], typeof args[1]);
-console.log(args.slice(2));
+console.log(args.slice(2, args.length));
 console.log(Number(args[3]) + Number(args[4]), args[5] + "!");
 console.log(Number(args[6]) | 0);
 console.log(process.argv === args);

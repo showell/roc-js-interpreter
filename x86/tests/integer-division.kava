@@ -36,8 +36,12 @@ function signs() {
   const floors = [];
   const rests = [];
   for (let k = -7; k <= 7; k++) {
-    floors.push(Math.floor(k / 4), Math.floor(k / 3), Math.floor(k / width));
-    rests.push(k % 4, k % width, k % 3);
+    floors.push(Math.floor(k / 4));
+    floors.push(Math.floor(k / 3));
+    floors.push(Math.floor(k / width));
+    rests.push(k % 4);
+    rests.push(k % width);
+    rests.push(k % 3);
   }
   return [floors, rests];
 }

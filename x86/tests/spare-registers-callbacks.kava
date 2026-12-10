@@ -28,7 +28,7 @@ function walk(n) {
     items.forEach((x) => {
       seen = seen + spin(x) - x;
     });
-    const sorted = items.slice().sort((p, q) => q - p + spin(2) - 3);
+    const sorted = [...items].sort((p, q) => q - p + spin(2) - 3);
     if (sorted[0] === doubled.length + 4 && sorted.length) {
       a = a + 1;
     }

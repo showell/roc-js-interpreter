@@ -55,7 +55,7 @@ size nested_first(n) {
 
 function object_named(xs: i64[]): i64 cost linear(xs.length) {
   const { 0: a } = xs;
-  const c: i64[] = xs.slice();
+  const c: i64[] = [...xs];
   return c.length;
 }
 

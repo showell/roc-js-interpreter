@@ -37,7 +37,8 @@ function written(a) {
 
 // A push of items within the range.
 function pushed(a) {
-  a.push(a[0], a[1]);
+  a.push(a[0]);
+  a.push(a[1]);
   return a.length + a[a.length - 1];
 }
 

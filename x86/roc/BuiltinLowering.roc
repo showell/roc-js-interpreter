@@ -192,6 +192,7 @@ BuiltinLowering :: [].{
 		"lastIndexOf",
 		"shift",
 		"unshift",
+		"fill",
 	]
 
 	## KavaScript's `take(k)` (kava/LANGUAGE.md 2.10), by the receiver's tag
@@ -394,6 +395,23 @@ BuiltinLowering :: [].{
 				taking = { state, receiver, argument: argument(0) }
 				BuiltinLowering.take_items(site, taking)
 			}
+			# A number's `toString`, in a radix when one is given
+			# (`runtime_number_radix_text`).
+			("toString", 0) | ("toString", 1) if is_number_kind(receiver_kind) => {
+				texted = |_|
+					NumberTexted({
+						receiver: { kind: receiver_kind, place: receiver },
+						radix: if count == 1 {
+							Given({ kind: LoweringBasics.kind_below(state, 0), place: argument(0) })
+						} else {
+							Missing
+						},
+					})
+				planned(texted, String)
+			}
+			# A string's `toString` is the string, already in the receiver's place.
+			("toString", 0) if receiver_kind == String =>
+				Ok(LoweringBasics.falling([], after(String)))
 			(_, _) if StringMethods.method_names.contains(name) =>
 				BuiltinLowering.string_method_items(site, { state, name, count })
 			("concat", _) if receiver_kind == String =>
@@ -579,6 +597,12 @@ BuiltinLowering :: [].{
 				)
 			("lastIndexOf", 1) =>
 				planned(|_| LastIndexSought({ receiver, target: argument(0) }), Number)
+			# `fill` of one value, over the whole array: the array comes back.
+			("fill", 1) =>
+				planned(
+					|_| Filled({ receiver, filled_with: argument(0) }),
+					LoweringBasics.kept_receiver_kind(receiver_kind),
+				)
 			_ => {
 				given = LoweringBasics.count_text(count, "argument")
 				LoweringBasics.refusal(site, "`${name}` with ${given} is not compiled yet")
@@ -1675,6 +1699,13 @@ BuiltinPlan : [
 	## `lastIndexOf` of `target`.
 	LastIndexSought({ receiver : X86.Mem, target : X86.Mem }),
 
+	## `fill` of the value at `filled_with` over the whole array.
+	Filled({ receiver : X86.Mem, filled_with : X86.Mem }),
+
+	## A number's `toString`, in `radix` when one is given: the number's
+	## text or its digits in that radix, a string, in the receiver's place.
+	NumberTexted({ receiver : CheckedNumber, radix : [Given(CheckedNumber), Missing] }),
+
 	## The program's arguments, an array made once (Runtime's
 	## `program_arguments`), at a place.
 	ArgumentsRead(X86.Mem),
@@ -1823,6 +1854,14 @@ argument_item = |register, argument|
 	match argument {
 		Given(place) => Emit.load(register, place)
 		Missing => Emit.imm(register, Boxing.undefined_bits)
+	}
+
+## Whether a kind is a number's: a double's or an `Integer`'s.
+is_number_kind : LoweringBasics.Kind -> Bool
+is_number_kind = |kind|
+	match kind {
+		Number | Integer(_) => True
+		_ => False
 	}
 
 ## The statements that carry out a builtin plan at a site.
@@ -2207,6 +2246,33 @@ builtin_plan_items = |plan|
 			Emit.call(Runtime.last_index_of),
 			Emit.store(receiver, Rax),
 		]
+		Filled({ receiver, filled_with }) => [
+			Emit.load(Rdi, receiver),
+			Emit.load(Rsi, filled_with),
+			Emit.call(Runtime.fill),
+			Emit.store(receiver, Rax),
+		]
+		# An `Integer` made the double it is first, in its place.
+		NumberTexted({ receiver, radix }) => {
+			as_double = |number|
+				if LoweringBasics.is_integer(number.kind) {
+					LoweringBasics.integer_converted_items(number.place)
+				} else {
+					[]
+				}
+			radix_items = match radix {
+				Given(given) => as_double(given).append(Emit.load(Rsi, given.place))
+				Missing => [Emit.imm(Rsi, Boxing.undefined_bits)]
+			}
+			[
+				as_double(receiver),
+				radix_items,
+				[Emit.load(Rax, receiver.place), Emit.call(Runtime.radix_text)],
+				RuntimeBuilders.boxed_string_items,
+				[Emit.store(receiver.place, Rax)],
+			]
+				.join()
+		}
 		StringConcatenated({ receiver, pieces }) =>
 			pieces.join_map(
 				|piece| [

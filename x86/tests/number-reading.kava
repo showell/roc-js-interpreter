@@ -13,7 +13,7 @@ const texts = [
 for (const t of texts) {
   console.log("[" + t + "]", Number(t), isNaN(t));
 }
-console.log(Number(), Number(true), Number(false), Number(null), Number(undefined));
+console.log(Number(true), Number(false), Number(null), Number(undefined));
 console.log(Number(5), Number(-2.5), Number(NaN), Number("17") + 1);
 console.log(isNaN(1.5), isNaN(NaN), isNaN(0 / 0), isNaN(undefined), isNaN(null), isNaN(true));
 console.log(isNaN("12"), isNaN(""), isNaN("x"), isNaN(7));
@@ -23,7 +23,7 @@ const ints = [
   "12.9", "1e3", "9007199254740992", "0x", "0xg", " \n 8 ", "--3",
 ];
 for (const t of ints) {
-  console.log("[" + t + "]", parseInt(t));
+  console.log("[" + t + "]", parseInt(t, 10));
 }
 console.log(parseInt("ff", 16), parseInt("0xff", 16), parseInt("0xff", 10), parseInt("z", 36));
 console.log(parseInt("Z", 36), parseInt("101", 2), parseInt("12", 1), parseInt("12", 37));

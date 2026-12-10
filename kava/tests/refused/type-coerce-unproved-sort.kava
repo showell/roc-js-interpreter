@@ -1,4 +1,4 @@
-// refused: type: `g` is sorted with no comparator, which compares each item's text, but its items have no known type: type the array where it comes from (line 4, column 21)
+// refused: arity: `an array's sort` takes exactly 1 argument, and is given 0: kava's sort wants a comparator, written at the call (line 4, column 21)
 function f(n: number): void {
   const g = [10, n, "1"];
   console.log(g.sort());

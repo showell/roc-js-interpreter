@@ -43,7 +43,7 @@ function main() {
   s = s + "!";
   console.log(n, s, literal);
   const g = grown("ab", 3000);
-  console.log(g.length, g.slice(0, 6), g.slice(-4));
+  console.log(g.length, g.slice(0, 6), g.slice(-4, g.length));
   let sum = 0;
   for (let i = 0; i < g.length; i++) sum = (sum + g.charCodeAt(i) * (i % 7)) % 1000003;
   console.log(sum);

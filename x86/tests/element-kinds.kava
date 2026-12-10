@@ -80,24 +80,33 @@ grown[1] = 2.5;
 grown[2] = "c";
 console.log(grown[1] * 4, grown[2], grown.length);
 
-// splice puts items in; sort and reverse only move them.
+// A splice takes items out of an existing int array, and pushes put a
+// double and a string into that same array, changed in place; sort and
+// reverse only move them.
 const spliced = [1, 2, 3, 4];
-const removed = spliced.splice(1, 2, 4.5, "t", 6);
+const removed = spliced.splice(1, 2);
+const last = spliced.pop();
+spliced.push(4.5);
+spliced.push("t");
+spliced.push(6);
+spliced.push(last);
 console.log(spliced[1] * 4, spliced[2], spliced.length, removed);
 const whole_splice = [1, 2, 3];
-whole_splice.splice(0, 1, 9, 8);
+whole_splice.splice(0, 1);
+whole_splice.unshift(8);
+whole_splice.unshift(9);
 console.log(whole_splice);
 const sorted = [3, 1, 2, 0.5];
 sorted.sort((a, b) => a - b);
 sorted.reverse();
 console.log(sorted[0], sorted[3] * 4);
 const texts_sorted = [3, 1, "2"];
-texts_sorted.sort();
+texts_sorted.sort((a, b) => (String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0));
 console.log(texts_sorted);
 
 // Spreads append each item, and a concat its items or itself.
 const spread = [...whole, ...[4, 5], 6.5];
-const joined = [1, 2].concat([3, "four"], 5);
+const joined = [1, 2].concat([3, "four"]).concat([5]);
 console.log(spread[5] * 4, spread.length, joined);
 
 // The arrays routines make hold any values; stores into them keep that.

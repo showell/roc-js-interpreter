@@ -9492,6 +9492,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				)
 				(Numbers, "push") | (Integers(_), "push") =>
 					Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Method(name))))
+				# A number's `toString` (BuiltinLowering's `NumberTexted`), and a
+				# string's, the string itself.
+				(Number, "toString") | (Integer(_), "toString") | (String, "toString") =>
+					Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Method(name))))
 				(held, method) if takes_raw_method(held, method) =>
 					Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Method(name))))
 				(Array(Boxed), _) if BuiltinLowering.array_methods.contains(name) =>
@@ -10140,7 +10144,7 @@ expect x86_alone_refuses("let x = Math.random(); console.log(x < 1);")
 expect x86_alone_refuses("console.log(Math.sin(1) < 1);")
 
 ## A refusal of the analysis's is both's.
-expect !x86_alone_refuses("let a = [1]; a.fill(0); console.log(a[0]);")
+expect !x86_alone_refuses("let a = [1]; a.flat(); console.log(a[0]);")
 
 ## A code's context as `items_passes` holds a taken walk's two contexts
 ## equal (`Taken`): the program's codes left out, which versioning changes,

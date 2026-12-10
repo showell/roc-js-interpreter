@@ -1076,6 +1076,7 @@ KavaTypingExpressions :: [].{
 		arguments : List(Ast.Element),
 		at : Ast.Where,
 		skip : U64,
+		receiver : KavaCoercions.Spelling,
 	} -> KavaTypingSweep.Sweep
 	builtin_called = |walk, call| KavaTypingExpressions.builtin_read(walk, call).walk
 
@@ -1087,8 +1088,9 @@ KavaTypingExpressions :: [].{
 		arguments : List(Ast.Element),
 		at : Ast.Where,
 		skip : U64,
+		receiver : KavaCoercions.Spelling,
 	} -> { walk : KavaTypingSweep.Sweep, given : List(KavaTypingTypes.Known) }
-	builtin_read = |walk, { builtin, arguments, at, skip }| {
+	builtin_read = |walk, { builtin, arguments, at, skip, receiver }| {
 		held = if !KavaTypingSweep.is_held_code(walk) {
 			Unheld
 		} else {
@@ -1097,7 +1099,19 @@ KavaTypingExpressions :: [].{
 				Err(why) => Unlisted(why)
 			}
 		}
-		var $walk = walk
+		# The count is held in every program, typed or not; the parameters'
+		# types only in typed code. `fill`'s second walk (skip 1) was counted
+		# by its first.
+		spread = KavaTypingExpressions.has_spread(arguments)
+		counted = if skip != 0 {
+			walk
+		} else {
+			match KavaCoercions.arity_fault(builtin, { count: arguments.len(), spread, receiver }) {
+				Ok({}) => walk
+				Err(why) => KavaTypingSweep.with_said_refusal(walk, { at, why })
+			}
+		}
+		var $walk = counted
 		var $given = []
 		var $index = skip
 		for argument in arguments.drop_first(skip) {
@@ -1129,6 +1143,36 @@ KavaTypingExpressions :: [].{
 			_ => $walk
 		}
 		{ walk: read, given: $given }
+	}
+
+	## Whether a call's arguments hold a spread, whose count no one can read
+	## at the call.
+	has_spread : List(Ast.Element) -> Bool
+	has_spread = |arguments| arguments.any(
+		|argument| match argument {
+			Spread(_, _) => True
+			Single(_) => False
+		},
+	)
+
+	## A call's count for a method of an array, typed or inferred, held to
+	## the array's arity. A receiver of no proved type is held by the
+	## method's name where the walk meets its call (`call`'s member), as
+	## KavaRules.arity_held holds every call of an untyped program.
+	array_counted : KavaTypingSweep.Sweep,
+	{
+		method : Str,
+		arguments : List(Ast.Element),
+		at : Ast.Where,
+		receiver : KavaCoercions.Spelling,
+	} -> KavaTypingSweep.Sweep
+	array_counted = |walk, { method, arguments, at, receiver }| {
+		spread = KavaTypingExpressions.has_spread(arguments)
+		given = { count: arguments.len(), spread, receiver }
+		match KavaCoercions.arity_fault(OfArray(method), given) {
+			Ok({}) => walk
+			Err(why) => KavaTypingSweep.with_said_refusal(walk, { at, why })
+		}
 	}
 
 	## A binary operation's type, kept by its bytecode's place: an
@@ -2259,6 +2303,7 @@ KavaTypingExpressions :: [].{
 								arguments,
 								at,
 								skip: 0,
+								receiver: Unspelled,
 							}
 							after = match slot {
 								Global(_) => KavaTypingExpressions.builtin_called(here, global)
@@ -2310,6 +2355,7 @@ KavaTypingExpressions :: [].{
 							arguments,
 							at,
 							skip: 0,
+							receiver: KavaCoercions.receiver_spelled(object),
 						},
 					)
 					Plain(Text) => KavaTypingExpressions.builtin_called(
@@ -2319,24 +2365,29 @@ KavaTypingExpressions :: [].{
 							arguments,
 							at,
 							skip: 0,
+							receiver: KavaCoercions.receiver_spelled(object),
 						},
 					)
-					# An inferred array's `join` and `sort` hold its items as a
-					# declared one's do.
+					# An inferred array's `join` holds its items as a declared
+					# one's does, and its call's count is held.
 					Plain(Items(item)) => {
 						place = MethodOf(method)
-						reached = KavaTypingExpressions.untyped_reached(
-							after,
-							{ values: arguments, place },
+						reached = KavaTypingExpressions.array_counted(
+							KavaTypingExpressions.untyped_reached(
+								after,
+								{ values: arguments, place },
+							),
+							{
+								method,
+								arguments,
+								at,
+								receiver: KavaCoercions.receiver_spelled(object),
+							},
 						)
 						match method {
 							"join" => KavaTypingArguments.item_coerced(
 								reached,
-								{ site: Joined, item, text, at },
-							)
-							"sort" if arguments.is_empty() => KavaTypingArguments.item_coerced(
-								reached,
-								{ site: Sorted, item, text, at },
+								{ item_type: item, text, at },
 							)
 							_ => reached
 						}
@@ -2350,6 +2401,7 @@ KavaTypingExpressions :: [].{
 								arguments,
 								text,
 								at,
+								receiver: KavaCoercions.receiver_spelled(object),
 							},
 						)
 					}
@@ -2413,25 +2465,36 @@ KavaTypingExpressions :: [].{
 								}
 							_ => MethodOf(method)
 						}
-						reached = KavaTypingExpressions.untyped_reached(
+						untyped = KavaTypingExpressions.untyped_reached(
 							after,
 							{ values: arguments, place },
 						)
-						# A `join` or a comparator-less `sort` of a value with no proved
-						# type converts items whose types aren't known.
+						# A receiver of no proved type is held to the method's
+						# arity by its name, the array's or the string's or the
+						# one both share, unless the program writes a method of
+						# that name, which the call may reach.
+						reached = match known {
+							Unknown(_) if !here.facts.written_methods.contains(method) => {
+								spread = KavaTypingExpressions.has_spread(arguments)
+								receiver = KavaCoercions.receiver_spelled(object)
+								given = { count: arguments.len(), spread, receiver }
+								match KavaCoercions.method_arity_fault(method, given) {
+									Ok({}) => untyped
+									Err(why) => KavaTypingSweep.with_said_refusal(
+										untyped,
+										{ at, why },
+									)
+								}
+							}
+							_ => untyped
+						}
+						# A `join` of a value with no proved type converts items whose
+						# types aren't known.
 						match method {
 							"join" => KavaTypingArguments.operands_coerced(
 								reached,
 								{
 									site: Joined,
-									operands: [(object, known)],
-									at,
-								},
-							)
-							"sort" if arguments.is_empty() => KavaTypingArguments.operands_coerced(
-								reached,
-								{
-									site: Sorted,
 									operands: [(object, known)],
 									at,
 								},
@@ -2490,6 +2553,7 @@ KavaTypingExpressions :: [].{
 		arguments : List(Ast.Element),
 		text : Str,
 		at : Ast.Where,
+		receiver : KavaCoercions.Spelling,
 	} -> (KavaTypingSweep.Sweep, KavaTypingTypes.Known)
 	array_method = |
 		given,
@@ -2499,6 +2563,7 @@ KavaTypingExpressions :: [].{
 			arguments,
 			text,
 			at,
+			receiver,
 		},
 	| {
 		walk = KavaTypingArguments.comparator_placed(given, { method, arguments, item })
@@ -2516,6 +2581,7 @@ KavaTypingExpressions :: [].{
 				arguments,
 				at,
 				skip: 0,
+				receiver,
 			},
 		)
 		items_held = if hands_over and [
@@ -2565,42 +2631,27 @@ KavaTypingExpressions :: [].{
 			},
 		)
 		match method {
+			# A stored value is held to the item type where it is stored (a record
+			# written there takes the item's type), and the call's count is held.
 			"push" => (
-				KavaTypingExpressions.hold_stores(walk, { item_type: item, arguments }),
+				KavaTypingExpressions.hold_stores(
+					KavaTypingExpressions.array_counted(walk, { method, arguments, at, receiver }),
+					{ item_type: item, arguments },
+				),
 				Declared(Whole64),
 			)
 			"unshift" => (
-				KavaTypingExpressions.hold_stores(walk, { item_type: item, arguments }),
+				KavaTypingExpressions.hold_stores(
+					KavaTypingExpressions.array_counted(walk, { method, arguments, at, receiver }),
+					{ item_type: item, arguments },
+				),
 				Declared(Whole64),
 			)
-			"fill" if arguments.is_empty() => {
-				item_name = KavaTypingShapes.name_of(item)
-				valued = "fill(<${KavaTypingShapes.articled_name(item)}>)"
-				why = Str.concat(
-					"`${text}` fills each item with `undefined`, and the ${array}'s item is ",
-					"${item_name}: give it the value, `${valued}`",
-				)
-				(
-					KavaTypingSweep.with_refusal(walked, { at, why }),
-					KavaTypingShapes.unknown(text, Refused),
-				)
-			}
-			# A spread may give `fill` no value, which fills with `undefined`.
-			"fill" if KavaTypingSyntax.is_spread_first(arguments) => {
-				valued = "fill(<${KavaTypingShapes.articled_name(item)}>)"
-				why = Str.concat(
-					"a spread can't give `fill` its value, and with none it fills each item ",
-					"with `undefined`: pass the value, `${valued}`",
-				)
-				(
-					KavaTypingSweep.with_refusal(walked, { at, why }),
-					KavaTypingShapes.unknown(text, Refused),
-				)
-			}
+			# `fill` takes exactly its value (KavaCoercions.arity_fault): with none,
+			# or a spread, its count is refused here.
 			"fill" => {
-				# Its value is the first argument; the rest are places.
 				filled = KavaTypingExpressions.hold_stores(
-					walk,
+					KavaTypingExpressions.array_counted(walk, { method, arguments, at, receiver }),
 					{ item_type: item, arguments: arguments.take_first(1) },
 				)
 				(
@@ -2611,6 +2662,7 @@ KavaTypingExpressions :: [].{
 							arguments,
 							at,
 							skip: 1,
+							receiver,
 						},
 					),
 					Declared(Items(item)),
@@ -2623,26 +2675,13 @@ KavaTypingExpressions :: [].{
 			"lastIndexOf" => (walked, Declared(Whole64))
 			"findIndex" => (walked, Declared(Whole64))
 			"join" => (
-				KavaTypingArguments.item_coerced(walked, { site: Joined, item, text, at }),
+				KavaTypingArguments.item_coerced(walked, { item_type: item, text, at }),
 				Declared(Text),
 			)
 			"slice" => (walked, Declared(Items(item)))
 			"filter" => (walked, Declared(Items(item)))
 			"reverse" => (walked, Declared(Items(item)))
-			"sort" if arguments.is_empty() => (
-				KavaTypingArguments.item_coerced(walked, { site: Sorted, item, text, at }),
-				Declared(Items(item)),
-			)
 			"sort" => (walked, Declared(Items(item)))
-			"splice" if arguments.len() > 2 => {
-				instead = "use `push` or `xs[i] = v`"
-				unproved = "by `splice`, which isn't proved yet"
-				why = "`${text}` stores into a ${array} ${unproved}: ${instead}"
-				(
-					KavaTypingSweep.with_refusal(walked, { at, why }),
-					KavaTypingShapes.unknown(text, Refused),
-				)
-			}
 			"pop" => (walked, KavaTypingShapes.unknown(text, MayBeUndefined))
 			"shift" => (walked, KavaTypingShapes.unknown(text, MayBeUndefined))
 			# A fresh copy of the same type when the items are scalars and every
@@ -2652,7 +2691,33 @@ KavaTypingExpressions :: [].{
 			# share its items.
 			"concat" => {
 				is_same_array = |known| known == Declared(Items(item))
-				if !hands_over and arguments_known.all(is_same_array) {
+				# `concat` joins two arrays: a scalar argument, which JavaScript
+				# appends as an item, is refused.
+				scalar_given = arguments_known.find_first(
+					|known| match known {
+						Declared(Items(_)) | Plain(Items(_)) => False
+						Declared(_) | Plain(_) | Literal => True
+						_ => False
+					},
+				)
+				if scalar_given.is_ok() {
+					argument_text = match arguments {
+						[Single(value)] => KavaTypingSyntax.text_of(value)
+						_ => "its argument"
+					}
+					why = Str.join_with(
+						[
+							"`${text}`: `concat` joins two arrays, ",
+							"and `${argument_text}` is no array: ",
+							"push one value with `push(v)`, or pass an array, `xs.concat([v])`",
+						],
+						"",
+					)
+					(
+						KavaTypingSweep.with_refusal(walked, { at, why }),
+						KavaTypingShapes.unknown(text, Refused),
+					)
+				} else if !hands_over and arguments_known.all(is_same_array) {
 					(walked, Declared(Items(item)))
 				} else {
 					(walked, KavaTypingShapes.unknown(text, NewUntypedArray))
@@ -3081,7 +3146,14 @@ KavaTypingExpressions :: [].{
 		text : Str,
 	} -> (KavaTypingSweep.Sweep, KavaTypingTypes.Known)
 	math_call = |here, { method, arguments, at, text }| {
-		var $walk = here
+		# The call's count is held first (KavaCoercions.arity_fault), the
+		# member's arity, `Math.max(a, b)`'s two.
+		spread = KavaTypingExpressions.has_spread(arguments)
+		counted = { count: arguments.len(), spread, receiver: Unspelled }
+		var $walk = match KavaCoercions.arity_fault(OfMath(method), counted) {
+			Ok({}) => here
+			Err(why) => KavaTypingSweep.with_said_refusal(here, { at, why })
+		}
 		var $met = Err(NoOperand)
 		var $declared = False
 		var $literals = []
@@ -3201,6 +3273,17 @@ KavaTypingExpressions :: [].{
 		}
 		if name == "wrapI32" {
 			return KavaTypingExpressions.wrap_type(walk, { arguments, at })
+		}
+		# kava's own search from a position: a string's index, or -1.
+		if name == "indexOfFrom" {
+			searched = {
+				builtin: OfGlobal(name),
+				arguments,
+				at,
+				skip: 0,
+				receiver: Unspelled,
+			}
+			return (KavaTypingExpressions.builtin_called(walk, searched), Declared(Whole64))
 		}
 		if name == "divTrunc" or name == "divFloor" {
 			rounding = if name == "divTrunc" {
