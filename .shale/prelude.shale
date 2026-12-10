@@ -568,6 +568,23 @@ function driver_argument(path)
   return read(path)
 end
 
+-- The one line that says how much of js-x86's lowering work was thrown
+-- away, from what its `work` mode printed (x86/roc/LoweringWork.roc): the
+-- refused runs' passes and walks of the totals, the walks done anew among
+-- them, and how many times the post-passes ran (more than once is a
+-- lowering tried again). x86/lowering_work.shale and tools/compile_cost.shale
+-- print it, so redone work shows as a moved count.
+function lowering_work_verdict(who, work)
+  local pattern = "([0-9]+) runs, ([0-9]+) passes, ([0-9]+) walks \\(([0-9]+) walked"
+  local total = re_find(work, "\ntotal: [0-9]+ setups, " .. pattern)
+  local refused = re_find(work, "\nrefused: " .. pattern)
+  local posts = re_find(work, "\nposts: [a-z]+ \\(([0-9]+) tries")
+  if total == nil or refused == nil or posts == nil then fail(who .. ": js-x86's work printed no `total:`, `refused:` or `posts:` line: " .. sub(work, 1, 400)) end
+  local t = total.groups
+  local r = refused.groups
+  return "thrown away: " .. r[1] .. " of " .. t[1] .. " runs, " .. r[2] .. " of " .. t[2] .. " passes, " .. r[3] .. " of " .. t[3] .. " walks (" .. r[4] .. " of " .. t[4] .. " walked anew); post-passes tried " .. posts.groups[1] .. " times"
+end
+
 -- The one place a `.kava` program becomes the JavaScript node runs: kava's
 -- strip mode (every addition taken out) of the program at `path`, written
 -- to `<name>.generated.js` under the build mount, never committed; its
