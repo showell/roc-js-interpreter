@@ -1853,7 +1853,9 @@ ways_met = |one, other|
 
 ## Two sorted lists of stores as one, sorted, each once: one merge of
 ## the two, each list walked once (every list of stores is made sorted,
-## each once, by a store or by this join).
+## each once, by a store or by this join). Equal lists, the most common
+## meeting (a loop's head met by a way that stored nothing new), are
+## their own join, with no merge.
 stores_joined : List(U64), List(U64) -> List(U64)
 stores_joined = |one, theirs|
 	if one == theirs {
@@ -1885,10 +1887,7 @@ stores_joined = |one, theirs|
 					$joined = $joined.append(other)
 					$right = $right + 1
 				}
-				(Err(_), Err(_)) => {
-					$left = one.len()
-					$right = theirs.len()
-				}
+				(Err(_), Err(_)) => crash "FrameValues.stores_joined: both lists ended"
 			}
 		}
 		$joined

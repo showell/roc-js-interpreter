@@ -254,7 +254,7 @@ Moves :: [].{
 		# What each statement writes, and of that rsi and rdi, found once for
 		# every round of the walk.
 		written = statements.map(written_by)
-		wrote = written.map(|bits| U32.bitwise_and(bits, arguments))
+		arguments_written = written.map(|bits| U32.bitwise_and(bits, arguments))
 		# Each named label starts with nothing reaching it.
 		var $at_label = Dict.empty()
 		for label in named {
@@ -321,7 +321,7 @@ Moves :: [].{
 						$falls = False
 					}
 					_ => {
-						here = wrote.get($forward) ?? crash "Moves.busy_sets: writes"
+						here = arguments_written.get($forward) ?? crash "Moves.busy_sets: writes"
 						$state = both($state, here)
 						$falls = True
 					}
@@ -331,8 +331,9 @@ Moves :: [].{
 		}
 		call_reads = $call_reads
 		# What each statement reads before it, given what is read after it,
-		# found once for every round of the backward walk: what it passes on,
-		# what it adds, or a set of its own; a jump's depends on the labels.
+		# found once for every round of the backward walk: all of it (a label),
+		# what it passes on (`PassedOn`), or a set of its own; a jump's depends
+		# on the labels.
 		reads_before = statements.map_with_index(
 			|statement, at|
 				match statement {
@@ -343,21 +344,14 @@ Moves :: [].{
 					Instruction(Div(_)) | Instruction(Idiv(_)) | Instruction(RepMovsb) =>
 						match statement {
 							Instruction(instruction) => {
-								{ reads, writes } = table_access(instruction)
-								Adds({
-									keeps: U32.bitwise_xor(writes, every_unit),
-									adds: both(reads, frame_units),
-								})
+								access = table_access(instruction)
+								PassesOn(passed_on(access))
 							}
 							_ => Passes
 						}
 					Instruction(instruction) =>
 						match register_accesses(instruction) {
-							Ok({ reads, writes }) =>
-								Adds({
-									keeps: U32.bitwise_xor(writes, every_unit),
-									adds: both(reads, frame_units),
-								})
+							Ok(access) => PassesOn(passed_on(access))
 							Err(Opaque) => Reads(every_unit)
 						}
 					CallTo(_) => Reads(call_reads.get(at) ?? every_unit)
@@ -368,7 +362,7 @@ Moves :: [].{
 			match reads_before.get(at) {
 				Ok(Passes) => after
 				Ok(Reads(bits)) => bits
-				Ok(Adds({ keeps, adds })) => both(U32.bitwise_and(after, keeps), adds)
+				Ok(PassesOn(passed)) => read_through(passed, after)
 				_ => read_before_flow(statement, { after, labels })
 			}
 		var $labels = base
@@ -566,14 +560,28 @@ is_conversion = |instruction|
 		_ => False
 	}
 
+## What an instruction does to the registers read past it, by its access:
+## it lets through those it doesn't write, and adds those it reads and the
+## frame's. The read rule's one home.
+PassedOn : { let_through : U32, added : U32 }
+
+## An access's `PassedOn`.
+passed_on : Access -> PassedOn
+passed_on = |{ reads, writes }| {
+	let_through: U32.bitwise_xor(writes, every_unit),
+	added: both(reads, frame_units),
+}
+
+## The registers read before a statement that passes on `passed`, given
+## those read after it.
+read_through : PassedOn, U32 -> U32
+read_through = |{ let_through, added }, after| both(U32.bitwise_and(after, let_through), added)
+
 ## The registers read before an instruction, given those read after it.
 read_before : X86.Instruction, U32 -> U32
 read_before = |instruction, after|
 	match register_accesses(instruction) {
-		Ok({ reads, writes }) => {
-			kept = U32.bitwise_and(after, U32.bitwise_xor(writes, every_unit))
-			both(both(kept, reads), frame_units)
-		}
+		Ok(access) => read_through(passed_on(access), after)
 		Err(Opaque) => every_unit
 	}
 

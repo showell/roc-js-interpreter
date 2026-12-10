@@ -244,7 +244,22 @@ Webs :: [].{
 				}
 			},
 		)
-		live_after = |web, at| (live_webs.get(at) ?? Set.empty()).contains(web)
+		# Only webs of `webs` are asked about: any other is a broken compile. A
+		# statement past the end has none live after it.
+		live_after = |web, at|
+			match webs.get(web) {
+				Ok(_) => (live_webs.get(at) ?? Set.empty()).contains(web)
+				Err(_) => crash "Webs.coloring: liveness asked of a web not among the webs"
+			}
+		# Each web's stores, as a set, gathered once.
+		store_sets = webs.to_list().fold(
+			Dict.empty(),
+			|found, (web, one)| found.insert(web, Set.from_list(one.stores)),
+		)
+		# Whether a web holds its register at `at`: live after it, or stored there.
+		held_at = |web, at|
+			live_after(web, at)
+				or (store_sets.get(web) ?? crash "Webs.coloring: a web's stores").contains(at)
 		# 2. Weights.
 		in_innermost = |at| innermost.any(|loop| loop.head <= at and at <= loop.back)
 		var $label_at = Dict.empty()
@@ -537,14 +552,10 @@ Webs :: [].{
 		# web's life (`busy`, Moves' walk of the statements as written).
 		bit_of = |register| U32.shl_wrap(1, X86.register_index(register))
 		free_along = |web, register| {
-			stores = Set.from_list((webs.get(web) ?? crash "Webs.coloring: a web").stores)
 			busy
 				.map_with_index(|bits, at| { bits, at })
 				.all(
-					|one| U32.bitwise_and(
-						one.bits,
-						bit_of(register),
-					) == 0 or !(live_after(web, one.at) or stores.contains(one.at)),
+					|one| U32.bitwise_and(one.bits, bit_of(register)) == 0 or !held_at(web, one.at),
 				)
 		}
 		# A web whose only clashes with an extra register come before its
@@ -557,12 +568,11 @@ Webs :: [].{
 		split_point = |web, register| {
 			stores = (webs.get(web) ?? crash "Webs.coloring: a web").stores
 			loads = (webs.get(web) ?? crash "Webs.coloring: a web").loads
-			stored = Set.from_list(stores)
 			clashes = busy
 				.map_with_index(|bits, at| { bits, at })
 				.keep_if(
 					|one| U32.bitwise_and(one.bits, bit_of(register)) != 0
-						and (live_after(web, one.at) or stored.contains(one.at)),
+						and held_at(web, one.at),
 				)
 				.map(|one| one.at)
 			# A statement's busy bits are what it writes and what is read after
@@ -744,7 +754,7 @@ Webs :: [].{
 					|one|
 						one.at >= pick.from
 							and U32.bitwise_and(one.bits, bit) != 0
-							and (live_after(pick.web, one.at) or web.stores.contains(one.at)),
+							and held_at(pick.web, one.at),
 				)
 				if busy_held {
 					crash "Webs.coloring: ${place}'s extra register is busy"
