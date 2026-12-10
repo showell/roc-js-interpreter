@@ -275,25 +275,14 @@ never_arrays = |code, proved| {
 
 ## Whether an item read without a proof may give a value a counted walk
 ## walks (`is_walked_kind`): whether the lowering's item of any value it
-## reads items of is one, as LoweringBasics' `item_read_kind` and each raw
-## layout's `item_kind` (RawArrays) say. Each is a number, a boolean or a
+## reads items of is one, as LoweringBasics' `item_read_kind` (one receiver
+## of each of its arms, its `item_read_receivers`) and each raw layout's
+## `item_kind` (RawArrays) say. Each is a number, a boolean or a
 ## `Value` now, so an item read is on `never_arrays`' list; were the
 ## lowering to learn an array's items to be arrays, it would leave it.
 item_may_be_walked : Bool
 item_may_be_walked = {
-	read = [
-		Array(Boxed),
-		Numbers,
-		Integers({
-			low: 0,
-			high: 0,
-			laid: Boxed,
-		}),
-		Int32Items,
-		String,
-		Object,
-		Value,
-	].map(LoweringBasics.item_read_kind)
+	read = LoweringBasics.item_read_receivers.map(LoweringBasics.item_read_kind)
 	raw =
 		ItemLayouts.laid_out_items
 			.map(ItemLayouts.stored_layout)
