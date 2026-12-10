@@ -661,7 +661,11 @@ LoweringBasics :: [].{
 	## share an arm.
 	item_read_receivers : List(LoweringBasics.Kind)
 	item_read_receivers = [
-		Integers({ low: 0, high: 0, laid: Boxed }),
+		Integers({
+			low: 0,
+			high: 0,
+			laid: Boxed,
+		}),
 		Int32Items,
 		Numbers,
 		Value,
@@ -2159,5 +2163,10 @@ expect {
 ## the last the `_` arm's `Value`.
 expect {
 	answers = LoweringBasics.item_read_receivers.map(LoweringBasics.item_read_kind)
-	answers == [Integer({ low: 0, high: 0 }), LoweringBasics.int32_integer, Number, Value]
+	answers == [
+		Integer({ low: 0, high: 0 }),
+		LoweringBasics.int32_integer,
+		Number,
+		Value,
+	]
 }
