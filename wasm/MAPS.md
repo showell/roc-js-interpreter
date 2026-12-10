@@ -117,7 +117,7 @@ So a Map local would be no pointer, its methods `Inert`, and a loop such as city
 - `reset_view` lists every Kind with **no `_` arm**, the allow-list habit, so a new kind can't default to `Inert`.
 - `Map(..)` and `Set(..)` are `Pointer`. `reset_code`'s `pointer_slots` gains their `Holds` forms. `MapWalk` and `MapEntry` are `Pointer` too, since they hold the Map or an entry's address.
 - `MapMethod(..)` gets a view of its own, `Collector`. `pass_walk` refuses it, `range_allocates` counts it as allocating, and a code calling one is not clean (`clean_codes`).
-- Test: `wasm/tests/map-loop-kept.js` and its port. A loop sets fresh string keys (`"k" + i`) into a Map made before it, and the Map is walked and printed after the loop. Under a wrong reset, the keys' bytes are overwritten and the output differs from node.
+- Test: `wasm/tests/map-loop-kept.kava` and its port. A loop sets fresh string keys (`"k" + i`) into a Map made before it, and the Map is walked and printed after the loop. Under a wrong reset, the keys' bytes are overwritten and the output differs from node.
 
 A later, optional allow-list (slice 5) can admit `has`, `get` and `.size` as reads, and `set`, `add` and `delete` only into a Map made in the pass (`Fresh`).
 
@@ -209,7 +209,7 @@ Following the maintainer's rule (one algorithmic module, one entry point; loweri
 **What every slice must hold:**
 
 - `shale quality_assurance/run_default_gates.shale` green at the end of the slice.
-- Each new program is a wasm/tests/<name>.js original with its typed port kava/tests/wasm/<name>.kava. wasm/programs.shale holds it to node under node and wasmtime, and kava/wasm_ports.shale holds the ports one for one.
+- Each new program is a wasm/tests/<name>.kava original (untyped; node runs its strip build) with its typed port kava/tests/wasm/<name>.kava. wasm/programs.shale holds it to node under node and wasmtime, and kava/wasm_ports.shale holds the ports one for one.
 - A trap goes in wasm/tests/traps/ with `// trap:`; a refusal goes in wasm/tests/refused/ with `// refused:`.
 - Maps.roc gets `expect`s in JsToWasm.roc's `roc test`.
 - wasm/identity.shale holds every existing module byte-identical.

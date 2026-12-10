@@ -455,7 +455,7 @@ after the run): 2,000 kept arrays grown by push to 1,000 numbers, 512
 pages (32 MiB) before the frees, still 512 with step 3's free lists (a
 freed block one class short of its own size's growth), and 256 (16 MiB)
 with power-of-two blocks, which wasm/pages.shale holds; 1,200 such arrays
-512 -> 256; wasm/tests/array-free.js 8 pages throughout. The squares race
+512 -> 256; wasm/tests/array-free.kava 8 pages throughout. The squares race
 (400 maps) barely moved, as its loop already hands each map's heap back:
 wasm 7.57 s, peak 50.4 MiB before; 7.00 s and 7.18 s, peak 50.5 MiB
 after (single runs; Roc 5.26 to 5.75 s on the same runs). It grew
@@ -656,7 +656,7 @@ The loop must be entered only by falling in from a set or a `Pop`. The
 product is made by `checked_product_instructions` into a local of its own.
 That code never traps, because a product past 2^53 saturates. So a loop
 that runs no pass, or a pass that never reaches the `*`, behaves as before,
-even when the product would overflow (wasm/tests/loop-invariant.js,
+even when the product would overflow (wasm/tests/loop-invariant.kava,
 `never`). The range trap stays at the `*`, on the local read there, so it
 fires at the same place with the same message
 (wasm/tests/traps/hoisted-product.kava). In squares it is `row * width`,
@@ -822,7 +822,7 @@ node's does. A walk of a string is never counted (x86/roc/CountedWalks.roc
 reads an item by its unit); the program refused with its walks counted is
 lowered again with none (Kinds.roc's `walked_facts`), as js-x86 does.
 A lone surrogate never reaches a string: the front end refuses its escape
-(wasm/tests/refused/string-lone-surrogate.js). **A known cost:** each step
+(wasm/tests/refused/string-lone-surrogate.kava). **A known cost:** each step
 of a string's walk allocates its character as a new string of 1 to 4
 bytes, where Roc's walk of the bytes allocates nothing; city's checksums
 walk every name this way. One-character ASCII strings kept as constants

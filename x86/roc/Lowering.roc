@@ -2219,7 +2219,13 @@ Setup : {
 }
 
 ## A code's walk in a pass (`code_items`).
-Walked : Try(CodeItems, { refused : [Refused(Str)], calls : List(LoweringBasics.CallKinds) })
+Walked : Try(CodeItems, { refused : Halt, calls : List(LoweringBasics.CallKinds) })
+
+## Why a function's lowering halted: a refusal's words, or a counted walk
+## (CountedWalks) of a value not known to be an array, decided once where
+## the code walk meets its `IterStart` (`is_uncounted_start`), its words
+## made only where they are printed (`items_passes`).
+Halt : [Refused(Str), UncountedWalk({ named : Str, at : U64 })]
 
 ## Each pass's kinds and each code's walk under them, by the pass, of the
 ## rule `rules_items` tried before. **A CODE WITH NO ARRAY LITERAL READS NO
@@ -2632,11 +2638,21 @@ items_passes = |setup, { arrays, seed, taken }| {
 					# what follows it.
 					$found = $found.insert(index, Value)
 					$refused = $refused.append(index)
-					$uncountable = $uncountable or is_uncounted_walk(refused)
+					# A halt's words are made here, where they are printed.
+					(uncounted, why) = match refused {
+						UncountedWalk({ named, at }) =>
+							(
+								True,
+								LoweringBasics.refusal_words(
+									named,
+									{ at, why: uncounted_walk_text },
+								),
+							)
+						Refused(words) => (False, words)
+					}
+					$uncountable = $uncountable or uncounted
 					if $first_refusal == Ok({}) {
-						$first_refusal = match refused {
-							Refused(why) => Err(WalkRefused({ function: index, why }))
-						}
+						$first_refusal = Err(WalkRefused({ function: index, why }))
 					}
 				}
 			}
@@ -3115,23 +3131,7 @@ proved_after : LoweringBasics.Site,
 } -> LoweringBasics.Lowered
 proved_after = |site, { instruction, lowered, walked_items }| {
 	context = site.context
-	proved = context.proved_kinds
-	operation = |node, at| proved.operations.get({ node, at })
-	found = match instruction {
-		Binary(_, at) => operation(Binary, at)
-		Unary(_, at) => operation(Unary, at)
-		UpdateLocal({ slot: _, step }) => operation(Step, step.at)
-		UpdateBoxed(boxed) => operation(Step, boxed.step.at)
-		UpdateProperty({ key: _, step }) => operation(Step, step.at)
-		UpdateIndex(step) => operation(Step, step.at)
-		Call(call) => operation(Call, call.at)
-		CallMethod({ name: _, site: call }) => operation(Call, call.at)
-		GetProperty(_, at) => operation(Member, at)
-		GetIndex(at) => operation(Index, at)
-		LoadBoxed({ slot: _, name, at: _ }) => proved.cells.get(name)
-		IterNext({ slot, exit: _ }) => walked_items.get(slot)
-		_ => Err(KeyNotFound)
-	}
+	found = LoweringBasics.proved_given(context.proved_kinds, { instruction, walked_items })
 	next = match lowered.falls {
 		Falls(after) if !after.stack_kinds.is_empty() => after
 		_ => return lowered
@@ -3755,7 +3755,7 @@ Walking : [
 code_items : LoweringBasics.Context,
 FramePlans -> Try(
 	CodeItems,
-	{ refused : [Refused(Str)], calls : List(LoweringBasics.CallKinds) },
+	{ refused : Halt, calls : List(LoweringBasics.CallKinds) },
 )
 code_items = |context, frames| {
 	var $heads = Dict.empty()
@@ -3798,7 +3798,7 @@ code_items = |context, frames| {
 	# which changes the entry (`WalkSetup`).
 	var $setup = match walk_setup(context, { frames, demoted: [] }) {
 		Ok(made) => made
-		Err(refused) => return Err({ refused, calls: [] })
+		Err(refused) => return Err({ refused: refusal_halt(refused), calls: [] })
 	}
 	while True {
 		walked = code_walk(
@@ -3889,7 +3889,7 @@ code_items = |context, frames| {
 				$demoted = $demoted.concat(slots)
 				$setup = match walk_setup(context, { frames, demoted: $demoted }) {
 					Ok(made) => made
-					Err(refused) => return Err({ refused, calls: [] })
+					Err(refused) => return Err({ refused: refusal_halt(refused), calls: [] })
 				}
 				# A loop's head widened before holds the slots' `Integer`s,
 				# which are doubles from now on.
@@ -3920,7 +3920,7 @@ code_items = |context, frames| {
 				$doubted = $doubted.insert(at, before.concat(slots))
 			}
 			Ok(Halted(halted)) => return Err(halted)
-			Err(refused) => return Err({ refused, calls: [] })
+			Err(refused) => return Err({ refused: refusal_halt(refused), calls: [] })
 		}
 	}
 }
@@ -3931,7 +3931,7 @@ code_items = |context, frames| {
 widened_once_more : LoweringBasics.Context,
 { widenings : Dict(U64, U64), at : U64 } -> Try(
 	Dict(U64, U64),
-	{ refused : [Refused(Str)], calls : List(LoweringBasics.CallKinds) },
+	{ refused : Halt, calls : List(LoweringBasics.CallKinds) },
 )
 widened_once_more = |context, { widenings, at }| {
 	count = match widenings.get(at) {
@@ -3939,7 +3939,8 @@ widened_once_more = |context, { widenings, at }| {
 		Err(_) => 1
 	}
 	if count >= most_widenings {
-		Err({ refused: code_refusal(context, LoopChangesKinds(at)), calls: [] })
+		refused = code_refusal(context, LoopChangesKinds(at))
+		Err({ refused: refusal_halt(refused), calls: [] })
 	} else {
 		Ok(widenings.insert(at, count))
 	}
@@ -4130,7 +4131,7 @@ code_walk : LoweringBasics.Context,
 					other : LoweringBasics.State,
 				},
 			),
-			Halted({ refused : [Refused(Str)], calls : List(LoweringBasics.CallKinds) }),
+			Halted({ refused : Halt, calls : List(LoweringBasics.CallKinds) }),
 		],
 		reads : List(U64),
 	},
@@ -4634,6 +4635,20 @@ code_walk = |
 												),
 											)
 										}
+										if is_uncounted_start(
+											site,
+											{ instruction, state: valued.state },
+										) {
+											named = LoweringBasics.function_name(context)
+											return Ok({
+												step: Halted({
+													refused: UncountedWalk({ named, at }),
+													calls: $calls,
+												}),
+												reads: $reads,
+												marks: $marks,
+											})
+										}
 										match instruction_items(
 											site,
 											{
@@ -4649,7 +4664,10 @@ code_walk = |
 												{ instruction, lowered: done, walked_items },
 											)
 											Err(refused) => return Ok({
-												step: Halted({ refused, calls: $calls }),
+												step: Halted({
+													refused: refusal_halt(refused),
+													calls: $calls,
+												}),
 												reads: $reads,
 												marks: $marks,
 											})
@@ -4693,7 +4711,7 @@ code_walk = |
 						) {
 							Ok(done) => done
 							Err(refused) => return Ok({
-								step: Halted({ refused, calls: $calls }),
+								step: Halted({ refused: refusal_halt(refused), calls: $calls }),
 								reads: $reads,
 								marks: $marks,
 							})
@@ -7920,7 +7938,7 @@ raw_read = |site, { lowering, instruction, state, checked }| {
 raw_item_kind : LoweringBasics.Kind, RawArrays.RawLowering -> LoweringBasics.Kind
 raw_item_kind = |array, lowering|
 	match array {
-		Integers({ low, high, laid: _ }) => Integer({ low, high })
+		Integers(_) => LoweringBasics.item_read_kind(array)
 		_ => lowering.item_kind
 	}
 
@@ -7960,13 +7978,16 @@ raw_written = |site, { lowering, instruction, state, checked }| {
 ## How an item just read from an array of numbers is made, and its kind:
 ## from an array of whole numbers, its double made the `Integer` it is
 ## (`MadeInteger`, exact: every item is a whole number within its range),
-## else kept the known number it is (`KeptDouble`), a `Number`.
+## else kept the known number it is (`KeptDouble`), a `Number`
+## (LoweringBasics' `item_read_kind`).
 item_made : LoweringBasics.Kind -> ([MadeInteger, KeptDouble], LoweringBasics.Kind)
-item_made = |array|
-	match array {
-		Integers({ low, high, laid: _ }) => (MadeInteger, Integer({ low, high }))
-		_ => (KeptDouble, Number)
+item_made = |array| {
+	made = match array {
+		Integers(_) => MadeInteger
+		_ => KeptDouble
 	}
+	(made, LoweringBasics.item_read_kind(array))
+}
 
 ## Whether some code of the program makes an array literal of whole number
 ## literals alone, for which the lowering tries `IntegerItems` first.
@@ -8597,7 +8618,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					),
 				),
 				falls: Falls(
-					LoweringBasics.with_top(LoweringBasics.without_top(state, 2), int32_integer),
+					LoweringBasics.with_top(
+						LoweringBasics.without_top(state, 2),
+						LoweringBasics.item_read_kind(Int32Items),
+					),
 				),
 				branch: Branch({ target: exit.target, state: exit.sent }),
 				result: GivesNothing,
@@ -8675,6 +8699,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					# Where kava traps the read and its tests are the trap's, its
 					# slow way is the trap's throw (TypedLowering's `read_throw`).
 					access = item_access(state, { checked, instruction })
+					item = LoweringBasics.item_read_kind(LoweringBasics.kind_below(state, 1))
 					Ok(
 						LoweringBasics.falling(
 							LoweringBasics.site_items(
@@ -8694,7 +8719,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 									}),
 								),
 							),
-							LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Value),
+							LoweringBasics.with_top(LoweringBasics.without_top(state, 2), item),
 						),
 					)
 				}
@@ -8747,13 +8772,11 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				)
 			}
 		# A walk of a Map, a Set or an iterator is live, so only a string is
-		# made an array; a counted walk (CountedWalks) of anything else is
-		# refused, and the program is lowered with its walks as they were.
-		IterStart(_) if CountedWalks.is_counted_start(
-			site.code,
-			site.at,
-		) and !is_walked_array(state) =>
-			LoweringBasics.refusal(site, uncounted_walk_text)
+		# made an array; a counted walk (CountedWalks) of anything else halts
+		# the code walk before it is lowered (`is_uncounted_start`), and the
+		# program is lowered with its walks as they were.
+		IterStart(_) if is_uncounted_start(site, { instruction, state }) =>
+			crash "Lowering: an uncounted walk's start is lowered; the code walk halts first"
 		IterStart(_) =>
 			match LoweringBasics.kind_below(state, 0) {
 				Array(_) | Numbers | Integers(_) => Ok(LoweringBasics.falling([], state))
@@ -8880,7 +8903,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				}
 				Err(NotRaw) =>
 					match walked {
-						Array(Boxed) => { step: Boxed(KeptDouble), item: Value }
+						Array(Boxed) => {
+							step: Boxed(KeptDouble),
+							item: LoweringBasics.item_read_kind(walked),
+						}
 						Numbers | Integers(_) => {
 							(made, item) = item_made(walked)
 							{ step: Boxed(made), item }
@@ -10016,12 +10042,27 @@ numbers_escape_text = "an array of numbers is passed where a parameter may hold 
 uncounted_walk_text : Str
 uncounted_walk_text = "a counted `for ... of` over a value not known to be an array"
 
-## Whether a function's refusal is a counted walk's over a value not known to
-## be an array (`uncounted_walk_text`, after LoweringBasics.refusal's place).
-is_uncounted_walk : [Refused(Str)] -> Bool
-is_uncounted_walk = |refused|
+## A refusal as a halt.
+refusal_halt : [Refused(Str)] -> Halt
+refusal_halt = |refused|
 	match refused {
-		Refused(why) => why.ends_with(uncounted_walk_text)
+		Refused(why) => Refused(why)
+	}
+
+## Whether the instruction at `site` starts a counted walk (CountedWalks)
+## of a value, on top of `state`, not known to be an array: the one
+## decision, which halts the code walk there (`UncountedWalk`) before the
+## instruction is lowered.
+is_uncounted_start : LoweringBasics.Site,
+{
+	instruction : Bytecode.Op,
+	state : LoweringBasics.State,
+} -> Bool
+is_uncounted_start = |site, { instruction, state }|
+	match instruction {
+		IterStart(_) if !site.skipped.contains(site.at) =>
+			CountedWalks.is_counted_start(site.code, site.at) and !is_walked_array(state)
+		_ => False
 	}
 
 ## Whether js-x86 refuses a program's text and its analysis types it: a

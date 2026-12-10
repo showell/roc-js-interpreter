@@ -103,30 +103,6 @@ LaidOut :: [].{
 			boxed_by: misses.map(remark),
 		}
 	}
-
-	## The kind kava proves an instruction gives, as Lowering's `proved_after`
-	## reads it, or none: `walked_items` are the kinds of the code's walked
-	## items (LoweringBasics' `proved_items`), which a `for ... of`'s step
-	## gives. CountedWalks reads it too.
-	proved_given :
-		LoweringBasics.Proved,
-		{
-			instruction : Bytecode.Op,
-			walked_items : Dict(U64, LoweringBasics.Kind),
-		} -> Try(LoweringBasics.Kind, [None])
-	proved_given = |proved, { instruction, walked_items }| {
-		operation = |node, at| proved.kinds.operations.get({ node, at }).map_err(|_| None)
-		match instruction {
-			IterNext({ slot, exit: _ }) => walked_items.get(slot).map_err(|_| None)
-			MakeArray({ count: _, at }) => operation(ArrayLit, at)
-			Call(call) => operation(Call, call.at)
-			CallMethod({ name: _, site: call }) => operation(Call, call.at)
-			GetProperty(_, at) => operation(Member, at)
-			GetIndex(at) => operation(Index, at)
-			LoadBoxed(named) => proved.kinds.cells.get(named.name).map_err(|_| None)
-			_ => Err(None)
-		}
-	}
 }
 
 ## Where the rule missed for a layout, and why.
@@ -210,7 +186,7 @@ layout_misses = |program, { proved, layouts }| {
 		walked_items = LoweringBasics.proved_items(proved.kinds, code)
 		for at in 0..<code.ops.len() {
 			instruction = code.ops.get(at) ?? crash "LaidOut.layout_misses: an instruction"
-			match LaidOut.proved_given(proved, { instruction, walked_items }) {
+			match LoweringBasics.proved_given(proved.kinds, { instruction, walked_items }) {
 				Ok(Array(layout)) if layouts.contains(layout) =>
 					match instruction {
 						MakeArray(_) | Call(_) => {

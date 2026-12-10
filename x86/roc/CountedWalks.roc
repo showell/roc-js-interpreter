@@ -54,10 +54,11 @@ import js.Parser
 import js.Successors
 import BuiltinLowering
 import Escapes
+import ItemLayouts
 import KnownFunctions
-import LaidOut
 import LoopInvariants
 import LoweringBasics
+import RawArrays
 import Versioning
 
 CountedWalks :: [].{
@@ -232,19 +233,27 @@ never_array_sources = |code, { index, known, proved }| {
 
 ## The places of a code's instructions that certainly give no array and
 ## no string, an allow-list: what kava proves is neither; without a proof,
-## an item read (the lowering's item of an array of unknown items is a
-## `Value`, of an array of numbers a number), a `keys`, `values` or
-## `entries` call with no argument (an iterator; `Object.keys(o)` takes
-## one), and a new `Map` or `Set`.
+## an item read while the lowering's items are neither
+## (`item_may_be_walked`), a `keys`, `values` or `entries` call with no
+## argument (an iterator; `Object.keys(o)` takes one), and a new `Map` or
+## `Set`.
+##
+## The call is matched by its name, not its receiver's kind, which only
+## the lowering knows. That is sound because a wrong match costs speed,
+## never a wrong answer: a walk left uncounted is lowered as it was, as any
+## walk of a value not known to be an array is. Where kava proves the
+## call's result (an array, say, from a class's `values()`), its proof is
+## read first, and after inlining the walks are counted again
+## (Lowering's `inlined_lowering`) from the inlined code.
 never_arrays : Bytecode.Code, LoweringBasics.Proved -> List(U64)
 never_arrays = |code, proved| {
 	walked_items = LoweringBasics.proved_items(proved.kinds, code)
 	is_never_array = |instruction|
-		match LaidOut.proved_given(proved, { instruction, walked_items }) {
+		match LoweringBasics.proved_given(proved.kinds, { instruction, walked_items }) {
 			Ok(kind) => !CountedWalks.is_walked_kind(kind)
 			Err(None) =>
 				match instruction {
-					GetIndex(_) => True
+					GetIndex(_) => !item_may_be_walked
 					CallMethod({ name, site }) =>
 						site.count == 0 and BuiltinLowering.iterator_methods.contains(name)
 					Construct(
@@ -262,6 +271,35 @@ never_arrays = |code, proved| {
 		.map_with_index(|instruction, at| (instruction, at))
 		.keep_if(|(instruction, _)| is_never_array(instruction))
 		.map(|(_, at)| at)
+}
+
+## Whether an item read without a proof may give a value a counted walk
+## walks (`is_walked_kind`): whether the lowering's item of any value it
+## reads items of is one, as LoweringBasics' `item_read_kind` and each raw
+## layout's `item_kind` (RawArrays) say. Each is a number, a boolean or a
+## `Value` now, so an item read is on `never_arrays`' list; were the
+## lowering to learn an array's items to be arrays, it would leave it.
+item_may_be_walked : Bool
+item_may_be_walked = {
+	read = [
+		Array(Boxed),
+		Numbers,
+		Integers({
+			low: 0,
+			high: 0,
+			laid: Boxed,
+		}),
+		Int32Items,
+		String,
+		Object,
+		Value,
+	].map(LoweringBasics.item_read_kind)
+	raw =
+		ItemLayouts.laid_out_items
+			.map(ItemLayouts.stored_layout)
+			.drop_if(|layout| layout == Boxed)
+			.map(|layout| RawArrays.lowering_of(layout).item_kind)
+	read.concat(raw).any(CountedWalks.is_walked_kind)
 }
 
 ## Whether every write of `slot` in `instructions` is a counted walk's:
@@ -520,4 +558,60 @@ expect {
 	CountedWalks.counted_array_walks(program, js).walks == 0
 		and CountedWalks.counted_array_walks(program, proved).walks == 1
 		and CountedWalks.counted_program(program).walks == 1
+}
+
+## Near misses of `never_arrays`: `Object.keys(o)` and `Object.values(o)`
+## take an argument, so their walks stay counted; an array's `keys()` and a
+## class's own `values()` match by name and are left as they were (a speed
+## loss, never a wrong answer); a join of an array literal and a Map's
+## `values()` may be an array, so its walk is counted.
+expect {
+	js = LoweringBasics.unannotated
+	walked = |source| walks_counted(
+		"const o = { a: 1 }; let t = 0; for (const x of ${source}) t = t + 1;",
+		js,
+	)
+	classed = walks_counted(
+		Str.concat(
+			"class C { values() { return [1]; } }\nconst c = new C(); let t = 0;",
+			" for (const x of c.values()) t = t + x;",
+		),
+		js,
+	)
+	joined = walks_counted(
+		Str.concat(
+			"const c = 1 > 0; const xs = c ? [1] : new Map().values(); let t = 0;",
+			" for (const x of xs) t = t + 1;",
+		),
+		js,
+	)
+	walked("Object.keys(o)") == 1
+		and walked("Object.values(o)") == 1
+		and walked("[1, 2].keys()") == 0
+		and classed == 0
+		and joined == 1
+}
+
+## A call's result kava proves no array (here a number) is left as it was;
+## without the proof, the call's result may be one, so its walk is counted.
+expect {
+	text = "function f() { return [1]; }\nlet t = 0; for (const x of f()) t = t + x;"
+	tree = Parser.program_of(text, Core) ?? crash "CountedWalks: a program that parses"
+	program = Compile.program(tree) ?? crash "CountedWalks: a program that compiles"
+	main = program.codes.get(program.main) ?? crash "CountedWalks: main"
+	calls = main.ops.keep_oks(
+		|instruction|
+			match instruction {
+				Call(call) => Ok(call.at)
+				_ => Err(NotACall)
+			},
+	)
+	call_at = calls.first() ?? crash "CountedWalks: a call"
+	js = LoweringBasics.unannotated
+	kinds = {
+		..LoweringBasics.nothing_proved,
+		operations: Dict.single({ node: Call, at: call_at }, Number),
+	}
+	CountedWalks.counted_array_walks(program, js).walks == 1
+		and CountedWalks.counted_array_walks(program, { ..js, kinds }).walks == 0
 }

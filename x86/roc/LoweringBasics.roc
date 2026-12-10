@@ -570,8 +570,7 @@ LoweringBasics :: [].{
 	## The kind kava's types prove of each `for ... of`'s items in a code
 	## (its item's binding, by the loop's place), by the hidden slot its walk
 	## keeps its array in: the slot its `IterStart` sets next, as Compile lays
-	## a walk out (`IterStart`, `SetLocal(hidden)`). The lowering's
-	## `proved_after` and LaidOut.roc read it.
+	## a walk out (`IterStart`, `SetLocal(hidden)`). `proved_given` reads it.
 	proved_items : LoweringBasics.ProvedKinds, Bytecode.Code -> Dict(U64, LoweringBasics.Kind)
 	proved_items = |proved_kinds, code| {
 		var $items = Dict.empty()
@@ -592,6 +591,54 @@ LoweringBasics :: [].{
 		}
 		$items
 	}
+
+	## **THE KIND KAVA PROVES AN INSTRUCTION GIVES, ITS ONE HOME**, or none:
+	## `walked_items` are the kinds of the code's walked items
+	## (`proved_items`), which a `for ... of`'s step gives. Lowering's
+	## `proved_after` narrows the lowering's top by it, LaidOut.roc finds a
+	## layout's sources by it, and CountedWalks' `never_arrays` its values
+	## certainly not arrays.
+	proved_given :
+		LoweringBasics.ProvedKinds,
+		{
+			instruction : Bytecode.Op,
+			walked_items : Dict(U64, LoweringBasics.Kind),
+		} -> Try(LoweringBasics.Kind, [None])
+	proved_given = |proved, { instruction, walked_items }| {
+		operation = |node, at| proved.operations.get({ node, at }).map_err(|_| None)
+		match instruction {
+			Binary(_, at) => operation(Binary, at)
+			Unary(_, at) => operation(Unary, at)
+			UpdateLocal({ slot: _, step }) => operation(Step, step.at)
+			UpdateBoxed(boxed) => operation(Step, boxed.step.at)
+			UpdateProperty({ key: _, step }) => operation(Step, step.at)
+			UpdateIndex(step) => operation(Step, step.at)
+			MakeArray({ count: _, at }) => operation(ArrayLit, at)
+			Call(call) => operation(Call, call.at)
+			CallMethod({ name: _, site: call }) => operation(Call, call.at)
+			GetProperty(_, at) => operation(Member, at)
+			GetIndex(at) => operation(Index, at)
+			LoadBoxed({ slot: _, name, at: _ }) => proved.cells.get(name).map_err(|_| None)
+			IterNext({ slot, exit: _ }) => walked_items.get(slot).map_err(|_| None)
+			_ => Err(None)
+		}
+	}
+
+	## **WHAT AN ITEM READ GIVES, ITS ONE HOME**: the kind the lowering knows
+	## of an item it reads, at an index or by a walk's step, from a value of
+	## `kind` not laid out raw (a raw layout's item is its RawArrays
+	## `item_kind`): an `Integer` within the range of an array of whole
+	## numbers, or of an `i32`'s from `Int32Items`, a `Number` from an array
+	## of numbers, else a `Value`. CountedWalks reads it to know an item
+	## read without a proof is no array (its `item_may_be_walked`).
+	item_read_kind : LoweringBasics.Kind -> LoweringBasics.Kind
+	item_read_kind = |kind|
+		match kind {
+			Integers({ low, high, laid: _ }) => Integer({ low, high })
+			Int32Items => Integer({ low: -2147483648, high: 2147483647 })
+			Numbers => Number
+			_ => Value
+		}
 
 	## A call of a function by its code, with its arguments' kinds.
 	CallKinds : { code : U64, kinds : List(LoweringBasics.Kind) }
@@ -1094,8 +1141,12 @@ LoweringBasics :: [].{
 	refusal : LoweringBasics.Site, Str -> Try(a, [Refused(Str)])
 	refusal = |site, why| {
 		named = LoweringBasics.function_name(site.context)
-		Err(Refused("${named}, instruction ${site.at.to_str()}: ${why}"))
+		Err(Refused(LoweringBasics.refusal_words(named, { at: site.at, why })))
 	}
+
+	## A refusal's words: its function's name, its place and why.
+	refusal_words : Str, { at : U64, why : Str } -> Str
+	refusal_words = |named, { at, why }| "${named}, instruction ${at.to_str()}: ${why}"
 
 	## An instruction that falls through to the next with `state`.
 	falling : List(Assembly.Statement), LoweringBasics.State -> LoweringBasics.Lowered

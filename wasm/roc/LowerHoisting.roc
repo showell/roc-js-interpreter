@@ -200,7 +200,7 @@ region_deepened = |region_items| {
 ## array method but `push` and `join` (which reads its array alone) is
 ## refused (`the method `<name>` of an array`),
 ## and kava refuses every `length` write. wasm/tests/refused/
-## array-pop-proved-loop.js pins the refusal this rests on, and the
+## array-pop-proved-loop.kava pins the refusal this rests on, and the
 ## array-span port holds a proved store to node; `store_guarded` (R1) leans on
 ## the same proof.
 loop_hoisting : Context, { states : States, back : U64 } -> Try(LowerHoisting.Hoisted, [NotHoisted])

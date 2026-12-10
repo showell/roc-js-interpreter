@@ -204,7 +204,10 @@ Escapes :: [].{
 	## Each code's walk (the header's "THE WALK"), with `sites` its places
 	## whose values the walk follows (any instruction's, here, not only an
 	## allocation's: LaidOut.roc follows the values kava's types prove a
-	## `boolean[]`): at each reached place, every stack place's sources, the
+	## `boolean[]`, CountedWalks' `never_arrays` values certainly not arrays;
+	## each site is entered as an `Array` allocation, the tag the escape
+	## rules read, which CountedWalks' sites are not, so it reads only the
+	## sources' places): at each reached place, every stack place's sources, the
 	## top last, each the places of `sites` it may be, the parameters (by
 	## index) it may be, whether it may be any other value, and the code it
 	## is when it is a function the walk knows. `Unknown` for a code the
