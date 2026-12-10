@@ -5243,7 +5243,7 @@ guard_items = |site, { state, guard, demoted }| {
 			)
 			$slots = $slots.set(
 				to,
-				Ready(int32_integer),
+				Ready(LoweringBasics.int32_integer),
 			) ?? crash "Lowering.guard_items: a fast slot"
 		} else {
 			copy = copied({ from, to, kind })
@@ -5772,10 +5772,6 @@ keeps_element_kinds = |instruction, before|
 		SkipIfFalsy(_) | SkipIfTruthy(_) | SkipIfDefined(_) | SkipIfNotUndefined(_) => True
 		_ => False
 	}
-
-## An `Integer` of 32 bits, signed: what a guard proves of a slot.
-int32_integer : LoweringBasics.Kind
-int32_integer = Integer({ low: -2147483648, high: 2147483647 })
 
 ## The value or number at `from` tested for a whole number of 32 bits, not
 ## -0, and stored at `to` as the integer it is; a jump to `failed` when it

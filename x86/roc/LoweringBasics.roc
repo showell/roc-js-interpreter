@@ -642,15 +642,35 @@ LoweringBasics :: [].{
 	## `item_kind`): an `Integer` within the range of an array of whole
 	## numbers, or of an `i32`'s from `Int32Items`, a `Number` from an array
 	## of numbers, else a `Value`. CountedWalks reads it to know an item
-	## read without a proof is no array (its `item_may_be_walked`).
+	## read without a proof is no array (its `item_may_be_walked`), through
+	## `item_read_receivers`.
 	item_read_kind : LoweringBasics.Kind -> LoweringBasics.Kind
 	item_read_kind = |kind|
 		match kind {
 			Integers({ low, high, laid: _ }) => Integer({ low, high })
-			Int32Items => Integer({ low: -2147483648, high: 2147483647 })
+			Int32Items => LoweringBasics.int32_integer
 			Numbers => Number
 			_ => Value
 		}
+
+	## **ONE RECEIVER FOR EACH ARM OF `item_read_kind`, ITS ONE HOME**, the
+	## last its `_`: what CountedWalks' `item_may_be_walked` reads, so every
+	## kind an item read gives is weighed there. It is a list because Roc
+	## can't enumerate a match's arms; an arm added to `item_read_kind` adds
+	## its receiver here, and the expect below fails while two receivers
+	## share an arm.
+	item_read_receivers : List(LoweringBasics.Kind)
+	item_read_receivers = [
+		Integers({ low: 0, high: 0, laid: Boxed }),
+		Int32Items,
+		Numbers,
+		Value,
+	]
+
+	## An `Integer` of 32 bits, signed, its one home: an `i32`'s range, what
+	## a guard proves of a slot and an `Int32Items` array's item.
+	int32_integer : LoweringBasics.Kind
+	int32_integer = Integer({ low: -2147483648, high: 2147483647 })
 
 	## A call of a function by its code, with its arguments' kinds.
 	CallKinds : { code : U64, kinds : List(LoweringBasics.Kind) }
@@ -2133,4 +2153,11 @@ expect {
 				_ => False
 			}
 		)
+}
+
+## Each of `item_read_receivers` reaches its own arm of `item_read_kind`,
+## the last the `_` arm's `Value`.
+expect {
+	answers = LoweringBasics.item_read_receivers.map(LoweringBasics.item_read_kind)
+	answers == [Integer({ low: 0, high: 0 }), LoweringBasics.int32_integer, Number, Value]
 }
