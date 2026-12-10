@@ -149,7 +149,7 @@ Facts :: [].{
 	called_of : List(U64) -> List(U64)
 	called_of = |codes| {
 		var $kept = []
-		for code in codes.sort_with(number_order) {
+		for code in codes.sort_with(LoweringBasics.place_order) {
 			if $kept.last() != Ok(code) {
 				$kept = $kept.append(code)
 			}
@@ -398,7 +398,10 @@ copies_text = |copies| list_text(copies.map(|copy| "${copy.from.to_str()}>${copy
 
 ## Places sorted, `,` between, `-` for none.
 places_text : List(U64) -> Str
-places_text = |places| list_text(places.sort_with(number_order).map(|place| place.to_str()))
+places_text = |places| {
+	sorted = places.sort_with(LoweringBasics.place_order)
+	list_text(sorted.map(|place| place.to_str()))
+}
 
 ## Words in their order, `,` between, `-` for none.
 list_text : List(Str) -> Str
@@ -412,17 +415,7 @@ list_text = |words|
 ## A dictionary's entries by their places, in order.
 sorted_pairs : Dict(U64, a) -> List((U64, a))
 sorted_pairs = |entries|
-	entries.to_list().sort_with(|(one, _), (other, _)| number_order(one, other))
-
-number_order : U64, U64 -> [Before, Same, After]
-number_order = |one, other|
-	if one < other {
-		Before
-	} else if one > other {
-		After
-	} else {
-		Same
-	}
+	entries.to_list().sort_with(|(one, _), (other, _)| LoweringBasics.place_order(one, other))
 
 ## An `Integer`'s word names its range.
 expect Facts.kind_word(Integer({ low: 0, high: 9 })) == "int[0..9]"

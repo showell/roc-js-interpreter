@@ -27,6 +27,18 @@ import X86
 
 LoweringBasics :: [].{
 
+	## The order of two places by number (a code's, a loop head's, a unit's):
+	## the one comparator the lowering's sorts of numbers share.
+	place_order : U64, U64 -> [Before, Same, After]
+	place_order = |one, other|
+		if one < other {
+			Before
+		} else if one > other {
+			After
+		} else {
+			Same
+		}
+
 	## What a slot or a place on the stack holds, known before the program runs.
 	## A value's kind (`Number` to `Value`, whose bits are a value's boxed bits,
 	## `Boxing.roc`; `Closure(code)` a function value whose code is known), or
