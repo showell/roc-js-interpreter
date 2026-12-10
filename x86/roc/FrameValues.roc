@@ -194,7 +194,7 @@ FrameValues :: [].{
 	## sweep marks a block above the one it walks for this sweep and any
 	## other for the next, and the walk stops when a sweep leaves none
 	## marked. This is the same walk as walking every statement each round
-	## until no label meets anything new (`reaching_by_rounds`, kept for the
+	## until no label meets anything new (`reaching_sets_by_rounds`, kept for the
 	## expects), round for sweep: a block's walk depends only on the state
 	## falling into it and what its label has met when the walk reaches it
 	## (the rest, `named_else`, `jumped` and `makes_frame_next`, is fixed),
@@ -255,7 +255,9 @@ FrameValues :: [].{
 					$marked = walked.marked
 					if $falling_into.get($block + 1) != Ok(walked.state) {
 						$falling_into = $falling_into.set($block + 1, walked.state) ?? crash lost
-						$marked = $marked.set($block + 1, True) ?? $marked
+						if $block + 1 < starts.len() {
+							$marked = $marked.set($block + 1, True) ?? crash lost
+						}
 					}
 				}
 				$block = $block + 1
@@ -1952,8 +1954,8 @@ labels_named_else = |statements| {
 ## `reaching_sets_before` as it was, for the expects that hold the worklist
 ## to it: every statement walked each round, until a round meets nothing new
 ## at any label.
-reaching_by_rounds : List(Assembly.Statement) -> List(Try(FrameValues.Reaching, [Unreached]))
-reaching_by_rounds = |statements| {
+reaching_sets_by_rounds : List(Assembly.Statement) -> List(Try(FrameValues.Reaching, [Unreached]))
+reaching_sets_by_rounds = |statements| {
 	jumped = jumped_labels(statements)
 	named_else = labels_named_else(statements)
 	var $at_labels = Dict.empty()
@@ -2115,7 +2117,7 @@ expect {
 			Ok(Ok(sets)) => sets.get(-8)
 			_ => Err(Missing)
 		}
-	settled = reaching == reaching_by_rounds(statements)
+	settled = reaching == reaching_sets_by_rounds(statements)
 	settled and at(1) == Ok([0]) and at(5) == Ok([0, 3]) and at(7) == Ok([0, 3, 8])
 }
 
@@ -2138,7 +2140,7 @@ expect {
 			Ok(Ok(sets)) => sets.get(-8)
 			_ => Err(Missing)
 		}
-	at(0).is_err() and at(4).is_err() and reaching == reaching_by_rounds(statements)
+	at(0).is_err() and at(4).is_err() and reaching == reaching_sets_by_rounds(statements)
 }
 
 ## A loop in a loop, with a way past the inner loop and a label every way
@@ -2173,7 +2175,7 @@ expect {
 			Ok(Ok(sets)) => sets.get(offset)
 			_ => Err(Missing)
 		}
-	settled = reaching == reaching_by_rounds(statements)
+	settled = reaching == reaching_sets_by_rounds(statements)
 	settled and at(3, -8) == Ok([0, 10]) and at(6, -16) == Ok([1, 7]) and at(14, -8) == Err(Missing)
 }
 
