@@ -73,7 +73,9 @@
 --     original (kava/wasm_ports.shale), and x86/kava.shale, which
 --     compiles each program of kava/tests/ with js-x86 (`js-x86 kava`) and
 --     holds it to node's strip-mode transcript, and each of
---     kava/tests/refused/ and x86/tests/kava/ to its refusal.
+--     kava/tests/refused/ and x86/tests/kava/ to its refusal;
+--   - x86/lowering_work.shale, which holds what the lowering tried and threw
+--     away (js-x86's `work` mode) on a small set to its goldens.
 --
 -- It takes the box's heavy lock (the prelude's `heavy_lock`) once, for the
 -- whole run: a heavy tier it runs goes on under it, and another heavy tier
@@ -276,6 +278,9 @@ function program_suites()
   -- 30 is a hang guard, as x86/programs' is.
   script_check(board, "kava/programs.shale", "KavaScript's front end: the identity on the corpus, counted mode, its tests held to node, its cost claims and its refusals", nil, 1800000)
   script_check(board, "x86/kava.shale", "KavaScript compiled by js-x86, held to node, and the refused to their refusals")
+  -- A few seconds. Added 2026-12-10, after a rewritten program left its
+  -- golden stale on master, since no default gate read it.
+  script_check(board, "x86/lowering_work.shale", "the lowering's work on a small set, each program held to its golden")
   return nil
 end
 
