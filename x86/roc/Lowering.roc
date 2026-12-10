@@ -1534,14 +1534,18 @@ laid_lowering = |compiled, { flip, limits, proved }| {
 	)
 }
 
-## A lowering's answer with an `Uncountable` (of a lowering whose walks were
-## not counted, so it holds none) a refusal.
+## A lowering's answer with an `Uncountable` a refusal (`as_refusal`).
 as_refused : Try(Tried, [Refused(Str), Uncountable]) -> Try(Tried, [Refused(Str)])
-as_refused = |answer|
-	match answer {
-		Ok(lowered) => Ok(lowered)
-		Err(Refused(why)) => Err(Refused(why))
-		Err(Uncountable) => Err(Refused(uncounted_walk_text))
+as_refused = |answer| answer.map_err(as_refusal)
+
+## **AN `Uncountable`'S REFUSAL, ITS ONE HOME**: of a lowering whose walks
+## were not counted, so it holds none, a counted walk's words
+## (`uncounted_walk_text`); any other refusal is its own.
+as_refusal : [Refused(Str), Uncountable] -> [Refused(Str)]
+as_refusal = |refusal|
+	match refusal {
+		Refused(why) => Refused(why)
+		Uncountable => Refused(uncounted_walk_text)
 	}
 
 ## A program lowered by `program_lowering_with`'s rule after its walks are
@@ -2015,8 +2019,7 @@ items_with_numbers = |program, { arrays, versions }| {
 		},
 	).answer {
 		Ok(lowered) => Ok({ statements: finished_code(lowered.unposted).statements })
-		Err(Refused(why)) => Err(Refused(why))
-		Err(Uncountable) => Err(Refused(uncounted_walk_text))
+		Err(refusal) => Err(as_refusal(refusal))
 	}
 }
 
