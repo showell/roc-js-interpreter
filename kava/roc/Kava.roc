@@ -11,6 +11,9 @@ app [main!] { js: "../../js/roc/main.roc", pf: platform "../../native/platform/m
 #   kava counted <file> "<program>"
 #   kava test <file> "<program>"
 #   kava tokens <file> "<program>"
+#   kava tree <file> "<program>"
+#   kava tree-unresolved <file> "<program>"
+#   kava blanked <file.kava> "<program>"
 #
 # `strip` writes the program with every addition taken out, each line where
 # it was; a program with none comes out byte for byte the same. `checked`
@@ -40,8 +43,15 @@ app [main!] { js: "../../js/roc/main.roc", pf: platform "../../native/platform/m
 # The oracle modes print what the front end reads, as lines that a port of
 # it to another language is held to byte for byte (js/port_oracles.shale
 # holds them): `tokens` the lexer's tokens of the text as given, any file
-# (js/roc/TokenLines.roc says the format). Each exits 0 when it printed,
-# a fault included.
+# (js/roc/TokenLines.roc says the format); `tree` the parser's tree
+# (Parser.program_of), and `tree-unresolved` its tree before Resolve runs
+# (Parser.unresolved_program_of), of a `.js` file's text as given, or of a
+# `.kava` file's text with its additions blanked and each `expect` read as
+# code, its fault's why as the parser gives it (js/roc/AstLines.roc says
+# the format); and `blanked`, a `.kava` file's two texts the parser reads
+# (KavaPortOracles.roc says the format). Each exits 0 when it printed, a
+# fault included; a `.kava` program its reader refuses ends as the modes
+# above end, and a file of the wrong kind is refused, exit 2.
 #
 # **THE PROGRAM MAY COME IN SEVERAL ARGUMENTS (SPLIT),** joined in order
 # with nothing between: Linux holds one argument to 131,072 bytes
@@ -49,6 +59,10 @@ app [main!] { js: "../../js/roc/main.roc", pf: platform "../../native/platform/m
 # as js-to-wasm's does (the prelude's `program_argv`).
 import pf.Echo
 import KavaOutput
+import KavaOwnership
+import KavaPortOracles
+import js.AstLines
+import js.Lexer
 import js.TokenLines
 
 main! = |arguments| {
@@ -68,8 +82,11 @@ main! = |arguments| {
 			Echo.write!(TokenLines.lines_of(text))
 			Ok({})
 		}
+		(Ok("tree"), Ok(file), True) => write_tree!({ file, text, stop: Resolved })
+		(Ok("tree-unresolved"), Ok(file), True) => write_tree!({ file, text, stop: Unresolved })
+		(Ok("blanked"), Ok(file), True) => write_blanked!({ file, text })
 		_ => {
-			Echo.write!("usage: kava strip|checked|counted|test|tokens <file> \"<program>\"...\n")
+			Echo.write!("usage: kava strip|checked|counted|test|tokens|tree|tree-unresolved|blanked <file> \"<program>\"...\n")
 			Err(Exit(2))
 		}
 	}
@@ -95,4 +112,56 @@ write_output! = |{ file, text, mode }| {
 			Err(Exit(1))
 		}
 	}
+}
+
+## The tree of a `.js` file's text, or of a `.kava` file's text as its
+## parse reads it (the expects read as code), resolved or not.
+write_tree! : { file : Str, text : Str, stop : [Resolved, Unresolved] } => Try({}, [Exit(I8)])
+write_tree! = |{ file, text, stop }| {
+	parsed_text = if file.ends_with(".kava") {
+		match KavaPortOracles.reader_of(file, text) {
+			Ok(reader) => Ok(KavaOwnership.blanked_text(reader, ExpectsAsCode))
+			Err(fault) => Err(fault)
+		}
+	} else if file.ends_with(".js") {
+		Ok(text)
+	} else {
+		Echo.write!("kava: tree takes a .js or a .kava file, not ${file}\n")
+		return Err(Exit(2))
+	}
+	match parsed_text {
+		Ok(parsed) => {
+			lines = match stop {
+				Resolved => AstLines.resolved_lines_of(parsed)
+				Unresolved => AstLines.unresolved_lines_of(parsed)
+			}
+			Echo.write!(lines)
+			Ok({})
+		}
+		Err(fault) => refused!(fault)
+	}
+}
+
+## A `.kava` file's two texts its parse reads.
+write_blanked! : { file : Str, text : Str } => Try({}, [Exit(I8)])
+write_blanked! = |{ file, text }| {
+	if !file.ends_with(".kava") {
+		Echo.write!("kava: blanked takes a .kava file, not ${file}\n")
+		return Err(Exit(2))
+	}
+	match KavaPortOracles.reader_of(file, text) {
+		Ok(reader) => {
+			Echo.write!(KavaPortOracles.blanked_lines_of(reader))
+			Ok({})
+		}
+		Err(fault) => refused!(fault)
+	}
+}
+
+## kava's refusal line, exit 1.
+refused! : Lexer.Fault => Try({}, [Exit(I8)])
+refused! = |fault| {
+	place = "line ${fault.line.to_str()}, column ${fault.column.to_str()}"
+	Echo.write!("kava: ${fault.why} (${place})\n")
+	Err(Exit(1))
 }

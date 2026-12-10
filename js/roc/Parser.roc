@@ -31,6 +31,15 @@ import ScopeLayout
 Parser :: [].{
 	program_of : Str, Ast.Library -> Try(Ast.Program, Lexer.Fault)
 	program_of = |text, library| {
+		unresolved = Parser.unresolved_program_of(text)?
+		Ok(Resolve.program(unresolved, library))
+	}
+
+	## The program as parsed, its scopes laid out but every slot still
+	## `Unresolved`: `program_of` before `Resolve.program`, which refuses
+	## nothing. kava's `tree-unresolved` mode prints it.
+	unresolved_program_of : Str -> Try(Ast.Program, Lexer.Fault)
+	unresolved_program_of = |text| {
 		tokens = Lexer.tokens_of(text)?
 		var $parser = {
 			tokens: tokens,
@@ -47,20 +56,15 @@ Parser :: [].{
 			$parser = parsed.parser
 			$statements = $statements.append(parsed.value)
 		}
-		Ok(
-			Resolve.program(
-				{
-					statements: $statements,
-					scoping: Scoped(ScopeLayout.scope_names([], $statements)?),
-					capture: if $parser.functions > 0 {
-						Captures
-					} else {
-						CapturesNothing
-					},
-				},
-				library,
-			),
-		)
+		Ok({
+			statements: $statements,
+			scoping: Scoped(ScopeLayout.scope_names([], $statements)?),
+			capture: if $parser.functions > 0 {
+				Captures
+			} else {
+				CapturesNothing
+			},
+		})
 	}
 
 	# ---- statements ------------------------------------------------------------

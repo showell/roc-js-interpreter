@@ -1,0 +1,7 @@
+// A type annotation and an expect, for the blanked texts' oracle.
+function area(w: i32, h: i32): i32 {
+  return w * h;
+}
+const room: i32 = area(3, 4);
+expect room === 12;
+console.log(room);

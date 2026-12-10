@@ -1,0 +1,385 @@
+kava-tree 1
+n	0	program	Block
+n	1	statements	FunctionDeclaration
+n	2	1	FunctionDefinition
+a	3	name	counter
+a	3	parameters	start
+n	3	binding	Plain
+a	3	names	start
+a	3	names	count
+n	3	statements	Declare
+a	5	1	Let
+n	5	2	Declarator
+n	6	pattern	Leaf
+n	7	1	ToName
+a	8	1	count
+a	8	2	Unresolved
+a	8	3	3	7
+n	6	init	Initialized
+n	9	1	Name
+a	10	1	start
+a	10	2	Unresolved
+a	10	3	3	15
+a	6	at	3	7
+n	3	statements	Return
+n	11	1	Function
+n	12	1	FunctionDefinition
+a	13	name	
+n	13	binding	Plain
+n	13	statements	Expression
+n	15	1	Assign
+n	16	1	ToName
+a	17	1	count
+a	17	2	Unresolved
+a	17	3	5	5
+a	16	2	Combine	Add
+n	16	3	Number
+a	18	1	3ff0000000000000
+a	18	2	Integer
+a	16	4	5	5
+n	13	statements	Return
+n	19	1	Name
+a	20	1	count
+a	20	2	Unresolved
+a	20	3	6	12
+a	13	capture	CapturesNothing
+a	13	form	Ordinary
+a	13	at	4	10
+a	3	capture	Captures
+a	3	form	Ordinary
+a	3	at	2	1
+a	2	2	Unresolved
+n	1	statements	Declare
+a	21	1	Let
+n	21	2	Declarator
+n	22	pattern	Leaf
+n	23	1	ToName
+a	24	1	#methods Point
+a	24	2	Unresolved
+a	24	3	9	1
+n	22	init	Initialized
+n	25	1	ObjectLit
+n	26	1	Field
+n	27	1	Property
+a	28	key	length
+n	28	value	Function
+n	29	1	FunctionDefinition
+a	30	name	length
+a	30	parameters	this
+n	30	binding	Plain
+a	30	names	this
+n	30	statements	Return
+n	32	1	Call
+n	33	1	Member
+n	34	1	Name
+a	35	1	Math
+a	35	2	Unresolved
+a	35	3	15	12
+a	34	2	sqrt
+a	34	3	15	16
+n	33	2	Single
+n	36	1	Binary
+a	37	1	Add
+n	37	2	Binary
+a	38	1	Multiply
+n	38	2	Member
+n	39	1	Name
+a	40	1	this
+a	40	2	Unresolved
+a	40	3	15	22
+a	39	2	x
+a	39	3	15	26
+n	38	3	Member
+n	41	1	Name
+a	42	1	this
+a	42	2	Unresolved
+a	42	3	15	31
+a	41	2	x
+a	41	3	15	35
+a	38	4	15	29
+n	37	3	Binary
+a	43	1	Multiply
+n	43	2	Member
+n	44	1	Name
+a	45	1	this
+a	45	2	Unresolved
+a	45	3	15	40
+a	44	2	y
+a	44	3	15	44
+n	43	3	Member
+n	46	1	Name
+a	47	1	this
+a	47	2	Unresolved
+a	47	3	15	49
+a	46	2	y
+a	46	3	15	53
+a	43	4	15	47
+a	37	4	15	38
+a	33	3	15	21
+a	30	capture	CapturesNothing
+a	30	form	Method
+a	30	at	14	3
+a	22	at	9	1
+n	21	2	Declarator
+n	48	pattern	Leaf
+n	49	1	ToName
+a	50	1	#construct Point
+a	50	2	Unresolved
+a	50	3	9	1
+n	48	init	Initialized
+n	51	1	Function
+n	52	1	FunctionDefinition
+a	53	name	
+a	53	parameters	this
+a	53	parameters	x
+a	53	parameters	y
+n	53	binding	Plain
+a	53	names	this
+a	53	names	x
+a	53	names	y
+n	53	statements	Expression
+n	55	1	Assign
+n	56	1	ToMember
+n	57	1	Name
+a	58	1	this
+a	58	2	Unresolved
+a	58	3	11	5
+a	57	2	x
+a	56	2	Set
+n	56	3	Name
+a	59	1	x
+a	59	2	Unresolved
+a	59	3	11	14
+a	56	4	11	5
+n	53	statements	Expression
+n	60	1	Assign
+n	61	1	ToMember
+n	62	1	Name
+a	63	1	this
+a	63	2	Unresolved
+a	63	3	12	5
+a	62	2	y
+a	61	2	Set
+n	61	3	Name
+a	64	1	y
+a	64	2	Unresolved
+a	64	3	12	14
+a	61	4	12	5
+a	53	capture	CapturesNothing
+a	53	form	Ordinary
+a	53	at	10	3
+a	48	at	9	1
+n	21	2	Declarator
+n	65	pattern	Leaf
+n	66	1	ToName
+a	67	1	Point
+a	67	2	Unresolved
+a	67	3	9	1
+n	65	init	Initialized
+n	68	1	Function
+n	69	1	FunctionDefinition
+a	70	name	Point
+a	70	parameters	x
+a	70	parameters	y
+n	70	binding	Plain
+a	70	names	x
+a	70	names	y
+a	70	names	this
+n	70	statements	Declare
+a	72	1	Const
+n	72	2	Declarator
+n	73	pattern	Leaf
+n	74	1	ToName
+a	75	1	this
+a	75	2	Unresolved
+a	75	3	9	1
+n	73	init	Initialized
+n	76	1	Instance
+a	77	1	Point
+n	77	2	Name
+a	78	1	#methods Point
+a	78	2	Unresolved
+a	78	3	9	1
+a	73	at	9	1
+n	70	statements	Expression
+n	79	1	Call
+n	80	1	Name
+a	81	1	#construct Point
+a	81	2	Unresolved
+a	81	3	9	1
+n	80	2	Single
+n	82	1	Name
+a	83	1	this
+a	83	2	Unresolved
+a	83	3	9	1
+n	80	2	Single
+n	84	1	Name
+a	85	1	x
+a	85	2	Unresolved
+a	85	3	9	1
+n	80	2	Single
+n	86	1	Name
+a	87	1	y
+a	87	2	Unresolved
+a	87	3	9	1
+a	80	3	9	1
+n	70	statements	Return
+n	88	1	Name
+a	89	1	this
+a	89	2	Unresolved
+a	89	3	9	1
+a	70	capture	CapturesNothing
+a	70	form	MakesInstances
+a	70	at	9	1
+a	65	at	9	1
+n	1	statements	Declare
+a	90	1	Const
+n	90	2	Declarator
+n	91	pattern	Leaf
+n	92	1	ToName
+a	93	1	next
+a	93	2	Unresolved
+a	93	3	18	7
+n	91	init	Initialized
+n	94	1	Call
+n	95	1	Name
+a	96	1	counter
+a	96	2	Unresolved
+a	96	3	18	14
+n	95	2	Single
+n	97	1	Number
+a	98	1	4004000000000000
+a	98	2	Decimal
+a	95	3	18	21
+a	91	at	18	7
+n	1	statements	Declare
+a	99	1	Const
+n	99	2	Declarator
+n	100	pattern	Leaf
+n	101	1	ToName
+a	102	1	p
+a	102	2	Unresolved
+a	102	3	19	7
+n	100	init	Initialized
+n	103	1	Call
+n	104	1	Name
+a	105	1	Point
+a	105	2	Unresolved
+a	105	3	19	15
+n	104	2	Single
+n	106	1	Number
+a	107	1	4008000000000000
+a	107	2	Integer
+n	104	2	Single
+n	108	1	Number
+a	109	1	4010000000000000
+a	109	2	Integer
+a	104	3	19	11
+a	100	at	19	7
+n	1	statements	Declare
+a	110	1	Const
+n	110	2	Declarator
+n	111	pattern	ArrayPattern
+n	112	1	Item
+n	113	1	Leaf
+n	114	1	ToName
+a	115	1	a
+a	115	2	Unresolved
+a	115	3	20	8
+n	113	2	NoDefault
+n	112	2	RestOf
+n	117	1	Leaf
+n	118	1	ToName
+a	119	1	rest
+a	119	2	Unresolved
+a	119	3	20	14
+n	111	init	Initialized
+n	120	1	ArrayLit
+n	121	1	Single
+n	122	1	Call
+n	123	1	Name
+a	124	1	next
+a	124	2	Unresolved
+a	124	3	20	23
+a	123	3	20	27
+n	121	1	Single
+n	125	1	Template
+a	126	1	at 
+a	126	1	
+n	126	2	Call
+n	127	1	Member
+n	128	1	Name
+a	129	1	p
+a	129	2	Unresolved
+a	129	3	20	37
+a	128	2	length
+a	128	3	20	38
+a	127	3	20	45
+a	126	3	20	35
+a	121	2	20	22
+a	111	at	20	7
+n	1	statements	ForOf
+n	130	1	ForOfLoop
+a	131	binding	Const
+n	131	pattern	Leaf
+n	132	1	ToName
+a	133	1	item
+a	133	2	Unresolved
+a	133	3	21	12
+a	131	names	item
+n	131	iterable	Name
+a	134	1	rest
+a	134	2	Unresolved
+a	134	3	21	20
+n	131	body	BlockStatement
+n	135	1	Block
+n	136	statements	If
+n	137	1	Binary
+a	138	1	Greater
+n	138	2	Chain
+n	139	1	OptionalMember
+n	140	1	Name
+a	141	1	item
+a	141	2	Unresolved
+a	141	3	22	7
+a	140	2	length
+a	140	3	22	11
+n	138	3	Number
+a	142	1	0000000000000000
+a	142	2	Integer
+a	138	4	22	20
+n	137	2	Expression
+n	143	1	Call
+n	144	1	Member
+n	145	1	Name
+a	146	1	console
+a	146	2	Unresolved
+a	146	3	22	25
+a	145	2	log
+a	145	3	22	32
+n	144	2	Single
+n	147	1	Name
+a	148	1	a
+a	148	2	Unresolved
+a	148	3	22	37
+n	144	2	Single
+n	149	1	Name
+a	150	1	item
+a	150	2	Unresolved
+a	150	3	22	40
+a	144	3	22	36
+n	137	3	Empty
+n	136	scoping	Unscoped
+a	136	capture	CapturesNothing
+a	131	capture	CapturesNothing
+a	131	at	21	12
+n	1	scoping	Scoped
+a	153	1	counter
+a	153	1	#methods Point
+a	153	1	#construct Point
+a	153	1	Point
+a	153	1	next
+a	153	1	p
+a	153	1	a
+a	153	1	rest
+a	1	capture	Captures

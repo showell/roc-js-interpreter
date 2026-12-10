@@ -1,0 +1,19 @@
+kava-blanked 1
+text	ExpectsAsCode	191
+// A type annotation and an expect, for the blanked texts' oracle.
+function area(w     , h     )      {
+  return w * h;
+}
+const room      = area(3, 4);
+       room === 12;
+console.log(room);
+
+text	ExpectsCut	191
+// A type annotation and an expect, for the blanked texts' oracle.
+function area(w     , h     )      {
+  return w * h;
+}
+const room      = area(3, 4);
+                   
+console.log(room);
+

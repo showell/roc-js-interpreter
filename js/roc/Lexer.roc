@@ -39,8 +39,9 @@ Lexer :: [].{
 		line : U64,
 		column : U64,
 		before : Lexer.Break,
-		# Where a template's head or middle ends in the `${` that opens its
-		# next substitution, for the stops that substitution may make; the
+		# Where a template's piece ends: a head's or a middle's `${`, which
+		# opens its next substitution, for the stops that substitution may
+		# make, and a tail's or a whole template's closing backtick. The
 		# token's own place for any other token.
 		opens : Lexer.TokenPlace,
 	}

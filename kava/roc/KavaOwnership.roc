@@ -107,6 +107,18 @@ KavaOwnership :: [].{
 	## (`ExpectsCut`, the compilers' tree, as strip mode writes none).
 	tree_of : KavaState.State, [ExpectsAsCode, ExpectsCut] -> Try(Ast.Program, Lexer.Fault)
 	tree_of = |reader, expects| {
+		blank = KavaOwnership.blanked_text(reader, expects)
+		match Parser.program_of(blank, Core) {
+			Ok(parsed) => Ok(parsed)
+			Err(fault) => Err({ ..fault, why: "${KavaOwnership.not_in_subset}: ${fault.why}" })
+		}
+	}
+
+	## The text `tree_of` hands the parser: the reader's text with every
+	## addition blanked out, and each `expect` read as `expects` says. kava's
+	## `blanked` mode prints it.
+	blanked_text : KavaState.State, [ExpectsAsCode, ExpectsCut] -> Str
+	blanked_text = |reader, expects| {
 		cuts = match expects {
 			ExpectsAsCode => reader.expects.map(
 				|expected| {
@@ -123,20 +135,16 @@ KavaOwnership :: [].{
 			)
 			ExpectsCut => KavaState.expect_statements(reader)
 		}
-		blank = match Edits.blank_additions(
+		match Edits.blank_additions(
 			reader.src,
 			[reader.strip_edits, reader.tree_cuts, cuts].join(),
 		) {
 			Ok(text) => text
 			# Strip mode's edits only take text out, so each blanks.
 			Err(Unblankable(at)) => {
-				who = "KavaOwnership.tree_of"
+				who = "KavaOwnership.blanked_text"
 				crash "${who}: strip mode's edit at byte ${at.to_str()} writes text"
 			}
-		}
-		match Parser.program_of(blank, Core) {
-			Ok(parsed) => Ok(parsed)
-			Err(fault) => Err({ ..fault, why: "${KavaOwnership.not_in_subset}: ${fault.why}" })
 		}
 	}
 

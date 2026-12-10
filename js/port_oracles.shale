@@ -2,8 +2,12 @@
 -- This script holds the front end's oracle modes (kava/roc/Kava.roc's
 -- header names them) to their goldens, byte for byte: each case below runs
 -- `kava <mode> <file> "<text>"` on a file of js/port_oracles/ and its
--- output must be the golden beside it exactly, and the run must exit 0. A
--- port of the front end to another language is held to the same goldens.
+-- output must be the golden beside it, `<file>.<mode>`, exactly, and the
+-- run must exit as the case says (0 unless it names another). A port of the
+-- front end to another language is held to the same goldens: the tokens,
+-- the tree before and after Resolve, a lexer's fault and a parser's, a
+-- .kava program's blanked texts and its tree, and a mode's refusal of a
+-- file of the wrong kind.
 -- From the repository's root:
 --
 --   shale js/port_oracles.shale            build kava on the dev backend, then compare
@@ -15,31 +19,41 @@
 const WHO = "js/port_oracles.shale"
 const WANT = "kava: the KavaScript front end, built here"
 const FREEZE = arg("freeze", false)
--- Each case: kava's mode, the file it reads and the golden its output is held to.
+-- Each case: kava's mode, the file it reads, and the exit code it ends
+-- with when that isn't 0.
 const CASES = {
-  {mode = "tokens", file = "js/port_oracles/tokens.js", golden = "js/port_oracles/tokens.js.tokens"},
+  {mode = "tokens", file = "js/port_oracles/tokens.js"},
+  {mode = "tree-unresolved", file = "js/port_oracles/tree.js"},
+  {mode = "tree", file = "js/port_oracles/tree.js"},
+  {mode = "tree", file = "js/port_oracles/lexer_fault.js"},
+  {mode = "tree", file = "js/port_oracles/parser_fault.js"},
+  {mode = "blanked", file = "js/port_oracles/typed.kava"},
+  {mode = "tree", file = "js/port_oracles/typed.kava"},
+  {mode = "blanked", file = "js/port_oracles/tree.js", exits = 2},
 }
-local case_files = {} for c in CASES do push(case_files, c.file) end named_files(WHO, "CASES", case_files)
+local case_files = {} for c in CASES do push(case_files, c.file) push(case_files, c.file .. "." .. c.mode) end named_files(WHO, "CASES", case_files)
 
 function main()
   local exe = built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev")
   for c in CASES do
+    local golden = c.file .. "." .. c.mode
+    local exits = get(c, "exits", 0)
     local r = run({exe, c.mode, basename(c.file), read(c.file)}, {timeout_ms = 60000, whole = 1000000, want = WANT})
-    if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": kava " .. c.mode .. " " .. c.file .. " ended " .. r.ended .. " " .. get(r, "code", "") .. ": " .. r.out) end
+    if r.ended ~= "exit" or r.code ~= exits then fail(WHO .. ": kava " .. c.mode .. " " .. c.file .. " ended " .. r.ended .. " " .. get(r, "code", "") .. ": " .. r.out) end
     if FREEZE then
-      replace(c.golden, r.out)
-      print("port_oracles: froze " .. c.golden .. ", " .. #lines(trim(r.out)) .. " lines")
+      replace(golden, r.out)
+      print("port_oracles: froze " .. golden .. ", " .. #lines(trim(r.out)) .. " lines")
     else
-      local want = lines(read(c.golden))
+      local want = lines(read(golden))
       local got = lines(r.out)
       local n = #want
       if #got > n then n = #got end
       for i = 1, n do
         local w = get(want, i, "(nothing)")
         local g = get(got, i, "(nothing)")
-        if w ~= g then fail(WHO .. ": kava " .. c.mode .. " " .. c.file .. " differs from " .. c.golden .. " at line " .. i .. ": printed " .. json_write(g) .. ", held " .. json_write(w)) end
+        if w ~= g then fail(WHO .. ": kava " .. c.mode .. " " .. c.file .. " differs from " .. golden .. " at line " .. i .. ": printed " .. json_write(g) .. ", held " .. json_write(w)) end
       end
-      if r.out ~= read(c.golden) then fail(WHO .. ": kava " .. c.mode .. " " .. c.file .. " differs from " .. c.golden .. " in its last line's end") end
+      if r.out ~= read(golden) then fail(WHO .. ": kava " .. c.mode .. " " .. c.file .. " differs from " .. golden .. " in its last line's end") end
     end
   end
   if not FREEZE then print("port_oracles: " .. #CASES .. " of " .. #CASES .. " outputs held exactly to their goldens") end
