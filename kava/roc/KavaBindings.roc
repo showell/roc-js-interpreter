@@ -184,13 +184,18 @@ KavaBindings :: [].{
 		# Each key an object literal gives a function, a class's methods
 		# among them: a method of that name may be the program's own.
 		written_methods : Set(Str),
+		# The place of each use of the global `indexOfFrom`, kava's own
+		# search, a call's callee among them (KavaRules.searches_held).
+		search_names : List(Ast.Where),
 	}
 
 	## A call kava may judge by its callee's name: a method of any receiver
 	## but a global's (`xs.slice(1)`), a member of `Math`, or a global
-	## function (`parseInt(s)`), with its place and its arguments' count.
+	## function (`parseInt(s)`), with its place (its `(`'s), its callee's
+	## (the name's, or the member's `.`), and its arguments' count.
 	BuiltinCallSite : {
 		at : Ast.Where,
+		callee_at : Ast.Where,
 		callee : [MethodNamed(Str), MathNamed(Str), GlobalNamed(Str)],
 		count : U64,
 		spread : Bool,
@@ -278,6 +283,7 @@ KavaBindings :: [].{
 			math_uses: [],
 			builtin_calls: [],
 			written_methods: Set.empty(),
+			search_names: [],
 		},
 		scopes: [0],
 		serial: 0,
@@ -295,23 +301,23 @@ KavaBindings :: [].{
 	{ callee : Ast.Expression, arguments : List(Ast.Element), at : Ast.Where } -> KavaBindings.Gather
 	with_builtin_call = |walk, { callee, arguments, at }| {
 		named = match callee {
-			Member(Name("Math", Global(_), _), method, _) => Ok(MathNamed(method))
+			Member(Name("Math", Global(_), _), method, member_at) => Ok((MathNamed(method), member_at))
 			Member(Name(_, Global(_), _), _, _) => Err(Unnamed)
 			Member(Name(_, Undeclared, _), _, _) => Err(Unnamed)
-			Member(_, method, _) => Ok(MethodNamed(method))
-			Name(name, Global(_), _) => Ok(GlobalNamed(name))
-			Name(name, Undeclared, _) => Ok(GlobalNamed(name))
+			Member(_, method, member_at) => Ok((MethodNamed(method), member_at))
+			Name(name, Global(_), name_at) => Ok((GlobalNamed(name), name_at))
+			Name(name, Undeclared, name_at) => Ok((GlobalNamed(name), name_at))
 			_ => Err(Unnamed)
 		}
 		match named {
-			Ok(found) => {
+			Ok((found, callee_at)) => {
 				spread = arguments.any(
 					|argument| match argument {
 						Spread(_, _) => True
 						Single(_) => False
 					},
 				)
-				site = { at, callee: found, count: arguments.len(), spread }
+				site = { at, callee_at, callee: found, count: arguments.len(), spread }
 				bindings = walk.bindings
 				{ ..walk, bindings: { ..bindings, builtin_calls: bindings.builtin_calls.append(site) } }
 			}
@@ -1670,7 +1676,7 @@ KavaBindings :: [].{
 				Err(Unplaced) => False
 			}
 			placed = KavaBindings.place_name(
-				KavaBindings.math_met(walk, { name, slot, at }),
+				KavaBindings.globals_met(walk, { name, slot, at }),
 				{ name, slot, at },
 			)
 			if is_captured {
@@ -1932,27 +1938,34 @@ KavaBindings :: [].{
 	walk_receiver : KavaBindings.Gather, Ast.Expression -> KavaBindings.Gather
 	walk_receiver = |walk, object| match object {
 		Name(name, slot, at) => KavaBindings.place_name(
-			KavaBindings.math_met(walk, { name, slot, at }),
+			KavaBindings.globals_met(walk, { name, slot, at }),
 			{ name, slot, at },
 		)
 		_ => KavaBindings.expression(walk, object)
 	}
 
-	## The walk with a use of the global `Math` that is no member read noted
-	## (`MathUse`'s `Other`); any other name leaves it as it was.
-	math_met : KavaBindings.Gather,
+	## The walk with a use of a global a rule judges noted: of `Math`, one
+	## that is no member read (`MathUse`'s `Other`); of `indexOfFrom`, every
+	## one (`search_names`). Any other name leaves it as it was.
+	globals_met : KavaBindings.Gather,
 	{
 		name : Str,
 		slot : Ast.Slot,
 		at : Ast.Where,
 	} -> KavaBindings.Gather
-	math_met = |walk, { name, slot, at }|
+	globals_met = |walk, { name, slot, at }|
 		match (name, slot) {
 			("Math", Global(_)) => {
 				other = { at, use: Other }
 				{
 					..walk,
 					bindings: { ..walk.bindings, math_uses: walk.bindings.math_uses.append(other) },
+				}
+			}
+			("indexOfFrom", Global(_)) | ("indexOfFrom", Undeclared) => {
+				{
+					..walk,
+					bindings: { ..walk.bindings, search_names: walk.bindings.search_names.append(at) },
 				}
 			}
 			_ => walk

@@ -1154,8 +1154,9 @@ KavaTypingExpressions :: [].{
 	)
 
 	## A call's count for a method of an array, typed or inferred, held to
-	## the array's arity. A receiver of no proved kind is held by the
-	## method's name, in KavaRules.arity_held.
+	## the array's arity. A receiver of no proved type is held by the
+	## method's name where the walk meets its call (`call`'s member), as
+	## KavaRules.arity_held holds every call of an untyped program.
 	array_counted : KavaTypingSweep.Sweep,
 	{ method : Str, arguments : List(Ast.Element), at : Ast.Where } -> KavaTypingSweep.Sweep
 	array_counted = |walk, { method, arguments, at }| {
@@ -2446,7 +2447,22 @@ KavaTypingExpressions :: [].{
 								}
 							_ => MethodOf(method)
 						}
-						reached = KavaTypingExpressions.untyped_reached(after, { values: arguments, place })
+						untyped = KavaTypingExpressions.untyped_reached(after, { values: arguments, place })
+						# A receiver of no proved type is held to the method's
+						# arity by its name, the array's or the string's or the
+						# one both share, unless the program writes a method of
+						# that name, which the call may reach.
+						reached = match known {
+							Unknown(_) if !here.facts.written_methods.contains(method) => {
+								spread = KavaTypingExpressions.has_spread(arguments)
+								given = { count: arguments.len(), spread }
+								match KavaCoercions.method_arity_fault(method, given) {
+									Ok({}) => untyped
+									Err(why) => KavaTypingSweep.with_said_refusal(untyped, { at, why })
+								}
+							}
+							_ => untyped
+						}
 						# A `join` of a value with no proved type converts items whose
 						# types aren't known.
 						match method {

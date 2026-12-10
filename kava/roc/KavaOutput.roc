@@ -47,7 +47,8 @@ KavaOutput :: [].{
 		})?
 		reader = read.reader
 		takes = taken_edits(reader, read.found)?
-		strip_all = reader.strip_edits.concat(KavaTypingEdits.strip_edits(reader, read.typing))
+		searches = KavaTypingEdits.search_edits(reader, read.searches)
+		strip_all = reader.strip_edits.concat(KavaTypingEdits.strip_edits(reader, read.typing)).concat(searches)
 		# Strip, checked and counted modes erase every `expect`: each edit
 		# inside one goes with it (its bytes within the expect's span; an
 		# insertion at either edge belongs to the code beside it).
@@ -77,7 +78,7 @@ KavaOutput :: [].{
 		written = reader.checked_edits.concat(live)
 		ordinary = written.concat(takes)
 		edges = edge_calls(reader)
-		trapped = KavaTypingEdits.checked_edits(reader, read.typing)
+		trapped = KavaTypingEdits.checked_edits(reader, read.typing).concat(searches)
 		# A typed arrow's expression body is wrapped around everything in it,
 		# so its wrap opens first at its byte and ends last at its own. Two
 		# wraps never open at one byte (an inner body starts after its `=>`),

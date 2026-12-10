@@ -1,6 +1,7 @@
 ## This module holds what the builds write for the type rules
 ## (KavaTyping.roc): strip mode's plain JavaScript for kava's conversions,
 ## checked mode's trapping calls, and the helpers they call.
+import js.Ast
 import Edits
 import KavaState
 import KavaTypingOperands
@@ -62,7 +63,7 @@ KavaTypingEdits :: [].{
 				_ => {}
 			}
 		}
-		List.concat($edits, KavaTypingEdits.search_edits(reader))
+		$edits
 	}
 
 	## `divTrunc(a, b)` as `Math.trunc((a) / (b))`, and `divFloor(a, b)` as
@@ -107,16 +108,17 @@ KavaTypingEdits :: [].{
 
 	## Each `indexOfFrom(s, t, start)` as `(s).indexOf(t, start)`, in every
 	## build: JavaScript's own search from a position, which reads a negative
-	## start as 0 and one past the end as the end. Each call is found by its
-	## name among the program's uses; a program may not declare the name
-	## (KavaTypingShapes.reserved).
-	search_edits : KavaState.State -> List(Edits.Edit)
-	search_edits = |reader| {
+	## start as 0 and one past the end as the end. Each call is given by its
+	## callee's place in the tree (KavaRules.search_calls), so an object's
+	## property of that name is never touched; a program may not declare the
+	## name (KavaTypingShapes.reserved), nor use it but as a call
+	## (KavaRules.searches_held).
+	search_edits : KavaState.State, List(Ast.Where) -> List(Edits.Edit)
+	search_edits = |reader, searches| {
 		var $edits = []
-		for met in reader.uses {
-			if met.name == "indexOfFrom" and met.role != Bound {
-				$edits = List.concat($edits, KavaTypingEdits.searched(reader, met.index))
-			}
+		for at in searches {
+			name_index = KavaTypingOperands.index_at(reader, at)
+			$edits = List.concat($edits, KavaTypingEdits.searched(reader, name_index))
 		}
 		$edits
 	}
@@ -231,7 +233,7 @@ KavaTypingEdits :: [].{
 				_ => {}
 			}
 		}
-		List.concat($edits, KavaTypingEdits.search_edits(reader))
+		$edits
 	}
 
 	## The functions a checked build's traps call, after the program. A trap

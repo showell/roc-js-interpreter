@@ -39,6 +39,9 @@ KavaProgram :: [].{
 		# Each integer parameter's interval at entry that a proved `requires`
 		# narrows (KavaContracts' `entry_ranges`), for the backends.
 		required_ranges : KavaContracts.RequiredRanges,
+		# The callee's place of each call of kava's own search, `indexOfFrom`,
+		# which every build writes as JavaScript's (KavaTypingEdits.search_edits).
+		searches : List(Ast.Where),
 	}
 
 	## A program's text and the file it came from; whether an addition whose
@@ -86,9 +89,15 @@ KavaProgram :: [].{
 		bindings = KavaBindings.of(tree)
 		KavaRules.defaults_held(bindings)?
 		KavaRules.math_held(bindings)?
-		# Judged here, while the bindings are held, and reported once the type
-		# rules have judged the calls they see by their receivers' types.
-		arity = KavaRules.arity_held(bindings)
+		KavaRules.searches_held(bindings)?
+		searches = KavaRules.search_calls(bindings)
+		written_methods = bindings.written_methods
+		# Each call's count has one judge. Where the type rules run, theirs,
+		# by each receiver's type; elsewhere KavaRules.arity_held's, by each
+		# callee's name, judged here while the bindings are held and reported
+		# where the type rules' faults would be.
+		is_typing_run = additions == EnforcedOnly and KavaTyping.is_judged(reader)
+		arity = if (is_typing_run) Ok({}) else KavaRules.arity_held(bindings)
 		found = KavaOwnership.found_in(reader, tree)?
 		KavaRules.handovers_held(reader, bindings)?
 		program_scope = KavaBindings.program_scope(tree)
@@ -110,7 +119,7 @@ KavaProgram :: [].{
 			} else {
 				Contracted(bindings)
 			}
-			proved = KavaTyping.found_in(reader, tree)?
+			proved = KavaTyping.found_in(reader, { tree, written_methods })?
 			required_ranges = match contracted {
 				Contracted(kept) => KavaContracts.proved_in({ reader, tree, bindings: kept })?
 				Uncontracted => Dict.empty()
@@ -140,6 +149,7 @@ KavaProgram :: [].{
 				|trap| KavaFacts.trap_messages(reader, trap),
 			),
 			required_ranges: contracted_typing.required_ranges,
+			searches,
 		})
 	}
 

@@ -101,9 +101,19 @@ KavaTyping :: [].{
 		$found
 	}
 
+	## Whether the type rules judge the program: it writes a type, or calls
+	## one of kava's conversions. One with neither is untyped, and its calls'
+	## counts are KavaRules.arity_held's, judged by each callee's name.
+	is_judged : KavaState.State -> Bool
+	is_judged = |reader| {
+		uses_conversion = reader.uses.any(|met| KavaTypingShapes.reserved.contains(met.name))
+		has_types = !reader.typed_names.is_empty() or !reader.signatures.is_empty()
+		has_types or !reader.typed_fields.is_empty() or uses_conversion
+	}
+
 	## The program's types judged: the traps found, or the first fault.
-	found_in : KavaState.State, Ast.Program -> Try(KavaTypingProved.Proved, Lexer.Fault)
-	found_in = |reader, tree| {
+	found_in : KavaState.State, { tree : Ast.Program, written_methods : Set(Str) } -> Try(KavaTypingProved.Proved, Lexer.Fault)
+	found_in = |reader, { tree, written_methods }| {
 		for met in reader.uses {
 			if met.role == Bound and KavaTypingShapes.reserved.contains(met.name) {
 				forbidden = "a program may not declare it: rename it"
@@ -114,11 +124,7 @@ KavaTyping :: [].{
 				})
 			}
 		}
-		uses_conversion = reader.uses.any(|met| KavaTypingShapes.reserved.contains(met.name))
-		has_types = !reader.typed_names.is_empty() or !reader.signatures.is_empty()
-		is_untyped = !has_types and reader.typed_fields.is_empty()
-		is_unjudged = is_untyped and !uses_conversion
-		if is_unjudged {
+		if !KavaTyping.is_judged(reader) {
 			# `**` is an integer power alone (LANGUAGE.md, 2.2), and a program
 			# the type rules don't judge, with no types, holds no i32 and no
 			# i64, not even a literal, which takes a type only from a typed
@@ -203,6 +209,7 @@ KavaTyping :: [].{
 			classes,
 			expects: reader.expects.map(|expected| expected.span),
 			power_literals: KavaTyping.power_literals(reader),
+			written_methods,
 		}
 		judged = KavaTypingFunctions.sweep_through(tree, typed_facts)
 		in_order = |findings, { body_findings, given }| {
