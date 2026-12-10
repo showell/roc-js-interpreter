@@ -251,9 +251,10 @@ Moves :: [].{
 		# (`RuntimeBuilders.argument_keepers`): a forward walk along the
 		# jumps, met at each label as the union of what reaches it, so a
 		# value written before a branch counts at a call on either way.
-		# What each statement writes of rsi and rdi, found once for every
-		# round of the walk.
-		wrote = statements.map(|statement| U32.bitwise_and(written_by(statement), arguments))
+		# What each statement writes, and of that rsi and rdi, found once for
+		# every round of the walk.
+		written = statements.map(written_by)
+		wrote = written.map(|bits| U32.bitwise_and(bits, arguments))
 		# Each named label starts with nothing reaching it.
 		var $at_label = Dict.empty()
 		for label in named {
@@ -329,23 +330,39 @@ Moves :: [].{
 			}
 		}
 		call_reads = $call_reads
-		read_from = |statement, at, after, labels|
-			match statement {
-				Mark(_) | SlowMark(_) => after
-				Instruction(Ret) => both(general_unit(Rax), frame_units)
-				# A divide or `rep movsb` reads what the table says: its fault ends
-				# the program, which reads no register after.
-				Instruction(Div(_)) | Instruction(Idiv(_)) | Instruction(RepMovsb) =>
-					match statement {
-						Instruction(instruction) => {
-							{ reads, writes } = table_access(instruction)
-							kept = U32.bitwise_and(after, U32.bitwise_xor(writes, every_unit))
-							both(both(kept, reads), frame_units)
+		# What each statement reads before it, given what is read after it,
+		# found once for every round of the backward walk: what it passes on,
+		# what it adds, or a set of its own; a jump's depends on the labels.
+		reads_before = statements.map_with_index(
+			|statement, at|
+				match statement {
+					Mark(_) | SlowMark(_) => Passes
+					Instruction(Ret) => Reads(both(general_unit(Rax), frame_units))
+					# A divide or `rep movsb` reads what the table says: its fault ends
+					# the program, which reads no register after.
+					Instruction(Div(_)) | Instruction(Idiv(_)) | Instruction(RepMovsb) =>
+						match statement {
+							Instruction(instruction) => {
+								{ reads, writes } = table_access(instruction)
+								Adds({ keeps: U32.bitwise_xor(writes, every_unit), adds: both(reads, frame_units) })
+							}
+							_ => Passes
 						}
-						_ => after
-					}
-				Instruction(instruction) => read_before(instruction, after)
-				CallTo(_) => call_reads.get(at) ?? every_unit
+					Instruction(instruction) =>
+						match register_accesses(instruction) {
+							Ok({ reads, writes }) =>
+								Adds({ keeps: U32.bitwise_xor(writes, every_unit), adds: both(reads, frame_units) })
+							Err(Opaque) => Reads(every_unit)
+						}
+					CallTo(_) => Reads(call_reads.get(at) ?? every_unit)
+					_ => Flows
+				},
+		)
+		read_from = |statement, at, after, labels|
+			match reads_before.get(at) {
+				Ok(Passes) => after
+				Ok(Reads(bits)) => bits
+				Ok(Adds({ keeps, adds })) => both(U32.bitwise_and(after, keeps), adds)
 				_ => read_before_flow(statement, { after, labels })
 			}
 		var $labels = base
@@ -381,7 +398,7 @@ Moves :: [].{
 		while $at > 0 {
 			$at = $at - 1
 			statement = statements.get($at) ?? crash "Moves.busy_sets: a statement"
-			$busy = $busy.append({ read_after: $read, written: written_by(statement) })
+			$busy = $busy.append({ read_after: $read, written: written.get($at) ?? crash "Moves.busy_sets: writes" })
 			$read = read_from(statement, $at, $read, labels)
 		}
 		# Found last first: put in running order.
