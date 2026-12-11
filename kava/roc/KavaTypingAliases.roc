@@ -23,8 +23,6 @@ import KavaTokens
 import KavaTypes
 
 KavaTypingAliases :: [].{
-	Alias : { name : Str, shape : KavaTypes.Shape }
-
 	## An alias as written, its type not yet resolved, by its name's token.
 	Written : {
 		name : Str,
@@ -34,7 +32,7 @@ KavaTypingAliases :: [].{
 
 	## The program's aliases, each resolved to a type that names no alias,
 	## and the token each declaration starts at (its `type`).
-	Scanned : { aliases : List(KavaTypingAliases.Alias), starts : List(U64) }
+	Scanned : { aliases : List(KavaTypes.Alias), starts : List(U64) }
 
 	builtins : List(Str)
 	builtins = ["number", "i32", "i64", "string", "boolean", "bigint"]
@@ -260,7 +258,7 @@ KavaTypingAliases :: [].{
 	## A type read with each alias it names written out (each alias already
 	## resolved, so one pass does it); a name that isn't an alias is left for
 	## the type rules to find a class by.
-	resolved_in : KavaTypes.Shape, List(KavaTypingAliases.Alias) -> KavaTypes.Shape
+	resolved_in : KavaTypes.Shape, List(KavaTypes.Alias) -> KavaTypes.Shape
 	resolved_in = |shape, aliases|
 		if aliases.is_empty() {
 			shape

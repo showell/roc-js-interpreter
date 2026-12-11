@@ -98,6 +98,10 @@ KavaTypes :: [].{
 		$order
 	}
 
+	## A type alias, `type Name = T;`, by its name and the type it names
+	## (KavaTypingAliases resolves each; the reader's state holds them).
+	Alias : { name : Str, shape : KavaTypes.Shape }
+
 	## A type read from the tokens, and the index of the token after it.
 	Reading : { shape : KavaTypes.Shape, next : U64 }
 

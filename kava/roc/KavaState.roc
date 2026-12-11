@@ -172,7 +172,7 @@ KavaState :: [].{
 		# The program's type aliases, each resolved (KavaTypingAliases), and
 		# the token each declaration starts at, scanned before any statement
 		# is read so that an alias may be named anywhere in the file.
-		aliases : List({ name : Str, shape : KavaTypes.Shape }),
+		aliases : List(KavaTypes.Alias),
 		alias_starts : List(U64),
 		# Each top-level `expect e;`, by its keyword's token and the token past
 		# its statement (KavaReader.expect_statement).
