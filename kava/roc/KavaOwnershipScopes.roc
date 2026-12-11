@@ -230,13 +230,7 @@ KavaOwnershipScopes :: [].{
 					}
 			}
 			match leaf {
-				Leaf(
-					ToName(
-						_,
-						Local({ hops, index }),
-						_,
-					),
-				) if hops == 0 => Ok(index)
+				Leaf(ToName(_, Local({ hops, index }), _)) if hops == 0 => Ok(index)
 				_ => Err(NoName)
 			}
 		}
