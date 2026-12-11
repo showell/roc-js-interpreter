@@ -65,6 +65,10 @@ KavaReader :: [].{
 		Ok($reader)
 	}
 
+	## Where an expect's expression stops: at the end of its statement.
+	expect_stop : KavaReaderSyntax.Stop
+	expect_stop = AtStatementEnd
+
 	## `expect e;` at the top level: the passes read `e;` in its place, as
 	## ordinary code of the top level (KavaOwnership.tree_of), and strip,
 	## checked and counted modes erase it whole. An expression that starts
@@ -87,9 +91,7 @@ KavaReader :: [].{
 		# The keyword's place and token, taken before the reader is handed on.
 		keyword = reader.at
 		word = KavaState.token(reader)
-		stop : KavaReaderSyntax.Stop
-		stop = AtStatementEnd
-		read = KavaReaderGrammar.expression(KavaState.advance(reader), stop)?
+		read = KavaReaderGrammar.expression(KavaState.advance(reader), KavaReader.expect_stop)?
 		# Every expect ends with its own `;`, so none ends where JavaScript
 		# would insert one, and none runs on into the line after it.
 		missing = "an `expect` ends with `;`"
