@@ -2,6 +2,7 @@
 ## are KavaOwnership.roc's header), and the small facts of a place in the
 ## program's text that every part reads.
 import js.Ast
+import KavaState
 import KavaTypes
 
 KavaOwnershipTypes :: [].{
@@ -17,7 +18,10 @@ KavaOwnershipTypes :: [].{
 	Place : { line : U64, column : U64 }
 
 	## A parameter's name and how it is held.
-	Held : { name : Str, hold : KavaOwnershipTypes.Hold }
+	Held : KavaState.ParameterHold
+
+	## A parameter's name and its declared type, if any.
+	ParameterTyping : { name : Str, shape : KavaOwnershipTypes.Typing }
 
 	## What the reader found of the annotations, by their places: each name
 	## `own let` or `own const` declares, each function's parameters' holds
@@ -37,7 +41,7 @@ KavaOwnershipTypes :: [].{
 				line : U64,
 				column : U64,
 				holds : List(KavaOwnershipTypes.Held),
-				shapes : List({ name : Str, shape : KavaOwnershipTypes.Typing }),
+				shapes : List(KavaOwnershipTypes.ParameterTyping),
 			},
 		),
 		arguments : List(
@@ -161,16 +165,13 @@ KavaOwnershipTypes :: [].{
 	## A callback over a held container's items: the numbers of its
 	## parameters that are the items, the container's name, and the items'
 	## type.
-	Items : [
-		Items(
-			{
-				numbers : List(U64),
-				container : KavaOwnershipTypes.Container,
-				shape : KavaOwnershipTypes.Typing,
-			},
-		),
-		NoItems,
-	]
+	Items : [Items(KavaOwnershipTypes.ItemsCallback), NoItems]
+
+	ItemsCallback : {
+		numbers : List(U64),
+		container : KavaOwnershipTypes.Container,
+		shape : KavaOwnershipTypes.Typing,
+	}
 
 	## An expression that reaches into a held variable (`Held`, the variable
 	## and the type of what was reached) and how: an item read (`xs[i]`), a

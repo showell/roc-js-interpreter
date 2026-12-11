@@ -205,14 +205,16 @@ KavaState :: [].{
 	## (`...xs`), and its result's.
 	TypedFunction : {
 		site : U64,
-		parameters : List(
-			{
-				name : Str,
-				shape : [Typed(KavaTypes.Shape, Str), Untyped],
-				rest : Bool,
-			},
-		),
+		parameters : List(KavaState.TypedParameter),
 		result : [Typed(KavaTypes.Shape, Str), Void, Untyped],
+	}
+
+	## A typed function's parameter: its name, its type, and whether it is a
+	## rest (`...xs`).
+	TypedParameter : {
+		name : Str,
+		shape : [Typed(KavaTypes.Shape, Str), Untyped],
+		rest : Bool,
 	}
 
 	## How a parameter or an argument is held: plainly, handed over (`own`),
@@ -221,7 +223,10 @@ KavaState :: [].{
 
 	## A function's parameters' holds, by the token its function starts at
 	## as the subset's parser places it.
-	ParameterHolds : { site : U64, holds : List({ name : Str, hold : KavaState.Hold }) }
+	ParameterHolds : { site : U64, holds : List(KavaState.ParameterHold) }
+
+	## A parameter's name and how it is held.
+	ParameterHold : { name : Str, hold : KavaState.Hold }
 
 	## A loop's body, by its tokens, and the line of the loop's keyword.
 	LoopBody : {

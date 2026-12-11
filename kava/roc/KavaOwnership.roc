@@ -180,15 +180,7 @@ KavaOwnership :: [].{
 						Ok(signed) => signed.parameters
 						Err(NotFound) => []
 					}
-					shapes = typed.map(
-						|parameter| {
-							typing = match parameter.shape {
-								Typed(declared, _) => Typed(declared)
-								Untyped => Untyped
-							}
-							{ name: parameter.name, shape: typing }
-						},
-					)
+					shapes = typed.map(KavaOwnership.parameter_typing)
 					{
 						line: here.line,
 						column: here.column,
@@ -209,6 +201,16 @@ KavaOwnership :: [].{
 			),
 		}
 		KavaOwnership.findings(tree, facts)
+	}
+
+	## A typed function's parameter's name and its declared type, if any.
+	parameter_typing : KavaState.TypedParameter -> KavaOwnershipTypes.ParameterTyping
+	parameter_typing = |parameter| {
+		typing = match parameter.shape {
+			Typed(declared, _) => Typed(declared)
+			Untyped => Untyped
+		}
+		{ name: parameter.name, shape: typing }
 	}
 
 	## The program's ownership rules judged: what they found, or the first

@@ -756,7 +756,10 @@ KavaOwnershipWalk :: [].{
 		Binary(Add, left, right, _) => {
 			# A sum is never an object, so an item that isn't a value (an
 			# array, a record) is only read by it.
-			is_read = |operand| KavaOwnershipHolds.part_of(operand, flow).is_ok()
+			is_read = |operand| match KavaOwnershipHolds.part_of(operand, flow) {
+				Ok(_) => True
+				Err(_) => False
+			}
 			left_handling = if KavaOwnershipHandlings.is_lengthening(right) or is_read(left) {
 				Lent
 			} else {

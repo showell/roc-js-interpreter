@@ -67,7 +67,10 @@ KavaOwnershipHandlings :: [].{
 			},
 		)
 		match code {
-			Name(_, slot, _) => KavaOwnershipNames.variable_of(walk, slot) == Ok(variable)
+			Name(_, slot, _) => match KavaOwnershipNames.variable_of(walk, slot) {
+				Ok(named) => named == variable
+				Err(_) => False
+			}
 			Template(_, parts, _) => parts.any(inside)
 			ArrayLit(items, _) => element_names(items)
 			Unary(_, operand, _) => inside(operand)
