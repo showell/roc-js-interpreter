@@ -69,31 +69,33 @@ KavaTypes :: [].{
 
 	## The texts in the order of their bytes.
 	sorted_texts : List(Str) -> List(Str)
-	sorted_texts = |texts| {
-		is_before = |one, other| {
-			left = one.to_utf8()
-			right = other.to_utf8()
-			var $at = 0
-			var $order = Same
-			while $order == Same and ($at < left.len() or $at < right.len()) {
-				$order = match (left.get($at), right.get($at)) {
-					(Ok(left_byte), Ok(right_byte)) =>
-						if left_byte < right_byte {
-							Before
-						} else if left_byte > right_byte {
-							After
-						} else {
-							Same
-						}
-					(Err(_), Ok(_)) => Before
-					(Ok(_), Err(_)) => After
-					_ => Same
-				}
-				$at = $at + 1
+	sorted_texts = |texts| texts.sort_with(KavaTypes.byte_order)
+
+	## Where one text falls against another in the order of their bytes, a
+	## text before every longer one it begins.
+	byte_order : Str, Str -> [Before, Same, After]
+	byte_order = |one, other| {
+		left = one.to_utf8()
+		right = other.to_utf8()
+		var $at = 0
+		var $order = Same
+		while $order == Same and ($at < left.len() or $at < right.len()) {
+			$order = match (left.get($at), right.get($at)) {
+				(Ok(left_byte), Ok(right_byte)) =>
+					if left_byte < right_byte {
+						Before
+					} else if left_byte > right_byte {
+						After
+					} else {
+						Same
+					}
+				(Err(_), Ok(_)) => Before
+				(Ok(_), Err(_)) => After
+				_ => Same
 			}
-			$order
+			$at = $at + 1
 		}
-		texts.sort_with(is_before)
+		$order
 	}
 
 	## A type read from the tokens, and the index of the token after it.
