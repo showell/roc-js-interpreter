@@ -1287,16 +1287,7 @@ KavaReaderGrammar :: [].{
 					),
 				)
 			}
-			checks = $invariants.map(
-				|each| KavaChecks.guard(
-					each.code,
-					{
-						file: $reader.file,
-						what: "invariant ${each.text}",
-						line: each.line,
-					},
-				),
-			)
+			checks = KavaReaderGrammar.invariant_guards($invariants, $reader.file)
 			checked = Edits.insertion(
 				KavaState.token($reader).end,
 				" ${Str.join_with(checks, " ")}",
@@ -1314,6 +1305,15 @@ KavaReaderGrammar :: [].{
 			loops: looped.loops.append({ first: first, past: looped.at }),
 		})
 	}
+
+	## A loop's invariants as the checks its body starts with, each placed in
+	## `file`.
+	invariant_guards : List(KavaChecks.Clause), Str -> List(Str)
+	invariant_guards = |invariants, file| invariants.map(
+		|each| {
+			KavaChecks.guard(each.code, { file, what: "invariant ${each.text}", line: each.line })
+		},
+	)
 
 	do_while : KavaState.State -> Try(KavaState.State, Lexer.Fault)
 	do_while = |reader| {
