@@ -130,7 +130,7 @@ KavaState :: [].{
 		# subset's parser places it; and each argument written `own`, `lent` or
 		# `inout`, by its first token after the word.
 		owned_declared : List({ index : U64, fixed : Bool }),
-		parameter_holds : List({ site : U64, holds : List({ name : Str, hold : KavaState.Hold }) }),
+		parameter_holds : List(KavaState.ParameterHolds),
 		argument_holds : List({ index : U64, hold : KavaState.Hold }),
 		# Each addition read whose enforcement isn't built yet, by its first
 		# token, which KavaRules.enforced_only refuses (kava/README.md, "The
@@ -218,6 +218,10 @@ KavaState :: [].{
 	## How a parameter or an argument is held: plainly, handed over (`own`),
 	## lent (`lent`), or lent for change (`inout`).
 	Hold : [Shared, Owned, Lent, InOut]
+
+	## A function's parameters' holds, by the token its function starts at
+	## as the subset's parser places it.
+	ParameterHolds : { site : U64, holds : List({ name : Str, hold : KavaState.Hold }) }
 
 	## A loop's body, by its tokens, and the line of the loop's keyword.
 	LoopBody : {

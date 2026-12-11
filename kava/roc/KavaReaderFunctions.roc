@@ -146,15 +146,19 @@ KavaReaderFunctions :: [].{
 		proves_result : Bool,
 	}
 
-	## The reader having met a function's `requires` and `ensures` in
-	## `Proved` mode, recorded for KavaContracts.
-	with_contracted : KavaState.State,
-	{
+	## A function whose `requires` and `ensures` KavaContracts proves, as
+	## read: the token it starts at as the subset's parser places it, its
+	## name ("" for none), its parameters and its clauses.
+	ProvedFunction : {
 		site : U64,
 		name : Str,
 		parameters : List(KavaChecks.Parameter),
 		clauses : List(KavaState.ProvedClause),
-	} -> KavaState.State
+	}
+
+	## The reader having met a function's `requires` and `ensures` in
+	## `Proved` mode, recorded for KavaContracts.
+	with_contracted : KavaState.State, KavaReaderFunctions.ProvedFunction -> KavaState.State
 	with_contracted = |reader, met| {
 		if met.clauses.is_empty() {
 			reader

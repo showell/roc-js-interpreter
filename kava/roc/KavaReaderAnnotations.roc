@@ -44,14 +44,17 @@ KavaReaderAnnotations :: [].{
 		Ok({ reader: { ..cut, at: read.next, drafted }, parsed: { shape: read.shape, text: text } })
 	}
 
-	## The reader having met a function's parameters and result, their types
-	## recorded for the typing pass when any has one.
-	with_signature : KavaState.State,
-	{
+	## A function's parameters and result type as read, by the token its
+	## function starts at as the subset's parser places it.
+	WrittenSignature : {
 		site : U64,
 		parameters : List(KavaChecks.Parameter),
 		result : KavaReaderAnnotations.ResultType,
-	} -> KavaState.State
+	}
+
+	## The reader having met a function's parameters and result, their types
+	## recorded for the typing pass when any has one.
+	with_signature : KavaState.State, KavaReaderAnnotations.WrittenSignature -> KavaState.State
 	with_signature = |reader, met| {
 		is_typed = |parameter| match parameter.shape {
 			Typed(_, _) => True
