@@ -233,10 +233,10 @@ KavaOwnershipScopes :: [].{
 				Leaf(
 					ToName(
 						_,
-						Local({ hops: 0, index }),
+						Local({ hops, index }),
 						_,
 					),
-				) => Ok(index)
+				) if hops == 0 => Ok(index)
 				_ => Err(NoName)
 			}
 		}
