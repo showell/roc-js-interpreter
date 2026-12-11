@@ -87,7 +87,9 @@ KavaReader :: [].{
 		# The keyword's place and token, taken before the reader is handed on.
 		keyword = reader.at
 		word = KavaState.token(reader)
-		read = KavaReaderGrammar.expression(KavaState.advance(reader), AtStatementEnd)?
+		stop : KavaReaderSyntax.Stop
+		stop = AtStatementEnd
+		read = KavaReaderGrammar.expression(KavaState.advance(reader), stop)?
 		# Every expect ends with its own `;`, so none ends where JavaScript
 		# would insert one, and none runs on into the line after it.
 		missing = "an `expect` ends with `;`"

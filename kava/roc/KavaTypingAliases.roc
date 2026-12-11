@@ -23,6 +23,7 @@ import KavaTokens
 import KavaTypes
 
 KavaTypingAliases :: [].{
+
 	## An alias as written, its type not yet resolved, by its name's token.
 	Written : {
 		name : Str,
