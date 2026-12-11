@@ -36,6 +36,7 @@
 import js.Lexer
 import KavaReaderExpects
 import KavaReaderGrammar
+import KavaReaderSyntax
 import KavaState
 import KavaTypingAliases
 
