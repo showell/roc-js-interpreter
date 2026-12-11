@@ -11,6 +11,10 @@ import KavaOwnershipHolds
 
 KavaOwnershipScopes :: [].{
 
+	## A parameter's hold where its function's holds say none: shared.
+	shared_hold : Str -> KavaOwnershipTypes.Held
+	shared_hold = |name| { name: name, hold: Shared }
+
 	## The flow inside a new scope, and the scope's number.
 	scope_entered : KavaOwnershipTypes.Flow -> { flow : KavaOwnershipTypes.Flow, serial : U64 }
 	scope_entered = |flow| {
@@ -127,7 +131,7 @@ KavaOwnershipScopes :: [].{
 		is_here = |fact| KavaOwnershipTypes.is_place(at, { line: fact.line, column: fact.column })
 		holds = match flow.walk.facts.parameters.find_first(is_here) {
 			Ok(fact) => fact.holds
-			Err(NotFound) => known.definition.parameters.map(|name| { name: name, hold: Shared })
+			Err(NotFound) => known.definition.parameters.map(KavaOwnershipScopes.shared_hold)
 		}
 		match KavaOwnershipNames.variable_of(flow.walk, known.slot) {
 			Ok(variable) => {
@@ -158,7 +162,7 @@ KavaOwnershipScopes :: [].{
 	parameters_tracked : {
 		definition : Ast.FunctionDefinition,
 		holds : List(KavaOwnershipTypes.Held),
-		shapes : List({ name : Str, shape : KavaOwnershipTypes.Typing }),
+		shapes : List(KavaOwnershipTypes.ParameterTyping),
 		serial : U64,
 		lent_items : KavaOwnershipTypes.Items,
 	},
@@ -167,7 +171,7 @@ KavaOwnershipScopes :: [].{
 		var $path = path
 		var $number = 0
 		holds = if function.holds.is_empty() {
-			function.definition.parameters.map(|name| { name: name, hold: Shared })
+			function.definition.parameters.map(KavaOwnershipScopes.shared_hold)
 		} else {
 			function.holds
 		}
