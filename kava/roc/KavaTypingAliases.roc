@@ -167,16 +167,19 @@ KavaTypingAliases :: [].{
 		Ok({ aliases: $aliases, starts: $starts })
 	}
 
-	## An alias's type with every alias it names written out, `open_names`
-	## the aliases being expanded, `owner` (the outermost) first; or why it
-	## can't be.
-	expansion : KavaTypes.Shape,
-	{
+	## What an alias's expansion reads: the program's aliases as written, its
+	## classes, the alias being expanded (`owner`, the outermost) and the
+	## aliases open on the way in, `owner` first.
+	Expanding : {
 		written_aliases : List(KavaTypingAliases.Written),
 		classes : List(Str),
 		owner : Str,
 		open_names : List(Str),
-	} -> Try(KavaTypes.Shape, Str)
+	}
+
+	## An alias's type with every alias it names written out; or why it
+	## can't be.
+	expansion : KavaTypes.Shape, KavaTypingAliases.Expanding -> Try(KavaTypes.Shape, Str)
 	expansion = |shape, expanding| match shape {
 		Instance(name) => {
 			{ written_aliases, classes, owner, open_names } = expanding
@@ -228,18 +231,30 @@ KavaTypingAliases :: [].{
 			Ok(Items(item))
 		}
 		Record(fields) => {
-			var $fields = []
-			for (field_name, field) in fields {
-				found = KavaTypingAliases.expansion(field, expanding)?
-				$fields = $fields.append((field_name, found))
-			}
-			Ok(Record($fields))
+			expanded = KavaTypingAliases.expanded_fields(fields, expanding)?
+			Ok(Record(expanded))
 		}
 		Keyed(key, value) => {
 			found = KavaTypingAliases.expansion(value, expanding)?
 			Ok(Keyed(key, found))
 		}
 		_ => Ok(shape)
+	}
+
+	## A record type's fields, each one's type expanded (`expansion`), in
+	## order; or why one can't be.
+	expanded_fields : List((Str, KavaTypes.Shape)),
+	KavaTypingAliases.Expanding -> Try(
+		List((Str, KavaTypes.Shape)),
+		Str,
+	)
+	expanded_fields = |fields, expanding| {
+		var $fields = []
+		for (field_name, field) in fields {
+			found = KavaTypingAliases.expansion(field, expanding)?
+			$fields = $fields.append((field_name, found))
+		}
+		Ok($fields)
 	}
 
 	## A type read with each alias it names written out (each alias already
