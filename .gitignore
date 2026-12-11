@@ -14,3 +14,7 @@
 /canvas/queens/queens_wasm_module.js
 /canvas/campfire/kava_module.js
 /canvas/corner/kava_module.js
+
+# kava-compiler's scripts/refresh_middle_oracles.shale stages its oracle printers here
+# while it builds them with tools/roc_build.shale, then takes them away.
+/kava-compiler-oracles/
