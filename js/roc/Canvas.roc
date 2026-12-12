@@ -70,6 +70,10 @@ Canvas :: [].{
 
 	KeyState : [Down, Up]
 
+	## What a collection that has swept tells the host: the heap's cells,
+	## those in use just before it, and those its roots reached.
+	Sweep : { cells : U64, before : U64, live : U64 }
+
 	## The host's effects and reads, which the interpreter calls in program
 	## order. A record, not a reference into the machine, so passing it costs
 	## nothing and refers to no heap.
@@ -81,7 +85,7 @@ Canvas :: [].{
 		emit! : Canvas.Effect => {},
 		pointer! : Canvas.Axis => F64,
 		key! : Str => Canvas.KeyState,
-		collected! : { cells : U64, before : U64, live : U64 } => {},
+		collected! : Canvas.Sweep => {},
 	}
 
 	## Where the turtle stands, the way it faces in degrees clockwise from up,
@@ -313,8 +317,11 @@ Canvas :: [].{
 		for point in points {
 			match point {
 				Reference(id) => match Heap.cell_at(cells, id) {
-					Array([Number(x), Number(y)]) => {
-						$coordinates = $coordinates.append(x).append(y)
+					Array(items) => match items {
+						[Number(x), Number(y)] => {
+							$coordinates = $coordinates.append(x).append(y)
+						}
+						_ => return Err(refused)
 					}
 					_ => return Err(refused)
 				}
@@ -444,6 +451,7 @@ Canvas :: [].{
 		Str.from_utf8($bytes) ?? crash "Canvas.escaped: a backslash and an n keep UTF-8 whole"
 	}
 
+	## A circle's line: its centre and radius, as JavaScript writes numbers.
 	expect Canvas.line_of(
 		Circle({
 			x: 200.0,
@@ -451,8 +459,14 @@ Canvas :: [].{
 			r: 30.0,
 		}),
 	) == "circle 200 150.5 30"
+
+	## A stroke's line: its width, then its color.
 	expect Canvas.line_of(Stroke({ color: "rgb(1, 2, 3)", width: 2.0 })) == "stroke 2 rgb(1, 2, 3)"
+
+	## A log's line: a backslash written `\\` and a line break `\n`.
 	expect Canvas.line_of(Log("a\\b\nc")) == "log a\\\\b\\nc"
+
+	## A text's line: its place and size, then its words.
 	expect Canvas.line_of(
 		Words({
 			text: "hi there",
@@ -461,8 +475,16 @@ Canvas :: [].{
 			size: 16.0,
 		}),
 	) == "text 10 20 16 hi there"
+
+	## A heading below 0 is brought into [0, 360).
 	expect Canvas.normal_heading(-90.0) == 270.0
+
+	## A heading past 360 is brought into [0, 360).
 	expect Canvas.normal_heading(450.0) == 90.0
+
+	## A hex color and an rgb() color are color texts.
 	expect Canvas.is_color_text("#3a7") and Canvas.is_color_text("rgb(20, 120, 200)")
+
+	## An empty text and one with a semicolon or line break are not.
 	expect !Canvas.is_color_text("") and !Canvas.is_color_text("red;\n")
 }

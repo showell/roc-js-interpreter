@@ -154,7 +154,7 @@ Heap :: [].{
 		SetOf(List(Heap.Table)),
 		# What `keys()`, `values()` and `entries()` answer: the array, Map or
 		# Set it walks, what of each entry it gives, and the next entry's place.
-		Iteration({ source : U64, view : Heap.View, next : U64 }),
+		Iteration(Heap.IteratorPlace),
 		# The bytecode VM's box for a variable a closure may capture, which the
 		# frame that declares it and every closure that captures it share:
 		# unready until its declaration runs, then its value. No JavaScript
@@ -242,6 +242,10 @@ Heap :: [].{
 	Entry : { ordinal : U64, held : Heap.Held }
 
 	Held : [Standing({ key : Heap.Value, value : Heap.Value }), Gone]
+
+	## An iterator's place: the array, Map or Set it walks, what of each
+	## entry it gives, and the next entry's place.
+	IteratorPlace : { source : U64, view : Heap.View, next : U64 }
 
 	## What an iterator gives of each entry: its key (an array's index), its
 	## value, or both as a pair.

@@ -277,7 +277,7 @@ Machine :: [].{
 	# The machine with a collection's event queued for the program's
 	# `onCollect` handler, due now, so it runs between instructions as a timer
 	# does, never inside the collection. With no handler, the machine as it is.
-	with_collection_heard : Machine.Machine, { cells : U64, before : U64, live : U64 } -> Machine.Machine
+	with_collection_heard : Machine.Machine, Canvas.Sweep -> Machine.Machine
 	with_collection_heard = |machine, heard| {
 		queue = Box.unbox(machine.events)
 		match queue.on_collect {

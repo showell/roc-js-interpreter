@@ -55,10 +55,6 @@ CollectionRules :: [].{
 	iterated_ok : ValueRules.Evaluations -> CollectionRules.Iterated
 	iterated_ok = |{ machine, values }| { machine: machine, values: Ok(values) }
 
-	## Where a walk of entries is: the array, Map or Set walked, what it gives
-	## of each entry, and the next entry's place.
-	EntryWalk : { source : U64, view : Heap.View, next : U64 }
-
 	## One entry of a walk: a value given, a pair given (an entry's key and
 	## value, made into an array where it is used), a deleted entry passed
 	## over, or the end.
@@ -130,7 +126,7 @@ CollectionRules :: [].{
 		}
 	}
 
-	iteration_of : List(Heap.Cell), U64 -> CollectionRules.EntryWalk
+	iteration_of : List(Heap.Cell), U64 -> Heap.IteratorPlace
 	iteration_of = |cells, id|
 		match Heap.cell_at(cells, id) {
 			Iteration(walk) => walk
@@ -139,7 +135,7 @@ CollectionRules :: [].{
 
 	# The values a walk gives from its place to its source's end, each pair
 	# made into an array.
-	stepped : ValueRules.Machine, CollectionRules.EntryWalk -> ValueRules.Evaluations
+	stepped : ValueRules.Machine, Heap.IteratorPlace -> ValueRules.Evaluations
 	stepped = |machine, { source, view, next }| {
 		var $machine = machine
 		var $values = []

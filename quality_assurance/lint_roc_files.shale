@@ -96,10 +96,10 @@ const HELD = {
   ["js/find_awkward_names/phrase_name"] = 7,
   ["js/find_awkward_names/singular_list"] = 10,
   ["js/find_awkward_names/stale_doc_name"] = 1,
-  ["js/check_and_fix_group_stacking/to stack"] = 401,
+  ["js/check_and_fix_group_stacking/to stack"] = 398,
   ["js/check_and_fix_group_stacking/to unstack"] = 3,
   ["js/check_and_fix_group_stacking/long"] = 117,
-  ["js/check_and_fix_group_stacking/wide string"] = 142,
+  ["js/check_and_fix_group_stacking/wide string"] = 139,
   ["js-book/check_and_fix_group_stacking/long"] = 1,
   ["js/check_how_failure_is_reported/optional_tag"] = 1,
   ["js/check_how_failure_is_reported/number_fallback"] = 2,
@@ -118,7 +118,7 @@ const HELD = {
   -- (2026-11-29); 81 since ClassDesugaring.super_method, its key now named
   -- by the parent too, grew past four statements.
   ["js/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 81,
-  ["js/find_functions_and_parameters_that_dont_earn_their_keep/fixed"] = 2,
+  ["js/find_functions_and_parameters_that_dont_earn_their_keep/fixed"] = 1,
   ["js/find_functions_and_parameters_that_dont_earn_their_keep/constant"] = 1,
   -- JsVm.roc's, JsCanvas.roc's and JsDump.roc's `main!`, which Roc's
   -- default platform calls and the recipe doesn't know of (x86's below).

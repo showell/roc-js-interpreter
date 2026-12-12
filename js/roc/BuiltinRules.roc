@@ -432,8 +432,9 @@ BuiltinRules :: [].{
 	# a `length` (`{ length: 3 }`, its properties "0" to "2").
 	array_from_values : ValueRules.Machine, Heap.Value -> { machine : ValueRules.Machine, listed : Try(List(Heap.Value), [Unsupported(Str)]) }
 	array_from_values = |machine, source| {
-		{ machine: walked, values: found } = CollectionRules.iterated(machine, source)
-		listed = match found {
+		iterated = CollectionRules.iterated(machine, source)
+		walked = iterated.machine
+		listed = match iterated.values {
 			Ok(values) => Ok(values)
 			Err(NotIterable) => BuiltinRules.array_like(walked.cells, source)
 		}

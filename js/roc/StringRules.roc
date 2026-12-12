@@ -40,7 +40,7 @@ StringRules :: [].{
 				machine,
 				"unsupported: `${name}` on a string with non-ASCII text${ValueRules.line_note(site)}",
 			)
-		} else if name == "split" and arguments.first() == Ok(Text("")) and !ValueRules.is_ascii(text) {
+		} else if name == "split" and StringRules.is_empty_text_first(arguments) and !ValueRules.is_ascii(text) {
 			ValueRules.fault_got(
 				machine,
 				"unsupported: `split` into characters of a string with non-ASCII text${ValueRules.line_note(site)}",
@@ -89,16 +89,6 @@ StringRules :: [].{
 				}
 			_ => Ok(0)
 		}
-		sliced = |from, to|
-			if to > from {
-				Text(
-					Str.from_utf8(
-						bytes.sublist({ start: from, len: to - from }),
-					) ?? crash "StringRules.text_method: an ASCII cut",
-				)
-			} else {
-				Text("")
-			}
 		match name {
 			"charAt" => match place_of(arguments.first() ?? Undefined) {
 				Ok(position) => {
@@ -120,7 +110,7 @@ StringRules :: [].{
 			"slice" => {
 				from = ValueRules.relative_index(arguments.get(0) ?? Undefined, count, 0)
 				to = ValueRules.relative_index(arguments.get(1) ?? Undefined, count, count)
-				{ machine: machine, value: sliced(from, to) }
+				{ machine: machine, value: StringRules.sliced_text(bytes, { from, to }) }
 			}
 			"substring" => {
 				clamp = |subject, otherwise| match subject {
@@ -137,7 +127,10 @@ StringRules :: [].{
 				other_end = clamp(arguments.get(1) ?? Undefined, count)
 				{
 					machine: machine,
-					value: sliced(U64.min(one_end, other_end), U64.max(one_end, other_end)),
+					value: StringRules.sliced_text(
+						bytes,
+						{ from: U64.min(one_end, other_end), to: U64.max(one_end, other_end) },
+					),
 				}
 			}
 			"indexOf" => match text_argument(0) {
@@ -182,7 +175,10 @@ StringRules :: [].{
 				)
 			}
 			"at" => match ValueRules.at_index(arguments.first() ?? Undefined, count) {
-				Ok(position) => { machine: machine, value: sliced(position, position + 1) }
+				Ok(position) => {
+					machine: machine,
+					value: StringRules.sliced_text(bytes, { from: position, to: position + 1 }),
+				}
 				Err(OutOfRange) => { machine: machine, value: Undefined }
 			}
 			"trimStart" => { machine: machine, value: Text(StringRules.ascii_trimmed_at(text, Start)) }
@@ -342,19 +338,49 @@ StringRules :: [].{
 	ascii_trimmed_at : Str, [Start, End, Both] -> Str
 	ascii_trimmed_at = |text, ends| {
 		bytes = text.to_utf8()
-		is_space = |byte| byte == ' ' or byte == '\t' or byte == '\n' or byte == '\r' or byte == 11 or byte == 12
 		var $from = 0
-		while ends != End and $from < bytes.len() and is_space(bytes.get($from) ?? crash "StringRules.ascii_trimmed: inside the text") {
+		while ends != End and $from < bytes.len() and StringRules.is_space_at(bytes, $from) {
 			$from = $from + 1
 		}
 		var $to = bytes.len()
-		while ends != Start and $to > $from and is_space(bytes.get($to - 1) ?? crash "StringRules.ascii_trimmed: inside the text") {
+		while ends != Start and $to > $from and StringRules.is_space_at(bytes, $to - 1) {
 			$to = $to - 1
 		}
 		Str.from_utf8(
 			bytes.sublist({ start: $from, len: $to - $from }),
 		) ?? crash "StringRules.ascii_trimmed: an ASCII cut"
 	}
+
+	## The text of an ASCII string's bytes from `from` up to `to`, or "" when
+	## `to` is not past `from`.
+	sliced_text : List(U8), { from : U64, to : U64 } -> Heap.Value
+	sliced_text = |bytes, { from, to }|
+		if to > from {
+			Text(
+				Str.from_utf8(
+					bytes.sublist({ start: from, len: to - from }),
+				) ?? crash "StringRules.sliced_text: an ASCII cut",
+			)
+		} else {
+			Text("")
+		}
+
+	## Whether the byte at `at` is JavaScript's whitespace among the ASCII
+	## bytes: a space, tab, line feed, carriage return, vertical tab or form
+	## feed.
+	is_space_at : List(U8), U64 -> Bool
+	is_space_at = |bytes, at| {
+		byte = bytes.get(at) ?? crash "StringRules.is_space_at: inside the text"
+		byte == ' ' or byte == '\t' or byte == '\n' or byte == '\r' or byte == 11 or byte == 12
+	}
+
+	## Whether a call's first argument is the empty string (`split("")`).
+	is_empty_text_first : List(Heap.Value) -> Bool
+	is_empty_text_first = |arguments|
+		match arguments.first() {
+			Ok(Text(text)) => text.is_empty()
+			_ => False
+		}
 
 	Side : [PadStart, PadEnd]
 

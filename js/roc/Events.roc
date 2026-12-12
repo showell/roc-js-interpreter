@@ -22,13 +22,16 @@ Events :: [].{
 		happening : Events.Happening,
 	}
 
+	## How often a timer fires: once, or every so many ms.
+	Repeat : [Once, Every(F64)]
+
 	Happening : [
 		# A timer's callback; an interval's is queued again `every` ms on.
 		Timed(
 			{
 				timer : U64,
 				callback : Heap.Value,
-				every : [Once, Every(F64)],
+				every : Events.Repeat,
 			},
 		),
 		# The program's `frame(t)`, for the frame of that number.
@@ -37,7 +40,7 @@ Events :: [].{
 		Clicked(F64, F64),
 		# A collection that has swept, for the program's `onCollect` handler:
 		# the heap's cells, those in use just before it and those it found live.
-		Collected({ cells : U64, before : U64, live : U64 }),
+		Collected(Canvas.Sweep),
 	]
 
 	## The one queue every callback goes through, and its clock.
