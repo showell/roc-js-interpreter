@@ -177,7 +177,7 @@ BuiltinRules :: [].{
 				Instance(_, _) => Err(Unsupported(Inspect.instance_listed))
 				Array(items) => {
 					var $listed = []
-					var $i = 0
+					var $i = 0.U64
 					for item in items {
 						$listed = $listed.append({ key: $i.to_str(), value: item })
 						$i = $i + 1
