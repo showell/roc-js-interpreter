@@ -236,8 +236,12 @@ KavaProgram :: [].{
 	## calls lost their guards (kava/lib/raster.kava's `span_fill`). With
 	## either, the names are bound on KavaOwnership.edge_tree_of's tree,
 	## which keeps them as a checked build writes them, a generator's header
-	## longer there by KavaOwnership.size_shift on its own line.
-	edge_callees_of : KavaState.State, KavaBindings.Bindings -> Try(Dict(Ast.Where, U64), Lexer.Fault)
+	## longer there (KavaOwnership.size_header) on its own line.
+	edge_callees_of : KavaState.State,
+	KavaBindings.Bindings -> Try(
+		Dict(Ast.Where, U64),
+		Lexer.Fault,
+	)
 	edge_callees_of = |reader, program_bindings| {
 		if reader.edge_guards.is_empty() {
 			return Ok(Dict.empty())
@@ -250,7 +254,13 @@ KavaProgram :: [].{
 		headers = reader.size_cuts.map(
 			|generator| {
 				word = KavaState.token_at(reader, generator.keyword)
-				{ line: word.line, column: word.column, shift: KavaOwnership.size_shift(reader, generator.keyword) }
+				named = KavaState.token_at(reader, generator.keyword + 1)
+				{
+					line: word.line,
+					column: word.column,
+					read: named.start - word.start,
+					written: KavaOwnership.size_header.to_utf8().len(),
+				}
 			},
 		)
 		# A place in the program, as edge_tree_of's tree places it.
@@ -258,7 +268,7 @@ KavaProgram :: [].{
 			var $column = at.column
 			for header in headers {
 				if header.line == at.line and header.column < at.column {
-					$column = $column + header.shift.tree - header.shift.program
+					$column = $column + header.written - header.read
 				}
 			}
 			{ line: at.line, column: $column }

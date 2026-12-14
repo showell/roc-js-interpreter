@@ -377,13 +377,34 @@ expect {
 	}
 	count_of = |checked, part| Str.split_on(checked, part).len() - 1
 	typed_half = "function half(n: i32): i32 { return divTrunc(n, 2); }"
-	scan = "function scan(k: i64): i64 cost linear(k) { let c: i64 = 0; for (let j: i64 = 0; j < k; j++) c++; return c; }"
+	scan = Str.join_with(
+		[
+			"function scan(k: i64): i64 cost linear(k) {",
+			"  let c: i64 = 0;",
+			"  for (let j: i64 = 0; j < k; j++) c++;",
+			"  return c;",
+			"}",
+		],
+		"\n",
+	)
 	with_half = |lines| checked_text(Str.join_with(List.concat([typed_half], lines), "\n"))
 	sized = with_half([scan, "size   scan(n) { return [half(n)]; }", "console.log(scan(3));", ""])
-	sized_local = with_half([scan, "size scan(n) { const half = (m) => m; return [half(n)]; }", "console.log(scan(3));", ""])
+	sized_local = with_half([
+		scan,
+		"size scan(n) { const half = (m) => m;",
+		"return [half(n)]; }",
+		"console.log(scan(3));",
+		"",
+	])
 	ghost = with_half(["function u() { ghost { half(8); } return 1; }", "console.log(u());", ""])
-	ghost_local = with_half(["function u() { const half = (s) => s; ghost { half(\"x\"); } return 1; }", "console.log(u());", ""])
-	kept = count_of(sized, "$kava_edge_half(half)(n)") == 1 and count_of(ghost, "$kava_edge_half(half)(8)") == 1
+	ghost_local = with_half([
+		"function u() { const half = (s) => s;",
+		"ghost { half(\"x\"); } return 1; }",
+		"console.log(u());",
+		"",
+	])
+	kept_sized = count_of(sized, "$kava_edge_half(half)(n)") == 1
+	kept = kept_sized and count_of(ghost, "$kava_edge_half(half)(8)") == 1
 	is_read = sized_local != "" and ghost_local != ""
 	none = count_of(sized_local, "$kava_edge_") == 0 and count_of(ghost_local, "$kava_edge_") == 0
 	kept and is_read and none

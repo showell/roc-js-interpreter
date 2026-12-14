@@ -122,7 +122,7 @@ KavaOwnership :: [].{
 	## alone blanked. The bug this fixes: the guards were found on
 	## `tree_of`'s tree, which blanks both whole, so a call in them had no
 	## binding and lost its guard. Each generator's header is longer here
-	## than in the program by `size_shift`, on its own line.
+	## than in the program, on its own line (`size_header`).
 	edge_tree_of : KavaState.State -> Try(Ast.Program, Lexer.Fault)
 	edge_tree_of = |reader| {
 		wholes = List.concat(
@@ -131,7 +131,7 @@ KavaOwnership :: [].{
 		)
 		inside = [
 			reader.strip_edits,
-			reader.size_cuts.map(|generator| generator.inner).join(),
+			reader.size_cuts.map(|generator| generator.inner_edits).join(),
 			reader.ghost_strip_edits,
 		].join().drop_if(|edit| wholes.contains(edit))
 		words = reader.ghost_statements.map(|ghost| ghost.word)
@@ -147,25 +147,26 @@ KavaOwnership :: [].{
 					Name(spelled) => spelled
 					_ => crash "KavaOwnership.edge_tree_of: a generator is named"
 				}
-				{ start: word.start, end: named.end, text: "function $kava_size_${name}" }
+				{
+					start: word.start,
+					end: named.end,
+					text: Str.concat(KavaOwnership.size_header, name),
+				}
 			},
 		)
-		text = Edits.text_with(blank.to_utf8(), headers) ?? crash "KavaOwnership.edge_tree_of: a generator's header is its own"
+		apart = "KavaOwnership.edge_tree_of: a generator's header is its own"
+		text = Edits.text_with(blank.to_utf8(), headers) ?? crash apart
 		match Parser.program_of(text, Core) {
 			Ok(parsed) => Ok(parsed)
 			Err(fault) => Err({ ..fault, why: "${KavaOwnership.not_in_subset}: ${fault.why}" })
 		}
 	}
 
-	## A generator's header before its name, in the program (`size `) and in
-	## `edge_tree_of`'s text (`function $kava_size_`): a name after the
-	## header on its line moves right by the second less the first.
-	size_shift : KavaState.State, U64 -> { program : U64, tree : U64 }
-	size_shift = |reader, keyword| {
-		word = KavaState.token_at(reader, keyword)
-		named = KavaState.token_at(reader, keyword + 1)
-		{ program: named.start - word.start, tree: "function $kava_size_".to_utf8().len() }
-	}
+	## A generator's header before its name in `edge_tree_of`'s text, as a
+	## checked build writes it: a name after the header on its line stands
+	## right of its place in the program by this less `size `'s width.
+	size_header : Str
+	size_header = "function $kava_size_"
 
 	## Each `expect`'s keyword cut, the rest read as ordinary code of the top
 	## level (`ExpectsAsCode`).

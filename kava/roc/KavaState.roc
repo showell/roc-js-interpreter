@@ -110,7 +110,13 @@ KavaState :: [].{
 		# the whole, and the deletions inside it that the whole stands for,
 		# so the tree checked mode's edge guards are found on can keep its
 		# body (KavaOwnership.edge_tree_of).
-		size_cuts : List({ keyword : U64, whole : Edits.Edit, inner : List(Edits.Edit) }),
+		size_cuts : List(
+			{
+				keyword : U64,
+				whole : Edits.Edit,
+				inner_edits : List(Edits.Edit),
+			},
+		),
 		# Each ghost statement's deletions (KavaState.ghost_cut), and every
 		# strip edit inside a ghost, which the ghost's deletion stands for, so
 		# that tree can keep a ghost statement's code as a checked build does.
@@ -626,21 +632,13 @@ KavaState :: [].{
 	with_code : KavaState.State, KavaState.Code -> KavaState.State
 	with_code = |reader, code| { ..reader, code: code }
 
-	## The reader with the ghost from `keyword` to the reader's place deleted
-	## whole in strip mode, and its `ghost` alone in a checked build.
-	ghost_deleted : KavaState.State, KavaTokens.Spanned -> KavaState.State
-	ghost_deleted = |reader, keyword| {
-		{ whole, word } = KavaState.ghost_cut(reader, keyword)
-		KavaState.with_edits(reader, { strip_edits: [whole], checked_edits: [word] })
-	}
-
-	## A ghost statement's deletions, as `ghost_deleted` makes them, recorded
-	## for KavaOwnership.edge_tree_of (`ghost_statements`).
-	ghost_statement_deleted : KavaState.State, KavaTokens.Spanned -> KavaState.State
-	ghost_statement_deleted = |reader, keyword| {
-		deleted = KavaState.ghost_deleted(reader, keyword)
-		{ ..deleted, ghost_statements: deleted.ghost_statements.append(KavaState.ghost_cut(reader, keyword)) }
-	}
+	## The reader with a ghost's deletions (`ghost_cut`): the whole in strip
+	## mode, and its `ghost` alone in a checked build.
+	ghost_deleted : KavaState.State, { whole : Edits.Edit, word : Edits.Edit } -> KavaState.State
+	ghost_deleted = |reader, { whole, word }| KavaState.with_edits(
+		reader,
+		{ strip_edits: [whole], checked_edits: [word] },
+	)
 
 	## The deletions of the ghost from `keyword` to the reader's place: the
 	## whole, strip mode's, and its `ghost` alone, a checked build's.

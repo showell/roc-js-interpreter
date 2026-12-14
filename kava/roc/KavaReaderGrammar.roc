@@ -1607,7 +1607,10 @@ KavaReaderGrammar :: [].{
 			}
 			Undeclared => KavaReaderGrammar.statement(inside)?
 		}
-		Ok(KavaState.ghost_statement_deleted(KavaState.with_code(named, code), keyword))
+		ended = KavaState.with_code(named, code)
+		cut = KavaState.ghost_cut(ended, keyword)
+		deleted = KavaState.ghost_deleted(ended, cut)
+		Ok({ ..deleted, ghost_statements: deleted.ghost_statements.append(cut) })
 	}
 
 	## A class's `ghost f = e;`: a field only checks read.
@@ -1632,7 +1635,9 @@ KavaReaderGrammar :: [].{
 			typed
 		}
 		ended = KavaReaderSyntax.statement_end(valued)?
-		Ok(KavaState.ghost_deleted(KavaState.with_code(ended, code), keyword))
+		back = KavaState.with_code(ended, code)
+		cut = KavaState.ghost_cut(back, keyword)
+		Ok(KavaState.ghost_deleted(back, cut))
 	}
 
 	## `size name(n) { ... }`, the generator of `name`'s arguments at size
@@ -1683,9 +1688,11 @@ KavaReaderGrammar :: [].{
 			..read,
 			strip_edits: read.strip_edits.take_first(kept).append(whole),
 			sizes: read.sizes.append(name),
-			size_cuts: read.size_cuts.append(
-				{ keyword: reader.at, whole, inner: read.strip_edits.drop_first(kept) },
-			),
+			size_cuts: read.size_cuts.append({
+				keyword: reader.at,
+				whole,
+				inner_edits: read.strip_edits.drop_first(kept),
+			}),
 		})
 	}
 }
