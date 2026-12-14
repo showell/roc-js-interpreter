@@ -1,0 +1,11 @@
+// A ghost the subset's parser refuses (its `==`), in a program with an
+// edge guard, is read in every mode as before the size-and-ghost fix:
+// strip and checked accept it, and its call of `half` stays unguarded, a
+// known gap (KavaProgram.edge_callees_of). The fix once parsed the ghost
+// for its bindings in every mode, so strip refused this program.
+function half(n: i32): i32 { return divTrunc(n, 2); }
+function u(x) {
+  ghost { if (8 == 8) half(4); }
+  return 1;
+}
+console.log(u(4));

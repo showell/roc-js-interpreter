@@ -45,7 +45,8 @@ KavaProgram :: [].{
 		searches : List(Ast.Where),
 		# The place of each name that stands for a declared function with an
 		# edge guard (KavaOutput.edge_calls), found by its binding, with that
-		# guard's index in the reader's `edge_guards`.
+		# guard's index in the reader's `edge_guards`; none unless `read_for`
+		# was asked for them (`EdgesFound`).
 		edge_callees : Dict(Ast.Where, U64),
 	}
 
@@ -146,16 +147,26 @@ KavaProgram :: [].{
 		Err(fault) => Err({ step, fault })
 	}
 
-	## The program read and judged, or the first refusal.
+	## The program read and judged, or the first refusal, with no edge
+	## callees: strip mode and the compilers write no edge guard.
 	read : KavaProgram.Given -> Try(KavaProgram.Read, Lexer.Fault)
-	read = |{ file, text, claims, additions }| {
+	read = |given| KavaProgram.read_for(given, EdgesUnused)
+
+	## `read`, with the edge callees found when a checked build will write
+	## their guards (`EdgesFound`, KavaOutput.edge_calls), and none
+	## otherwise, so a mode that writes none never pays for them.
+	read_for : KavaProgram.Given, [EdgesFound, EdgesUnused] -> Try(KavaProgram.Read, Lexer.Fault)
+	read_for = |{ file, text, claims, additions }, edges| {
 		owned = match KavaProgram.found_of({ file, text, additions }) {
 			Ok(prefix) => prefix
 			Err(refusal) => return Err(refusal.fault)
 		}
 		{ reader, tree, bindings, found } = owned
 		searches = KavaRules.search_calls(bindings)
-		edge_callees = KavaProgram.edge_callees_of(reader, bindings)?
+		edge_callees = match edges {
+			EdgesFound => KavaProgram.edge_callees_of(reader, bindings)
+			EdgesUnused => Dict.empty()
+		}
 		written_methods = bindings.written_methods
 		# Each call's count has one judge. Where the type rules run, theirs,
 		# by each receiver's type; elsewhere KavaRules.arity_held's, by a
@@ -236,39 +247,42 @@ KavaProgram :: [].{
 	## calls lost their guards (kava/lib/raster.kava's `span_fill`). With
 	## either, the names are bound on KavaOwnership.edge_tree_of's tree,
 	## which keeps them as a checked build writes them, a generator's header
-	## longer there (KavaOwnership.size_header) on its own line.
-	edge_callees_of : KavaState.State,
-	KavaBindings.Bindings -> Try(
-		Dict(Ast.Where, U64),
-		Lexer.Fault,
-	)
+	## moved as KavaOwnership.size_headers says.
+	##
+	## A KNOWN GAP: edge_tree_of's text is parsed by the subset's parser,
+	## which the code inside a ghost or a generator was never held to (a
+	## ghost's `==`). Where it refuses, nothing is refused: the program's own
+	## bindings are taken, and a call inside those bodies stays unguarded,
+	## as before the fix, so no mode accepts or refuses differently.
+	edge_callees_of : KavaState.State, KavaBindings.Bindings -> Dict(Ast.Where, U64)
 	edge_callees_of = |reader, program_bindings| {
 		if reader.edge_guards.is_empty() {
-			return Ok(Dict.empty())
+			return Dict.empty()
 		}
-		bindings = if reader.size_cuts.is_empty() and reader.ghost_statements.is_empty() {
-			program_bindings
+		is_kept = !reader.size_cuts.is_empty() or !reader.ghost_statements.is_empty()
+		kept = if is_kept {
+			match KavaOwnership.edge_tree_of(reader) {
+				Ok(tree) => Kept(tree)
+				Err(_) => Unkept
+			}
 		} else {
-			KavaBindings.of(KavaOwnership.edge_tree_of(reader)?)
+			Unkept
 		}
-		headers = reader.size_cuts.map(
-			|generator| {
-				word = KavaState.token_at(reader, generator.keyword)
-				named = KavaState.token_at(reader, generator.keyword + 1)
-				{
-					line: word.line,
-					column: word.column,
-					read: named.start - word.start,
-					written: KavaOwnership.size_header.to_utf8().len(),
-				}
-			},
-		)
-		# A place in the program, as edge_tree_of's tree places it.
+		# The places edge_tree_of's tree moves: none on the program's own.
+		{ bindings, headers } = match kept {
+			Kept(tree) => {
+				bindings: KavaBindings.of(tree),
+				headers: KavaOwnership.size_headers(reader),
+			}
+			Unkept => { bindings: program_bindings, headers: [] }
+		}
+		# A place in the program, as the bound tree places it.
 		tree_place = |at| {
 			var $column = at.column
 			for header in headers {
 				if header.line == at.line and header.column < at.column {
-					$column = $column + header.written - header.read
+					edit = header.edit
+					$column = $column + edit.text.to_utf8().len() - (edit.end - edit.start)
 				}
 			}
 			{ line: at.line, column: $column }
@@ -338,7 +352,7 @@ KavaProgram :: [].{
 				_ => {}
 			}
 		}
-		Ok($places)
+		$places
 	}
 
 	## What the type rules hand on for a small program (kava/README.md's
