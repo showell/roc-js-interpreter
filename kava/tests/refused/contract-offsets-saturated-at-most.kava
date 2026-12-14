@@ -1,0 +1,11 @@
+// refused: `h`'s `requires w + 5000000000 * 5000000000 <= w + 4000000000 * 4000000000` isn't proved at this call (it passes `v` for `w`): here `w + 5000000000 * 5000000000` is known only as any integer and `w + 4000000000 * 4000000000` as any integer, and nothing relates them enough: add an `if` before the call, a `requires` to `caller`, or an `ensures` to what the value comes from (line 9, column 11)
+// A false `<=` whose offsets both pass I64: both saturate to I64's end,
+// and kava once read their difference as 0 and proved it. The near miss is
+// kava/tests/contract-offsets-small.kava.
+function h(w: i64): i64 requires w + 5000000000 * 5000000000 <= w + 4000000000 * 4000000000 {
+  return w;
+}
+function caller(v: i64): i64 {
+  return h(v);
+}
+console.log(caller(1));

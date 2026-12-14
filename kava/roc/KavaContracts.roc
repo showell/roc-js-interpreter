@@ -1690,7 +1690,16 @@ KavaContracts :: [].{
 					# I64 and crashed kava on offsets near its ends (`w + 3000000000
 					# * 3000000000 <= w - 3000000000 * 3000000000`). A saturated
 					# `most` reads as unbounded, so the clause is not proved.
-					KavaContracts.saturated_sum(left_offset, KavaContracts.negation_of(right_offset))
+					# An offset that is itself a sentinel (an overflowed product,
+					# `w + 4000000000 * 4000000000`) is no number to subtract:
+					# `most - most` once came out -1 and proved `x < x`, so the
+					# difference is unbounded.
+					edges = [KavaContracts.least, KavaContracts.most]
+					if edges.contains(left_offset) or edges.contains(right_offset) {
+						KavaContracts.most
+					} else {
+						KavaContracts.saturated_sum(left_offset, KavaContracts.negation_of(right_offset))
+					}
 				} else {
 					pair = {
 						left: left_name,
