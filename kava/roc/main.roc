@@ -10,7 +10,8 @@
 # KavaTokens, KavaReader and KavaOwnershipExpects are exposed for the
 # OCaml port's oracle printers (kava-compiler's oracles/roc/PortTypes.roc
 # names their types); the `kava-found 1` printer calls
-# KavaProgram.found_of, the prefix KavaProgram.read goes on from. The
+# KavaProgram.found_of, the prefix KavaProgram.read goes on from, and the
+# `kava-proved 1` printer KavaProgram.read_steps, read's steps named. The
 # other modules these import are the package's too, unexposed.
 package
 	[

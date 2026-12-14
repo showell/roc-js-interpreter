@@ -86,6 +86,32 @@ KavaProgram :: [].{
 	## The first refusal up to the ownership rules, and the step that made it.
 	Refusal : { step : KavaProgram.Step, fault : Lexer.Fault }
 
+	## A step of `read` after the ownership rules, in `read`'s order: a
+	## refusal there is named by it (kava-compiler's `kava-proved 1` oracle
+	## prints the step). `Step` stays the steps `found_of` takes, since
+	## kava-compiler's found_format.shale holds it to them; these are a
+	## second union, held to `read_steps`' calls by its proved_format.shale.
+	## One tag a line: that script reads them. `ExpectsCut` is the
+	## compilers' tree, read again with each `expect` cut.
+	ReadStep : [
+		Handovers,
+		BlockFunctions,
+		EarlyCalls,
+		Cost,
+		EnforcedOnly,
+		Typing,
+		Contracts,
+		Arity,
+		ExpectsCut,
+	]
+
+	## The first refusal of `read`, and the step that made it: one of
+	## `found_of`'s (`Prefix`) or one after it (`After`).
+	ReadRefusal : {
+		step : [Prefix(KavaProgram.Step), After(KavaProgram.ReadStep)],
+		fault : Lexer.Fault,
+	}
+
 	## A program read up to and including the ownership rules: what `read`
 	## goes on from.
 	Owned : {
@@ -147,6 +173,13 @@ KavaProgram :: [].{
 		Err(fault) => Err({ step, fault })
 	}
 
+	## A step's answer after `found_of`, its fault named by the step.
+	read_step_answer : Try(a, Lexer.Fault), KavaProgram.ReadStep -> Try(a, KavaProgram.ReadRefusal)
+	read_step_answer = |answer, step| match answer {
+		Ok(value) => Ok(value)
+		Err(fault) => Err({ step: After(step), fault })
+	}
+
 	## The program read and judged, or the first refusal, with no edge
 	## callees: strip mode and the compilers write no edge guard.
 	read : KavaProgram.Given -> Try(KavaProgram.Read, Lexer.Fault)
@@ -156,10 +189,23 @@ KavaProgram :: [].{
 	## their guards (`EdgesFound`, KavaOutput.edge_calls), and none
 	## otherwise, so a mode that writes none never pays for them.
 	read_for : KavaProgram.Given, [EdgesFound, EdgesUnused] -> Try(KavaProgram.Read, Lexer.Fault)
-	read_for = |{ file, text, claims, additions }, edges| {
+	read_for = |given, edges| match KavaProgram.read_steps(given, edges) {
+		Ok(program) => Ok(program)
+		Err(refusal) => Err(refusal.fault)
+	}
+
+	## `read_for`'s steps, the one home of their order after `found_of`: its
+	## first refusal is named by its step, which kava-compiler's
+	## `kava-proved 1` printer prints; kava's commands take the fault alone.
+	read_steps : KavaProgram.Given,
+	[EdgesFound, EdgesUnused] -> Try(
+		KavaProgram.Read,
+		KavaProgram.ReadRefusal,
+	)
+	read_steps = |{ file, text, claims, additions }, edges| {
 		owned = match KavaProgram.found_of({ file, text, additions }) {
 			Ok(prefix) => prefix
-			Err(refusal) => return Err(refusal.fault)
+			Err(refusal) => return Err({ step: Prefix(refusal.step), fault: refusal.fault })
 		}
 		{ reader, tree, bindings, found } = owned
 		searches = KavaRules.search_calls(bindings)
@@ -175,17 +221,23 @@ KavaProgram :: [].{
 		# would be.
 		is_typing_run = additions == EnforcedOnly and KavaTyping.is_judged(reader)
 		arity = if (is_typing_run) Ok({}) else KavaRules.arity_held(bindings)
-		KavaRules.handovers_held(reader, bindings)?
+		KavaProgram.read_step_answer(KavaRules.handovers_held(reader, bindings), Handovers)?
 		program_scope = KavaBindings.program_scope(tree)
-		KavaRules.block_functions_held(bindings, program_scope)?
-		KavaRules.early_calls_held(reader, { bindings, program_scope })?
+		KavaProgram.read_step_answer(
+			KavaRules.block_functions_held(bindings, program_scope),
+			BlockFunctions,
+		)?
+		KavaProgram.read_step_answer(
+			KavaRules.early_calls_held(reader, { bindings, program_scope }),
+			EarlyCalls,
+		)?
 		if claims == Checked {
-			KavaCostCheck.claims_held(reader, bindings)?
+			KavaProgram.read_step_answer(KavaCostCheck.claims_held(reader, bindings), Cost)?
 		}
 		# The type rules prove scalar types alone; a draft's other types are
 		# never proved, so the drafts harness writes them unjudged.
 		contracted_typing = if additions == EnforcedOnly {
-			KavaRules.enforced_only(reader)?
+			KavaProgram.read_step_answer(KavaRules.enforced_only(reader), EnforcedOnly)?
 			# Contracts find each call's callee by its binding. A program with
 			# none lets the bindings go here, before the type rules run, so
 			# their tables aren't held through them (kava/compile_scaling.shale's
@@ -195,23 +247,30 @@ KavaProgram :: [].{
 			} else {
 				Contracted(bindings)
 			}
-			proved = KavaTyping.found_in(reader, { tree, written_methods })?
+			proved = KavaProgram.read_step_answer(
+				KavaTyping.found_in(reader, { tree, written_methods }),
+				Typing,
+			)?
 			required_ranges = match contracted {
-				Contracted(kept) => KavaContracts.proved_in({ reader, tree, bindings: kept })?
+				Contracted(kept) =>
+					KavaProgram.read_step_answer(
+						KavaContracts.proved_in({ reader, tree, bindings: kept }),
+						Contracts,
+					)?
 				Uncontracted => Dict.empty()
 			}
 			{ typing: proved, required_ranges }
 		} else {
 			{ typing: KavaTypingProved.nothing_proved, required_ranges: Dict.empty() }
 		}
-		arity?
+		KavaProgram.read_step_answer(arity, Arity)?
 		typing = contracted_typing.typing
 		# The passes read each `expect` as ordinary code; the compilers' tree
 		# has none, as strip mode writes none, so no compiler meets one.
 		compiled = if reader.expects.is_empty() {
 			tree
 		} else {
-			KavaOwnership.tree_of(reader, ExpectsCut)?
+			KavaProgram.read_step_answer(KavaOwnership.tree_of(reader, ExpectsCut), ExpectsCut)?
 		}
 		is_stated = |trap| reader.expects.any(
 			|expected| KavaState.is_place_inside(expected.span, trap.at),
