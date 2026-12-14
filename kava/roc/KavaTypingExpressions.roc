@@ -1893,11 +1893,21 @@ KavaTypingExpressions :: [].{
 		(after_object, known) = KavaTypingExpressions.free_type(walk, object)
 		written = "${KavaTypingSyntax.text_of(object)}.${key}"
 		read = Member(object, key, at)
+		# The bug this fixes: a plain `=` (and `&&=`, `||=`, `??=`) to a typed
+		# field went on from `walk`, and nothing walked the object again, so
+		# the object's traps, sites and refusals were dropped (`rs[i].f = 2`
+		# lost its `$kava_item`). Those go on from `after_object`; `+=` and
+		# `++` keep `walk`, since their made-up read walks the object again.
+		typed_from = match change {
+			Assigned(Combine(_), _) => walk
+			Assigned(_, _) => after_object
+			StepChange(_, _) => walk
+		}
 		match known {
 			Declared(Record(fields)) =>
 				match fields.find_first(|(field_name, _)| field_name == key) {
 					Ok((_, field)) => KavaTypingExpressions.typed_change(
-						walk,
+						typed_from,
 						{ read, written, field, change, at },
 					)
 					Err(NotFound) => {
@@ -1916,7 +1926,7 @@ KavaTypingExpressions :: [].{
 			Declared(Instance(class_name)) =>
 				match KavaClasses.field_of(walk.facts.classes, { class_name, name: key }) {
 					Ok(field) => KavaTypingExpressions.typed_change(
-						walk,
+						typed_from,
 						{ read, written, field, change, at },
 					)
 					Err(NotFound) => {

@@ -1,0 +1,8 @@
+// The near miss of refused/field-set-object-refused.kava: the object of a
+// plain `=` to a typed field is a call whose argument is the i32 it takes.
+const pair: { x: i32 }[] = [{ x: 1 }];
+function at(xs: { x: i32 }[], k: i32): { x: i32 } {
+  return xs[k];
+}
+at(pair, 0).x = 9;
+console.log(pair[0].x);
