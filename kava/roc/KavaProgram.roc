@@ -43,6 +43,9 @@ KavaProgram :: [].{
 		# The callee's place of each call of kava's own search, `indexOfFrom`,
 		# which every build writes as JavaScript's (KavaTypingEdits.search_edits).
 		searches : List(Ast.Where),
+		# The place of each name that stands for a declared function with an
+		# edge guard (KavaOutput.edge_calls), found by its binding.
+		edge_callees : Set(Ast.Where),
 	}
 
 	## A program's text and the file it came from; whether an addition whose
@@ -147,6 +150,7 @@ KavaProgram :: [].{
 		}
 		{ reader, tree, bindings, found } = owned
 		searches = KavaRules.search_calls(bindings)
+		edge_callees = KavaProgram.edge_callees_of(reader, bindings)
 		written_methods = bindings.written_methods
 		# Each call's count has one judge. Where the type rules run, theirs,
 		# by each receiver's type; elsewhere KavaRules.arity_held's, by a
@@ -206,7 +210,54 @@ KavaProgram :: [].{
 			),
 			required_ranges: contracted_typing.required_ranges,
 			searches,
+			edge_callees,
 		})
+	}
+
+	## The places of the names that stand for a declared function with an
+	## edge guard, read while the bindings are held. The bug this fixes:
+	## checked mode guarded every call spelled as such a function's name, so
+	## an untyped body's own `half` (a local, a parameter) took the global
+	## `half`'s guard and failed where node runs. A name is guarded only
+	## where its binding is that declaration's. As KavaOutput.edge_calls
+	## writes one wrapper a name, the first guard of a name is the one.
+	edge_callees_of : KavaState.State, KavaBindings.Bindings -> Set(Ast.Where)
+	edge_callees_of = |reader, bindings| {
+		if reader.edge_guards.is_empty() {
+			return Set.empty()
+		}
+		placed = |index| {
+			here = KavaState.token_at(reader, index)
+			"${here.line.to_str()}:${here.column.to_str()}"
+		}
+		var $declared_at = Dict.empty()
+		var $names = Set.empty()
+		for guarded in reader.edge_guards {
+			if !$names.contains(guarded.name) {
+				$names = $names.insert(guarded.name)
+				$declared_at = $declared_at.insert(placed(guarded.site), guarded.name)
+			}
+		}
+		names = $names
+		guarded_variables = Set.from_list(
+			KavaContracts.declared_variables(bindings, $declared_at).values(),
+		)
+		var $places = Set.empty()
+		for token in reader.tokens {
+			match token.kind {
+				Name(word) if names.contains(word) => {
+					at = { line: token.line, column: token.column }
+					match KavaBindings.place_at(bindings, { at, name: word }) {
+						Bound(variable) if guarded_variables.contains(variable) => {
+							$places = $places.insert(at)
+						}
+						_ => {}
+					}
+				}
+				_ => {}
+			}
+		}
+		$places
 	}
 
 	## What the type rules hand on for a small program (kava/README.md's

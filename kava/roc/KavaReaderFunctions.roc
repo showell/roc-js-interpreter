@@ -141,6 +141,9 @@ KavaReaderFunctions :: [].{
 		kind : KavaState.FunctionKind,
 		bound_to : Str,
 		name : Str,
+		# The token the function starts at, as its signature's `site`: an
+		# edge guard's declaration is found from it by binding.
+		site : U64,
 		claims : List(KavaState.Claim),
 		# Whether an `ensures` KavaContracts proves names `result` here.
 		proves_result : Bool,
@@ -293,7 +296,7 @@ KavaReaderFunctions :: [].{
 		edge_guards = if guards.is_empty() {
 			closed.edge_guards
 		} else {
-			closed.edge_guards.append({ name: costing.name, guards })
+			closed.edge_guards.append({ name: costing.name, site: costing.site, guards })
 		}
 		entered_contract = if costing.name == "" {
 			contract

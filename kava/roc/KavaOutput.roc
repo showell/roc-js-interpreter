@@ -5,6 +5,7 @@
 ## refuses the program; KavaDrafts.roc, the drafts harness, writes with
 ## `Drafts`, so the checked build of a draft runs under node and the code
 ## that writes it stays tested.
+import js.Ast
 import js.Lexer
 import Edits
 import KavaChecks
@@ -78,7 +79,7 @@ KavaOutput :: [].{
 		live = KavaRules.live_reads(reader, owned.moved)
 		written = reader.checked_edits.concat(live)
 		ordinary = written.concat(takes)
-		edges = edge_calls(reader)
+		edges = edge_calls(reader, read.edge_callees)
 		trapped = KavaTypingEdits.checked_edits(reader, read.typing).concat(searches)
 		# A typed arrow's expression body is wrapped around everything in it,
 		# so its wrap opens first at its byte and ends last at its own. Two
@@ -176,8 +177,10 @@ expect_edits = |reader| {
 ## wrapper (`KavaChecks.edge_wrapper`), which guards the arguments; a call
 ## from typed code is proved by the type rules and has none. The calls are
 ## found in one walk of the tokens, the bodies round each kept as a stack.
-edge_calls : KavaState.State -> { edits : List(Edits.Edit), wrappers : Str }
-edge_calls = |reader| {
+## A call is guarded only where its name's binding is the declaration's
+## (`callees`, KavaProgram.edge_callees_of), never by its spelling alone.
+edge_calls : KavaState.State, Set(Ast.Where) -> { edits : List(Edits.Edit), wrappers : Str }
+edge_calls = |reader, callees| {
 	if reader.edge_guards.is_empty() {
 		return { edits: [], wrappers: "" }
 	}
@@ -240,7 +243,8 @@ edge_calls = |reader| {
 					Ok(body) => !body.typed
 					Err(_) => False
 				}
-				if is_called and is_plain and is_untyped {
+				is_bound = callees.contains({ line: token.line, column: token.column })
+				if is_called and is_plain and is_untyped and is_bound {
 					$edits = $edits.append({
 						start: token.start,
 						end: token.end,
@@ -256,7 +260,7 @@ edge_calls = |reader| {
 	var $wrappers = ""
 	for function in reader.edge_guards {
 		if $called.contains(function.name) {
-			$wrappers = Str.concat($wrappers, KavaChecks.edge_wrapper(reader.file, function))
+			$wrappers = Str.concat($wrappers, KavaChecks.edge_wrapper(reader.file, { name: function.name, guards: function.guards }))
 			$called = $called.remove(function.name)
 		}
 	}

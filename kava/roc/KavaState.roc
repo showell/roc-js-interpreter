@@ -259,6 +259,8 @@ KavaState :: [].{
 	## parameter's place in its list, its test, and what its failure says.
 	EdgeGuarded : {
 		name : Str,
+		# The token its declaration starts at, as its signature's `site`.
+		site : U64,
 		guards : List(
 			{
 				position : U64,

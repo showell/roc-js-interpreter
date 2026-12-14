@@ -658,6 +658,7 @@ KavaReaderGrammar :: [].{
 				kind: placing.kind,
 				bound_to: bound,
 				name: placing.name,
+				site: placing.site,
 				claims: head.parsed.claims,
 				proves_result: head.parsed.proves_result,
 			},
@@ -763,6 +764,7 @@ KavaReaderGrammar :: [].{
 			kind: Arrow,
 			bound_to: "",
 			name: "",
+			site: arrow_head.site,
 			claims: head.parsed.claims,
 			proves_result: head.parsed.proves_result,
 		}

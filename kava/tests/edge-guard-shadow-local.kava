@@ -1,0 +1,12 @@
+// An untyped body's own `half`, a local, is another variable than the
+// typed `half`, so its call takes no guard. kava once guarded every call
+// spelled `half` from untyped code, wrote `$kava_edge_half(half)("x")`, and
+// the checked run failed "kava: type n: i32 failed" where node runs it.
+// The near misses that stay guarded: edge-guard-inner-block.kava and
+// edge-guard-plain.kava.
+function half(n: i32): i32 { return divTrunc(n, 2); }
+function untyped() {
+  const half = (s) => s + "!";
+  return half("x");
+}
+console.log(half(8), untyped());
