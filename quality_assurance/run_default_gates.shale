@@ -174,8 +174,13 @@ end
 -- recipe, each a line here. A run that printed none, or failed with every
 -- line passing, is a line of its own, and so is a run its limit stopped
 -- (ten minutes, a hang guard: about 90 s alone, past 300 s on a busy box).
+-- Its output is filtered to those lines and Shale's stop, never cut to a
+-- tail: a 60-line tail once dropped the early recipes' FAIL lines, so a
+-- failing lint went unreported. LINT_LINES_KEPT is far past the ~80 a run
+-- prints.
+const LINT_LINES_KEPT = 1000
 function lints()
-  local r = run({"shale", "--root", ".", "quality_assurance/lint_roc_files.shale"}, {timeout_ms = 600000, tail = 60})
+  local r = run({"shale", "--root", ".", "quality_assurance/lint_roc_files.shale"}, {timeout_ms = 600000, tail = LINT_LINES_KEPT, re = "^(PASS|FAIL)  |^── stopped"})
   if not has_key(r, "code") then r.code = -1 end
   local count = 0
   local any_failed = false

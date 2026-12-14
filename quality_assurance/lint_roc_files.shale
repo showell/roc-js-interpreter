@@ -161,6 +161,10 @@ const HELD = {
   -- 2 -> 3 with integer-slots: KavaProved.traps, the same two callers, the
   -- one home of the traps both backends lower (each app had a copy).
   ["kava/find_functions_and_parameters_that_dont_earn_their_keep/unused_api"] = 3,
+  -- KavaProgram.at_step: master's; an exported name, rename held for the
+  -- owner (kava-compiler's scripts/found_format.shale reads
+  -- `KavaProgram.at_step(` calls out of KavaProgram.roc's text).
+  ["kava/find_awkward_names/phrase_name"] = 1,
   -- wasm's 27 -> 25 with wasm-bank: Lower.roc's `classless` went with the
   -- classes it refused, and Objects.added_instructions gained a second caller,
   -- Lower.roc's instance_made.
