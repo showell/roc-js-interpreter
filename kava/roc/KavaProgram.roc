@@ -44,8 +44,9 @@ KavaProgram :: [].{
 		# which every build writes as JavaScript's (KavaTypingEdits.search_edits).
 		searches : List(Ast.Where),
 		# The place of each name that stands for a declared function with an
-		# edge guard (KavaOutput.edge_calls), found by its binding.
-		edge_callees : Set(Ast.Where),
+		# edge guard (KavaOutput.edge_calls), found by its binding, with that
+		# guard's index in the reader's `edge_guards`.
+		edge_callees : Dict(Ast.Where, U64),
 	}
 
 	## A program's text and the file it came from; whether an addition whose
@@ -219,38 +220,68 @@ KavaProgram :: [].{
 	## checked mode guarded every call spelled as such a function's name, so
 	## an untyped body's own `half` (a local, a parameter) took the global
 	## `half`'s guard and failed where node runs. A name is guarded only
-	## where its binding is that declaration's. As KavaOutput.edge_calls
-	## writes one wrapper a name, the first guard of a name is the one.
-	edge_callees_of : KavaState.State, KavaBindings.Bindings -> Set(Ast.Where)
+	## where its binding is that declaration's, and takes that declaration's
+	## own guard: every guarded declaration is registered, so a later one of
+	## a name keeps its guard. Two declarations of one name in one scope bind
+	## one variable, which JavaScript gives the later function, so its guard
+	## is the later one's.
+	edge_callees_of : KavaState.State, KavaBindings.Bindings -> Dict(Ast.Where, U64)
 	edge_callees_of = |reader, bindings| {
 		if reader.edge_guards.is_empty() {
-			return Set.empty()
+			return Dict.empty()
 		}
 		placed = |index| {
 			here = KavaState.token_at(reader, index)
 			"${here.line.to_str()}:${here.column.to_str()}"
 		}
-		var $declared_at = Dict.empty()
+		var $guard_at = Dict.empty()
 		var $names = Set.empty()
+		var $index = 0
 		for guarded in reader.edge_guards {
-			if !$names.contains(guarded.name) {
-				$names = $names.insert(guarded.name)
-				$declared_at = $declared_at.insert(placed(guarded.site), guarded.name)
-			}
+			$names = $names.insert(guarded.name)
+			$guard_at = $guard_at.insert(placed(guarded.site), { index: $index, site: guarded.site })
+			$index = $index + 1
 		}
 		names = $names
-		guarded_variables = Set.from_list(
-			KavaContracts.declared_variables(bindings, $declared_at).values(),
-		)
-		var $places = Set.empty()
+		guard_at = $guard_at
+		var $in_scope = Dict.empty()
+		for (variable, name) in bindings.declarations.to_list() {
+			$in_scope = $in_scope.insert("${variable.scope.to_str()} ${name}", variable)
+		}
+		in_scope = $in_scope
+		var $guard_of = Dict.empty()
+		for function in bindings.functions {
+			match (guard_at.get(KavaContracts.site_key(function.at)), bindings.parents.get(function.serial)) {
+				(Ok(guard), Ok(around)) =>
+					match in_scope.get("${around.to_str()} ${function.name}") {
+						Ok(variable) => {
+							is_later = match $guard_of.get(variable) {
+								Ok(held) => guard.site > held.site
+								Err(_) => True
+							}
+							if is_later {
+								$guard_of = $guard_of.insert(variable, guard)
+							}
+						}
+						Err(_) => {}
+					}
+				_ => {}
+			}
+		}
+		guard_of = $guard_of
+		var $places = Dict.empty()
 		for token in reader.tokens {
 			match token.kind {
 				Name(word) if names.contains(word) => {
 					at = { line: token.line, column: token.column }
 					match KavaBindings.place_at(bindings, { at, name: word }) {
-						Bound(variable) if guarded_variables.contains(variable) => {
-							$places = $places.insert(at)
-						}
+						Bound(variable) =>
+							match guard_of.get(variable) {
+								Ok(guard) => {
+									$places = $places.insert(at, guard.index)
+								}
+								Err(_) => {}
+							}
 						_ => {}
 					}
 				}

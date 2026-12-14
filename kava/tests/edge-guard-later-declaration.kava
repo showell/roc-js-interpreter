@@ -1,0 +1,10 @@
+// A `half` declared inside an untyped function, then a top-level `half`:
+// each has its own edge guard and wrapper, and the top-level one's call from
+// untyped code keeps its guard (kava once registered the first guard of a
+// name alone, and dropped this call's). KavaOutput.roc's expects hold the
+// wrappers on the checked text; a guard never fires on a program the type
+// rules accept, so this run shows the program runs as node runs it.
+function untyped() { function half(n: i32): i32 { return n; } return half(1); }
+function half(n: i32): i32 { return divTrunc(n, 2); }
+function other() { return half(8); }
+console.log(other(), untyped());

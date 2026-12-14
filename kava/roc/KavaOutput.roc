@@ -178,19 +178,27 @@ expect_edits = |reader| {
 ## from typed code is proved by the type rules and has none. The calls are
 ## found in one walk of the tokens, the bodies round each kept as a stack.
 ## A call is guarded only where its name's binding is the declaration's
-## (`callees`, KavaProgram.edge_callees_of), never by its spelling alone.
-edge_calls : KavaState.State, Set(Ast.Where) -> { edits : List(Edits.Edit), wrappers : Str }
+## (`callees`, KavaProgram.edge_callees_of), never by its spelling alone,
+## and through that declaration's own wrapper: the first guarded function
+## of a name has `$kava_edge_<name>`, a later one of the same name
+## `$kava_edge_<name>$<its index in edge_guards>`.
+edge_calls : KavaState.State, Dict(Ast.Where, U64) -> { edits : List(Edits.Edit), wrappers : Str }
 edge_calls = |reader, callees| {
 	if reader.edge_guards.is_empty() {
 		return { edits: [], wrappers: "" }
 	}
-	var $guarded = Dict.empty()
+	var $wrapper_names = []
+	var $named = Set.empty()
 	for function in reader.edge_guards {
-		if !$guarded.contains(function.name) {
-			$guarded = $guarded.insert(function.name, function)
+		wrapper_name = if $named.contains(function.name) {
+			Str.concat(function.name, Str.concat("$", $wrapper_names.len().to_str()))
+		} else {
+			function.name
 		}
+		$named = $named.insert(function.name)
+		$wrapper_names = $wrapper_names.append(wrapper_name)
 	}
-	guarded = $guarded
+	wrapper_names = $wrapper_names
 	bodies = reader.bodies_typed.sort_with(
 		|one, other| if one.first < other.first {
 			Before
@@ -230,7 +238,7 @@ edge_calls = |reader, callees| {
 		}
 		token = KavaState.token_at(reader, $at)
 		match token.kind {
-			Name(word) if guarded.contains(word) => {
+			Name(word) if callees.contains({ line: token.line, column: token.column }) => {
 				is_called = KavaState.token_at(reader, $at + 1).kind == Punct("(")
 				before = if $at == 0 {
 					Punct(";")
@@ -243,14 +251,15 @@ edge_calls = |reader, callees| {
 					Ok(body) => !body.typed
 					Err(_) => False
 				}
-				is_bound = callees.contains({ line: token.line, column: token.column })
-				if is_called and is_plain and is_untyped and is_bound {
+				index = callees.get({ line: token.line, column: token.column }) ?? crash "KavaOutput.edge_calls: a callee's place holds its guard"
+				wrapper_name = wrapper_names.get(index) ?? crash "KavaOutput.edge_calls: each guard has a wrapper's name"
+				if is_called and is_plain and is_untyped {
 					$edits = $edits.append({
 						start: token.start,
 						end: token.end,
-						text: "$kava_edge_${word}(${word})",
+						text: "$kava_edge_${wrapper_name}(${word})",
 					})
-					$called = $called.insert(word)
+					$called = $called.insert(index)
 				}
 			}
 			_ => {}
@@ -258,11 +267,13 @@ edge_calls = |reader, callees| {
 		$at = $at + 1
 	}
 	var $wrappers = ""
+	var $index = 0
 	for function in reader.edge_guards {
-		if $called.contains(function.name) {
-			$wrappers = Str.concat($wrappers, KavaChecks.edge_wrapper(reader.file, { name: function.name, guards: function.guards }))
-			$called = $called.remove(function.name)
+		if $called.contains($index) {
+			wrapper_name = wrapper_names.get($index) ?? crash "KavaOutput.edge_calls: each guard has a wrapper's name"
+			$wrappers = Str.concat($wrappers, KavaChecks.edge_wrapper(reader.file, { name: wrapper_name, guards: function.guards }))
 		}
+		$index = $index + 1
 	}
 	{ edits: $edits, wrappers: $wrappers }
 }
@@ -296,6 +307,65 @@ expect {
 		}
 		Err(_) => False
 	}
+}
+
+## The checked text of a program, "" when it is refused.
+checked_text : Str -> Str
+checked_text = |text| match KavaOutput.output_of({ file: "edges.kava", text, mode: Check, additions: EnforcedOnly }) {
+	Ok(checked) => checked
+	Err(_) => ""
+}
+
+## How many times `part` stands in `text`.
+count_of : Str, Str -> U64
+count_of = |text, part| Str.split_on(text, part).len() - 1
+
+## A guard goes by binding: an untyped body's own `half`, a local or a
+## parameter, takes no guard; the declared `half` after an inner block's
+## own `half` keeps its guard. (A guard never fires on a program the type
+## rules accept, so its presence is held here, on the text.)
+expect {
+	typed_half = "function half(n: i32): i32 { return divTrunc(n, 2); }\n"
+	local = checked_text("${typed_half}function u() { const half = (s) => s + \"!\"; return half(\"x\"); }\nconsole.log(half(8), u());\n")
+	parameter = checked_text("${typed_half}function u(half) { return half(\"x\"); }\nconsole.log(half(8), u((s) => s));\n")
+	inner = checked_text("${typed_half}function u() { { const half = (s) => s; half(\"x\"); } return half(8); }\nconsole.log(u());\n")
+	none = local != "" and parameter != "" and count_of(local, "$kava_edge_") == 0 and count_of(parameter, "$kava_edge_") == 0
+	none and count_of(inner, "$kava_edge_half(half)(8)") == 1 and count_of(inner, "$kava_edge_half(half)(\"x\")") == 0
+}
+
+## Each guarded declaration has its own wrapper: a later top-level `half`
+## after an inner one keeps its own guard (it was once dropped, the first
+## guard of a name the only one), and of two `half`s in one scope, the
+## later, which JavaScript binds, guards the call.
+expect {
+	later = checked_text(
+		Str.join_with(
+			[
+				"function untyped() { function half(n: i32): i32 { return n; } return half(1); }",
+				"function half(n: i32): i32 { return divTrunc(n, 2); }",
+				"function other() { return half(8); }",
+				"console.log(other(), untyped());",
+				"",
+			],
+			"\n",
+		),
+	)
+	twice = checked_text(
+		Str.join_with(
+			[
+				"function half(n: i32): i32 { return n; }",
+				"function half(n: i32): i32 { return divTrunc(n, 2); }",
+				"function other() { return half(8); }",
+				"console.log(other());",
+				"",
+			],
+			"\n",
+		),
+	)
+	inner_kept = count_of(later, "$kava_edge_half(half)(1)") == 1 and count_of(later, "function $kava_edge_half(f)") == 1
+	later_kept = count_of(later, "$kava_edge_half$1(half)(8)") == 1 and count_of(later, "function $kava_edge_half$1(f)") == 1
+	twice_later = count_of(twice, "$kava_edge_half$1(half)(8)") == 1 and count_of(twice, "function $kava_edge_") == 1
+	inner_kept and later_kept and twice_later
 }
 
 ## Strip mode erases each `expect`, its line kept: this program, whose
