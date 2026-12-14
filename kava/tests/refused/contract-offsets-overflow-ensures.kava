@@ -1,0 +1,8 @@
+// refused: `h`'s `ensures result + 3000000000 * 3000000000 <= result - 3000000000 * 3000000000` isn't proved at a `return`: here `result + 3000000000 * 3000000000` is known only as any integer and `result - 3000000000 * 3000000000` as any integer, and nothing relates them enough: add a `requires`, or an `if` before the `return` (line 5, column 25)
+// The `ensures` twin of contract-offsets-overflow-requires.kava: the
+// offsets' difference passes I64, which once crashed kava, and now leaves the
+// clause not proved (kava/tests/contract-offsets-large.kava is the near miss).
+function h(w: i64): i64 ensures result + 3000000000 * 3000000000 <= result - 3000000000 * 3000000000 {
+  return w;
+}
+console.log(h(1));

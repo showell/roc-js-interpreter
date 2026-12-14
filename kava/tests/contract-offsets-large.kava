@@ -1,0 +1,13 @@
+// The near miss of kava/tests/refused/contract-offsets-overflow-*.kava:
+// the same variable on both sides, with offsets whose difference I64 holds,
+// so each clause is proved and the program runs.
+function h(w: i64): i64 requires w - 3000 * 3000 <= w + 3000 * 3000 {
+  return w;
+}
+function caller(v: i64): i64 {
+  return h(v);
+}
+function g(w: i64): i64 ensures result - 3000 * 3000 <= result + 3000 * 3000 {
+  return w;
+}
+console.log(caller(1), g(2));

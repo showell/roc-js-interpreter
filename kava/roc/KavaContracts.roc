@@ -1686,7 +1686,11 @@ KavaContracts :: [].{
 		by_relation = match (left.base, right.base) {
 			(Variable(left_name, left_offset), Variable(right_name, right_offset)) => {
 				if left_name == right_name {
-					left_offset - right_offset
+					# Saturated, not `left_offset - right_offset`: that overflowed
+					# I64 and crashed kava on offsets near its ends (`w + 3000000000
+					# * 3000000000 <= w - 3000000000 * 3000000000`). A saturated
+					# `most` reads as unbounded, so the clause is not proved.
+					KavaContracts.saturated_sum(left_offset, KavaContracts.negation_of(right_offset))
 				} else {
 					pair = {
 						left: left_name,
