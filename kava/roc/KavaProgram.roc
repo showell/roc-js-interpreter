@@ -97,7 +97,11 @@ KavaProgram :: [].{
 	## `read`'s steps up to the ownership rules' `found_in`, the one home of
 	## their order: `read` goes on from its answer, and kava-compiler's
 	## `kava-found 1` printer prints it.
-	found_of : { file : Str, text : Str, additions : [EnforcedOnly, Drafts] } -> Try(KavaProgram.Owned, KavaProgram.Refusal)
+	found_of : {
+		file : Str,
+		text : Str,
+		additions : [EnforcedOnly, Drafts],
+	} -> Try(KavaProgram.Owned, KavaProgram.Refusal)
 	found_of = |{ file, text, additions }| {
 		src = text.to_utf8()
 		tokens = KavaProgram.at_step(KavaTokens.spanned_tokens_of(src), Tokens)?
@@ -239,7 +243,10 @@ KavaProgram :: [].{
 		var $index = 0
 		for guarded in reader.edge_guards {
 			$names = $names.insert(guarded.name)
-			$guard_at = $guard_at.insert(placed(guarded.site), { index: $index, site: guarded.site })
+			$guard_at = $guard_at.insert(
+				placed(guarded.site),
+				{ index: $index, site: guarded.site },
+			)
 			$index = $index + 1
 		}
 		names = $names
@@ -251,7 +258,10 @@ KavaProgram :: [].{
 		in_scope = $in_scope
 		var $guard_of = Dict.empty()
 		for function in bindings.functions {
-			match (guard_at.get(KavaContracts.site_key(function.at)), bindings.parents.get(function.serial)) {
+			match (
+				guard_at.get(KavaContracts.site_key(function.at)),
+				bindings.parents.get(function.serial),
+			) {
 				(Ok(guard), Ok(around)) =>
 					match in_scope.get("${around.to_str()} ${function.name}") {
 						Ok(variable) => {

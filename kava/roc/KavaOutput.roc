@@ -191,7 +191,8 @@ edge_calls = |reader, callees| {
 	var $named = Set.empty()
 	for function in reader.edge_guards {
 		wrapper_name = if $named.contains(function.name) {
-			Str.concat(function.name, Str.concat("$", $wrapper_names.len().to_str()))
+			suffix = Str.concat("$", $wrapper_names.len().to_str())
+			Str.concat(function.name, suffix)
 		} else {
 			function.name
 		}
@@ -251,8 +252,14 @@ edge_calls = |reader, callees| {
 					Ok(body) => !body.typed
 					Err(_) => False
 				}
-				index = callees.get({ line: token.line, column: token.column }) ?? crash "KavaOutput.edge_calls: a callee's place holds its guard"
-				wrapper_name = wrapper_names.get(index) ?? crash "KavaOutput.edge_calls: each guard has a wrapper's name"
+				index = callees.get({
+					line: token.line,
+					column: token.column,
+				}) ?? crash "KavaOutput.edge_calls: a callee's place holds its guard"
+				wrapper_name = match wrapper_names.get(index) {
+					Ok(named) => named
+					Err(_) => crash "KavaOutput.edge_calls: each guard has a wrapper's name"
+				}
 				if is_called and is_plain and is_untyped {
 					$edits = $edits.append({
 						start: token.start,
@@ -270,8 +277,17 @@ edge_calls = |reader, callees| {
 	var $index = 0
 	for function in reader.edge_guards {
 		if $called.contains($index) {
-			wrapper_name = wrapper_names.get($index) ?? crash "KavaOutput.edge_calls: each guard has a wrapper's name"
-			$wrappers = Str.concat($wrappers, KavaChecks.edge_wrapper(reader.file, { name: wrapper_name, guards: function.guards }))
+			wrapper_name = match wrapper_names.get($index) {
+				Ok(named) => named
+				Err(_) => crash "KavaOutput.edge_calls: each guard has a wrapper's name"
+			}
+			$wrappers = Str.concat(
+				$wrappers,
+				KavaChecks.edge_wrapper(
+					reader.file,
+					{ name: wrapper_name, guards: function.guards },
+				),
+			)
 		}
 		$index = $index + 1
 	}
@@ -314,17 +330,35 @@ expect {
 ## own `half` keeps its guard. (A guard never fires on a program the type
 ## rules accept, so its presence is held here, on the text.)
 expect {
-	checked_text = |text| match KavaOutput.output_of({ file: "edges.kava", text, mode: Check, additions: EnforcedOnly }) {
+	checked_text = |text| match KavaOutput.output_of({
+		file: "edges.kava",
+		text,
+		mode: Check,
+		additions: EnforcedOnly,
+	}) {
 		Ok(checked) => checked
 		Err(_) => ""
 	}
 	count_of = |checked, part| Str.split_on(checked, part).len() - 1
-	typed_half = "function half(n: i32): i32 { return divTrunc(n, 2); }\n"
-	local = checked_text("${typed_half}function u() { const half = (s) => s + \"!\"; return half(\"x\"); }\nconsole.log(half(8), u());\n")
-	parameter = checked_text("${typed_half}function u(half) { return half(\"x\"); }\nconsole.log(half(8), u((s) => s));\n")
-	inner = checked_text("${typed_half}function u() { { const half = (s) => s; half(\"x\"); } return half(8); }\nconsole.log(u());\n")
-	none = local != "" and parameter != "" and count_of(local, "$kava_edge_") == 0 and count_of(parameter, "$kava_edge_") == 0
-	none and count_of(inner, "$kava_edge_half(half)(8)") == 1 and count_of(inner, "$kava_edge_half(half)(\"x\")") == 0
+	typed_half = "function half(n: i32): i32 { return divTrunc(n, 2); }"
+	with_half = |body, call| checked_text(Str.join_with([typed_half, body, call, ""], "\n"))
+	local = with_half(
+		"function u() { const half = (s) => s + \"!\"; return half(\"x\"); }",
+		"console.log(half(8), u());",
+	)
+	parameter = with_half(
+		"function u(half) { return half(\"x\"); }",
+		"console.log(half(8), u((s) => s));",
+	)
+	inner = with_half(
+		"function u() { { const half = (s) => s; half(\"x\"); } return half(8); }",
+		"console.log(u());",
+	)
+	is_read = local != "" and parameter != ""
+	none = count_of(local, "$kava_edge_") == 0 and count_of(parameter, "$kava_edge_") == 0
+	kept = count_of(inner, "$kava_edge_half(half)(8)") == 1
+	unkept = count_of(inner, "$kava_edge_half(half)(\"x\")") == 0
+	is_read and none and kept and unkept
 }
 
 ## Each guarded declaration has its own wrapper: a later top-level `half`
@@ -332,7 +366,12 @@ expect {
 ## guard of a name the only one), and of two `half`s in one scope, the
 ## later, which JavaScript binds, guards the call.
 expect {
-	checked_text = |text| match KavaOutput.output_of({ file: "edges.kava", text, mode: Check, additions: EnforcedOnly }) {
+	checked_text = |text| match KavaOutput.output_of({
+		file: "edges.kava",
+		text,
+		mode: Check,
+		additions: EnforcedOnly,
+	}) {
 		Ok(checked) => checked
 		Err(_) => ""
 	}
@@ -361,10 +400,14 @@ expect {
 			"\n",
 		),
 	)
-	inner_kept = count_of(later, "$kava_edge_half(half)(1)") == 1 and count_of(later, "function $kava_edge_half(f)") == 1
-	later_kept = count_of(later, "$kava_edge_half$1(half)(8)") == 1 and count_of(later, "function $kava_edge_half$1(f)") == 1
-	twice_later = count_of(twice, "$kava_edge_half$1(half)(8)") == 1 and count_of(twice, "function $kava_edge_") == 1
-	inner_kept and later_kept and twice_later
+	inner_called = count_of(later, "$kava_edge_half(half)(1)") == 1
+	inner_written = count_of(later, "function $kava_edge_half(f)") == 1
+	later_called = count_of(later, "$kava_edge_half$1(half)(8)") == 1
+	later_written = count_of(later, "function $kava_edge_half$1(f)") == 1
+	twice_called = count_of(twice, "$kava_edge_half$1(half)(8)") == 1
+	twice_written = count_of(twice, "function $kava_edge_") == 1
+	each_later = later_called and later_written and twice_called and twice_written
+	inner_called and inner_written and each_later
 }
 
 ## Strip mode erases each `expect`, its line kept: this program, whose

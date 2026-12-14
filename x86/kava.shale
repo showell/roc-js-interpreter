@@ -1,4 +1,4 @@
--- budget: steps=300000000 arena_bytes=1000000000 programs=1600
+-- budget: steps=300000000 arena_bytes=1000000000 programs=1800
 -- x86/kava.shale: js-x86 on KavaScript (`js-x86 kava "<program>"`), held to
 -- node, its oracle. From the repository's root:
 --
@@ -31,7 +31,8 @@
 -- run takes the box's heavy lock (the prelude's `heavy_lock`).
 --
 -- The `programs` budget is a full run's count with a little room: 1534 on
--- 2026-12-09, over 208 kava/tests and 694 refused, each a few programs. A
+-- 2026-12-09, over 208 kava/tests and 694 refused, each a few programs;
+-- 1659 on 2026-12-14, over 231 kava/tests and 729 refused. A
 -- corpus that outgrows it stops the run on the budget: raise it then, to
 -- what the full run printed.
 
@@ -51,6 +52,11 @@ const CHECKED = {
   ["kava/tests/corner-chain.kava"] = true,
   ["kava/tests/corner-kept.kava"] = true,
   ["kava/tests/expect-same-line.kava"] = true,
+  ["kava/tests/fib-i32-edge.kava"] = true,
+  ["kava/tests/fib-i64-edge.kava"] = true,
+  ["kava/tests/field-compound-item-trap.kava"] = true,
+  ["kava/tests/field-logical-item-trap.kava"] = true,
+  ["kava/tests/field-set-item-trap.kava"] = true,
   ["kava/tests/hoisted-products.kava"] = true,
   ["kava/tests/holes-a02_alias_const.kava"] = true,
   ["kava/tests/holes-a04_logical_object.kava"] = true,
@@ -162,7 +168,10 @@ named_files(WHO, "CHECKED", keys(CHECKED))
 -- `2` is the near miss of refused/literal-field-*.kava, so the field is its
 -- point); a string that isn't ASCII isn't compiled yet, which
 -- index-of-from-wide.kava's multi-byte text is the point of
--- (x86/tests/refused/not-ascii.kava holds the refusal on its own).
+-- (x86/tests/refused/not-ascii.kava holds the refusal on its own); and a
+-- function declared twice in one scope isn't compiled yet, which
+-- edge-guard-twice-in-scope.kava, kava's edge guard on the later of two
+-- `half`s, is the point of.
 const UNCOMPILED = {
   ["kava/tests/class-override.kava"] = "js-x86: kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 7, column 3)",
   ["kava/tests/classes.kava"] = "js-x86: kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 6, column 3)",
@@ -170,6 +179,7 @@ const UNCOMPILED = {
   ["kava/tests/holes-a12_this_field_store.kava"] = "js-x86: kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 2, column 3)",
   ["kava/tests/holes-p25_class_field.kava"] = "js-x86: kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 2, column 3)",
   ["kava/tests/literal-integer-spelled.kava"] = "js-x86: kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 10, column 3)",
+  ["kava/tests/edge-guard-twice-in-scope.kava"] = "js-x86: refused: the program, instruction 3: a function's name is assigned",
 }
 named_files(WHO, "UNCOMPILED", keys(UNCOMPILED))
 
@@ -243,7 +253,7 @@ function compiled_tests(exe, dir)
       print("FAIL " .. f .. ": it printed\n" .. got.out .. "node printed\n" .. want)
     end
   end
-  say(bad == 0, "kava/tests: " .. (#files - bad) .. " of " .. #files .. " compiled by js-x86 print what node prints (" .. #keys(CHECKED) .. " held to their checked builds' traps, " .. #keys(UNCOMPILED) .. " refused until a declared field or a string past ASCII is compiled)")
+  say(bad == 0, "kava/tests: " .. (#files - bad) .. " of " .. #files .. " compiled by js-x86 print what node prints (" .. #keys(CHECKED) .. " held to their checked builds' traps, " .. #keys(UNCOMPILED) .. " refused until a declared field, a string past ASCII or a function declared twice in one scope is compiled)")
   return nil
 end
 

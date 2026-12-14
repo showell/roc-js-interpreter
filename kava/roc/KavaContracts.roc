@@ -1698,7 +1698,10 @@ KavaContracts :: [].{
 					if edges.contains(left_offset) or edges.contains(right_offset) {
 						KavaContracts.most
 					} else {
-						KavaContracts.saturated_sum(left_offset, KavaContracts.negation_of(right_offset))
+						KavaContracts.saturated_sum(
+							left_offset,
+							KavaContracts.negation_of(right_offset),
+						)
 					}
 				} else {
 					pair = {
