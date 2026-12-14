@@ -60,38 +60,92 @@ KavaProgram :: [].{
 		additions : [EnforcedOnly, Drafts],
 	}
 
-	## The program read and judged, or the first refusal.
-	read : KavaProgram.Given -> Try(KavaProgram.Read, Lexer.Fault)
-	read = |{ file, text, claims, additions }| {
+	## A step of `read` up to the ownership rules, in `read`'s order: a
+	## refusal there is named by it (kava-compiler's `kava-found 1` oracle
+	## prints the step). One tag a line: kava-compiler's
+	## scripts/found_format.shale reads them.
+	Step : [
+		Tokens,
+		Reader,
+		Claims,
+		Ghosts,
+		Tree,
+		Expects,
+		Defaults,
+		Math,
+		Searches,
+		Builtins,
+		Found,
+	]
+
+	## The first refusal up to the ownership rules, and the step that made it.
+	Refusal : { step : KavaProgram.Step, fault : Lexer.Fault }
+
+	## A program read up to and including the ownership rules: what `read`
+	## goes on from.
+	Owned : {
+		reader : KavaState.State,
+		tree : Ast.Program,
+		bindings : KavaBindings.Bindings,
+		found : KavaOwnership.Found,
+	}
+
+	## `read`'s steps up to the ownership rules' `found_in`, the one home of
+	## their order: `read` goes on from its answer, and kava-compiler's
+	## `kava-found 1` printer prints it.
+	found_of : { file : Str, text : Str, additions : [EnforcedOnly, Drafts] } -> Try(KavaProgram.Owned, KavaProgram.Refusal)
+	found_of = |{ file, text, additions }| {
 		src = text.to_utf8()
-		tokens = KavaTokens.spanned_tokens_of(src)?
-		reader = KavaReader.program({
-			src: src,
-			tokens: tokens,
-			file: file,
-			contracts: if additions == EnforcedOnly {
-				Proved
-			} else {
-				Guarded
-			},
-		})?
+		tokens = KavaProgram.at_step(KavaTokens.spanned_tokens_of(src), Tokens)?
+		reader = KavaProgram.at_step(
+			KavaReader.program({
+				src: src,
+				tokens: tokens,
+				file: file,
+				contracts: if additions == EnforcedOnly {
+					Proved
+				} else {
+					Guarded
+				},
+			}),
+			Reader,
+		)?
 		# Each claim's size is held to typed parameters before any other rule
 		# reads the program; the drafts harness judges no claim.
 		if additions == EnforcedOnly {
-			KavaRules.claims_measured(reader)?
+			KavaProgram.at_step(KavaRules.claims_measured(reader), Claims)?
 		}
-		KavaRules.ghosts_kept_apart(reader)?
-		tree = KavaOwnership.tree_of(reader, ExpectsAsCode)?
-		KavaOwnershipExpects.expects_read_only(reader)?
+		KavaProgram.at_step(KavaRules.ghosts_kept_apart(reader), Ghosts)?
+		tree = KavaProgram.at_step(KavaOwnership.tree_of(reader, ExpectsAsCode), Tree)?
+		KavaProgram.at_step(KavaOwnershipExpects.expects_read_only(reader), Expects)?
 		# The rules that resolve a name find its variable here, read once from
 		# the tree. The defaults rule reads them before the ownership rules
 		# run, so no program it refuses pays for those, and no default of a
 		# parameter reaches them.
 		bindings = KavaBindings.of(tree)
-		KavaRules.defaults_held(bindings)?
-		KavaRules.math_held(bindings)?
-		KavaRules.searches_held(bindings)?
-		KavaRules.builtins_kept(bindings)?
+		KavaProgram.at_step(KavaRules.defaults_held(bindings), Defaults)?
+		KavaProgram.at_step(KavaRules.math_held(bindings), Math)?
+		KavaProgram.at_step(KavaRules.searches_held(bindings), Searches)?
+		KavaProgram.at_step(KavaRules.builtins_kept(bindings), Builtins)?
+		found = KavaProgram.at_step(KavaOwnership.found_in(reader, tree), Found)?
+		Ok({ reader, tree, bindings, found })
+	}
+
+	## A step's answer, its fault named by the step.
+	at_step : Try(a, Lexer.Fault), KavaProgram.Step -> Try(a, KavaProgram.Refusal)
+	at_step = |answer, step| match answer {
+		Ok(value) => Ok(value)
+		Err(fault) => Err({ step, fault })
+	}
+
+	## The program read and judged, or the first refusal.
+	read : KavaProgram.Given -> Try(KavaProgram.Read, Lexer.Fault)
+	read = |{ file, text, claims, additions }| {
+		owned = match KavaProgram.found_of({ file, text, additions }) {
+			Ok(prefix) => prefix
+			Err(refusal) => return Err(refusal.fault)
+		}
+		{ reader, tree, bindings, found } = owned
 		searches = KavaRules.search_calls(bindings)
 		written_methods = bindings.written_methods
 		# Each call's count has one judge. Where the type rules run, theirs,
@@ -101,7 +155,6 @@ KavaProgram :: [].{
 		# would be.
 		is_typing_run = additions == EnforcedOnly and KavaTyping.is_judged(reader)
 		arity = if (is_typing_run) Ok({}) else KavaRules.arity_held(bindings)
-		found = KavaOwnership.found_in(reader, tree)?
 		KavaRules.handovers_held(reader, bindings)?
 		program_scope = KavaBindings.program_scope(tree)
 		KavaRules.block_functions_held(bindings, program_scope)?
