@@ -7,13 +7,13 @@
 # js-x86 reads by its tags, so KavaTypes is exposed too). KavaOutput
 # writes a program as kava's modes do, for the playground's wasm
 # (js/roc/JsApp.roc), which strips a KavaScript program before it runs.
-# KavaTokens, KavaReader, KavaRules, KavaOwnershipExpects and KavaBindings
-# are exposed for the OCaml port's oracle printers, which run
-# KavaProgram.read's steps one by one to print what each one gives. The
+# KavaTokens, KavaReader and KavaOwnershipExpects are exposed for the
+# OCaml port's oracle printers (kava-compiler's oracles/roc/PortTypes.roc
+# names their types); the `kava-found 1` printer calls
+# KavaProgram.found_of, the prefix KavaProgram.read goes on from. The
 # other modules these import are the package's too, unexposed.
 package
 	[
-		KavaBindings,
 		KavaFacts,
 		KavaOutput,
 		KavaOwnership,
@@ -21,7 +21,6 @@ package
 		KavaProgram,
 		KavaProved,
 		KavaReader,
-		KavaRules,
 		KavaTokens,
 		KavaTypes,
 		KavaTyping,
