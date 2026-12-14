@@ -1607,7 +1607,7 @@ KavaReaderGrammar :: [].{
 			}
 			Undeclared => KavaReaderGrammar.statement(inside)?
 		}
-		Ok(KavaState.ghost_deleted(KavaState.with_code(named, code), keyword))
+		Ok(KavaState.ghost_statement_deleted(KavaState.with_code(named, code), keyword))
 	}
 
 	## A class's `ghost f = e;`: a field only checks read.
@@ -1683,6 +1683,9 @@ KavaReaderGrammar :: [].{
 			..read,
 			strip_edits: read.strip_edits.take_first(kept).append(whole),
 			sizes: read.sizes.append(name),
+			size_cuts: read.size_cuts.append(
+				{ keyword: reader.at, whole, inner: read.strip_edits.drop_first(kept) },
+			),
 		})
 	}
 }

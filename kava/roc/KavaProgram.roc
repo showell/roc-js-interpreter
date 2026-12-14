@@ -155,7 +155,7 @@ KavaProgram :: [].{
 		}
 		{ reader, tree, bindings, found } = owned
 		searches = KavaRules.search_calls(bindings)
-		edge_callees = KavaProgram.edge_callees_of(reader, bindings)
+		edge_callees = KavaProgram.edge_callees_of(reader, bindings)?
 		written_methods = bindings.written_methods
 		# Each call's count has one judge. Where the type rules run, theirs,
 		# by each receiver's type; elsewhere KavaRules.arity_held's, by a
@@ -229,14 +229,44 @@ KavaProgram :: [].{
 	## a name keeps its guard. Two declarations of one name in one scope bind
 	## one variable, which JavaScript gives the later function, so its guard
 	## is the later one's.
-	edge_callees_of : KavaState.State, KavaBindings.Bindings -> Dict(Ast.Where, U64)
-	edge_callees_of = |reader, bindings| {
+	##
+	## A `size` generator's body and a ghost statement are code a checked
+	## build keeps, but the program's tree blanks them whole, as strip mode
+	## deletes them, so the names in them had no binding there and their
+	## calls lost their guards (kava/lib/raster.kava's `span_fill`). With
+	## either, the names are bound on KavaOwnership.edge_tree_of's tree,
+	## which keeps them as a checked build writes them, a generator's header
+	## longer there by KavaOwnership.size_shift on its own line.
+	edge_callees_of : KavaState.State, KavaBindings.Bindings -> Try(Dict(Ast.Where, U64), Lexer.Fault)
+	edge_callees_of = |reader, program_bindings| {
 		if reader.edge_guards.is_empty() {
-			return Dict.empty()
+			return Ok(Dict.empty())
+		}
+		bindings = if reader.size_cuts.is_empty() and reader.ghost_statements.is_empty() {
+			program_bindings
+		} else {
+			KavaBindings.of(KavaOwnership.edge_tree_of(reader)?)
+		}
+		headers = reader.size_cuts.map(
+			|generator| {
+				word = KavaState.token_at(reader, generator.keyword)
+				{ line: word.line, column: word.column, shift: KavaOwnership.size_shift(reader, generator.keyword) }
+			},
+		)
+		# A place in the program, as edge_tree_of's tree places it.
+		tree_place = |at| {
+			var $column = at.column
+			for header in headers {
+				if header.line == at.line and header.column < at.column {
+					$column = $column + header.shift.tree - header.shift.program
+				}
+			}
+			{ line: at.line, column: $column }
 		}
 		placed = |index| {
 			here = KavaState.token_at(reader, index)
-			"${here.line.to_str()}:${here.column.to_str()}"
+			moved = tree_place({ line: here.line, column: here.column })
+			"${moved.line.to_str()}:${moved.column.to_str()}"
 		}
 		var $guard_at = Dict.empty()
 		var $names = Set.empty()
@@ -284,7 +314,7 @@ KavaProgram :: [].{
 			match token.kind {
 				Name(word) if names.contains(word) => {
 					at = { line: token.line, column: token.column }
-					match KavaBindings.place_at(bindings, { at, name: word }) {
+					match KavaBindings.place_at(bindings, { at: tree_place(at), name: word }) {
 						Bound(variable) =>
 							match guard_of.get(variable) {
 								Ok(guard) => {
@@ -298,7 +328,7 @@ KavaProgram :: [].{
 				_ => {}
 			}
 		}
-		$places
+		Ok($places)
 	}
 
 	## What the type rules hand on for a small program (kava/README.md's

@@ -1,0 +1,14 @@
+// A near miss of edge-guard-size.kava: a `size` generator's own `half`, a
+// local, is another variable than the typed `half`, so its call takes no
+// guard.
+function half(n: i32): i32 { return divTrunc(n, 2); }
+function scan(k: i64): i64 cost linear(k) {
+  let count: i64 = 0;
+  for (let j: i64 = 0; j < k; j++) count++;
+  return count;
+}
+size scan(n) {
+  const half = (m) => m;
+  return [half(n)];
+}
+console.log(half(8), scan(3));

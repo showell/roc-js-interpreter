@@ -114,25 +114,83 @@ KavaOwnership :: [].{
 		}
 	}
 
+	## The tree checked mode's edge guards find their callees' bindings on
+	## (KavaProgram.edge_callees_of): `tree_of`'s, with the code strip mode
+	## deletes whole but a checked build keeps kept here too: each `size`
+	## generator, as the function checked mode writes, `function
+	## $kava_size_<name>(...) { ... }`, and each ghost statement, its `ghost`
+	## alone blanked. The bug this fixes: the guards were found on
+	## `tree_of`'s tree, which blanks both whole, so a call in them had no
+	## binding and lost its guard. Each generator's header is longer here
+	## than in the program by `size_shift`, on its own line.
+	edge_tree_of : KavaState.State -> Try(Ast.Program, Lexer.Fault)
+	edge_tree_of = |reader| {
+		wholes = List.concat(
+			reader.size_cuts.map(|generator| generator.whole),
+			reader.ghost_statements.map(|ghost| ghost.whole),
+		)
+		inside = [
+			reader.strip_edits,
+			reader.size_cuts.map(|generator| generator.inner).join(),
+			reader.ghost_strip_edits,
+		].join().drop_if(|edit| wholes.contains(edit))
+		words = reader.ghost_statements.map(|ghost| ghost.word)
+		blank = Edits.blank_additions(
+			reader.src,
+			[inside, words, reader.tree_cuts, KavaOwnership.expect_keywords(reader)].join(),
+		) ?? crash "KavaOwnership.edge_tree_of: strip mode's edits only take text out"
+		headers = reader.size_cuts.map(
+			|generator| {
+				word = KavaState.token_at(reader, generator.keyword)
+				named = KavaState.token_at(reader, generator.keyword + 1)
+				name = match named.kind {
+					Name(spelled) => spelled
+					_ => crash "KavaOwnership.edge_tree_of: a generator is named"
+				}
+				{ start: word.start, end: named.end, text: "function $kava_size_${name}" }
+			},
+		)
+		text = Edits.text_with(blank.to_utf8(), headers) ?? crash "KavaOwnership.edge_tree_of: a generator's header is its own"
+		match Parser.program_of(text, Core) {
+			Ok(parsed) => Ok(parsed)
+			Err(fault) => Err({ ..fault, why: "${KavaOwnership.not_in_subset}: ${fault.why}" })
+		}
+	}
+
+	## A generator's header before its name, in the program (`size `) and in
+	## `edge_tree_of`'s text (`function $kava_size_`): a name after the
+	## header on its line moves right by the second less the first.
+	size_shift : KavaState.State, U64 -> { program : U64, tree : U64 }
+	size_shift = |reader, keyword| {
+		word = KavaState.token_at(reader, keyword)
+		named = KavaState.token_at(reader, keyword + 1)
+		{ program: named.start - word.start, tree: "function $kava_size_".to_utf8().len() }
+	}
+
+	## Each `expect`'s keyword cut, the rest read as ordinary code of the top
+	## level (`ExpectsAsCode`).
+	expect_keywords : KavaState.State -> List(Edits.Edit)
+	expect_keywords = |reader| reader.expects.map(
+		|expected| {
+			word = KavaState.token_at(reader, expected.keyword)
+			Edits.deletion(
+				reader.src,
+				{
+					start: word.start,
+					end: word.end,
+					side: SpacesAfter,
+				},
+			)
+		},
+	)
+
 	## The text `tree_of` hands the parser: the reader's text with every
 	## addition blanked out, and each `expect` read as `expects` says. kava's
 	## `blanked` mode prints it.
 	blanked_text : KavaState.State, [ExpectsAsCode, ExpectsCut] -> Str
 	blanked_text = |reader, expects| {
 		cuts = match expects {
-			ExpectsAsCode => reader.expects.map(
-				|expected| {
-					word = KavaState.token_at(reader, expected.keyword)
-					Edits.deletion(
-						reader.src,
-						{
-							start: word.start,
-							end: word.end,
-							side: SpacesAfter,
-						},
-					)
-				},
-			)
+			ExpectsAsCode => KavaOwnership.expect_keywords(reader)
 			ExpectsCut => KavaState.expect_statements(reader)
 		}
 		match Edits.blank_additions(

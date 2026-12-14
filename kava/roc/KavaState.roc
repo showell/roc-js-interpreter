@@ -106,6 +106,16 @@ KavaState :: [].{
 		loop_claims : List(U64),
 		# The `size name(n) { ... }` generators, by the function each sizes.
 		sizes : List(Str),
+		# Each generator's strip edits: its keyword's token, the deletion of
+		# the whole, and the deletions inside it that the whole stands for,
+		# so the tree checked mode's edge guards are found on can keep its
+		# body (KavaOwnership.edge_tree_of).
+		size_cuts : List({ keyword : U64, whole : Edits.Edit, inner : List(Edits.Edit) }),
+		# Each ghost statement's deletions (KavaState.ghost_cut), and every
+		# strip edit inside a ghost, which the ghost's deletion stands for, so
+		# that tree can keep a ghost statement's code as a checked build does.
+		ghost_statements : List({ whole : Edits.Edit, word : Edits.Edit }),
+		ghost_strip_edits : List(Edits.Edit),
 		# Each `function name(...) { ... }` declared, by its body's tokens, which
 		# the static cost check (KavaCostCheck) summarizes for its callers.
 		functions : List(
@@ -364,6 +374,9 @@ KavaState :: [].{
 		cost_claims: [],
 		loop_claims: [],
 		sizes: [],
+		size_cuts: [],
+		ghost_statements: [],
+		ghost_strip_edits: [],
 		functions: [],
 		bodies_typed: [],
 		edge_guards: [],
@@ -537,6 +550,7 @@ KavaState :: [].{
 		Ghostly => {
 			..reader,
 			checked_edits: List.concat(reader.checked_edits, edits.checked_edits),
+			ghost_strip_edits: List.concat(reader.ghost_strip_edits, edits.strip_edits),
 		}
 		Clausal => reader
 	}
@@ -616,6 +630,22 @@ KavaState :: [].{
 	## whole in strip mode, and its `ghost` alone in a checked build.
 	ghost_deleted : KavaState.State, KavaTokens.Spanned -> KavaState.State
 	ghost_deleted = |reader, keyword| {
+		{ whole, word } = KavaState.ghost_cut(reader, keyword)
+		KavaState.with_edits(reader, { strip_edits: [whole], checked_edits: [word] })
+	}
+
+	## A ghost statement's deletions, as `ghost_deleted` makes them, recorded
+	## for KavaOwnership.edge_tree_of (`ghost_statements`).
+	ghost_statement_deleted : KavaState.State, KavaTokens.Spanned -> KavaState.State
+	ghost_statement_deleted = |reader, keyword| {
+		deleted = KavaState.ghost_deleted(reader, keyword)
+		{ ..deleted, ghost_statements: deleted.ghost_statements.append(KavaState.ghost_cut(reader, keyword)) }
+	}
+
+	## The deletions of the ghost from `keyword` to the reader's place: the
+	## whole, strip mode's, and its `ghost` alone, a checked build's.
+	ghost_cut : KavaState.State, KavaTokens.Spanned -> { whole : Edits.Edit, word : Edits.Edit }
+	ghost_cut = |reader, keyword| {
 		whole = Edits.deletion(
 			reader.src,
 			{
@@ -632,7 +662,7 @@ KavaState :: [].{
 				side: SpacesAfter,
 			},
 		)
-		KavaState.with_edits(reader, { strip_edits: [whole], checked_edits: [word] })
+		{ whole, word }
 	}
 
 	## The reader having read a loop's body in `code`'s code: counted mode
