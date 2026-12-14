@@ -309,22 +309,16 @@ expect {
 	}
 }
 
-## The checked text of a program, "" when it is refused.
-checked_text : Str -> Str
-checked_text = |text| match KavaOutput.output_of({ file: "edges.kava", text, mode: Check, additions: EnforcedOnly }) {
-	Ok(checked) => checked
-	Err(_) => ""
-}
-
-## How many times `part` stands in `text`.
-count_of : Str, Str -> U64
-count_of = |text, part| Str.split_on(text, part).len() - 1
-
 ## A guard goes by binding: an untyped body's own `half`, a local or a
 ## parameter, takes no guard; the declared `half` after an inner block's
 ## own `half` keeps its guard. (A guard never fires on a program the type
 ## rules accept, so its presence is held here, on the text.)
 expect {
+	checked_text = |text| match KavaOutput.output_of({ file: "edges.kava", text, mode: Check, additions: EnforcedOnly }) {
+		Ok(checked) => checked
+		Err(_) => ""
+	}
+	count_of = |checked, part| Str.split_on(checked, part).len() - 1
 	typed_half = "function half(n: i32): i32 { return divTrunc(n, 2); }\n"
 	local = checked_text("${typed_half}function u() { const half = (s) => s + \"!\"; return half(\"x\"); }\nconsole.log(half(8), u());\n")
 	parameter = checked_text("${typed_half}function u(half) { return half(\"x\"); }\nconsole.log(half(8), u((s) => s));\n")
@@ -338,6 +332,11 @@ expect {
 ## guard of a name the only one), and of two `half`s in one scope, the
 ## later, which JavaScript binds, guards the call.
 expect {
+	checked_text = |text| match KavaOutput.output_of({ file: "edges.kava", text, mode: Check, additions: EnforcedOnly }) {
+		Ok(checked) => checked
+		Err(_) => ""
+	}
+	count_of = |checked, part| Str.split_on(checked, part).len() - 1
 	later = checked_text(
 		Str.join_with(
 			[
